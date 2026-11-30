@@ -1,0 +1,10 @@
+digraph "Flow" {
+  n1 [label="Start"];
+  n2 [label="Valid?"];
+  n3 [label="Save record"];
+  n4 [label="Show error"];
+  n11 [label="Reviewed\nin November"];
+  n2 -> n4 [label="no"];
+  n2 -> n3 [label="yes"];
+  n1 -> n2;
+}

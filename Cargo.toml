@@ -1,9 +1,27 @@
-[package]
-name = "diagrat"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
-[dependencies]
+# The tests read every document in the corpus, and unoptimised parsers make
+# that slow. This optimises the dependencies, which are built once.
+[profile.dev.package."*"]
+opt-level = 2
+
+[workspace.dependencies]
+diagrat-format = { path = "crates/diagrat-format" }
+diagrat-model = { path = "crates/diagrat-model" }
+diagrat-text = { path = "crates/diagrat-text" }
+diagrat-engine = { path = "crates/diagrat-engine" }
+diagrat-corpus = { path = "crates/diagrat-corpus" }
+
 plist = { version = "1.10.5", default-features = false }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+kurbo = "0.13.1"
+encoding_rs = "0.8.44"
+clap = { version = "4.6.7", features = ["derive"] }

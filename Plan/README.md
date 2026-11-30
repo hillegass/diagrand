@@ -5,8 +5,9 @@ libraries, that reads and writes OmniGraffle 7 documents. It targets Linux,
 also runs on macOS, and comes with a command-line tool designed so that Claude
 can build and inspect diagrams without seeing a screen.
 
-This directory is the plan for building it. Nothing here is implemented yet
-except reading and writing plists and `.graffle` containers.
+This directory is the plan for building it. The headless foundation (tier 0
+in [01](01-scope-and-features.md)) is built; the table under
+[Status](#status) says what exists.
 
 ## The plan in six points
 
@@ -43,7 +44,7 @@ except reading and writing plists and `.graffle` containers.
 
 ### Research notes
 
-The plan rests on five research documents in [research/](research/). They are
+The plan rests on the research documents in [research/](research/). They are
 long, detailed and not polished; the plan files summarise what matters and link
 to them for the rest.
 
@@ -54,6 +55,7 @@ to them for the rest.
 | [research/manual-3-export-menus.md](research/manual-3-export-menus.md) | Templates, export, variables, import, every menu item, a command list |
 | [research/file-format.md](research/file-format.md) | The document schema, key by key, from 60 sample documents |
 | [research/linebender.md](research/linebender.md) | Xilem, Masonry, Vello, Kurbo, Parley and related crates as of 2026-11-30 |
+| [research/reverse-oracle.md](research/reverse-oracle.md) | What OmniGraffle did with a document diagrat wrote: the first reverse-oracle run |
 
 ## Where to start reading
 
@@ -85,8 +87,13 @@ to them for the rest.
 
 | Item | State |
 |---|---|
-| Plist reading and writing, files and memory | Done (`src/plist_io.rs`) |
-| Zipped `.graffle` reading and writing; flat reading | Done (`src/graffle.rs`) |
+| Plists, and every container form: zip, package, flat; XML, binary, gzip | Done (`crates/diagrat-format`). Packages are read but not yet written. |
+| The typed model, with nothing lost on the way through | Done for schema versions 13 to 16 (`crates/diagrat-model`). Every document shipped with OmniGraffle passes through unchanged. |
+| Reading text out of RTF | Done (`crates/diagrat-text`) |
+| The connection graph; sessions with undo and redo | Done, with three commands so far (`crates/diagrat-engine`) |
+| `diagrat info`, `describe`, `graph`, `raw` | Done (`crates/diagrat-cli`) |
+| A corpus of our own documents, and tests over OmniGraffle's | Done (`corpus/`, `crates/diagrat-corpus`) |
+| Opening a file diagrat wrote in OmniGraffle itself | Done twice, by hand. The first document opened and kept everything; the second taught us OmniGraffle's defaults, which are now the model's ([research/reverse-oracle.md](research/reverse-oracle.md)). |
 | Everything else in this plan | Not started |
 | Decisions made | Xilem `main`; no reuse of OmniGraffle's outlines or bundled documents; MIT licence; private repository; improvements on OmniGraffle allowed ([18](18-risks-and-open-questions.md)) |
 | Decisions still open | Three, listed in [18](18-risks-and-open-questions.md) |

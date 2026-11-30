@@ -105,8 +105,9 @@ Ordered by how much they could change the plan.
 
 | | |
 |---|---|
-| **What** | Nothing written by diagrat has been opened in OmniGraffle yet. Required keys, and whether caches are trusted or recomputed, are untested. |
-| **Response** | The reverse-oracle spike is the first thing done, and its check runs before every milestone. |
+| **What** | OmniGraffle might refuse a document diagrat writes, or change it. |
+| **State** | Tried once, on 2026-11-30, with a document of two canvases written from nothing: it opened, kept everything, and recomputed the caches we had left out ([research/reverse-oracle.md](research/reverse-oracle.md)). That is one document and one version of OmniGraffle, compared by file and not by picture. |
+| **Response** | The check is repeated before every milestone, with pictures once there is a renderer. |
 
 ### 6. The renderers are young
 
@@ -140,11 +141,12 @@ Collected from the research notes; each names how it will be answered.
 
 | Question | How |
 |---|---|
-| Which keys does OmniGraffle require in a document? | Reverse-oracle spike |
-| Does it recompute `LogicalPath` and connected end points on load? | Reverse oracle: write wrong values and see |
+| Which keys does OmniGraffle require in a document? | **Answered in part.** Very few: see [research/reverse-oracle.md](research/reverse-oracle.md). The smallest document it will open is still unknown. |
+| Does it recompute `LogicalPath` and connected end points on load? | **Answered: yes, both.** |
+| Does an unknown key survive a pass through OmniGraffle? | Put one in a document and re-save it |
 | The orthogonal routing rules | Corpus paths, then oracle cases |
 | The spline used for curved lines | Corpus paths |
-| Defaults for shadows, text padding, fill and stroke colour | Save a default object in OmniGraffle and read the file |
+| Defaults for shadows, text padding, fill and stroke colour | **Answered**, by re-saving a document that states candidates and seeing which OmniGraffle drops ([research/reverse-oracle.md](research/reverse-oracle.md)) |
 | Dash pattern numbering, cap and join codes | One document with every option, compared by picture |
 | Encoding of subgraphs, shared layers, artboards, tables, hops, actions, text on a path | One small document each |
 | Whether OmniGraffle's layouts equal Graphviz's | Lay out the same graphs in both |

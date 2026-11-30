@@ -1,0 +1,18 @@
+flow.graffle — canvas 1 "Flow" — 5 nodes · 3 edges · 1 component · acyclic
+a line runs from its tail (the source) to its head (the destination)
+
+nodes
+  #1 @start  "Start"
+  #2 @check  "Valid?"
+  #3 @save  "Save record"
+  #4  "Show error"
+  #11 @note  "Reviewed\nin November"
+
+edges
+  #7  #2 "Valid?" → #4 "Show error"  label "no"
+  #6  #2 "Valid?" → #3 "Save record"  label "yes"
+  #5  #1 "Start" → #2 "Valid?"
+
+roots: #1
+leaves: #3 #4
+unconnected: #11

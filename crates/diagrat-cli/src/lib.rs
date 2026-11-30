@@ -1,0 +1,275 @@
+//! The `diagrat` command-line tool.
+//!
+//! The tool is a thin front end over the headless core. Its output is written
+//! for a reader who cannot see the diagram, whether a person at a terminal or
+//! a language model:
+//!
+//! - text first, compact, and the same every time for the same document;
+//! - every object shown with the `#ID` and `@name` the next command needs;
+//! - text taken from a document always inside quotes, as data.
+//!
+//! [`run`] is the whole program, so tests can call it without a process.
+
+mod describe;
+mod graph;
+mod info;
+mod raw;
+pub mod text;
+
+use std::ffi::OsString;
+use std::fmt;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use clap::{Parser, Subcommand};
+use diagrat_format::graffle::{GraffleFile, read_graffle_file};
+use diagrat_model::{Canvas, Document, Loaded, ModelError};
+
+/// Read and inspect OmniGraffle documents.
+#[derive(Parser)]
+#[command(name = "diagrat", version, about, max_term_width = 100)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Summarise a document on one screen: format, canvases, object counts, fonts, problems.
+    Info {
+        /// A .graffle, .gstencil or .gtemplate file or package.
+        file: PathBuf,
+    },
+    /// List the canvases, layers and objects of a document, with geometry, style and text.
+    ///
+    /// Objects are listed back to front, so a later line is drawn on top of an earlier one.
+    /// Each line starts with the object's #ID and, if it has one, its @name.
+    Describe {
+        file: PathBuf,
+        /// Describe one canvas, chosen by position (1 is the first) or by title.
+        #[arg(long, value_name = "CANVAS")]
+        canvas: Option<String>,
+        /// List every object, however many there are.
+        #[arg(long)]
+        all: bool,
+        /// Show at most this many characters of each text. 0 shows all of it.
+        #[arg(long, value_name = "CHARS", default_value_t = text::DEFAULT_TEXT_LIMIT)]
+        text_limit: usize,
+    },
+    /// Show a canvas as a graph: the shapes that lines connect, and the lines.
+    ///
+    /// A line runs from its tail (the source) to its head (the destination).
+    Graph {
+        file: PathBuf,
+        /// The canvas, by position (1 is the first) or by title. The first if not given.
+        #[arg(long, value_name = "CANVAS")]
+        canvas: Option<String>,
+        /// Write Graphviz DOT instead of text.
+        #[arg(long)]
+        dot: bool,
+    },
+    /// Show the property list underneath a document, or part of it.
+    ///
+    /// KEYPATH is keys and list positions joined by dots, such as
+    /// Sheets.0.GraphicsList.2.Bounds. List positions count from 0.
+    Raw {
+        file: PathBuf,
+        /// Where to start. The root if not given.
+        keypath: Option<String>,
+        /// How many levels to show below the starting point.
+        #[arg(long, value_name = "LEVELS", default_value_t = 2)]
+        depth: usize,
+        /// Write the whole subtree as JSON.
+        #[arg(long, conflicts_with = "depth")]
+        json: bool,
+    },
+}
+
+/// Why a command stopped, with advice on what to do instead.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    message: String,
+    hint: Option<String>,
+}
+
+impl Failure {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            hint: None,
+        }
+    }
+
+    pub(crate) fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Self::new(format!("could not write the output: {error}"))
+    }
+}
+
+impl From<fmt::Error> for Failure {
+    fn from(error: fmt::Error) -> Self {
+        Self::new(format!("could not format the output: {error}"))
+    }
+}
+
+/// Runs the tool. `arguments` starts with the program's own name.
+///
+/// Returns the exit status: 0 on success, 1 when the command could not be
+/// carried out, and 2 when the command line itself was wrong.
+pub fn run(
+    arguments: impl IntoIterator<Item = OsString>,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> u8 {
+    let cli = match Cli::try_parse_from(arguments) {
+        Ok(cli) => cli,
+        Err(error) => {
+            // Help and version requests arrive as errors that are not errors.
+            let rendered = error.render().to_string();
+            return if error.use_stderr() {
+                let _ = write!(errors, "{rendered}");
+                2
+            } else {
+                let _ = write!(output, "{rendered}");
+                0
+            };
+        }
+    };
+
+    let mut listing = String::new();
+    let result = match &cli.command {
+        Command::Info { file } => info::run(file, &mut listing),
+        Command::Describe {
+            file,
+            canvas,
+            all,
+            text_limit,
+        } => describe::run(file, canvas.as_deref(), *all, *text_limit, &mut listing),
+        Command::Graph { file, canvas, dot } => {
+            graph::run(file, canvas.as_deref(), *dot, &mut listing)
+        }
+        Command::Raw {
+            file,
+            keypath,
+            depth,
+            json,
+        } => raw::run(file, keypath.as_deref(), *depth, *json, &mut listing),
+    };
+
+    let result = result.and_then(|()| Ok(output.write_all(listing.as_bytes())?));
+    match result {
+        Ok(()) => 0,
+        Err(failure) => {
+            let _ = writeln!(errors, "error: {}", failure.message);
+            if let Some(hint) = failure.hint {
+                let _ = writeln!(errors, "hint: {hint}");
+            }
+            1
+        }
+    }
+}
+
+/// The name a listing gives a file: its last component.
+pub(crate) fn display_name(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    // A file name is document text too, as far as a reader of the output goes.
+    let quoted = text::quote(&name);
+    if quoted.len() == name.len() + 2 {
+        name
+    } else {
+        quoted
+    }
+}
+
+/// Reads a file as a container, without interpreting the document in it.
+pub(crate) fn open_file(path: &Path) -> Result<GraffleFile, Failure> {
+    read_graffle_file(path).map_err(|error| {
+        let failure = Failure::new(format!("cannot open {}: {error}", path.display()));
+        if path.exists() {
+            failure.hint("diagrat reads .graffle, .gstencil and .gtemplate documents")
+        } else {
+            failure.hint("check the path; a name with spaces needs quotes")
+        }
+    })
+}
+
+/// Reads a file as a document.
+pub(crate) fn open_document(path: &Path) -> Result<(GraffleFile, Loaded), Failure> {
+    let file = open_file(path)?;
+    let loaded = Document::from_plist(&file.data).map_err(|error| {
+        let failure = Failure::new(format!("cannot read {}: {error}", path.display()));
+        match error {
+            ModelError::LegacyLayout { .. } => failure.hint(format!(
+                "`diagrat raw {}` can still show what is in it",
+                path.display()
+            )),
+            ModelError::NotADocument(_) => failure,
+        }
+    })?;
+    Ok((file, loaded))
+}
+
+/// Finds the canvas a `--canvas` option names: a position counting from 1,
+/// or a title. Returns its position counting from 0.
+pub(crate) fn choose_canvas(document: &Document, choice: Option<&str>) -> Result<usize, Failure> {
+    let listing = || {
+        let titles: Vec<String> = document
+            .canvases
+            .iter()
+            .enumerate()
+            .map(|(index, canvas)| format!("{} {}", index + 1, text::quote(&canvas.name)))
+            .collect();
+        format!("the canvases are: {}", titles.join(", "))
+    };
+    if document.canvases.is_empty() {
+        return Err(Failure::new("the document has no canvases"));
+    }
+    let Some(choice) = choice else {
+        return Ok(0);
+    };
+
+    let by_title: Vec<usize> = document
+        .canvases
+        .iter()
+        .enumerate()
+        .filter(|(_, canvas)| canvas.name == choice)
+        .map(|(index, _)| index)
+        .collect();
+    match by_title.as_slice() {
+        [index] => return Ok(*index),
+        [] => {}
+        _ => {
+            return Err(Failure::new(format!(
+                "{} canvases are titled {}",
+                by_title.len(),
+                text::quote(choice)
+            ))
+            .hint(format!("choose by position instead; {}", listing())));
+        }
+    }
+    match choice.parse::<usize>() {
+        Ok(position) if (1..=document.canvases.len()).contains(&position) => Ok(position - 1),
+        Ok(position) => Err(Failure::new(format!(
+            "there is no canvas {position}; the document has {}",
+            document.canvases.len()
+        ))
+        .hint(listing())),
+        Err(_) => Err(
+            Failure::new(format!("no canvas is titled {}", text::quote(choice))).hint(listing()),
+        ),
+    }
+}
+
+/// How a canvas is introduced in a listing: `canvas 2 "Network"`.
+pub(crate) fn canvas_heading(index: usize, canvas: &Canvas) -> String {
+    format!("canvas {} {}", index + 1, text::quote(&canvas.name))
+}

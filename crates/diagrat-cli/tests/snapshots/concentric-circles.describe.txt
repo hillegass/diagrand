@@ -1,0 +1,10 @@
+Concentric Circles.graffle — OmniGraffle document v16, flat, XML plist — 1 canvas, 2 layers, 2 objects
+units: pt · origin top-left · y grows downward · listed back to front (a later line is drawn on top)
+
+canvas 1 "Canvas 1"  fixed, size not stated  background #FFFFFF
+  layer 2 "Layer 2"  visible · unlocked · prints
+    #1  shape Circle  (100,100) 300×300  fill none  stroke #000000 1
+  layer 1 "Layer 1"  visible · unlocked · prints
+    #2  shape Circle  (175,175) 150×150  fill none  stroke #000000 1
+
+issues: none

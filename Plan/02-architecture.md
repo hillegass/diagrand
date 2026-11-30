@@ -55,6 +55,11 @@ The dependency arrows only point downward. `cargo deny` and a workspace test
 enforce that no crate below the front ends depends on `xilem`, `masonry`,
 `winit` or `wgpu`.
 
+Built so far: `diagrat-format`, `diagrat-model`, `diagrat-text` (reading RTF
+only), `diagrat-engine` (the graph and the session) and `diagrat-cli` (four
+commands). A further crate, `diagrat-corpus`, exists only for tests: it finds
+the test documents ([16-testing-and-oracle.md](16-testing-and-oracle.md)).
+
 ## Decisions
 
 ### 1. Documents are immutable snapshots
@@ -85,10 +90,11 @@ previewed locally and becomes one command when the mouse is released.
 ### 3. Typed model, with unknown data preserved
 
 The model is typed Rust, not a bag of plist values. Every dictionary in the
-file format maps to a struct that also carries an `extras` map holding any key
-the struct does not model. Writing puts those keys back. A file can therefore
-pass through diagrat without losing features that are not implemented yet
-([03-file-format.md](03-file-format.md)).
+file format maps to a struct that also keeps the dictionary it was read from.
+Writing starts from that dictionary and changes only the keys whose meaning
+has changed. A file can therefore pass through diagrat without losing features
+that are not implemented yet, and an untouched document is written back
+exactly as it was read ([03-file-format.md](03-file-format.md)).
 
 ### 4. One display list, several backends
 

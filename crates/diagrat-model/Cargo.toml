@@ -1,0 +1,13 @@
+[package]
+name = "diagrat-model"
+description = "The typed OmniGraffle document: canvases, layers, graphics and styles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+diagrat-format.workspace = true
+kurbo.workspace = true
+
+[dev-dependencies]
+diagrat-corpus.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "diagrat-format"
+description = "Property lists and the container forms of OmniGraffle documents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+plist.workspace = true
+zip.workspace = true
+flate2.workspace = true

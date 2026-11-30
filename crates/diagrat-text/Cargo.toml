@@ -1,0 +1,14 @@
+[package]
+name = "diagrat-text"
+description = "Text in diagrams: reading RTF"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+encoding_rs.workspace = true
+
+[dev-dependencies]
+diagrat-format.workspace = true
+diagrat-model.workspace = true
+diagrat-corpus.workspace = true

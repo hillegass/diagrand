@@ -1,0 +1,13 @@
+CreationDate: "2026-11-30 12:00:00 +0000"
+Creator: "diagrat"
+FileType: "flat"
+GraphDocumentVersion: 16
+GuidesLocked: "NO"
+GuidesVisible: "YES"
+ImageCounter: 1
+ModificationDate: "2026-11-30 12:00:00 +0000"
+Modifier: "diagrat"
+ReadOnly: "NO"
+Sheets: [2 items]
+  0: {11 keys}
+  1: {11 keys}

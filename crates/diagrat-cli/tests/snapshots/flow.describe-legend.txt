@@ -1,0 +1,12 @@
+flow.graffle — OmniGraffle document v16, flat, XML plist — 2 canvases, 3 layers, 17 objects
+units: pt · origin top-left · y grows downward · listed back to front (a later line is drawn on top)
+
+canvas 2 "Legend"  400×300 flexible
+  layer 1 "Layer 1"  visible · locked · prints
+    #5 @key  table  (40,40) 200×60  2 members
+      #3  shape Rectangle  (40,40) 200×30  fill #EEEEEE  stroke #000000 1  "Legend"
+      #4  shape Rectangle  (40,70) 200×30  fill #FFFFFF  stroke #000000 1  "Rectangle: a step"
+    #6  shape Star  (280,40) 80×80  rotated 15  flipped horizontally  fill #FFD966  stroke #000000 1
+    #7  line curved  (40,140) → (240,140) via 1 point  stroke #000000 3
+
+issues: none

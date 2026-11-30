@@ -5,6 +5,30 @@ commands change, what the renderer draws, and what the CLI describes. It mirrors
 OmniGraffle's concepts, not the plist's layout: the plist's quirks are absorbed
 at the boundary ([03-file-format.md](03-file-format.md)).
 
+## What is built
+
+The first version of the model exists in `crates/diagrat-model`. It reads the
+parts of a document needed to describe it and to follow its connections:
+canvases, layers, the four kinds of graphic, fill, stroke and shadow, text (as
+RTF, not yet as attributed text), connections, labels, magnets and the grid.
+Whatever it does not read is carried through
+([03-file-format.md](03-file-format.md)).
+
+The sketches below are the target. The code differs from them in these ways,
+on purpose:
+
+| Sketch | Code | Why |
+|---|---|---|
+| `extras: Extras` | `source: Source`, the whole dictionary as read | Lets an unchanged value be written back exactly as it was. |
+| Layers back to front | Layers front to back, as the file and OmniGraffle's sidebar list them | The file's `ActiveLayerIndex` and each graphic's `Layer` stay plain indexes. Graphics within a layer are back to front, as sketched. |
+| A line's routing and arrowheads on `Line` | On `Stroke` | That is where the file keeps them. Accessors on `Line` can hide this later. |
+| Every style value concrete | Concrete, except colours and the default font, which are `Option` with an accessor that supplies the default | A colour is recognised as the default only in one spelling, so "not stated" and "stated as the default" are worth telling apart. The defaults were confirmed with OmniGraffle ([research/reverse-oracle.md](research/reverse-oracle.md)). |
+| Kurbo's `Rect` | Our own `Rect`: an origin and a size | Kurbo keeps two corners, so a width cannot survive a move without its last digit changing. |
+| `Document` holds images, colour profiles, print settings | Not yet modelled | Not needed for tier 0. |
+
+Schema versions before 13, which keep their one canvas in the root, are
+declined with a clear message; the upgrade step belongs to tier 1.
+
 ## Structure
 
 ```rust

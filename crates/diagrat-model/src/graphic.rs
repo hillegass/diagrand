@@ -1,0 +1,1128 @@
+//! Graphics: the shapes, lines, groups and tables on a canvas.
+
+use std::sync::Arc;
+
+use diagrat_format::plist_io::{Dictionary, Value};
+
+use crate::geometry::{Point, Rect};
+use crate::issue::{Issue, IssueKind};
+use crate::raw::{self, Fields, Node, Source, Written};
+use crate::style::Style;
+
+/// How deeply groups may nest. Deeper content is kept, but not interpreted.
+pub const MAX_NESTING: usize = 64;
+
+/// What a graphic is. The file has few kinds: a text box, an image, a line
+/// label and a table cell are all shapes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GraphicKind {
+    Shape(Shape),
+    Line(Line),
+    Group(Group),
+    /// A table: a group whose members are laid out as cells.
+    Table(Group),
+    /// A `Class` diagrat does not know, kept exactly as read.
+    Other(String),
+}
+
+/// One graphic.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Graphic {
+    /// Unique within the canvas, at every level of nesting.
+    pub id: i64,
+    pub name: Option<String>,
+    pub kind: GraphicKind,
+    /// Clockwise, in degrees, about the centre of the bounds.
+    pub rotation: f64,
+    pub flipped_horizontally: bool,
+    pub flipped_vertically: bool,
+    pub locked: bool,
+    /// Whether lines may attach to this graphic.
+    pub allows_connections: bool,
+    /// Where lines attach, each in a square from -1 to 1 across the bounds.
+    pub magnets: Vec<Point>,
+    /// The note attached to the graphic, as RTF.
+    pub notes: Option<String>,
+    pub style: Style,
+    pub font: FontInfo,
+    source: Source,
+}
+
+/// Which of the file's classes of solid a shape is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ShapeClass {
+    /// An ordinary shape: `ShapedGraphic`.
+    #[default]
+    Ordinary,
+    /// The background of a canvas, as schema versions 15 and 16 write it.
+    CanvasBackground,
+    /// The background of a canvas, as schema version 6 wrote it.
+    LegacySolid,
+}
+
+impl ShapeClass {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ordinary => "ShapedGraphic",
+            Self::CanvasBackground => "GraffleShapes.CanvasBackgroundGraphic",
+            Self::LegacySolid => "SolidGraphic",
+        }
+    }
+}
+
+/// A solid: an outline with a fill, a stroke and text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shape {
+    pub class: ShapeClass,
+    /// The frame before rotation and flipping.
+    pub bounds: Rect,
+    /// The name of the outline: a built-in shape such as `Circle`, or a custom
+    /// shape defined on the canvas.
+    pub shape: String,
+    pub text: TextBlock,
+    pub text_placement: VerticalPlacement,
+    pub text_fit: TextFit,
+    /// Whether text wraps to the width of the shape.
+    pub wraps: bool,
+    /// The image that fills the shape, by its number in the document.
+    pub image: Option<i64>,
+    /// Set when this shape is the label of a line.
+    pub label_of: Option<LabelAttachment>,
+}
+
+impl Default for Shape {
+    fn default() -> Self {
+        Self {
+            class: ShapeClass::Ordinary,
+            bounds: Rect::default(),
+            shape: DEFAULT_SHAPE.into(),
+            text: TextBlock::default(),
+            text_placement: VerticalPlacement::Middle,
+            text_fit: TextFit::Overflow,
+            wraps: true,
+            image: None,
+            label_of: None,
+        }
+    }
+}
+
+/// The outline of a shape that names none.
+const DEFAULT_SHAPE: &str = "Rectangle";
+
+/// Where text sits between the top and bottom of its shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VerticalPlacement {
+    Top,
+    Middle,
+    Bottom,
+    Other(i64),
+}
+
+/// What happens when text and shape disagree about size.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TextFit {
+    /// The text may spill outside the shape.
+    Overflow,
+    /// The shape grows and shrinks vertically to fit.
+    ResizeVertically,
+    /// The shape takes the size of the text in both directions.
+    ResizeBoth,
+    /// The text follows the outline of the shape.
+    FillsShape,
+    /// The text is cut off at the edge of the shape.
+    Clip,
+    /// A combination of `FitText` and `Flow` diagrat does not know.
+    Other {
+        fit_text: Option<String>,
+        flow: Option<String>,
+    },
+}
+
+impl TextFit {
+    fn from_keys(fit_text: Option<String>, flow: Option<String>) -> Self {
+        match (fit_text.as_deref(), flow.as_deref()) {
+            (None, None) => Self::Overflow,
+            (Some("Vertical"), Some("Resize")) => Self::ResizeVertically,
+            (Some("YES"), Some("Resize")) => Self::ResizeBoth,
+            (None, Some("Fills Shape")) => Self::FillsShape,
+            (Some("Clip"), Some("Clip")) => Self::Clip,
+            _ => Self::Other { fit_text, flow },
+        }
+    }
+
+    fn keys(&self) -> (Option<&str>, Option<&str>) {
+        match self {
+            Self::Overflow => (None, None),
+            Self::ResizeVertically => (Some("Vertical"), Some("Resize")),
+            Self::ResizeBoth => (Some("YES"), Some("Resize")),
+            Self::FillsShape => (None, Some("Fills Shape")),
+            Self::Clip => (Some("Clip"), Some("Clip")),
+            Self::Other { fit_text, flow } => (fit_text.as_deref(), flow.as_deref()),
+        }
+    }
+}
+
+/// A line: a path through points, whose ends may be attached to graphics.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Line {
+    /// The tail first, the head last. Stored even for attached ends.
+    pub points: Vec<Point>,
+    /// What the first point is attached to: the source of a connection.
+    pub tail: Option<Connection>,
+    /// What the last point is attached to: the destination.
+    pub head: Option<Connection>,
+}
+
+/// A group of graphics, or the cells of a table.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Group {
+    /// The members, back to front.
+    pub members: Vec<Arc<Graphic>>,
+    /// Whether lines attach to the group as a whole and not to its members.
+    pub connects_as_one: bool,
+}
+
+/// The attachment of one end of a line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connection {
+    /// The `id` of the graphic attached to, on the same canvas.
+    pub target: i64,
+    /// Which of the target's magnets, counting from 1. `None` aims at the
+    /// centre and stops at the outline.
+    pub magnet: Option<i64>,
+    /// How far along the target, from 0 to 1, when the target is a line.
+    pub position: Option<f64>,
+    source: Source,
+}
+
+impl Connection {
+    /// A connection to the centre of a graphic.
+    pub fn to(target: i64) -> Self {
+        Self {
+            target,
+            magnet: None,
+            position: None,
+            source: Source::New,
+        }
+    }
+
+    fn canonical(&self) -> Dictionary {
+        let mut fields = Fields::default();
+        fields.integer("ID", self.target);
+        if let Some(magnet) = self.magnet {
+            fields.integer("Info", magnet);
+        }
+        fields.optional_real("Position", self.position);
+        fields.finish()
+    }
+
+    fn write(&self) -> Option<Written> {
+        raw::merge(
+            &self.source,
+            |dict| Self::parse(dict).canonical(),
+            self.canonical(),
+        )
+        .unless_empty(&self.source)
+    }
+}
+
+impl Node for Connection {
+    fn parse(dict: &Dictionary) -> Self {
+        Self {
+            target: raw::integer(dict, "ID").unwrap_or(0),
+            magnet: raw::integer(dict, "Info").filter(|&magnet| magnet != 0),
+            position: raw::number(dict, "Position"),
+            source: Source::read(dict, |_, _| false),
+        }
+    }
+
+    fn source_mut(&mut self) -> &mut Source {
+        &mut self.source
+    }
+}
+
+/// What makes a shape the label of a line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelAttachment {
+    /// The `id` of the line.
+    pub line: i64,
+    /// How far along the visible part of the line, from 0 at the tail to 1
+    /// at the head. 0 when the file does not say.
+    pub position: f64,
+    /// How far to the side of the line, in points.
+    pub offset: f64,
+    /// 0 horizontal, 1 vertical, 2 parallel to the line, 3 perpendicular,
+    /// 4 a custom angle.
+    pub orientation: i64,
+    source: Source,
+}
+
+impl LabelAttachment {
+    /// A horizontal label at the middle of a line.
+    pub fn on(line: i64) -> Self {
+        Self {
+            line,
+            position: 0.5,
+            offset: 0.0,
+            orientation: 0,
+            source: Source::New,
+        }
+    }
+
+    fn canonical(&self) -> Dictionary {
+        let mut fields = Fields::default();
+        fields.integer("ID", self.line);
+        fields.real_unless("Position", self.position, 0.0);
+        fields.real_unless("Offset", self.offset, 0.0);
+        fields.integer("RotationType", self.orientation);
+        fields.finish()
+    }
+
+    fn write(&self) -> Option<Written> {
+        raw::merge(
+            &self.source,
+            |dict| Self::parse(dict).canonical(),
+            self.canonical(),
+        )
+        .unless_empty(&self.source)
+    }
+}
+
+impl Node for LabelAttachment {
+    fn parse(dict: &Dictionary) -> Self {
+        Self {
+            line: raw::integer(dict, "ID").unwrap_or(0),
+            position: raw::number(dict, "Position").unwrap_or(0.0),
+            offset: raw::number(dict, "Offset").unwrap_or(0.0),
+            orientation: raw::integer(dict, "RotationType").unwrap_or(0),
+            source: Source::read(dict, |_, _| false),
+        }
+    }
+
+    fn source_mut(&mut self) -> &mut Source {
+        &mut self.source
+    }
+}
+
+/// How text is set across its shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Alignment {
+    Left,
+    Center,
+    Right,
+    Justified,
+    Other(i64),
+}
+
+/// The text of a shape: the `Text` dictionary.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextBlock {
+    /// The text itself, as a Cocoa RTF document. `None` for no text.
+    pub rtf: Option<String>,
+    pub alignment: Alignment,
+    /// Space kept clear at the left and right, in points. 5 by default.
+    pub side_padding: f64,
+    /// Space kept clear at the top and bottom. 5 by default.
+    pub vertical_padding: f64,
+    source: Source,
+}
+
+impl Default for TextBlock {
+    fn default() -> Self {
+        Self::with_source(Source::New)
+    }
+}
+
+impl Node for TextBlock {
+    fn parse(dict: &Dictionary) -> Self {
+        Self {
+            rtf: raw::string(dict, "Text"),
+            alignment: match raw::integer(dict, "Align") {
+                Some(0) => Alignment::Left,
+                None | Some(1) => Alignment::Center,
+                Some(2) => Alignment::Right,
+                Some(3) => Alignment::Justified,
+                Some(code) => Alignment::Other(code),
+            },
+            side_padding: raw::number(dict, "Pad").unwrap_or(Self::DEFAULT_PADDING),
+            vertical_padding: raw::number(dict, "VerticalPad").unwrap_or(Self::DEFAULT_PADDING),
+            source: Source::read(dict, |_, _| false),
+        }
+    }
+
+    fn source_mut(&mut self) -> &mut Source {
+        &mut self.source
+    }
+}
+
+impl TextBlock {
+    pub const DEFAULT_PADDING: f64 = 5.0;
+
+    fn canonical(&self) -> Dictionary {
+        let mut fields = Fields::default();
+        fields.optional_string("Text", self.rtf.as_deref());
+        fields.integer_unless(
+            "Align",
+            match self.alignment {
+                Alignment::Left => 0,
+                Alignment::Center => 1,
+                Alignment::Right => 2,
+                Alignment::Justified => 3,
+                Alignment::Other(code) => code,
+            },
+            1,
+        );
+        fields.real_unless("Pad", self.side_padding, Self::DEFAULT_PADDING);
+        fields.real_unless("VerticalPad", self.vertical_padding, Self::DEFAULT_PADDING);
+        fields.finish()
+    }
+
+    fn write(&self) -> Option<Written> {
+        let mut written = raw::merge(
+            &self.source,
+            |dict| Self::parse(dict).canonical(),
+            self.canonical(),
+        );
+        let old_text = match &self.source {
+            Source::Read { rest, .. } => rest.get("Text").and_then(Value::as_string),
+            _ => None,
+        };
+        if written.changed && old_text != self.rtf.as_deref() {
+            // Older writers stored the text a second time, as an archive.
+            // Once the text changes the archive is stale.
+            written.dict.remove("RTFD");
+        }
+        written.unless_empty(&self.source)
+    }
+}
+
+/// The default text attributes of a graphic: the `FontInfo` dictionary.
+///
+/// For a shape with text these repeat the attributes of its first run. They
+/// are the only record of the font when the text is empty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontInfo {
+    /// The PostScript name of the font. `None` for the default, Helvetica Neue.
+    pub font: Option<String>,
+    /// The size in points. `None` for the default, 16.
+    pub size: Option<f64>,
+    source: Source,
+}
+
+impl Default for FontInfo {
+    fn default() -> Self {
+        Self::with_source(Source::New)
+    }
+}
+
+impl Node for FontInfo {
+    fn parse(dict: &Dictionary) -> Self {
+        Self {
+            font: raw::string(dict, "Font"),
+            size: raw::number(dict, "Size"),
+            source: Source::read(dict, |_, _| false),
+        }
+    }
+
+    fn source_mut(&mut self) -> &mut Source {
+        &mut self.source
+    }
+}
+
+impl FontInfo {
+    pub const DEFAULT_FONT: &str = "HelveticaNeue";
+    pub const DEFAULT_SIZE: f64 = 16.0;
+
+    /// The font new text is set in, the default included.
+    pub fn effective_font(&self) -> &str {
+        self.font.as_deref().unwrap_or(Self::DEFAULT_FONT)
+    }
+
+    /// The size new text is set in, the default included.
+    pub fn effective_size(&self) -> f64 {
+        self.size.unwrap_or(Self::DEFAULT_SIZE)
+    }
+
+    fn canonical(&self) -> Dictionary {
+        let mut fields = Fields::default();
+        fields.optional_string("Font", self.font.as_deref());
+        fields.optional_real("Size", self.size);
+        fields.finish()
+    }
+
+    fn write(&self) -> Option<Written> {
+        raw::merge(
+            &self.source,
+            |dict| Self::parse(dict).canonical(),
+            self.canonical(),
+        )
+        .unless_empty(&self.source)
+    }
+}
+
+impl Graphic {
+    /// A new graphic of a given kind, styled with OmniGraffle's defaults.
+    pub fn new(id: i64, kind: GraphicKind) -> Self {
+        let style = match kind {
+            GraphicKind::Group(_) | GraphicKind::Table(_) => Style::invisible(),
+            _ => Style::default(),
+        };
+        Self {
+            id,
+            name: None,
+            kind,
+            rotation: 0.0,
+            flipped_horizontally: false,
+            flipped_vertically: false,
+            locked: false,
+            allows_connections: true,
+            magnets: Vec::new(),
+            notes: None,
+            style,
+            font: FontInfo::default(),
+            source: Source::New,
+        }
+    }
+
+    pub fn as_shape(&self) -> Option<&Shape> {
+        match &self.kind {
+            GraphicKind::Shape(shape) => Some(shape),
+            _ => None,
+        }
+    }
+
+    pub fn as_line(&self) -> Option<&Line> {
+        match &self.kind {
+            GraphicKind::Line(line) => Some(line),
+            _ => None,
+        }
+    }
+
+    /// The members of a group or the cells of a table, back to front.
+    pub fn members(&self) -> &[Arc<Graphic>] {
+        match &self.kind {
+            GraphicKind::Group(group) | GraphicKind::Table(group) => &group.members,
+            _ => &[],
+        }
+    }
+
+    /// The frame of the graphic before rotation: a shape's bounds, the box
+    /// around a line's points, or the box around a group's members.
+    ///
+    /// For a line this is the box around the stored points, not around the
+    /// routed path, which may bulge beyond them.
+    pub fn bounds(&self) -> Option<Rect> {
+        match &self.kind {
+            GraphicKind::Shape(shape) => Some(shape.bounds),
+            GraphicKind::Line(line) => Rect::around(line.points.iter().copied()),
+            GraphicKind::Group(group) | GraphicKind::Table(group) => group
+                .members
+                .iter()
+                .filter_map(|member| member.bounds())
+                .reduce(|all, bounds| all.union(&bounds)),
+            GraphicKind::Other(_) => None,
+        }
+    }
+
+    /// Calls `visit` for this graphic and everything nested in it, back to
+    /// front, with the depth of nesting.
+    pub fn walk<'a>(&'a self, depth: usize, visit: &mut impl FnMut(&'a Graphic, usize)) {
+        visit(self, depth);
+        for member in self.members() {
+            member.walk(depth + 1, visit);
+        }
+    }
+
+    /// Whether this graphic, or one nested in it, has an ID.
+    pub fn contains(&self, id: i64) -> bool {
+        self.id == id || self.members().iter().any(|member| member.contains(id))
+    }
+
+    /// Edits the graphic with an ID, which is `this` or nested in it,
+    /// copying only the groups on the way there.
+    pub(crate) fn modify_within(
+        this: &mut Arc<Graphic>,
+        id: i64,
+        edit: impl FnOnce(&mut Graphic),
+    ) -> bool {
+        let graphic = Arc::make_mut(this);
+        if graphic.id == id {
+            edit(graphic);
+            return true;
+        }
+        if let GraphicKind::Group(group) | GraphicKind::Table(group) = &mut graphic.kind {
+            for member in &mut group.members {
+                if member.contains(id) {
+                    return Self::modify_within(member, id, edit);
+                }
+            }
+        }
+        false
+    }
+
+    pub(crate) fn is_new(&self) -> bool {
+        self.source.is_new()
+    }
+
+    pub(crate) fn forget_source(&mut self) {
+        self.source = Source::New;
+        self.style.forget_source();
+        self.font.source = Source::New;
+        match &mut self.kind {
+            GraphicKind::Shape(shape) => {
+                shape.text.source = Source::New;
+                if let Some(label) = &mut shape.label_of {
+                    label.source = Source::New;
+                }
+            }
+            GraphicKind::Line(line) => {
+                for connection in [&mut line.tail, &mut line.head].into_iter().flatten() {
+                    connection.source = Source::New;
+                }
+            }
+            GraphicKind::Group(group) | GraphicKind::Table(group) => {
+                for member in &mut group.members {
+                    Arc::make_mut(member).forget_source();
+                }
+            }
+            GraphicKind::Other(_) => {}
+        }
+    }
+
+    /// Reads a graphic and everything nested in it.
+    pub(crate) fn read(dict: &Dictionary, depth: usize, issues: &mut Vec<Issue>) -> Self {
+        let mut graphic = Self::parse_shallow(dict, depth < MAX_NESTING);
+        let nested = match &mut graphic.kind {
+            GraphicKind::Group(group) | GraphicKind::Table(group) => Some(group),
+            _ => None,
+        };
+        if let Some(group) = nested {
+            if depth >= MAX_NESTING {
+                if dict.contains_key("Graphics") {
+                    issues.push(Issue::graphic(
+                        IssueKind::NestingTooDeep,
+                        graphic.id,
+                        format!("groups nest more than {MAX_NESTING} deep; the rest is kept but not read"),
+                    ));
+                }
+            } else if let Some(members) = raw::dictionaries(dict, "Graphics") {
+                // The file lists members front to back.
+                group.members = members
+                    .into_iter()
+                    .rev()
+                    .map(|member| Arc::new(Self::read(member, depth + 1, issues)))
+                    .collect();
+            } else if dict.contains_key("Graphics") {
+                issues.push(Issue::graphic(
+                    IssueKind::MalformedList,
+                    graphic.id,
+                    "`Graphics` is not a list of graphics; it is kept but not read".into(),
+                ));
+            }
+        }
+        if let GraphicKind::Other(class) = &graphic.kind {
+            issues.push(Issue::graphic(
+                IssueKind::UnknownClass,
+                graphic.id,
+                if class.is_empty() {
+                    "the graphic has no `Class`".into()
+                } else {
+                    format!("unknown class {class:?}")
+                },
+            ));
+        }
+        graphic
+    }
+
+    /// Reads a graphic without the graphics nested in it. `nest` says whether
+    /// a list of members would be read, and so whether it is left out of the
+    /// source.
+    fn parse_shallow(dict: &Dictionary, nest: bool) -> Self {
+        let class = raw::string(dict, "Class").unwrap_or_default();
+        let shape_class = [
+            ShapeClass::Ordinary,
+            ShapeClass::CanvasBackground,
+            ShapeClass::LegacySolid,
+        ]
+        .into_iter()
+        .find(|candidate| candidate.name() == class);
+        let kind = match class.as_str() {
+            _ if shape_class.is_some() => GraphicKind::Shape(Shape {
+                class: shape_class.unwrap_or_default(),
+                bounds: raw::rect(dict, "Bounds").unwrap_or_default(),
+                shape: raw::string(dict, "Shape").unwrap_or_else(|| DEFAULT_SHAPE.into()),
+                text: TextBlock::parse_optional(raw::dictionary(dict, "Text")),
+                text_placement: match raw::integer(dict, "TextPlacement") {
+                    Some(0) => VerticalPlacement::Top,
+                    None | Some(1) => VerticalPlacement::Middle,
+                    Some(2) => VerticalPlacement::Bottom,
+                    Some(code) => VerticalPlacement::Other(code),
+                },
+                text_fit: TextFit::from_keys(
+                    raw::string(dict, "FitText"),
+                    raw::string(dict, "Flow"),
+                ),
+                wraps: raw::flag(dict, "Wrap").unwrap_or(true),
+                image: raw::integer(dict, "ImageID"),
+                label_of: raw::dictionary(dict, "Line").map(LabelAttachment::parse),
+            }),
+            "LineGraphic" => GraphicKind::Line(Line {
+                points: raw::list(dict, "Points", raw::as_point).unwrap_or_default(),
+                tail: raw::dictionary(dict, "Tail").map(Connection::parse),
+                head: raw::dictionary(dict, "Head").map(Connection::parse),
+            }),
+            "Group" | "TableGroup" => {
+                let group = Group {
+                    members: Vec::new(),
+                    connects_as_one: raw::flag(dict, "GroupConnect").unwrap_or(false),
+                };
+                if class == "Group" {
+                    GraphicKind::Group(group)
+                } else {
+                    GraphicKind::Table(group)
+                }
+            }
+            _ => GraphicKind::Other(class),
+        };
+
+        let children: &[&str] = match &kind {
+            GraphicKind::Shape(_) => &["Style", "FontInfo", "Text", "Line"],
+            GraphicKind::Line(_) => &["Style", "FontInfo", "Tail", "Head"],
+            GraphicKind::Group(_) | GraphicKind::Table(_) => &["Style", "FontInfo", "Graphics"],
+            GraphicKind::Other(_) => &["Style", "FontInfo"],
+        };
+        let source = Source::read(dict, |key, value| {
+            children.contains(&key)
+                && if key == "Graphics" {
+                    nest && raw::as_dictionaries(value).is_some()
+                } else {
+                    value.as_dictionary().is_some()
+                }
+        });
+
+        Self {
+            id: raw::integer(dict, "ID").unwrap_or(0),
+            name: raw::string(dict, "Name"),
+            kind,
+            rotation: raw::number(dict, "Rotation").unwrap_or(0.0),
+            flipped_horizontally: raw::flag(dict, "HFlip").unwrap_or(false),
+            flipped_vertically: raw::flag(dict, "VFlip").unwrap_or(false),
+            locked: raw::flag(dict, "IsLocked").unwrap_or(false),
+            allows_connections: raw::flag(dict, "AllowConnections").unwrap_or(true),
+            magnets: raw::list(dict, "Magnets", raw::as_point).unwrap_or_default(),
+            notes: raw::string(dict, "Notes"),
+            style: Style::parse_optional(raw::dictionary(dict, "Style")),
+            font: FontInfo::parse_optional(raw::dictionary(dict, "FontInfo")),
+            source,
+        }
+    }
+
+    /// The canonical form of the graphic's own fields.
+    fn canonical(&self) -> Dictionary {
+        let mut fields = Fields::default();
+        match &self.kind {
+            GraphicKind::Shape(shape) => fields.string("Class", shape.class.name()),
+            GraphicKind::Line(_) => fields.string("Class", "LineGraphic"),
+            GraphicKind::Group(_) => fields.string("Class", "Group"),
+            GraphicKind::Table(_) => fields.string("Class", "TableGroup"),
+            GraphicKind::Other(class) if class.is_empty() => {}
+            GraphicKind::Other(class) => fields.string("Class", class),
+        }
+        fields.integer("ID", self.id);
+        fields.optional_string("Name", self.name.as_deref());
+        fields.real_unless("Rotation", self.rotation, 0.0);
+        fields.yes_no_unless("HFlip", self.flipped_horizontally, false);
+        fields.yes_no_unless("VFlip", self.flipped_vertically, false);
+        fields.yes_no_unless("IsLocked", self.locked, false);
+        fields.yes_no_unless("AllowConnections", self.allows_connections, true);
+        if !self.magnets.is_empty() {
+            fields.points("Magnets", &self.magnets);
+        }
+        fields.optional_string("Notes", self.notes.as_deref());
+
+        match &self.kind {
+            GraphicKind::Shape(shape) => {
+                fields.rect("Bounds", &shape.bounds);
+                // A shape that names no outline is a rectangle.
+                if shape.shape != DEFAULT_SHAPE {
+                    fields.string("Shape", &shape.shape);
+                }
+                fields.integer_unless(
+                    "TextPlacement",
+                    match shape.text_placement {
+                        VerticalPlacement::Top => 0,
+                        VerticalPlacement::Middle => 1,
+                        VerticalPlacement::Bottom => 2,
+                        VerticalPlacement::Other(code) => code,
+                    },
+                    1,
+                );
+                let (fit_text, flow) = shape.text_fit.keys();
+                fields.optional_string("FitText", fit_text);
+                fields.optional_string("Flow", flow);
+                fields.yes_no_unless("Wrap", shape.wraps, true);
+                if let Some(image) = shape.image {
+                    fields.integer("ImageID", image);
+                }
+            }
+            GraphicKind::Line(line) => fields.points("Points", &line.points),
+            GraphicKind::Group(group) | GraphicKind::Table(group) => {
+                fields.yes_no_unless("GroupConnect", group.connects_as_one, false);
+            }
+            GraphicKind::Other(_) => {}
+        }
+        fields.finish()
+    }
+
+    pub(crate) fn write(&self) -> Written {
+        let mut written = raw::merge(
+            &self.source,
+            |dict| Self::parse_shallow(dict, true).canonical(),
+            self.canonical(),
+        );
+        written.child("Style", self.style.write());
+        written.child("FontInfo", self.font.write());
+        match &self.kind {
+            GraphicKind::Shape(shape) => {
+                written.child("Text", shape.text.write());
+                written.child(
+                    "Line",
+                    shape.label_of.as_ref().and_then(|label| label.write()),
+                );
+            }
+            GraphicKind::Line(line) => {
+                written.child("Tail", line.tail.as_ref().and_then(Connection::write));
+                written.child("Head", line.head.as_ref().and_then(Connection::write));
+                if written.changed {
+                    // The routed path is a cache of what the fields imply.
+                    // Until diagrat can route lines itself, a line that has
+                    // changed is written without one rather than with a stale one.
+                    written.dict.remove("LogicalPath");
+                }
+            }
+            GraphicKind::Group(group) | GraphicKind::Table(group) => {
+                let members = group.members.iter().rev().map(|member| member.write());
+                written.children(&self.source, "Graphics", members);
+            }
+            GraphicKind::Other(_) => {}
+        }
+        written
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::style::Routing;
+
+    fn dict(entries: &[(&str, Value)]) -> Dictionary {
+        entries
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect()
+    }
+
+    fn no_draw() -> Value {
+        Value::Dictionary(dict(&[("Draws", "NO".into())]))
+    }
+
+    fn circle() -> Dictionary {
+        dict(&[
+            ("Bounds", "{{175, 175}, {150, 150}}".into()),
+            ("Class", "ShapedGraphic".into()),
+            ("ID", 3.into()),
+            ("Shape", "Circle".into()),
+            ("Scaling", 1.into()),
+            ("Style", Value::Dictionary(dict(&[("shadow", no_draw())]))),
+            (
+                "Text",
+                Value::Dictionary(dict(&[
+                    ("Text", "{\\rtf1 Hello}".into()),
+                    ("RTFD", Value::Data(vec![4, 11])),
+                    ("VerticalPad", 0.into()),
+                    ("TextAlongPathGlyphAnchor", "center".into()),
+                ])),
+            ),
+        ])
+    }
+
+    fn line() -> Dictionary {
+        dict(&[
+            ("Class", "LineGraphic".into()),
+            ("ID", 7.into()),
+            (
+                "Points",
+                Value::Array(vec!["{10, 20}".into(), "{110, 20.5}".into()]),
+            ),
+            ("Tail", Value::Dictionary(dict(&[("ID", 3.into())]))),
+            (
+                "Head",
+                Value::Dictionary(dict(&[("ID", 4.into()), ("Info", 2.into())])),
+            ),
+            (
+                "LogicalPath",
+                Value::Dictionary(dict(&[("elements", Value::Array(Vec::new()))])),
+            ),
+            (
+                "Style",
+                Value::Dictionary(dict(&[(
+                    "stroke",
+                    Value::Dictionary(dict(&[("HeadArrow", "FilledArrow".into())])),
+                )])),
+            ),
+        ])
+    }
+
+    fn group() -> Dictionary {
+        dict(&[
+            ("Class", "Group".into()),
+            ("ID", 9.into()),
+            (
+                "Graphics",
+                Value::Array(vec![Value::Dictionary(line()), Value::Dictionary(circle())]),
+            ),
+        ])
+    }
+
+    fn read(dict: &Dictionary) -> Graphic {
+        let mut issues = Vec::new();
+        let graphic = Graphic::read(dict, 0, &mut issues);
+        assert!(issues.is_empty(), "{issues:?}");
+        graphic
+    }
+
+    #[test]
+    fn reads_a_shape() {
+        let graphic = read(&circle());
+        assert_eq!(graphic.id, 3);
+        let shape = graphic.as_shape().unwrap();
+        assert_eq!(shape.shape, "Circle");
+        assert_eq!(shape.bounds, Rect::new(175.0, 175.0, 150.0, 150.0));
+        assert_eq!(shape.text.rtf.as_deref(), Some("{\\rtf1 Hello}"));
+        assert_eq!(shape.text.vertical_padding, 0.0);
+        assert_eq!(shape.text.side_padding, 5.0, "the default");
+        assert_eq!(graphic.font.effective_font(), "HelveticaNeue");
+        assert_eq!(graphic.font.effective_size(), 16.0);
+        assert_eq!(shape.text_fit, TextFit::Overflow);
+        assert!(graphic.style.fill.draws);
+        assert!(!graphic.style.shadow.draws);
+    }
+
+    #[test]
+    fn reads_a_line() {
+        let graphic = read(&line());
+        let line = graphic.as_line().unwrap();
+        assert_eq!(
+            line.points,
+            [Point::new(10.0, 20.0), Point::new(110.0, 20.5)]
+        );
+        assert_eq!(line.tail.as_ref().unwrap().target, 3);
+        assert_eq!(line.tail.as_ref().unwrap().magnet, None);
+        assert_eq!(line.head.as_ref().unwrap().target, 4);
+        assert_eq!(line.head.as_ref().unwrap().magnet, Some(2));
+        assert_eq!(
+            graphic.style.stroke.head_arrow.as_deref(),
+            Some("FilledArrow")
+        );
+        assert_eq!(graphic.bounds(), Some(Rect::new(10.0, 20.0, 100.0, 0.5)));
+    }
+
+    #[test]
+    fn reads_a_group_back_to_front() {
+        let graphic = read(&group());
+        let ids: Vec<i64> = graphic.members().iter().map(|member| member.id).collect();
+        assert_eq!(ids, [3, 7], "the file lists the front graphic first");
+        assert_eq!(graphic.bounds(), Some(Rect::new(10.0, 20.0, 315.0, 305.0)));
+
+        let mut seen = Vec::new();
+        graphic.walk(0, &mut |graphic, depth| seen.push((graphic.id, depth)));
+        assert_eq!(seen, [(9, 0), (3, 1), (7, 1)]);
+    }
+
+    #[test]
+    fn unchanged_graphics_are_written_as_read() {
+        for original in [circle(), line(), group()] {
+            let written = read(&original).write();
+            assert_eq!(written.dict, original);
+            assert!(!written.changed);
+        }
+    }
+
+    #[test]
+    fn moving_a_shape_rewrites_only_its_bounds() {
+        let mut graphic = read(&circle());
+        let GraphicKind::Shape(shape) = &mut graphic.kind else {
+            unreachable!()
+        };
+        shape.bounds.x += 10.5;
+
+        let mut expected = circle();
+        expected.insert("Bounds".into(), "{{185.5, 175}, {150, 150}}".into());
+        assert_eq!(graphic.write().dict, expected);
+    }
+
+    #[test]
+    fn editing_text_drops_the_stale_archive() {
+        let mut graphic = read(&circle());
+        let GraphicKind::Shape(shape) = &mut graphic.kind else {
+            unreachable!()
+        };
+        shape.text.side_padding = 4.0;
+        let text = graphic.write().dict["Text"]
+            .as_dictionary()
+            .unwrap()
+            .clone();
+        assert!(text.contains_key("RTFD"), "padding does not touch the text");
+
+        let GraphicKind::Shape(shape) = &mut graphic.kind else {
+            unreachable!()
+        };
+        shape.text.rtf = Some("{\\rtf1 Goodbye}".into());
+        let text = graphic.write().dict["Text"]
+            .as_dictionary()
+            .unwrap()
+            .clone();
+        assert!(!text.contains_key("RTFD"));
+        assert_eq!(text["Text"].as_string(), Some("{\\rtf1 Goodbye}"));
+        assert_eq!(text["TextAlongPathGlyphAnchor"].as_string(), Some("center"));
+    }
+
+    #[test]
+    fn a_changed_line_loses_its_cached_path() {
+        let mut restyled = read(&line());
+        restyled.style.stroke.routing = Routing::Orthogonal;
+        assert!(!restyled.write().dict.contains_key("LogicalPath"));
+
+        let mut reconnected = read(&line());
+        let GraphicKind::Line(path) = &mut reconnected.kind else {
+            unreachable!()
+        };
+        path.head = None;
+        let written = reconnected.write().dict;
+        assert!(!written.contains_key("Head"));
+        assert!(written.contains_key("Tail"));
+
+        // Renaming a line does not move it, but any change is taken as a
+        // reason to drop the cache; that errs on the safe side.
+        let mut renamed = read(&line());
+        renamed.name = Some("link".into());
+        assert!(!renamed.write().dict.contains_key("LogicalPath"));
+    }
+
+    #[test]
+    fn a_new_shape_is_written_in_full() {
+        let mut graphic = Graphic::new(
+            12,
+            GraphicKind::Shape(Shape {
+                bounds: Rect::new(0.0, 0.0, 80.0, 40.0),
+                shape: "Diamond".into(),
+                ..Shape::default()
+            }),
+        );
+        graphic.name = Some("check".into());
+        assert_eq!(
+            graphic.write().dict,
+            dict(&[
+                ("Class", "ShapedGraphic".into()),
+                ("ID", 12.into()),
+                ("Name", "check".into()),
+                ("Bounds", "{{0, 0}, {80, 40}}".into()),
+                ("Shape", "Diamond".into()),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_new_line_and_group_are_written_in_full() {
+        let line = Graphic::new(
+            5,
+            GraphicKind::Line(Line {
+                points: vec![Point::new(0.0, 0.0), Point::new(50.0, 0.0)],
+                tail: Some(Connection::to(1)),
+                head: None,
+            }),
+        );
+        assert_eq!(
+            line.write().dict,
+            dict(&[
+                ("Class", "LineGraphic".into()),
+                ("ID", 5.into()),
+                (
+                    "Points",
+                    Value::Array(vec!["{0, 0}".into(), "{50, 0}".into()])
+                ),
+                ("Tail", Value::Dictionary(dict(&[("ID", 1.into())]))),
+            ])
+        );
+
+        let group = Graphic::new(
+            6,
+            GraphicKind::Group(Group {
+                members: vec![Arc::new(line)],
+                connects_as_one: true,
+            }),
+        );
+        let written = group.write().dict;
+        assert_eq!(written["GroupConnect"].as_string(), Some("YES"));
+        assert_eq!(written["Graphics"].as_array().unwrap().len(), 1);
+        let style = written["Style"].as_dictionary().unwrap();
+        assert_eq!(style.len(), 3, "a group's style draws nothing");
+    }
+
+    #[test]
+    fn unknown_classes_are_kept_and_reported() {
+        let original = dict(&[
+            ("Class", "PolygonGraphic".into()),
+            ("ID", 2.into()),
+            ("Sides", 7.into()),
+            ("Graphics", Value::Array(vec![Value::Dictionary(circle())])),
+        ]);
+        let mut issues = Vec::new();
+        let graphic = Graphic::read(&original, 0, &mut issues);
+        assert_eq!(graphic.kind, GraphicKind::Other("PolygonGraphic".into()));
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].kind, IssueKind::UnknownClass);
+        assert_eq!(graphic.write().dict, original);
+    }
+
+    #[test]
+    fn malformed_values_fall_back_without_being_lost() {
+        let original = dict(&[
+            ("Class", "ShapedGraphic".into()),
+            ("ID", "eleven".into()),
+            ("Bounds", "wide".into()),
+            ("Style", "bold".into()),
+            ("Rotation", Value::Real(f64::INFINITY)),
+        ]);
+        let graphic = read(&original);
+        assert_eq!(graphic.id, 0);
+        assert_eq!(graphic.rotation, 0.0);
+        assert_eq!(graphic.as_shape().unwrap().bounds, Rect::default());
+        assert_eq!(graphic.write().dict, original);
+    }
+
+    #[test]
+    fn nesting_is_bounded() {
+        let mut nested = circle();
+        for id in 0..(MAX_NESTING as i64 + 5) {
+            nested = dict(&[
+                ("Class", "Group".into()),
+                ("ID", (100 + id).into()),
+                ("Graphics", Value::Array(vec![Value::Dictionary(nested)])),
+            ]);
+        }
+        let mut issues = Vec::new();
+        let graphic = Graphic::read(&nested, 0, &mut issues);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].kind, IssueKind::NestingTooDeep);
+
+        let mut deepest = 0;
+        graphic.walk(0, &mut |_, depth| deepest = deepest.max(depth));
+        assert_eq!(deepest, MAX_NESTING);
+        assert_eq!(
+            graphic.write().dict,
+            nested,
+            "what was not read is still written"
+        );
+    }
+}

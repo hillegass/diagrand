@@ -1,0 +1,13 @@
+{
+  "fill": {
+    "Draws": "NO"
+  },
+  "shadow": {
+    "Draws": "NO"
+  },
+  "stroke": {
+    "HeadArrow": "FilledArrow",
+    "Legacy": false,
+    "TailArrow": "0"
+  }
+}

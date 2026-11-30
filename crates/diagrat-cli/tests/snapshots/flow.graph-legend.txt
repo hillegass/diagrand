@@ -1,0 +1,14 @@
+flow.graffle — canvas 2 "Legend" — 2 nodes · 0 edges
+a line runs from its tail (the source) to its head (the destination)
+
+nodes
+  #5 @key  table  "Rectangle: a step"
+  #6
+
+edges
+  (none)
+
+roots: none
+leaves: none
+unconnected: #5 #6
+1 line is attached to nothing, and so is not an edge

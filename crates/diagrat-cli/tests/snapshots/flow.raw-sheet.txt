@@ -1,0 +1,11 @@
+ActiveLayerIndex: 0
+BackgroundGraphic: {4 keys}
+CanvasOrigin: "{0, 0}"
+CanvasSize: "{800, 600}"
+CanvasSizingMode: 0
+DisplayScale: "1.0 pt = 1.0 px"
+GraphicsList: [10 items]
+GridInfo: {3 keys}
+Layers: [2 items]
+SheetTitle: "Flow"
+UniqueID: 1

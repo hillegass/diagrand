@@ -38,18 +38,34 @@ on. They can run alongside M1.
 Read and write plists in files and memory; read and write zipped documents;
 read flat documents.
 
+### Tier 0 — the headless foundation (done, bar one check)
+
+Tier 0 of [01-scope-and-features.md](01-scope-and-features.md) cuts across M1
+and M3. It is built:
+
+| Tier 0 item | State |
+|---|---|
+| Read all container forms | Done |
+| Write zipped and flat documents; preserve unknown data | Done. Every installed document passes through unchanged. |
+| Undo and redo | Done as a mechanism: snapshots, with three commands (rename a canvas, name a graphic, set its note). Commands that move things wait for line routing. |
+| `info`, `describe`, `graph`, `raw` | Done |
+
+The reverse-oracle spike has been run once, by hand: a document written from
+nothing opened in OmniGraffle and came back whole
+([research/reverse-oracle.md](research/reverse-oracle.md)).
+
 ### M1 — Understand (L)
 
 *Open any OmniGraffle document and say what is in it.*
 
-- Convert the repository to a workspace; move the existing code into `diagrat-format`.
-- Read package directories and gzip-compressed plists.
-- The typed model with unknown-key preservation; the upgrade step for old schema versions.
-- Geometry strings, colours, the boolean and number quirks.
-- RTF reader, far enough to extract text and basic styles.
-- The connection graph and outline tree.
-- CLI: `info`, `describe`, `raw`, `graph`, `outline`, `text`.
-- The corpus, the round-trip tests, and the first oracle harness.
+- Convert the repository to a workspace; move the existing code into `diagrat-format`. *Done.*
+- Read package directories and gzip-compressed plists. *Done.*
+- The typed model with unknown-key preservation. *Done.* The upgrade step for old schema versions. *To do.*
+- Geometry strings, colours, the boolean and number quirks. *Done.*
+- RTF reader, far enough to extract text (*done*) and basic styles (*to do*).
+- The connection graph (*done*) and outline tree (*to do*).
+- CLI: `info`, `describe`, `raw`, `graph` (*done*); `outline`, `text` (*to do*).
+- The corpus and the round-trip tests (*done*); the first oracle harness (*to do*).
 
 **Done when** every corpus file loads, round-trips with nothing lost, and has a
 reviewed `describe` snapshot.
@@ -168,9 +184,12 @@ Each item is independent and can be scheduled by demand:
 
 The next three steps, concretely:
 
-1. **Workspace and containers.** Restructure into a Cargo workspace with `diagrat-format` and `diagrat-cli`. Add gzip and package reading. Add `diagrat info` and `diagrat raw`.
-2. **Corpus and the reverse-oracle spike.** Set up the corpus (our own documents in the repository, Omni's read from the installed application) and its loading test. Write the smallest document by hand, open it in OmniGraffle, save it, and compare what came back.
-3. **The model, top down.** Root, canvases and layers first, then graphics, each with `extras`, each landing with a round-trip test and a growing `diagrat describe`.
+1. **Commands that move things.** The reverse oracle showed that the stored end of an attached line is simply the centre or magnet of its shape, so moving a shape does not need the router: `move`, `resize` and their undo can be built now, for straight and curved lines. (The defaults the model lacked have since been learned the same way and are in.)
+2. **Finish M1.** The upgrade step for the old single-canvas layout; `outline` and `text`; the style of text runs from RTF; the remaining keys of the model (images, colour profiles, layout settings, custom shapes).
+3. **Start M2 with geometry.** The outlines of the built-in shapes, drawn for this project, and line routing checked against the routed paths saved in the corpus.
+
+Steps 1 to 3 of the earlier list (the workspace and containers, the corpus,
+the model) are done.
 
 ## Keeping score
 

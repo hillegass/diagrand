@@ -1,0 +1,20 @@
+[package]
+name = "diagrat-cli"
+description = "The diagrat command-line tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+diagrat-format.workspace = true
+diagrat-model.workspace = true
+diagrat-text.workspace = true
+diagrat-engine.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+diagrat-corpus.workspace = true
+
+[[bin]]
+name = "diagrat"
+path = "src/main.rs"

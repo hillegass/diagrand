@@ -1,0 +1,682 @@
+//! Canvases and their layers.
+
+use std::sync::Arc;
+
+use diagrat_format::plist_io::Dictionary;
+
+use crate::geometry::Size;
+use crate::graphic::Graphic;
+use crate::issue::{Issue, IssueKind};
+use crate::raw::{self, Fields, Node, Source, Written};
+
+/// How a canvas takes its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CanvasSizing {
+    /// A set size.
+    Fixed,
+    /// Grows to hold its contents.
+    Flexible,
+    /// Without edges.
+    Infinite,
+    /// A `CanvasSizingMode` diagrat does not know.
+    Other(i64),
+}
+
+impl CanvasSizing {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::Flexible => "flexible",
+            Self::Infinite => "infinite",
+            Self::Other(_) => "other",
+        }
+    }
+}
+
+/// One canvas: a page of the document. The file calls it a sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Canvas {
+    /// Unique within the document.
+    pub id: i64,
+    pub name: String,
+    /// The size in points. `None` in old files, which size a canvas by pages.
+    pub size: Option<Size>,
+    pub sizing: CanvasSizing,
+    /// The layers, front to back, as OmniGraffle's sidebar lists them. There
+    /// is always at least one.
+    pub layers: Vec<Arc<Layer>>,
+    /// Which layer new graphics go on: an index into `layers`.
+    pub active_layer: usize,
+    /// The graphic that paints the canvas itself.
+    pub background: Option<Arc<Graphic>>,
+    pub grid: Grid,
+    /// The x positions of the vertical ruler guides.
+    pub vertical_guides: Vec<f64>,
+    /// The y positions of the horizontal ruler guides.
+    pub horizontal_guides: Vec<f64>,
+    /// The ruler scale, as OmniGraffle writes it: `1 in = 1 ft`.
+    pub display_scale: Option<String>,
+    source: Source,
+}
+
+impl Canvas {
+    /// An empty canvas with one layer.
+    pub fn new(id: i64, name: impl Into<String>) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            ..Self::parse_shallow(&Dictionary::new(), Source::New)
+        }
+    }
+
+    /// Every top-level graphic, back to front across all layers: the order
+    /// they are painted in.
+    pub fn graphics(&self) -> impl Iterator<Item = &Arc<Graphic>> {
+        self.layers.iter().rev().flat_map(|layer| &layer.graphics)
+    }
+
+    /// Calls `visit` for every graphic at every level of nesting, back to
+    /// front, with its depth.
+    pub fn walk<'a>(&'a self, mut visit: impl FnMut(&'a Graphic, usize)) {
+        for graphic in self.graphics() {
+            graphic.walk(0, &mut visit);
+        }
+    }
+
+    /// The graphic with an ID, at any level of nesting.
+    pub fn find(&self, id: i64) -> Option<&Graphic> {
+        let mut found = None;
+        self.walk(|graphic, _| {
+            if graphic.id == id && found.is_none() {
+                found = Some(graphic);
+            }
+        });
+        found
+    }
+
+    /// Edits the graphic with an ID, at any level of nesting. Returns whether
+    /// there is one.
+    ///
+    /// Only the layer and the groups on the way to the graphic are copied;
+    /// everything else stays shared with other snapshots of the document.
+    pub fn modify(&mut self, id: i64, edit: impl FnOnce(&mut Graphic)) -> bool {
+        for layer in &mut self.layers {
+            let holder = layer
+                .graphics
+                .iter()
+                .position(|graphic| graphic.contains(id));
+            if let Some(holder) = holder {
+                let layer = Arc::make_mut(layer);
+                return Graphic::modify_within(&mut layer.graphics[holder], id, edit);
+            }
+        }
+        false
+    }
+
+    pub(crate) fn forget_source(&mut self) {
+        self.source = Source::New;
+        self.grid.source = Source::New;
+        if let Some(background) = &mut self.background {
+            Arc::make_mut(background).forget_source();
+        }
+        for layer in &mut self.layers {
+            let layer = Arc::make_mut(layer);
+            layer.source = Source::New;
+            for graphic in &mut layer.graphics {
+                Arc::make_mut(graphic).forget_source();
+            }
+        }
+    }
+
+    /// Reads a canvas and everything on it.
+    pub(crate) fn read(dict: &Dictionary, issues: &mut Vec<Issue>) -> Self {
+        let source = Source::read(dict, |key, value| match key {
+            "BackgroundGraphic" | "GridInfo" => value.as_dictionary().is_some(),
+            "Layers" | "GraphicsList" => raw::as_dictionaries(value).is_some(),
+            _ => false,
+        });
+        let mut canvas = Self::parse_shallow(dict, source);
+
+        if let Some(layers) = raw::dictionaries(dict, "Layers") {
+            if !layers.is_empty() {
+                canvas.layers = layers.into_iter().map(Layer::parse).map(Arc::new).collect();
+            }
+        } else if dict.contains_key("Layers") {
+            issues.push(Issue::document(
+                IssueKind::MalformedList,
+                "`Layers` is not a list of layers; it is kept but not read".into(),
+            ));
+        }
+
+        canvas.background = raw::dictionary(dict, "BackgroundGraphic")
+            .map(|background| Arc::new(Graphic::read(background, 0, issues)));
+
+        if let Some(graphics) = raw::dictionaries(dict, "GraphicsList") {
+            let last = canvas.layers.len() as i64 - 1;
+            for graphic in graphics {
+                let stated = raw::integer(graphic, "Layer").unwrap_or(0);
+                let graphic = Graphic::read(graphic, 0, issues);
+                if !(0..=last).contains(&stated) {
+                    issues.push(Issue::graphic(
+                        IssueKind::LayerOutOfRange,
+                        graphic.id,
+                        format!("names layer {stated}, but the canvas has only {}", last + 1),
+                    ));
+                }
+                let layer = Arc::make_mut(&mut canvas.layers[stated.clamp(0, last) as usize]);
+                layer.graphics.push(Arc::new(graphic));
+            }
+            // The file lists graphics front to back; layers hold them back to front.
+            for layer in &mut canvas.layers {
+                Arc::make_mut(layer).graphics.reverse();
+            }
+        } else if dict.contains_key("GraphicsList") {
+            issues.push(Issue::document(
+                IssueKind::MalformedList,
+                "`GraphicsList` is not a list of graphics; it is kept but not read".into(),
+            ));
+        }
+        canvas
+    }
+
+    /// Reads the canvas's own fields, leaving it with one empty layer.
+    fn parse_shallow(dict: &Dictionary, source: Source) -> Self {
+        Self {
+            id: raw::integer(dict, "UniqueID").unwrap_or(0),
+            name: raw::string(dict, "SheetTitle").unwrap_or_default(),
+            size: raw::size(dict, "CanvasSize"),
+            sizing: match raw::integer(dict, "CanvasSizingMode") {
+                None | Some(0) => CanvasSizing::Fixed,
+                Some(1) => CanvasSizing::Flexible,
+                Some(2) => CanvasSizing::Infinite,
+                Some(code) => CanvasSizing::Other(code),
+            },
+            layers: vec![Arc::new(Layer::new(Layer::DEFAULT_NAME))],
+            active_layer: raw::integer(dict, "ActiveLayerIndex")
+                .and_then(|index| usize::try_from(index).ok())
+                .unwrap_or(0),
+            background: None,
+            grid: Grid::parse_optional(raw::dictionary(dict, "GridInfo")),
+            vertical_guides: raw::list(dict, "VerticalGuides", raw::as_number).unwrap_or_default(),
+            horizontal_guides: raw::list(dict, "HorizontalGuides", raw::as_number)
+                .unwrap_or_default(),
+            display_scale: raw::string(dict, "DisplayScale"),
+            source,
+        }
+    }
+
+    fn canonical(&self) -> Dictionary {
+        let mut fields = Fields::default();
+        fields.integer("UniqueID", self.id);
+        fields.string("SheetTitle", &self.name);
+        if let Some(size) = self.size {
+            fields.pair("CanvasSize", size.width, size.height);
+        }
+        fields.integer(
+            "CanvasSizingMode",
+            match self.sizing {
+                CanvasSizing::Fixed => 0,
+                CanvasSizing::Flexible => 1,
+                CanvasSizing::Infinite => 2,
+                CanvasSizing::Other(code) => code,
+            },
+        );
+        fields.integer("ActiveLayerIndex", self.active_layer as i64);
+        if !self.vertical_guides.is_empty() {
+            fields.reals("VerticalGuides", &self.vertical_guides);
+        }
+        if !self.horizontal_guides.is_empty() {
+            fields.reals("HorizontalGuides", &self.horizontal_guides);
+        }
+        fields.optional_string("DisplayScale", self.display_scale.as_deref());
+        fields.finish()
+    }
+
+    pub(crate) fn write(&self) -> Written {
+        let mut written = raw::merge(
+            &self.source,
+            |dict| Self::parse_shallow(dict, Source::New).canonical(),
+            self.canonical(),
+        );
+        written.child(
+            "BackgroundGraphic",
+            self.background
+                .as_ref()
+                .map(|background| background.write()),
+        );
+        written.child("GridInfo", self.grid.write());
+
+        // A file may leave its one layer unstated, and then so do we.
+        let unstated = !self.source.is_new()
+            && !self.source.took("Layers")
+            && matches!(self.layers.as_slice(), [layer] if layer.is_unstated());
+        let layers = self.layers.iter().filter(|_| !unstated);
+        written.children(&self.source, "Layers", layers.map(|layer| layer.write()));
+
+        let count = self.layers.len();
+        let mut graphics = Vec::new();
+        for (index, layer) in self.layers.iter().enumerate() {
+            for graphic in layer.graphics.iter().rev() {
+                let mut graphic_written = graphic.write();
+                assign_layer(&mut graphic_written, index, count, graphic.is_new());
+                graphics.push(graphic_written);
+            }
+        }
+        written.children(&self.source, "GraphicsList", graphics);
+        written
+    }
+}
+
+/// Makes a top-level graphic's `Layer` key agree with the layer that holds it.
+///
+/// The key is left as it was read whenever it already leads to this layer. A
+/// file writes it only when the canvas has more than one layer.
+fn assign_layer(written: &mut Written, index: usize, count: usize, is_new: bool) {
+    let index = index as i64;
+    let stated = raw::integer(&written.dict, "Layer");
+    let leads_to = stated.unwrap_or(0).clamp(0, count as i64 - 1);
+    let wanted = stated.is_none() && is_new && count > 1;
+    if leads_to != index || wanted {
+        written.dict.insert("Layer".into(), index.into());
+        written.changed = true;
+    }
+}
+
+/// A layer of a canvas.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layer {
+    pub name: String,
+    pub visible: bool,
+    pub prints: bool,
+    pub locked: bool,
+    /// Whether the layer holds artboards.
+    pub artboard: bool,
+    /// The top-level graphics on the layer, back to front: the order they are
+    /// painted in.
+    pub graphics: Vec<Arc<Graphic>>,
+    source: Source,
+}
+
+impl Layer {
+    const DEFAULT_NAME: &str = "Layer 1";
+
+    /// An empty, visible, unlocked layer.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            ..Self::with_source(Source::New)
+        }
+    }
+
+    /// Whether this is the layer a canvas is given when its file states none.
+    fn is_unstated(&self) -> bool {
+        self.source.is_new()
+            && self.name == Self::DEFAULT_NAME
+            && self.visible
+            && self.prints
+            && !self.locked
+            && !self.artboard
+    }
+
+    fn canonical(&self) -> Dictionary {
+        let mut fields = Fields::default();
+        fields.string("Name", &self.name);
+        fields.boolean("View", self.visible);
+        fields.boolean("Print", self.prints);
+        fields.boolean("Lock", self.locked);
+        fields.boolean("Artboards", self.artboard);
+        fields.finish()
+    }
+
+    fn write(&self) -> Written {
+        raw::merge(
+            &self.source,
+            |dict| Self::parse(dict).canonical(),
+            self.canonical(),
+        )
+    }
+}
+
+impl Node for Layer {
+    fn parse(dict: &Dictionary) -> Self {
+        Self {
+            name: raw::string(dict, "Name").unwrap_or_default(),
+            visible: raw::flag(dict, "View").unwrap_or(true),
+            prints: raw::flag(dict, "Print").unwrap_or(true),
+            locked: raw::flag(dict, "Lock").unwrap_or(false),
+            artboard: raw::flag(dict, "Artboards").unwrap_or(false),
+            graphics: Vec::new(),
+            source: Source::read(dict, |_, _| false),
+        }
+    }
+
+    fn source_mut(&mut self) -> &mut Source {
+        &mut self.source
+    }
+}
+
+/// The grid of a canvas: the `GridInfo` dictionary.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grid {
+    /// The distance between minor grid lines, in points. `None` when the file
+    /// does not say.
+    pub spacing: Option<f64>,
+    /// How many minor squares make a major one. `None` as for `spacing`.
+    pub major_every: Option<i64>,
+    pub visible: bool,
+    pub snaps: bool,
+    pub in_front: bool,
+    pub draws_major: bool,
+    source: Source,
+}
+
+impl Node for Grid {
+    fn parse(dict: &Dictionary) -> Self {
+        Self {
+            spacing: raw::number(dict, "GridSpacing"),
+            major_every: raw::integer(dict, "MajorGridSpacing"),
+            visible: raw::flag(dict, "ShowsGrid").unwrap_or(false),
+            snaps: raw::flag(dict, "SnapsToGrid").unwrap_or(false),
+            in_front: raw::flag(dict, "GridInFront").unwrap_or(false),
+            draws_major: raw::flag(dict, "DrawMajorGrid").unwrap_or(true),
+            source: Source::read(dict, |_, _| false),
+        }
+    }
+
+    fn source_mut(&mut self) -> &mut Source {
+        &mut self.source
+    }
+}
+
+impl Grid {
+    fn canonical(&self) -> Dictionary {
+        let mut fields = Fields::default();
+        fields.optional_real("GridSpacing", self.spacing);
+        if let Some(major_every) = self.major_every {
+            fields.integer("MajorGridSpacing", major_every);
+        }
+        fields.yes_no_unless("ShowsGrid", self.visible, false);
+        fields.yes_no_unless("SnapsToGrid", self.snaps, false);
+        fields.yes_no_unless("GridInFront", self.in_front, false);
+        fields.yes_no_unless("DrawMajorGrid", self.draws_major, true);
+        fields.finish()
+    }
+
+    fn write(&self) -> Option<Written> {
+        raw::merge(
+            &self.source,
+            |dict| Self::parse(dict).canonical(),
+            self.canonical(),
+        )
+        .unless_empty(&self.source)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graphic::{GraphicKind, Shape};
+    use diagrat_format::plist_io::Value;
+
+    fn dict(entries: &[(&str, Value)]) -> Dictionary {
+        entries
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect()
+    }
+
+    fn shape(id: i64, layer: Option<i64>) -> Value {
+        let mut shape = dict(&[
+            ("Class", "ShapedGraphic".into()),
+            ("ID", id.into()),
+            ("Bounds", "{{0, 0}, {10, 10}}".into()),
+        ]);
+        if let Some(layer) = layer {
+            shape.insert("Layer".into(), layer.into());
+        }
+        Value::Dictionary(shape)
+    }
+
+    fn layer(name: &str, locked: bool) -> Value {
+        Value::Dictionary(dict(&[
+            ("Name", name.into()),
+            ("View", true.into()),
+            ("Print", true.into()),
+            ("Lock", locked.into()),
+            ("Artboards", false.into()),
+        ]))
+    }
+
+    /// A canvas with two layers: 5 and 6 on the front layer, 7 on the back.
+    fn two_layers() -> Dictionary {
+        dict(&[
+            ("SheetTitle", "Network".into()),
+            ("UniqueID", 4.into()),
+            ("CanvasSize", "{787, 505}".into()),
+            ("CanvasSizingMode", 2.into()),
+            ("ActiveLayerIndex", 1.into()),
+            ("HPages", 1.into()),
+            (
+                "GridInfo",
+                Value::Dictionary(dict(&[
+                    ("GridSpacing", Value::Real(10.0)),
+                    ("SnapsToGrid", "YES".into()),
+                ])),
+            ),
+            (
+                "Layers",
+                Value::Array(vec![layer("Notes", false), layer("Base", true)]),
+            ),
+            (
+                "GraphicsList",
+                Value::Array(vec![
+                    shape(5, Some(0)),
+                    shape(6, Some(0)),
+                    shape(7, Some(1)),
+                ]),
+            ),
+            (
+                "BackgroundGraphic",
+                Value::Dictionary(dict(&[
+                    ("Class", "GraffleShapes.CanvasBackgroundGraphic".into()),
+                    ("ID", 0.into()),
+                    ("Bounds", "{{0, 0}, {787, 505}}".into()),
+                ])),
+            ),
+        ])
+    }
+
+    fn read(dict: &Dictionary) -> Canvas {
+        let mut issues = Vec::new();
+        let canvas = Canvas::read(dict, &mut issues);
+        assert!(issues.is_empty(), "{issues:?}");
+        canvas
+    }
+
+    fn ids(layer: &Layer) -> Vec<i64> {
+        layer.graphics.iter().map(|graphic| graphic.id).collect()
+    }
+
+    #[test]
+    fn reads_a_canvas() {
+        let canvas = read(&two_layers());
+        assert_eq!(canvas.id, 4);
+        assert_eq!(canvas.name, "Network");
+        assert_eq!(canvas.size, Some(Size::new(787.0, 505.0)));
+        assert_eq!(canvas.sizing, CanvasSizing::Infinite);
+        assert_eq!(canvas.active_layer, 1);
+        assert_eq!(canvas.grid.spacing, Some(10.0));
+        assert!(canvas.grid.snaps && !canvas.grid.visible);
+
+        let names: Vec<&str> = canvas
+            .layers
+            .iter()
+            .map(|layer| layer.name.as_str())
+            .collect();
+        assert_eq!(names, ["Notes", "Base"]);
+        assert!(canvas.layers[1].locked);
+        assert_eq!(
+            ids(&canvas.layers[0]),
+            [6, 5],
+            "back to front within a layer"
+        );
+        assert_eq!(ids(&canvas.layers[1]), [7]);
+
+        let painted: Vec<i64> = canvas.graphics().map(|graphic| graphic.id).collect();
+        assert_eq!(painted, [7, 6, 5]);
+        assert_eq!(canvas.find(6).map(|graphic| graphic.id), Some(6));
+        assert!(canvas.find(99).is_none());
+
+        let background = canvas.background.as_ref().unwrap();
+        let class = background.as_shape().map(|shape| shape.class);
+        assert_eq!(class, Some(crate::graphic::ShapeClass::CanvasBackground));
+    }
+
+    #[test]
+    fn editing_a_graphic_copies_only_the_way_to_it() {
+        let original = read(&two_layers());
+        let mut edited = original.clone();
+        assert!(edited.modify(6, |graphic| graphic.name = Some("six".into())));
+        assert!(!edited.modify(99, |_| unreachable!()));
+
+        assert_eq!(edited.find(6).unwrap().name.as_deref(), Some("six"));
+        assert_eq!(
+            original.find(6).unwrap().name,
+            None,
+            "the snapshot is untouched"
+        );
+        // The other layer, and the other graphic on this one, are still shared.
+        assert!(Arc::ptr_eq(&original.layers[1], &edited.layers[1]));
+        assert!(Arc::ptr_eq(
+            &original.layers[0].graphics[1],
+            &edited.layers[0].graphics[1]
+        ));
+        assert!(!Arc::ptr_eq(
+            &original.layers[0].graphics[0],
+            &edited.layers[0].graphics[0]
+        ));
+    }
+
+    #[test]
+    fn an_unchanged_canvas_is_written_as_read() {
+        let written = read(&two_layers()).write();
+        assert_eq!(written.dict, two_layers());
+        assert!(!written.changed);
+    }
+
+    #[test]
+    fn a_canvas_without_layers_gets_one_and_keeps_quiet_about_it() {
+        let original = dict(&[
+            ("SheetTitle", "Canvas 1".into()),
+            ("UniqueID", 1.into()),
+            (
+                "GraphicsList",
+                Value::Array(vec![shape(2, None), shape(3, None)]),
+            ),
+        ]);
+        let canvas = read(&original);
+        assert_eq!(canvas.layers.len(), 1);
+        assert_eq!(ids(&canvas.layers[0]), [3, 2]);
+        assert_eq!(canvas.write().dict, original);
+    }
+
+    #[test]
+    fn moving_a_graphic_between_layers_rewrites_its_layer() {
+        let mut canvas = read(&two_layers());
+        let moved = Arc::make_mut(&mut canvas.layers[0]).graphics.pop().unwrap();
+        assert_eq!(moved.id, 5);
+        Arc::make_mut(&mut canvas.layers[1]).graphics.push(moved);
+
+        let mut expected = two_layers();
+        expected.insert(
+            "GraphicsList".into(),
+            Value::Array(vec![
+                shape(6, Some(0)),
+                shape(5, Some(1)),
+                shape(7, Some(1)),
+            ]),
+        );
+        assert_eq!(canvas.write().dict, expected);
+    }
+
+    #[test]
+    fn a_new_graphic_states_its_layer_only_when_there_is_a_choice() {
+        let new_shape = || Arc::new(Graphic::new(20, GraphicKind::Shape(Shape::default())));
+
+        let mut canvas = read(&two_layers());
+        Arc::make_mut(&mut canvas.layers[0])
+            .graphics
+            .push(new_shape());
+        let written = canvas.write().dict;
+        let front = written["GraphicsList"].as_array().unwrap()[0]
+            .as_dictionary()
+            .unwrap();
+        assert_eq!(front["ID"], 20.into());
+        assert_eq!(front["Layer"], 0.into());
+
+        let mut canvas = Canvas::new(1, "Canvas 1");
+        Arc::make_mut(&mut canvas.layers[0])
+            .graphics
+            .push(new_shape());
+        let written = canvas.write().dict;
+        let only = written["GraphicsList"].as_array().unwrap()[0]
+            .as_dictionary()
+            .unwrap();
+        assert!(!only.contains_key("Layer"));
+    }
+
+    #[test]
+    fn a_new_canvas_is_written_in_full() {
+        let mut canvas = Canvas::new(3, "Overview");
+        canvas.size = Some(Size::new(800.0, 600.0));
+        let written = canvas.write().dict;
+        assert_eq!(
+            written,
+            dict(&[
+                ("UniqueID", 3.into()),
+                ("SheetTitle", "Overview".into()),
+                ("CanvasSize", "{800, 600}".into()),
+                ("CanvasSizingMode", 0.into()),
+                ("ActiveLayerIndex", 0.into()),
+                ("Layers", Value::Array(vec![layer("Layer 1", false)])),
+                ("GraphicsList", Value::Array(Vec::new())),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_layer_that_does_not_exist_is_reported_and_tolerated() {
+        let original = dict(&[
+            ("SheetTitle", "Canvas 1".into()),
+            ("UniqueID", 1.into()),
+            ("Layers", Value::Array(vec![layer("Only", false)])),
+            ("GraphicsList", Value::Array(vec![shape(2, Some(3))])),
+        ]);
+        let mut issues = Vec::new();
+        let canvas = Canvas::read(&original, &mut issues);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].kind, IssueKind::LayerOutOfRange);
+        assert_eq!(ids(&canvas.layers[0]), [2]);
+        assert_eq!(
+            canvas.write().dict,
+            original,
+            "not repaired behind the user's back"
+        );
+    }
+
+    #[test]
+    fn a_malformed_graphics_list_is_kept() {
+        let original = dict(&[
+            ("SheetTitle", "Canvas 1".into()),
+            (
+                "GraphicsList",
+                Value::Array(vec![shape(2, None), "stray".into()]),
+            ),
+        ]);
+        let mut issues = Vec::new();
+        let canvas = Canvas::read(&original, &mut issues);
+        assert_eq!(issues[0].kind, IssueKind::MalformedList);
+        assert_eq!(canvas.graphics().count(), 0);
+        assert_eq!(canvas.write().dict, original);
+    }
+}

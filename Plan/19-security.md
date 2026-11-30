@@ -127,9 +127,21 @@ linked images, and run in the desktop's sandbox where one is available.
 
 | Protection | State |
 |---|---|
-| Expanded-size cap on zip archives; truncated and corrupt input rejected | Done, with tests |
-| Entry names used only as keys | Done |
+| Expanded-size cap on zip archives, gzip layers and packages, counted as bytes arrive; truncated and corrupt input rejected | Done, with tests |
+| Entry names used only as keys; packages are not written until names can be made into paths safely | Done |
+| Symbolic links inside a package are not followed, including a linked `data.plist` | Done, with tests |
+| Atomic saves | Done, with tests |
+| A cap on group nesting; deeper content is kept and reported, not read | Done, with tests |
+| RTF: no recursion, caps on nesting and output, unknown groups skipped | Done, with tests |
+| Archived Cocoa objects are never unarchived | Done: nothing in the code can |
+| All document text in CLI output quoted and escaped, including control characters and the characters that reorder text | Done, with tests on a hostile document |
+| Long text truncated with its length stated | Done |
+| A set of hostile documents in the repository | Started: `corpus/hostile/` |
+| Script actions flagged; `strip-actions`; linked images; limits on plist depth and object count; fuzzing; `cargo deny` | Not yet |
 | Everything else in this file | Planned with the feature it protects |
+
+No crate in the workspace uses `unsafe`, starts a process or opens a network
+connection.
 
 ## Tests
 

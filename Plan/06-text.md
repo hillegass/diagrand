@@ -4,6 +4,24 @@ Text is the largest subsystem the Linebender stack does not hand us ready-made.
 Parley lays text out very well. It does not read RTF, does not edit rich text,
 and does not set text along a path. Those are ours.
 
+## What is built
+
+`crates/diagrat-text` reads RTF far enough to recover the plain text and the
+names in the font table. It has no recursion, bounds nesting and output, and
+skips destinations it does not know. All 3,496 texts in the corpus read
+cleanly through it.
+
+One thing the corpus taught that the research had missed: text outside Latin-1
+is not always written as Unicode escapes. Under a font whose `fcharset` names
+another character set, Cocoa writes the bytes of that set as hexadecimal
+escapes: Shift-JIS for 128, and likewise for Korean, Chinese and Cyrillic. A
+character may take two bytes, and the second can be 0x5C, a backslash. The
+reader therefore gathers each run of such escapes and decodes it as a whole,
+in the character set of the current font, using `encoding_rs`. The RTF writer
+will need the same care, or should write Unicode escapes throughout.
+
+Styles of runs, attributed text, layout and editing are still to come.
+
 ## What the format requires
 
 Every piece of text in a document (shape labels, line labels, notes) is a

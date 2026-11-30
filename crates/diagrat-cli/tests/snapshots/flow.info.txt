@@ -1,0 +1,11 @@
+flow.graffle
+  format      OmniGraffle document, schema version 16 (flat, XML plist)
+  created     "2026-11-30 12:00:00 +0000" by "diagrat"
+  modified    "2026-11-30 12:00:00 +0000" by "diagrat"
+  canvases    2
+    1 "Flow"  800×600 fixed · 2 layers · 12 objects
+    2 "Legend"  400×300 flexible · 1 layer · 5 objects
+  objects     17: 9 shapes, 4 lines, 2 line labels, 1 group, 1 table
+  fonts       "HelveticaNeue"
+  images      none
+  issues      none

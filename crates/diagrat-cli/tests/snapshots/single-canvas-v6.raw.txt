@@ -1,0 +1,18 @@
+CanvasOrigin: "{0, 0}"
+ColumnAlign: 1
+GraphDocumentVersion: 6
+GraphicsList: [1 item]
+  0: {4 keys}
+    Bounds: "{{10, 10}, {90, 40}}"
+    Class: "ShapedGraphic"
+    ID: 1
+    Shape: "Rectangle"
+Layers: [1 item]
+  0: {4 keys}
+    Lock: "NO"
+    Name: "Layer 1"
+    Print: "YES"
+    View: "YES"
+ReadOnly: "NO"
+SheetTitle: "Canvas 1"
+UniqueID: 1

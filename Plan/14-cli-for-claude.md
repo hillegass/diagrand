@@ -10,6 +10,21 @@ over the same headless core ([02-architecture.md](02-architecture.md)): every
 edit the GUI makes is a `Command` value, and the CLI issues the same values.
 Anything the GUI can do, the CLI can do, by construction.
 
+## What exists
+
+`diagrat info`, `describe`, `graph` (text and `--dot`) and `raw` (text and
+`--json`) are built, in `crates/diagrat-cli`. They cover step 1 of the loop
+below. Their real output for this repository's own documents is kept under
+`crates/diagrat-cli/tests/snapshots/`, which is the best place to see what the
+tool prints today. `--json` for the other commands, selectors, and everything
+that edits, checks or renders are still to come.
+
+Three things were settled in building them:
+
+- Listings go back to front: a later line is drawn on top of an earlier one. Every listing says so in its second line.
+- A canvas with more than 200 objects is cut short and says how to see the rest (`--all`); text longer than 60 characters is shortened and says so (`--text-limit 0`).
+- Everything that comes from the document, including names, canvas titles, shape names and plist keys, is quoted and escaped, not only text.
+
 ## The loop the tool must support
 
 ```

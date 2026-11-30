@@ -1,0 +1,29 @@
+flow.graffle — OmniGraffle document v16, flat, XML plist — 2 canvases, 3 layers, 17 objects
+units: pt · origin top-left · y grows downward · listed back to front (a later line is drawn on top)
+
+canvas 1 "Flow"  800×600 fixed  background #FFFFFF  grid 10 snap
+  layer 2 "Flow"  visible · unlocked · prints
+    #1 @start  shape Circle  (100,40) 80×80  fill #D5E8D4  stroke #000000 1  "Start"
+    #2 @check  shape Diamond  (80,180) 120×80  fill #FFF2CC  stroke #000000 1  "Valid?"
+    #3 @save  shape RoundRect  (60,330) 160×60  fill linear #DAE8FC→#FFFFFF  stroke #000000 2 dash 1 corner 9  "Save record"
+    #12 @fail  group  (300,190) 174×60  2 members
+      #4  shape Rectangle  (300,190) 160×60  fill #F8CECC  stroke #000000 1  "Show error"
+      #13  shape Circle  (446,206) 28×28  fill #E06666  stroke #000000 1  "!"
+    #7  line orthogonal  #2 → #4 magnet 4  stroke #990000 1  arrow none→FilledArrow
+    #6  line straight  #2 → #3  stroke #000000 1  arrow none→FilledArrow
+    #5  line straight  #1 → #2  stroke #000000 1  arrow none→FilledArrow
+    #10  label on #7  (228,212) 18×14  "no"
+    #9  label on #6  (129,280) 22×14  "yes"
+  layer 1 "Notes"  visible · unlocked · prints
+    #11 @note  shape Rectangle  (560,40) 180×40  fill none  stroke none  "Reviewed\nin November"
+  graph: 5 nodes · 3 edges · 1 component · acyclic · roots #1 · leaves #3 #4
+
+canvas 2 "Legend"  400×300 flexible
+  layer 1 "Layer 1"  visible · locked · prints
+    #5 @key  table  (40,40) 200×60  2 members
+      #3  shape Rectangle  (40,40) 200×30  fill #EEEEEE  stroke #000000 1  "Legend"
+      #4  shape Rectangle  (40,70) 200×30  fill #FFFFFF  stroke #000000 1  "Rectangle: a step"
+    #6  shape Star  (280,40) 80×80  rotated 15  flipped horizontally  fill #FFD966  stroke #000000 1
+    #7  line curved  (40,140) → (240,140) via 1 point  stroke #000000 3
+
+issues: none

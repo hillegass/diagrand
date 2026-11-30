@@ -1,8 +1,9 @@
 //! Reading and writing property lists, to and from files or memory.
 //!
 //! Reading accepts any plist encoding (binary or XML) and detects which one it
-//! has been given. Writing always produces a binary plist, which is what
-//! OmniGraffle stores in its documents and puts on the clipboard.
+//! has been given. Writing produces a binary plist unless XML is asked for by
+//! name: binary is what OmniGraffle stores in its documents and puts on the
+//! clipboard.
 
 use std::io::Cursor;
 use std::path::Path;
@@ -28,6 +29,13 @@ pub fn write_plist_file(value: &Value, path: impl AsRef<Path>) -> Result<(), Err
 pub fn write_plist_bytes(value: &Value) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
     value.to_writer_binary(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Encodes an XML plist in memory, the form older OmniGraffle documents use.
+pub fn write_plist_xml_bytes(value: &Value) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    value.to_writer_xml(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -110,6 +118,18 @@ mod tests {
         let value = read_plist_bytes(xml).unwrap();
         let shape = value.as_dictionary().unwrap()["Shape"].as_string();
         assert_eq!(shape, Some("Circle"));
+    }
+
+    #[test]
+    fn round_trips_through_xml() {
+        // XML has no way to write a UID, the one type only keyed archives use.
+        let mut value = sample();
+        assert!(write_plist_xml_bytes(&value).is_err());
+        value.as_dictionary_mut().unwrap().remove("uid");
+
+        let bytes = write_plist_xml_bytes(&value).unwrap();
+        assert!(bytes.starts_with(b"<?xml"));
+        assert_eq!(read_plist_bytes(&bytes).unwrap(), value);
     }
 
     #[test]

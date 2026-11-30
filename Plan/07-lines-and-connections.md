@@ -36,8 +36,15 @@ path + arrowhead outlines + label anchors
 ```
 
 The result is derived data, cached per snapshot
-([04-document-model.md](04-document-model.md)). OmniGraffle also saves it in
-the file as `LogicalPath`; we regenerate that on write.
+([04-document-model.md](04-document-model.md)). OmniGraffle also saves a path
+in the file as `LogicalPath`; we regenerate that on write.
+
+The first reverse-oracle run
+([research/reverse-oracle.md](research/reverse-oracle.md)) corrected two
+things this file had assumed:
+
+- **The stored end of an attached line is where it is aimed**, not where it is seen to stop: the centre of the shape, or the magnet. Only orthogonal lines store a point on the outline. OmniGraffle recomputes these on opening.
+- **`LogicalPath` is the path before trimming.** For a straight line between two shapes it runs centre to centre. It is recomputed on opening and is not required. As a reference for routing it is exact for orthogonal and curved lines; the cut at the outline and the arrowhead has to be checked against pictures instead.
 
 ### 1. Resolving ends
 

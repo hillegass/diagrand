@@ -33,9 +33,24 @@ The corpus is three groups of test documents. Two are committed under
 
 | Group | Contents | Purpose |
 |---|---|---|
-| *installed* (not in the repository) | The stencils, templates and samples shipped inside OmniGraffle (about 80 files) | Realistic, varied documents. They are Omni's content and are never committed. Tests read them from an installed copy of the application and are skipped where there is none. |
+| *installed* (not in the repository) | The stencils, templates and samples shipped inside OmniGraffle (80 files) | Realistic, varied documents. They are Omni's content and are never committed. Tests read them from an installed copy of the application and are skipped where there is none. |
 | `features/` | Small hand-made documents, one feature each: every shape, every arrowhead, each line type, each fill, text alignment cases, groups, tables, rotations | Pinpoint failures. Each is named for the feature it exercises. |
-| `regressions/` | Documents that once exposed a bug | Keep fixed bugs fixed. |
+| `hostile/` | Documents a careful reader must cope with: text that would act on a terminal or pose as instructions, broken references, unknown classes | The security tests ([19-security.md](19-security.md)). |
+| `legacy/` | Documents in layouts diagrat does not read yet | Check that they are declined cleanly; later, that they are read. |
+| `probes/` | Documents written to be opened and re-saved in OmniGraffle, each beside the copy it saved, to learn something from what it changes | Answer questions the manual does not. The pair on defaults is a test of the model's defaults. |
+| `regressions/` | Documents that once exposed a bug | Keep fixed bugs fixed. None yet. |
+
+So far `features/` holds two documents drawn in OmniGraffle, one flowchart
+written by `corpus/make_fixtures.py` (`flow.graffle`), and that flowchart as
+OmniGraffle saved it after opening it (`flow2.graffle`). The script also
+writes the hostile, legacy and probe documents. The crate `diagrat-corpus`
+finds all of these for the tests.
+
+The reverse oracle has so far been run by hand: a person opens a document in
+OmniGraffle and saves it under another name, and the two files are compared
+([research/reverse-oracle.md](research/reverse-oracle.md)). The comparison of
+`flow.graffle` with `flow2.graffle` is a test, so it also guards against the
+first being changed without the second being made again.
 
 Feature documents are generated where possible: a script creates "one of every
 shape" through OmniGraffle's automation, so the corpus grows without hand work.
@@ -67,7 +82,8 @@ comparison threshold for them is set accordingly.
 | Preservation | read → write keeps every key we do not model, compared plist to plist | everywhere |
 | Geometry | our computed bounds and line routes match the oracle's JSON within a tolerance; text size only loosely, since text layout need not match exactly | everywhere |
 | Render | our PNG matches the oracle's PNG within a perceptual threshold | everywhere (CPU renderer) |
-| CLI snapshot | `describe`, `check`, `graph` output for corpus files matches a stored snapshot | everywhere for committed documents; on the Mac for installed ones |
+| CLI snapshot | `describe`, `check`, `graph` output for corpus files matches a stored snapshot. Run the tests with `DIAGRAT_BLESS=1` to rewrite the snapshots, and review the diff. | everywhere for committed documents; installed ones are only checked to list without error |
+| Canonical form | A report, not a check: how the form diagrat would write from nothing differs from what OmniGraffle wrote ([03-file-format.md](03-file-format.md)) | where the application is installed |
 | Command | apply a command, then undo it, and get the original document back | everywhere |
 | Property | random command sequences never panic, never corrupt IDs, always undo cleanly | everywhere |
 | Fuzz | malformed plists and zips are rejected without panics or runaway memory | scheduled |
