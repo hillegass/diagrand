@@ -1,0 +1,8 @@
+[package]
+name = "diagrat"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+plist = { version = "1.10.5", default-features = false }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
