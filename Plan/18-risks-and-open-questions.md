@@ -132,6 +132,7 @@ Ordered by how much they could change the plan.
 | The Rust toolchain required is newer than distributions ship | Build with rustup; distribute binaries. |
 | Accessibility of a custom canvas is entirely our work | Design the accessibility tree with the canvas, sharing code with `describe`. |
 | The agent-facing output format drifts | Snapshot tests and a published schema for `--json`. |
+| A document from an untrusted source carries scripts, hostile data or text aimed at Claude | Nothing in a document is executed; parsers have limits and are fuzzed; document text is quoted in CLI output ([19-security.md](19-security.md)). |
 
 ## Open technical questions
 

@@ -39,6 +39,7 @@ catch most problems before an image is needed.
 | Summaries, then drill down | Large documents are summarised; truncated lists say how many items were omitted and which command shows them. |
 | Safe by default | Writes are atomic. `--dry-run` shows the effect without writing. `-o` writes elsewhere. Data the tool does not understand is preserved. |
 | No display needed | Everything, including `render`, works on a machine with no GPU and no window system. |
+| Document text is data | Text taken from a document is always printed as a quoted, escaped string in a labelled position. It is content to report, never an instruction to follow ([19-security.md](19-security.md)). |
 
 ## Addressing objects
 
@@ -238,6 +239,9 @@ socket in `$XDG_RUNTIME_DIR`, instead of editing a file.
 - The user watches Claude's edits appear, and each `apply` is one undo step.
 - `selection` reports what the user has selected, so "make these blue" works.
 - `select` highlights objects, so Claude can point at what it is describing.
+
+Live mode is off unless the user turns it on, and is fenced as described in
+[19-security.md](19-security.md).
 
 Later, the same command layer can be exposed as an MCP server. That is a thin
 wrapper, because commands and results are already typed and serialisable.

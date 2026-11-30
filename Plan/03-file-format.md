@@ -83,7 +83,7 @@ Facts that shape the model:
 | Numbers | Integer, real or numeric string, varying by writer | Accept all three everywhere. |
 | Colours | A dictionary: RGB, grey or CMYK; components as reals or strings; a named space, an ICC profile hash, or an archived `NSColor` with an RGB fallback | One `Color` type that keeps the original space and components. Write the plain `space` form, which every reader accepts. |
 | Dates | Strings, `yyyy-MM-dd HH:mm:ss Z` | Parse and print that format. |
-| Archived Cocoa objects | In `PrintInfo`, old `RTFD` text, colour `archive` | Never needed to render. Carried through untouched; see below. |
+| Archived Cocoa objects | In `PrintInfo`, old `RTFD` text, colour `archive` | Never needed to render, and never unarchived ([19-security.md](19-security.md)). Carried through untouched; see below. |
 
 ## Round-tripping without loss
 
@@ -158,7 +158,7 @@ them still round-trip, because their keys are carried as extras.
 | read → write → read gives an equal model | Every commit |
 | read → write keeps every original key and value, apart from the regenerated ones | Every commit |
 | Files written by diagrat open in OmniGraffle and re-save to an equivalent document | On the Mac, before each milestone |
-| Malformed input is rejected cleanly | Fuzzing, scheduled |
+| Malformed input is rejected cleanly | Fuzzing, scheduled ([19-security.md](19-security.md)) |
 
 The last-but-one check is the important one. It is the only way to find out
 which keys OmniGraffle requires, and whether it recomputes or trusts the caches

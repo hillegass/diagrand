@@ -39,6 +39,7 @@ except reading and writing plists and `.graffle` containers.
 | [16-testing-and-oracle.md](16-testing-and-oracle.md) | The oracle, the corpus, kinds of test, the fidelity scorecard |
 | [17-roadmap.md](17-roadmap.md) | Spikes, milestones with exit criteria, next steps |
 | [18-risks-and-open-questions.md](18-risks-and-open-questions.md) | Decisions needed, risks, open technical questions |
+| [19-security.md](19-security.md) | Untrusted documents: no execution, parsing limits, links, the CLI and Claude |
 
 ### Research notes
 
@@ -63,6 +64,7 @@ to them for the rest.
 | how Claude will use it | [14](14-cli-for-claude.md) |
 | how hard the Xilem part is | [08](08-gui-shell-xilem.md) and [09](09-canvas-and-tools.md) |
 | how compatibility is guaranteed | [03](03-file-format.md) and [16](16-testing-and-oracle.md) |
+| whether it is safe to open a file from a stranger | [19](19-security.md) |
 
 ## Findings that shaped the plan
 
