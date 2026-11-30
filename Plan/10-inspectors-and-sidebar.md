@@ -1,0 +1,170 @@
+# 10 — Inspectors and the sidebar
+
+The inspectors and the left sidebar are the two panels through which most of
+the document is edited. Both are Xilem components over the session
+([08-gui-shell-xilem.md](08-gui-shell-xilem.md)). Control-by-control detail,
+with every option the manual lists, is in
+[research/manual-2-inspectors-stencils.md](research/manual-2-inspectors-stencils.md).
+
+## How an inspector works
+
+Every inspector follows one pattern.
+
+1. **Read** a view model from the selection: for each property, either a single value or "mixed" when the selected objects differ.
+2. **Show** it. A mixed value shows as an empty field or a dash.
+3. **Emit** a command when the user changes a control: `SetStyle { ids, property, value }` for the whole selection.
+
+Rules that apply to all of them:
+
+- With nothing selected and a drawing tool active, a change sets that tool's default style, application-wide, as in OmniGraffle.
+- A continuous control (a slider, a dial, a colour being dragged) previews live and commits one undoable command on release.
+- Measurement fields accept arithmetic and units, such as `(2in+2cm)*25`, and convert to the canvas's ruler units.
+- Geometry, alignment, grid and margins use the canvas's units and scale. Stroke, shadow, corner radius and font size are always in points.
+- An inspector that does not apply to the selection is hidden or disabled, by preference.
+
+The view models are plain functions of the selection and live in
+`diagrat-engine`, so they are tested without a GUI. The CLI's `show` and
+`properties` commands use the same property table.
+
+## The property table
+
+One table drives the inspectors, the CLI and the style comparisons.
+
+| Column | Example |
+|---|---|
+| Path | `stroke.width` |
+| Type and unit | length, points |
+| Range and default | 0 and up; 1 |
+| Applies to | shapes, lines |
+| Style facet | stroke |
+| Inspector and label | Stroke, "Thickness" |
+
+Adding a property to the model means adding a row; the inspector field, the
+`diagrat set` key, the `properties` listing and validation follow from it.
+
+## Object inspectors
+
+| Inspector | Controls | Tier |
+|---|---|---|
+| **Fill** | Type (none, solid, linear, radial, double linear, double radial, stipple, marker, squiggle, plastic); colours and swap; gradient midpoint, angle, centre; swatches. Later: blend mode, backdrop effect. | 2; exotic types 4 |
+| **Stroke** | Type (none, single, double, freehand, plastic, inner, outer); colour; thickness; dash pattern; join; cap | 2; exotic types 4 |
+| **Shadow** | Mode (none, behind object, behind layer, inner); blur; colour; offset | 2 |
+| **Shape** | Shape picker popover; corner radius. Later: combine, intersect, subtract, uncombine. | 2; combining 4 |
+| **Line** | Routing type; tail and head arrowheads with sizes; reverse; curve radius; line hops | 2; hops 3 |
+| **Image** | Set, remove, link or embed; opacity; natural, stretch or tile; offset and scale; image details. Later: mask. | 2; mask 4 |
+| **Font** | Family, typeface, size, colour, kerning, leading | 2 |
+| **Text Position** | Vertical and horizontal alignment; fit mode; wrap to shape. Later: custom text area, text rotation. | 2; extras 4 |
+| **Geometry** | Position, size, rotation, flip; scaling behaviour; for labels, position along the line, offset and orientation | 2 |
+| **Alignment** | Align six ways to the first-selected object, the selection or the canvas; spread; set spacing; align to grid | 2 |
+
+## Properties inspectors
+
+| Inspector | Controls | Tier |
+|---|---|---|
+| **Connections** | For lines: may lines attach to it, may it attach to objects, may shapes become labels, route from centres. For shapes: allow connections, magnet presets, group behaviour, layout rank. | 3 |
+| **Object Data** | Name, rich-text note, key-value table | 3 |
+| **Action** | Open a URL or file, jump to a canvas or object, show or hide layers | 4 |
+
+## Canvas inspectors
+
+| Inspector | Controls | Tier |
+|---|---|---|
+| **Canvas Size** | Fixed, flexible (four sides) or infinite; width and height; page options | 2 |
+| **Canvas Fill** | The fill controls, applied to the background | 2 |
+| **Background Image** | Image, sizing, offset, scale, opacity | 3 |
+| **Units** | Ruler units; scale, such as `1 cm = 1 m`; origin | 3 |
+| **Grid** | Spacing, major steps, colours, snap, show, in front, print | 2 |
+| **Diagram Layout and Style** | Layout type and its parameters; auto layout; diagram style, enforce, restyle | 3 |
+| **Canvas Data** | Name, note, key-value table | 4 |
+
+## Document inspectors
+
+| Inspector | Controls | Tier |
+|---|---|---|
+| **Margins** | Printer margins or custom | 3 |
+| **Document Data** | Subject, copyright, version, description, comments; lists of authors, organisations, languages, keywords, projects | 3 |
+| **File format** | Zipped, package or flat; embed linked images | 3 |
+
+## The style tray
+
+A row of swatches under the inspectors summarises the selection's style: one
+for everything, and one each for fill, stroke, image, shadow, shape, font and
+text position. Dragging a swatch onto an object applies that facet.
+
+This is why style is modelled as seven facets
+([04-document-model.md](04-document-model.md)). The same facets serve the style
+brush's "which styles to carry" menu, the Selection tab's grouping, and
+`diagrat styles`.
+
+## The left sidebar
+
+### Layers tab (tier 1 to view, 2 to edit)
+
+A tree: canvases, their layers, and each layer's objects, with groups
+expandable.
+
+| Element | Behaviour |
+|---|---|
+| Canvas row | Thumbnail and name. Click to show the canvas. Drag to reorder. |
+| Layer row | Thumbnail, name, and toggles for visible, prints and locked. A marker shows the active layer, which receives new and pasted objects. Drag to reorder or to another canvas. |
+| Object row | Name (the shape type by default). Click to select. Drag to restack, to another layer, or into a group. |
+| Editing | Double-click to rename. Delete key removes. Context menu for new, duplicate, delete and merge. |
+| Search | Filters by name, note, data or text. |
+
+Thumbnails are rendered off the main thread and cached per layer snapshot.
+
+### Guides tab (tier 2)
+
+Ruler guides per canvas: add, select, delete, recolour.
+
+### Outline tab (tier 3)
+
+The diagram as an indented outline, derived from connections
+([07-lines-and-connections.md](07-lines-and-connections.md)). Editing the
+outline edits the diagram:
+
+| Key | Effect |
+|---|---|
+| Return | New sibling: a new shape connected to the same parent |
+| Tab | Indent: reconnect under the item above |
+| Shift-Tab | Outdent |
+| Typing | Edits the shape's text |
+| Drag | Reconnects, taking children along |
+
+Each of these is a command in the engine (`AddChild`, `AddSibling`,
+`Reparent`), shared with the Diagram tool, the Edit ▸ Outlining menu and the
+CLI. With auto layout on, the canvas re-flows after each one.
+
+### Selection tab (tier 3)
+
+Lists the distinct styles in use on the canvas, each with a preview and a
+count. Clicking one selects every object with that style. Toggle buttons choose
+which facets count as "the same style". It is a grouping of objects by facet
+values, shared with `diagrat styles`.
+
+## Arrange commands
+
+These menu commands belong with the Alignment and Geometry inspectors and share
+their engine functions:
+
+| Group | Commands |
+|---|---|
+| Order | Bring to front, send to back, forward, backward |
+| Group | Group, ungroup; later table and subgraph operations |
+| Align and distribute | As the Alignment inspector |
+| Size | Same width, same height, same size, natural size, size to fit image |
+| Lock | Lock, unlock |
+| Grid | Align to grid |
+| Flip and rotate | As the Geometry inspector |
+
+Alignment anchors on the first object selected, which is why the selection is
+an ordered list ([02-architecture.md](02-architecture.md)).
+
+## Build order
+
+1. Geometry, Fill, Stroke: enough to prove the pattern and the property table.
+2. Font, Text Position, Line, Shadow, Shape, Alignment.
+3. Layers tab with thumbnails.
+4. Canvas Size, Canvas Fill, Grid.
+5. Image, Connections, Units, Object Data, Outline tab, Selection tab, style tray.
+6. The remainder.

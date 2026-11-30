@@ -1,0 +1,164 @@
+# 05 — Rendering
+
+Rendering turns a canvas into a picture: on screen, in a PNG, an SVG or a PDF.
+All four come from one traversal that produces one display list
+([02-architecture.md](02-architecture.md)).
+
+## Pipeline
+
+```
+Canvas snapshot
+   │  resolve    geometry: outlines, routed lines, text layout, colours
+   ▼
+Display list     ours: paths, brushes, glyph runs, images, clips, groups
+   │
+   ├─▶ vello_cpu  ─▶ PNG and other bitmaps (no GPU)
+   ├─▶ SVG writer ─▶ SVG
+   ├─▶ krilla     ─▶ PDF
+   └─▶ Masonry painter ─▶ the screen
+```
+
+The display list is deliberately small:
+
+| Item | Contents |
+|---|---|
+| `Fill` | Kurbo path, fill rule, brush (solid, gradient or image), transform |
+| `Stroke` | Kurbo path, stroke style (width, dash, cap, join), brush, transform |
+| `Glyphs` | Font, size, positioned glyphs, brush, transform |
+| `Image` | Image id, destination rectangle, opacity, sampling |
+| `PushClip` / `Pop` | Clip path |
+| `PushGroup` / `Pop` | Opacity, blend mode, optional filter (blur, drop shadow) |
+
+Anything exotic is lowered to these before it reaches a back end. A marker fill
+becomes many stroked paths; a freehand stroke becomes a perturbed path. Back
+ends therefore stay simple and agree with each other.
+
+## Drawing order
+
+1. Canvas background fill and image.
+2. Layers, back to front, skipping hidden layers (and non-printing ones when printing or exporting without the option).
+3. Within a layer, graphics back to front; groups recurse.
+4. For each graphic: shadow, fill, image, stroke, text.
+
+Two details come from OmniGraffle's shadow modes: a shadow "behind the layer"
+is drawn before any object of that layer, so all such shadows are collected in
+a first pass over the layer; a shadow "behind the object" is drawn in sequence.
+
+## Shapes
+
+Every shape resolves to a unit outline that is scaled to its bounds, then
+flipped, then rotated about its centre.
+
+| Kind | Source of the outline |
+|---|---|
+| The 47 built-in shapes | A table of outlines in unit coordinates, with each shape's default text area |
+| Adjustable shapes | Generated from parameters: arrow width and shaft ratio, star points and inner radius, arc and wedge angles |
+| Bezier shapes | The stored points and control points |
+| Custom shapes | The canvas's custom-shape table |
+| Rounded corners | Applied to the scaled outline, since the radius is in points |
+
+Some built-in shapes fill one outline and stroke another (the cylinder and
+cube, for example), and some are open paths. The table records both.
+
+**The outlines are drawn for this project.** OmniGraffle ships its outlines as
+a data file inside the application, and that file is not reused
+([18-risks-and-open-questions.md](18-risks-and-open-questions.md)).
+
+- Each shape keeps OmniGraffle's name, because documents refer to shapes by name.
+- Geometric shapes (rectangle, circle, diamond, the polygons, the triangles) are defined by their geometry and come out the same whoever draws them.
+- Drawn shapes (cloud, heart, speech bubble, puzzle piece and the like) are drawn afresh: recognisably the same thing, with the same proportions and a similar text area, and not traced.
+
+A document made in OmniGraffle therefore shows the right kind of shape in the
+right place in diagrat, with small differences in the curves of the drawn
+shapes.
+
+## Fills
+
+| Fill | Method | Tier |
+|---|---|---|
+| Solid | Brush | 1 |
+| Linear, radial, with two or three colours and a movable midpoint | Gradient brush; angle and centre mapped into the shape's frame | 1 |
+| Image: stretch, tile, natural size with offset and scale | Image brush clipped to the outline | 1 |
+| Stipple, marker, squiggle | Generated geometry clipped to the outline, seeded so that output is stable | 4 |
+| Plastic | Gradients and highlights approximating the effect | 4 |
+| Blend modes | Group with a blend mode | 4 |
+| Blur, pixelate, magnify of what lies behind | Filter group over the backdrop. The hardest item here; it needs backdrop access that not every back end has | 4 |
+
+## Strokes
+
+| Stroke | Method | Tier |
+|---|---|---|
+| Single: width, colour, 25 dash patterns, three caps, three joins | Kurbo stroke | 1 |
+| Inner, outer | Stroke at double width, clipped to the inside or the outside of the outline | 2 |
+| Double | Two strokes, or one stroke with the gap drawn over it in the gap colour | 2 |
+| Freehand | Outline perturbed by seeded noise before stroking | 4 |
+| Plastic | Layered strokes with a highlight | 4 |
+
+The 25 dash patterns are named by their lengths in OmniGraffle's own API
+(`Dash4on4off`, `Dash8on4off1on4off`, …), which gives the dash arrays directly.
+Whether the lengths scale with stroke width is checked against the oracle.
+
+## Shadows
+
+A shadow is the object's silhouette (fill, stroke and text), offset, blurred
+and tinted.
+
+- For rectangles and rounded rectangles the renderers offer a cheap, exact blurred shadow.
+- For other outlines it is a filter group with a drop-shadow effect.
+- SVG and PDF have their own means (a filter in SVG; a pre-rendered bitmap in PDF, which has no blur).
+
+## Lines
+
+Lines are routed, trimmed at the shapes they connect to, given arrowheads and
+hops, and then stroked like any path. All of that is geometry, described in
+[07-lines-and-connections.md](07-lines-and-connections.md). The renderer
+receives the finished path and the arrowhead outlines.
+
+## Text
+
+`diagrat-text` lays out a shape's text into positioned glyph runs
+([06-text.md](06-text.md)). The renderer places them in the shape's text area,
+applies vertical alignment, the shape's rotation and any separate text
+rotation, and clips when the fit mode says so.
+
+In SVG and PDF, text is written as real text with embedded or referenced fonts
+where possible, so that it stays selectable and searchable, with an option to
+convert it to outlines for exact appearance.
+
+## Colour
+
+Colours are converted to sRGB for display, using the document's ICC profiles
+where a colour refers to one (`moxcms`). Vello renders in sRGB, and no
+colour-managed output path exists in the stack, so:
+
+- wide-gamut colours are clipped on screen and in PNG;
+- PDF export can keep the original colour values and attach the profile;
+- the model keeps the original values either way, so nothing is lost on save.
+
+## Back ends
+
+| Back end | Notes and limits |
+|---|---|
+| `vello_cpu` | The reference renderer. Bitmaps are limited to 65,535 pixels a side, so very large exports are rendered in tiles. Filters must run single-threaded. |
+| SVG | Written by us. Kurbo already prints path data. Gradients, clips, groups and filters map directly. |
+| PDF (`krilla`) | Has its own path and paint types; conversion from the display list is mechanical. Supports gradients, clips, masks, blend modes and text with font subsetting. |
+| Screen | An adapter replays the display list into Masonry's painter, through the GPU sparse-strips renderer ([08-gui-shell-xilem.md](08-gui-shell-xilem.md)). Some group and filter features are not yet supported there; affected effects fall back to a bitmap rendered by `vello_cpu`. |
+
+Because the renderers are young, every display-list feature has a small test
+that renders it through each back end and compares the results. A feature a
+back end cannot draw is caught there, not by a user.
+
+## Performance
+
+- The display list is cached per graphic and per layer, keyed by snapshot identity. Editing one object rebuilds one entry.
+- The screen adapter draws only what intersects the visible region, using the spatial index.
+- At small zoom levels, tiny objects are drawn as simplified marks and text as bars.
+- Layout of text, the most expensive step, is cached by text content, fonts and available width.
+- Sidebar thumbnails are rendered on a worker with `vello_cpu` and cached.
+
+## Fidelity targets
+
+Agreement with OmniGraffle is measured by the oracle
+([16-testing-and-oracle.md](16-testing-and-oracle.md)): outline geometry and
+line routes numerically, everything else by perceptual image comparison. Each
+roadmap milestone names the share of the corpus that must match.

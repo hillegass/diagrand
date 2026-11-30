@@ -1,0 +1,116 @@
+# 15 — Platforms: Linux first, macOS as well
+
+Linux is the target. macOS is also supported, because development happens
+there and the OmniGraffle test oracle only exists there
+([16-testing-and-oracle.md](16-testing-and-oracle.md)). Windows is not planned,
+but nothing in the design rules it out.
+
+## What is portable and what is not
+
+| Layer | Linux | macOS |
+|---|---|---|
+| Headless core and `diagrat` CLI | Yes | Yes. Plain Rust with no platform code. |
+| Windowing (winit) | Wayland and X11 from one binary | Yes |
+| GPU rendering (wgpu) | Vulkan, or OpenGL ES on older hardware | Metal |
+| Fonts (Fontique) | Fontconfig | Core Text |
+| Accessibility (AccessKit) | AT-SPI | NSAccessibility |
+| Menu bar | In-window, our own widget | Native, through `muda` |
+| File dialogs (`rfd`) | XDG desktop portal | Native panels |
+| Clipboard | Our own layer, below | `NSPasteboard`, through the same trait |
+| Printing | PDF handed to the print portal | PDF handed to the system print panel |
+
+The platform-specific parts are implementations of traits defined in the core
+([02-architecture.md](02-architecture.md)). Each has a Linux implementation, a
+macOS implementation, and an in-memory one for tests.
+
+## Linux details
+
+### Display servers
+
+- One binary supports Wayland and X11; winit chooses Wayland when it is available.
+- GNOME on Wayland does not draw window decorations for the application, so winit draws them itself. The result must be checked on GNOME, KDE and at least one wlroots compositor.
+- Fractional scaling is tested at 1×, 1.25×, 1.5× and 2×.
+- Wayland does not let an application read or set its window position. Only size and maximised state are restored.
+
+### Graphics
+
+| Machine | Path |
+|---|---|
+| Any GPU with Vulkan or OpenGL ES 3 | Sparse-strips GPU renderer through wgpu. No compute shaders needed. |
+| No usable GPU (some virtual machines, remote sessions) | Software Vulkan (Mesa lavapipe). A CPU presentation path is the fallback if that is too slow. |
+| No display at all | The CLI. It renders with `vello_cpu` and needs nothing from the system. |
+
+### Clipboard
+
+Masonry offers only plain text, and nothing on Wayland without XWayland. A
+diagram editor needs more, so the application owns its clipboard.
+
+A copy offers several formats at once:
+
+| Format | Purpose |
+|---|---|
+| `application/x-diagrat-graphics` | The copied objects as a binary plist in the document schema. Used for paste within and between diagrat windows. |
+| `image/svg+xml` | Paste into vector tools and browsers. |
+| `image/png` | Paste into anything else. |
+| `text/plain` | The text of the copied objects. |
+
+Paste accepts those formats, plus images and plain text from other programs.
+
+Implementation, behind one `Clipboard` trait:
+
+- **X11**: selections through `x11rb`, with arbitrary targets.
+- **Wayland**: the standard data-device protocol, using the application's own Wayland connection obtained from winit. The data-control protocols are not enough on their own, because not every compositor offers them to ordinary applications.
+- **After winit 0.31**: winit gains a data-transfer API on both. The custom layer shrinks to a thin wrapper once Xilem has moved to it.
+
+The same trait serves the "we need to put plists on the clipboard" requirement
+that started the project: the payload is produced by `write_plist_bytes`.
+
+### Drag and drop
+
+- Inside the application (stencil to canvas, swatch to object, rows in the sidebar): our own drag session ([08-gui-shell-xilem.md](08-gui-shell-xilem.md)).
+- Files dropped from a file manager (images, documents): needs drop events that Masonry's winit driver ignores today. A small patch on the pinned fork covers X11. Wayland support arrives with winit 0.31.
+
+### Fonts
+
+OmniGraffle documents name macOS fonts, such as Helvetica Neue, that are not
+present on Linux.
+
+- A substitution table maps common macOS fonts to metric-compatible free fonts where they exist, and to a sensible default where they do not.
+- A substitution never changes the document. The original font name is kept and written back.
+- The user is told which fonts were substituted, and `diagrat check` reports it, because substituted text can wrap differently.
+- The application bundles a small set of free fonts so that new documents look the same everywhere.
+
+### Desktop integration
+
+- XDG portals, through `ashpd`: file chooser, printing, opening URLs, and the light or dark colour-scheme setting.
+- A `.desktop` file and MIME types for `.graffle`, `.gstencil` and `.gtemplate`, plus a thumbnailer that calls `diagrat render`.
+- Configuration, data and cache under the XDG base directories. Stencils and templates live in the data directory as a folder tree, as they do in OmniGraffle.
+- A search provider is a later option; OmniGraffle exposes document text and metadata to Spotlight.
+
+### Packaging
+
+| Format | Notes |
+|---|---|
+| Flatpak | Primary. Portals fit its sandbox, and it brings its own graphics runtime. |
+| AppImage | For users who want one file. |
+| `.deb` and `.rpm` | Later, built with `cargo-deb` and `cargo-generate-rpm`. |
+| Static CLI binary | `diagrat` alone, built against musl, for servers and containers. |
+
+The toolchain is installed with rustup. Xilem's `main` branch needs a Rust
+newer than most distributions package.
+
+## macOS details
+
+- The application builds and runs with the same code, using Metal through wgpu.
+- The menu bar is native: the command table that drives the in-window menus on Linux fills a `muda` menu instead.
+- Keyboard shortcuts use Command where Linux uses Control. The shortcut table stores a platform-neutral "primary" modifier.
+- The clipboard implementation can also read and write OmniGraffle's own pasteboard type, which would allow copy and paste between the two programs. This is a stretch goal that needs the pasteboard format confirmed against the real application.
+- Signing, notarisation and a `.app` bundle are not planned until there is a reason to distribute a macOS build.
+
+## What is deliberately left behind
+
+These OmniGraffle features are tied to macOS or to Omni's services and are not
+reproduced: AppleScript, LinkBack, Services, Dictation, the Touch Bar,
+OmniPresence sync, Stenciltown, and licensing. The replacements for scripting
+are the command-line tool and, later, an MCP server
+([14-cli-for-claude.md](14-cli-for-claude.md)).

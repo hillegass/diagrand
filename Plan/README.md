@@ -1,0 +1,90 @@
+# Diagrat: the plan
+
+Diagrat is a diagramming application, written in Rust on the Linebender
+libraries, that reads and writes OmniGraffle 7 documents. It targets Linux,
+also runs on macOS, and comes with a command-line tool designed so that Claude
+can build and inspect diagrams without seeing a screen.
+
+This directory is the plan for building it. Nothing here is implemented yet
+except reading and writing plists and `.graffle` containers.
+
+## The plan in six points
+
+1. **A headless core, two front ends.** Everything that makes the program a diagram editor (file format, model, geometry, text, layout, rendering, commands, undo) is a set of libraries with no window system and no GPU. The Xilem application and the `diagrat` command-line tool are both thin layers over it.
+2. **Files first.** Compatibility is measured, not assumed: every document must load, round-trip without losing anything (including data diagrat does not understand), and open again in OmniGraffle.
+3. **OmniGraffle is the test oracle.** The installed application is scripted to export reference pictures and geometry, and to open the files we write. Where the manual is silent, the application answers, and the answer becomes a test.
+4. **One renderer, many outputs.** A canvas becomes one display list, which is drawn to the screen, PNG, SVG and PDF. What Claude renders is what the user sees.
+5. **The command line leads.** Each capability is built and tested headlessly, exposed through the CLI, and only then given an interface. The product is useful, to Claude especially, long before the GUI is finished.
+6. **Xilem is used with care.** It is promising and unfinished. The plan pins a commit, keeps toolkit code in two crates, and budgets for building the menus, dialogs, trees and clipboard support it lacks.
+
+## Files
+
+| File | Subject |
+|---|---|
+| [01-scope-and-features.md](01-scope-and-features.md) | What "clone" means, the feature list in tiers, what is left out |
+| [02-architecture.md](02-architecture.md) | Crates, key decisions, how an edit flows |
+| [03-file-format.md](03-file-format.md) | Containers, schema, lossless round-tripping, versions |
+| [04-document-model.md](04-document-model.md) | The typed document: canvases, layers, graphics, style, identity |
+| [05-rendering.md](05-rendering.md) | Display list, shapes, fills, strokes, shadows, back ends |
+| [06-text.md](06-text.md) | RTF, attributed text, layout, the editing engine, variables |
+| [07-lines-and-connections.md](07-lines-and-connections.md) | Magnets, routing, arrowheads, hops, labels, the diagram as a graph |
+| [08-gui-shell-xilem.md](08-gui-shell-xilem.md) | State of Xilem and Masonry, missing widgets, application structure |
+| [09-canvas-and-tools.md](09-canvas-and-tools.md) | The canvas widget, hit testing, tools, in-place text editing |
+| [10-inspectors-and-sidebar.md](10-inspectors-and-sidebar.md) | Inspectors, the property table, the sidebar tabs |
+| [11-stencils-templates-styles.md](11-stencils-templates-styles.md) | The library, stencil browser, templates, diagram styles |
+| [12-automatic-layout.md](12-automatic-layout.md) | Hierarchical, force-directed, circular and radial layout |
+| [13-import-export.md](13-import-export.md) | Export formats and areas, DOT and other imports, printing |
+| [14-cli-for-claude.md](14-cli-for-claude.md) | The command-line tool: commands, output design, checks, live mode |
+| [15-platforms.md](15-platforms.md) | Linux specifics, macOS support, clipboard, fonts, packaging |
+| [16-testing-and-oracle.md](16-testing-and-oracle.md) | The oracle, the corpus, kinds of test, the fidelity scorecard |
+| [17-roadmap.md](17-roadmap.md) | Spikes, milestones with exit criteria, next steps |
+| [18-risks-and-open-questions.md](18-risks-and-open-questions.md) | Decisions needed, risks, open technical questions |
+
+### Research notes
+
+The plan rests on five research documents in [research/](research/). They are
+long, detailed and not polished; the plan files summarise what matters and link
+to them for the rest.
+
+| File | Contents |
+|---|---|
+| [research/manual-1-basics-tools.md](research/manual-1-basics-tools.md) | Concepts, window, canvas, layers, every tool, preferences |
+| [research/manual-2-inspectors-stencils.md](research/manual-2-inspectors-stencils.md) | Every inspector control, stencils, workspaces, presentation mode |
+| [research/manual-3-export-menus.md](research/manual-3-export-menus.md) | Templates, export, variables, import, every menu item, a command list |
+| [research/file-format.md](research/file-format.md) | The document schema, key by key, from 60 sample documents |
+| [research/linebender.md](research/linebender.md) | Xilem, Masonry, Vello, Kurbo, Parley and related crates as of 2026-11-30 |
+
+## Where to start reading
+
+| If you want to know… | Read |
+|---|---|
+| whether the approach is sound | [02](02-architecture.md), then [18](18-risks-and-open-questions.md) |
+| what gets built, and in what order | [01](01-scope-and-features.md), then [17](17-roadmap.md) |
+| how Claude will use it | [14](14-cli-for-claude.md) |
+| how hard the Xilem part is | [08](08-gui-shell-xilem.md) and [09](09-canvas-and-tools.md) |
+| how compatibility is guaranteed | [03](03-file-format.md) and [16](16-testing-and-oracle.md) |
+
+## Findings that shaped the plan
+
+| Finding | Effect |
+|---|---|
+| A `.graffle` file is a zip, a package directory or a bare plist; the plist may be XML, binary or gzip-compressed | One reader that sniffs the form ([03](03-file-format.md)) |
+| Only six kinds of graphic exist in the file; text boxes, images, labels and table cells are all shapes | A small model with roles as properties ([04](04-document-model.md)) |
+| All text is Cocoa RTF inside a string | An RTF reader and writer are required ([06](06-text.md)) |
+| The outline and automatic layout are derived from line connections; nothing stores a tree | One graph view serves the outline, layout and the CLI ([07](07-lines-and-connections.md)) |
+| Files store each line's routed path as a cache | About 970 reference routes are available for testing our router ([07](07-lines-and-connections.md)) |
+| Automatic layout uses Graphviz's engine names and parameters | Built-in engines plus an optional Graphviz adapter ([12](12-automatic-layout.md)) |
+| Xilem's last release is 13 months old, and `main` has replaced its layout and paint APIs | Pin a commit; isolate the toolkit ([08](08-gui-shell-xilem.md)) |
+| Masonry has no menus, dialogs, tabs, trees, colour picker, rich clipboard or drag and drop | A `diagrat-ui-kit` crate, budgeted explicitly ([08](08-gui-shell-xilem.md)) |
+| `vello_cpu` renders to PNG with no GPU or display | The CLI can render anywhere ([05](05-rendering.md), [14](14-cli-for-claude.md)) |
+| Nothing in the stack edits rich text, sets text on a path, or does boolean path operations | Built here, or taken from a third-party crate, late in the roadmap ([06](06-text.md), [05](05-rendering.md)) |
+
+## Status
+
+| Item | State |
+|---|---|
+| Plist reading and writing, files and memory | Done (`src/plist_io.rs`) |
+| Zipped `.graffle` reading and writing; flat reading | Done (`src/graffle.rs`) |
+| Everything else in this plan | Not started |
+| Decisions made | Xilem `main`; no reuse of OmniGraffle's outlines or bundled documents; MIT licence; private repository; improvements on OmniGraffle allowed ([18](18-risks-and-open-questions.md)) |
+| Decisions still open | Three, listed in [18](18-risks-and-open-questions.md) |

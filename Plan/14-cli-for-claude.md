@@ -1,0 +1,271 @@
+# 14 — The command-line tool, designed for Claude
+
+Claude cannot look at a window. To build or repair a diagram it needs to read
+the document as text, change it with precise commands, and confirm that the
+result looks right. This file specifies the `diagrat` command-line tool that
+makes that loop possible.
+
+The tool is not a side project bolted onto the GUI. Both are thin front ends
+over the same headless core ([02-architecture.md](02-architecture.md)): every
+edit the GUI makes is a `Command` value, and the CLI issues the same values.
+Anything the GUI can do, the CLI can do, by construction.
+
+## The loop the tool must support
+
+```
+describe  ──▶  edit  ──▶  check  ──▶  render
+   ▲                                    │
+   └────────────────────────────────────┘
+```
+
+1. **describe**: what is in this document, where, and how is it connected?
+2. **edit**: change it, by ID or name, without doing coordinate arithmetic.
+3. **check**: did that produce anything a person would see as a mistake?
+4. **render**: produce a PNG that Claude can open and look at.
+
+Steps 1 to 3 are text and cheap. Step 4 costs more tokens, so `check` exists to
+catch most problems before an image is needed.
+
+## Design rules
+
+| Rule | What it means in practice |
+|---|---|
+| Text first, JSON on request | Default output is compact text written for a reader. `--json` gives the same information with exact values and a published schema. |
+| Every object is addressable | Output always shows the ID (`#12`) and name (`@start`) needed for the next command. |
+| Mutations report their effect | An edit prints what was created, changed and left alone, plus any new warnings. Claude never has to re-describe the document to learn what its own command did. |
+| Deterministic | The same document gives byte-identical output. No timestamps, no hash-map ordering, fixed number formatting (2 decimals in text, exact in JSON). |
+| Units are stated | Every listing starts with `units: pt · origin top-left · y grows downward`. |
+| Errors teach | An error names the bad value, lists valid ones, suggests the nearest match and shows a working example. |
+| Summaries, then drill down | Large documents are summarised; truncated lists say how many items were omitted and which command shows them. |
+| Safe by default | Writes are atomic. `--dry-run` shows the effect without writing. `-o` writes elsewhere. Data the tool does not understand is preserved. |
+| No display needed | Everything, including `render`, works on a machine with no GPU and no window system. |
+
+## Addressing objects
+
+- **Canvas**: by position (`--canvas 2`) or title (`--canvas "Network"`). Default is the first.
+- **Object by ID**: `#12`, the `ID` stored in the file. IDs are unique within a canvas, not across the document, so an ID is always read together with a canvas.
+- **Object by name**: `@start`, the object's `Name` (OmniGraffle's Object Data inspector). The tool sets names when asked (`--name start`), so Claude can use handles that survive edits. The file format does not require names to be unique; a name that matches several objects is an error that lists them.
+- **Selectors**, for acting on many objects at once:
+
+| Selector | Matches |
+|---|---|
+| `shape`, `line`, `group`, `table`, `image` | objects of that kind |
+| `shape:Diamond` | shapes of a given shape type |
+| `[text~="error"]`, `[fill=#F8CECC]`, `[font.size<10]` | property tests |
+| `layer:"Notes"` | objects on a layer |
+| `connected(#3)`, `from(#3)`, `to(#3)` | graph neighbours |
+| `in(#9)` | members of a group or table |
+| `within(100,100,400,300)`, `at(250,180)` | spatial tests |
+| `A, B` and `A B` | union and intersection |
+
+## Commands
+
+### Reading
+
+| Command | Purpose |
+|---|---|
+| `info FILE` | One screen: format, version, canvases, object counts, fonts, images, warning count. |
+| `describe FILE [SELECTOR]` | The main listing: canvases, layers and objects with geometry, style and text. |
+| `show FILE OBJECT` | Everything about one object, including computed values: resolved style, absolute outline, laid-out text lines, magnet positions. |
+| `graph FILE` | The diagram as a graph: nodes, edges, components, roots, leaves, cycles. Formats: text, `--dot`, `--mermaid`, `--json`. |
+| `outline FILE` | The hierarchy as an indented tree, as in OmniGraffle's Outline tab. |
+| `relations FILE [SELECTOR]` | Spatial relations in words: what is above, below, left and right, with gaps, alignment, overlap and containment. |
+| `text FILE` | All text in reading order with IDs, for proofreading. |
+| `styles FILE` | Distinct styles and how many objects use each, which exposes inconsistencies. |
+| `diff A B` | A semantic diff: objects added, removed, moved, restyled, reconnected. |
+| `raw FILE [KEYPATH]` | The underlying plist, as an escape hatch. |
+
+### Checking and viewing
+
+| Command | Purpose |
+|---|---|
+| `check FILE` | Lint the diagram (see the list of checks below). |
+| `render FILE -o OUT` | PNG, SVG or PDF. Options: `--canvas`, `--scale`, `--region x,y,w,h`, `--object SELECTOR --pad 20`, `--annotate`. |
+| `sketch FILE` | A coarse Unicode drawing of the canvas for a quick sense of layout. |
+
+`render --annotate` exists so that an image can be tied back to the text:
+
+- `ids` draws each object's `#ID` badge beside it.
+- `grid` draws a labelled coordinate grid, so positions can be read off the picture.
+- `magnets` and `bounds` show connection points and bounding boxes.
+
+### Editing
+
+| Command | Purpose |
+|---|---|
+| `new FILE` | Create a document, optionally from a template. |
+| `add shape\|line\|text\|image\|table\|layer\|canvas` | Create one thing. |
+| `connect A B` | Draw a connected line, with `--label`, `--type`, `--head`, `--tail`. |
+| `set SELECTOR key=value …` | Change properties, such as `fill.color=#DAE8FC stroke.width=2 text="Done"`. |
+| `move`, `resize`, `rotate`, `align`, `distribute`, `order` | Arrange. |
+| `group`, `ungroup`, `duplicate`, `delete`, `relayer` | Structure. |
+| `layout` | Automatic layout: `--engine hierarchical\|force\|circular\|radial`. |
+| `stencil list\|search\|place` | Use stencils. |
+| `apply FILE SCRIPT` | Run many commands as one transaction and one write. |
+| `build SPEC -o FILE` | Create a whole diagram from a graph description. |
+| `import`, `export` | Convert from and to other formats. |
+
+Two features matter most for an agent.
+
+**Relative placement.** Claude should not compute coordinates. Placement
+options express intent, and the tool resolves them:
+
+```
+--right-of @fail --gap 40      --below #3      --centered-on @panel
+--same-size-as @save           --align-top-with #4
+```
+
+**`build` takes formats Claude already writes well.** The first input format is
+Graphviz DOT, which the clone needs anyway because OmniGraffle imports it
+([13-import-export.md](13-import-export.md)). A Mermaid flowchart subset can
+follow. Inventing a new diagram language would only add something to learn.
+
+### Discovery
+
+| Command | Purpose |
+|---|---|
+| `shapes`, `arrows`, `fonts`, `templates` | List valid names for this installation. |
+| `properties [KIND]` | Every settable property, its type, range and default. |
+| `schema` | JSON Schema for all `--json` output. |
+| `help TOPIC`, `examples` | Task-oriented help with runnable examples. |
+
+## What the output looks like
+
+The listings below are designs, not output from a working tool.
+
+`describe` gives one line per object, in drawing order within each layer:
+
+```
+$ diagrat describe flow.graffle
+flow.graffle — OmniGraffle document v16, zipped — 1 canvas, 1 layer, 7 objects
+units: pt · origin top-left · y grows downward
+
+canvas 1 "Canvas 1"   800×600 fixed   background #FFFFFF   grid 10 (snap on)
+  layer 1 "Layer 1"   visible · unlocked · prints
+    #1 @start  shape Circle     (100,40)   80×80    fill #D5E8D4  stroke #000000 1   "Start"
+    #2 @check  shape Diamond    (80,180)   120×80   fill #FFF2CC  stroke #000000 1   "Valid?"
+    #3 @save   shape Rectangle  (60,330)   160×60   fill #DAE8FC  stroke #000000 1   "Save record"
+    #4 @fail   shape Rectangle  (300,190)  160×60   fill #F8CECC  stroke #000000 1   "Show error"
+    #5         line straight    #1 → #2                           arrow none→filled
+    #6         line straight    #2 → #3    label "yes"            arrow none→filled
+    #7         line orthogonal  #2 → #4    label "no"             arrow none→filled
+
+graph: 4 nodes · 3 edges · 1 component · acyclic · roots #1 · leaves #3 #4
+check: 1 warning (run: diagrat check flow.graffle)
+```
+
+`relations` answers "where is this, relative to everything else?":
+
+```
+$ diagrat relations flow.graffle '#2'
+#2 @check "Valid?"  Diamond (80,180) 120×80  centre (140,220)
+  above      #1 "Start"         gap 60    centres aligned on x=140
+  below      #3 "Save record"   gap 70    centres aligned on x=140
+  right      #4 "Show error"    gap 100   centres aligned on y=220
+  connected  ← #1 via #5 · → #3 via #6 "yes" · → #4 via #7 "no"
+  overlaps   none
+```
+
+`check` reports each problem with a command that fixes it:
+
+```
+$ diagrat check flow.graffle
+warning text-overflow  #3 "Save record"
+    text needs 172 wide; the shape allows 150 after padding; the last word is clipped
+    fix: diagrat set flow.graffle '#3' size=190x60
+warning near-miss      #3 and #2
+    centres differ by 3 on x (143 and 140); they were probably meant to align
+    fix: diagrat align flow.graffle '#2,#3' --centers-x
+2 warnings
+```
+
+An edit says exactly what it did:
+
+```
+$ diagrat apply flow.graffle <<'EOF'
+add shape Rectangle --name retry --text "Retry" --right-of @fail --gap 40
+connect @fail @retry --label "again"
+set @retry fill.color=#E1D5E7
+EOF
+applied 3 commands to flow.graffle in 1 write
+  + #8 @retry  shape Rectangle (500,190) 160×60 "Retry"
+  + #9         line straight @fail → @retry  label "again"
+  ~ #8 fill.color  #FFFFFF → #E1D5E7
+check: 1 warning (unchanged)
+```
+
+`sketch` is deliberately rough: bounding boxes on a character grid, enough to
+see the arrangement without paying for an image.
+
+```
+$ diagrat sketch flow.graffle --cols 56
+        ┌──#1───┐
+        │ Start │
+        └───┬───┘
+        ┌───▼───┐            ┌─────#4─────┐
+        │Valid? ├────no─────▶│ Show error │
+        └───┬───┘            └────────────┘
+           yes
+      ┌─────▼─#3───┐
+      │Save record │
+      └────────────┘
+```
+
+## What `check` looks for
+
+The checks are the tool's substitute for eyesight, so they are a first-class
+feature with their own roadmap ([17-roadmap.md](17-roadmap.md)).
+
+| Group | Checks |
+|---|---|
+| Text | text clipped or overflowing its shape; text under a minimum size; low contrast against the fill; font missing on this machine (so metrics will differ) |
+| Overlap | shapes that partly overlap without being grouped; a shape completely hidden by another; a label sitting on top of a shape or another label |
+| Lines | a line passing through a shape it is not connected to; a line end close to a shape but not attached; zero-length lines; number of line crossings |
+| Layout | objects almost but not exactly aligned; uneven gaps in a row or column; one odd size among otherwise identical shapes |
+| Canvas | objects outside a fixed-size canvas or straddling a page break; content on a hidden or locked layer |
+| Graph | nodes with no connections in an otherwise connected diagram; duplicate labels |
+| Style | one-off styles that differ slightly from a common one |
+| Integrity | duplicate or dangling IDs; missing image files; invisible objects (no fill, stroke or text) |
+
+Every check has a stable name, a severity, and a `--disable` switch. `--strict`
+makes warnings set a non-zero exit status.
+
+## Working on a document that is open in the GUI
+
+`diagrat --live …` sends the same commands to a running application over a Unix
+socket in `$XDG_RUNTIME_DIR`, instead of editing a file.
+
+- The user watches Claude's edits appear, and each `apply` is one undo step.
+- `selection` reports what the user has selected, so "make these blue" works.
+- `select` highlights objects, so Claude can point at what it is describing.
+
+Later, the same command layer can be exposed as an MCP server. That is a thin
+wrapper, because commands and results are already typed and serialisable.
+
+## What this requires of the core
+
+| Requirement | Reason |
+|---|---|
+| The core has no dependency on a window system or GPU | The CLI must run in containers and over SSH. |
+| Text layout runs headlessly with real fonts | `check` needs true text sizes to detect overflow. |
+| A CPU renderer produces the same picture as the GUI | `render` must show what the user would see. |
+| Geometry queries are library functions | `relations`, `check` and `sketch` all need outlines, intersections and distances. |
+| Commands and results are serialisable types | Needed for `apply`, `--json`, `--live` and MCP. |
+
+## Shipping it to Claude
+
+- **A Claude Code skill** (`SKILL.md`) ships with the tool. It teaches the describe → edit → check → render loop, the selector syntax and the common recipes.
+- **`diagrat help agent`** prints the same guidance for any agent without the skill.
+- **An evaluation suite** drives the design: a set of tasks ("draw this flow", "fix the overlaps in this file", "add a step between A and B") that Claude attempts using only the CLI, scored by `check`, by graph comparison and by image comparison. A change to the CLI is judged by whether the scores improve.
+
+## Build order
+
+1. `info`, `describe`, `raw`, `graph`: these need only the file format and model.
+2. `render` to PNG: needs shapes, lines and text rendering.
+3. `add`, `connect`, `set`, `apply`, relative placement: needs the command layer.
+4. `check`, `relations`, `sketch`.
+5. `build` from DOT, `layout`.
+6. `--live`, then MCP.
+
+Steps 1 and 2 come before any GUI work. They make the tool useful early and
+give the project its own means of inspecting test documents.

@@ -1,0 +1,160 @@
+# 06 — Text
+
+Text is the largest subsystem the Linebender stack does not hand us ready-made.
+Parley lays text out very well. It does not read RTF, does not edit rich text,
+and does not set text along a path. Those are ours.
+
+## What the format requires
+
+Every piece of text in a document (shape labels, line labels, notes) is a
+**Cocoa RTF document stored as a string**. A typical value:
+
+```
+{\rtf1\ansi\ansicpg1252\cocoartf2578
+{\fonttbl\f0\fnil\fcharset0 HelveticaNeue;}
+{\colortbl;\red255\green255\blue255;\red83\green83\blue83;}
+{\*\expandedcolortbl;;\cssrgb\c40000\c40000\c40000;}
+\pard\qc\partightenfactor0
+\f0\fs86 \cf2 Garage}
+```
+
+Around the RTF, the shape stores how the text sits in it: alignment, vertical
+placement, padding, the text area as a fraction of the shape, the fit mode,
+wrapping, and rotation.
+
+## Layers of the text crate
+
+```
+RTF string  ⇄  AttributedText  ──▶  Parley layout  ──▶  glyph runs for the renderer
+                     ▲
+                     │
+               TextEditor  (caret, selection, composition, undo)
+```
+
+### 1. `AttributedText`
+
+Our own model: a string plus runs of character attributes and a list of
+paragraph attributes.
+
+| Level | Attributes |
+|---|---|
+| Character | Font (by PostScript name, as the file stores it), size, colour with alpha, bold and italic traits, underline, strikethrough, kerning, baseline shift, superscript and subscript, ligatures |
+| Paragraph | Alignment (left, centre, right, justified, natural), line height and leading, spacing before and after, indents, tab stops, writing direction |
+
+It supports the operations editing needs: insert, delete, replace a range, set
+an attribute over a range, and query attributes at a position.
+
+### 2. RTF reader and writer
+
+Scoped to the dialect Cocoa writes, which the corpus shows is small:
+
+| Part | Coverage |
+|---|---|
+| Header and code page | `\ansi`, `\ansicpg1252`, the old `\mac` variant |
+| Font table | Names are PostScript font names; character sets for Western, Cyrillic, Japanese, Korean and Chinese |
+| Colour table | The classic table, plus Cocoa's expanded table with colour spaces and alpha |
+| Characters | `\'hh` bytes, `\uN` Unicode, escaped braces and backslashes, line breaks within a paragraph |
+| Paragraphs | Alignment, tabs, spacing, direction |
+| Runs | Font, size, colour, bold, italic, underline, strikethrough, kerning, baseline |
+
+- Unknown control words and groups are skipped on read, as RTF intends.
+- The writer produces the same dialect, so OmniGraffle reads it back. No maintained Rust RTF writer was found; this one is a few hundred lines because the dialect is narrow.
+- Features outside the model (lists, links, attachments) are detected and reported; a text containing them is kept as its original RTF unless the user edits it.
+- Tests: every RTF string in the corpus (about 3,500) must read, and must write back to a string that reads to the same `AttributedText`.
+
+Documents from some OmniGraffle builds also carry a second, archived copy of
+each text. It is redundant; it is preserved while the text is unchanged and
+dropped when the text is edited ([03-file-format.md](03-file-format.md)).
+
+### 3. Layout
+
+`AttributedText` is handed to Parley as ranged style properties. Parley
+provides shaping, bidirectional text, line breaking, alignment and font
+fallback through Fontique.
+
+The work on our side is fitting text to shapes:
+
+| Fit mode (file keys) | Behaviour |
+|---|---|
+| Overflow (default) | Wrap at the text area's width; text may extend past the shape vertically |
+| Clip | As overflow, clipped to the shape |
+| Resize vertically (`FitText` "Vertical") | Width is fixed; the shape's height follows the text |
+| Resize fully (`FitText` "YES", `Wrap` "NO") | The shape's width and height follow the text; this is a free-standing text box |
+| Fills shape (`Flow` "Fills Shape") | Lines are broken against the shape's outline, so text fills a circle or a diamond |
+| No wrap (`Wrap` "NO") | Lines break only at explicit line breaks |
+| Follows path | See below |
+
+- The text area is the shape's default text rectangle (each built-in shape has one), or an explicit relative rectangle, inset by horizontal and vertical padding.
+- "Fills shape" needs a different width for every line. Parley's lower-level engine exposes shaping without its rectangular line model, which is the route for this.
+- Shapes that resize to their text make layout part of editing, not only of drawing: the engine re-lays-out and updates the shape's bounds as part of the command.
+
+### 4. Fonts
+
+- Fonts are looked up by PostScript name through Fontique, which uses Fontconfig on Linux and Core Text on macOS.
+- Missing fonts go through the substitution table ([15-platforms.md](15-platforms.md)). The document keeps the original name.
+- A font list for the GUI and for `diagrat fonts` comes from the same source.
+- A small set of bundled free fonts makes tests and new documents identical on every machine.
+
+### 5. The editing engine
+
+`TextEditor` is a headless object: it holds an `AttributedText`, a selection and
+a pending input-method composition, and accepts editing operations. The canvas
+widget feeds it events and draws its state
+([09-canvas-and-tools.md](09-canvas-and-tools.md)).
+
+| Area | Operations |
+|---|---|
+| Caret movement | By character, word, line, paragraph and document; visual movement in bidirectional text; with and without extending the selection |
+| Mouse | Click, double-click word, triple-click paragraph, drag, shift-click |
+| Editing | Insert, delete by character and word, replace selection, paste plain and rich text |
+| Styling | Apply or toggle an attribute over the selection; typing attributes at an empty selection |
+| Input methods | Start, update and commit a composition; report the caret rectangle |
+| Undo | Its own history during an edit; the whole edit becomes one document command when it ends |
+| Variables | Shows the raw `<%Name%>` tag while editing, the value otherwise |
+
+It is built on Parley's cursor and selection types, which work on any layout,
+and modelled on Parley's own plain-text editor.
+
+Editing arrives in two stages:
+
+1. **Single style.** One font, size and colour for the whole text. Enough for most diagram labels, and available early by reusing the existing plain editor.
+2. **Rich text.** The full engine above.
+
+Until stage 2, a text with several styles that the user edits keeps its styles
+where the edit does not touch them.
+
+## Data variables
+
+A variable is a tag in the text, such as `<%Canvas%>`, `<%Date%>` or
+`<%UserData key%>`. The manual documents 18 core variables, 10 document
+metadata variables, date format tokens and a nesting syntax
+([research/manual-3-export-menus.md](research/manual-3-export-menus.md)).
+
+- Tags are stored in the text as typed. Substitution happens at layout time, so the stored text never changes.
+- An evaluation context supplies the object, its layer, canvas and document, the page it falls on, and the current time. The clock is injected, which keeps rendering deterministic in tests.
+- On a shared layer the same text is evaluated once per canvas.
+- The manual contradicts itself on some nesting rules; the oracle decides.
+
+## Text along a path
+
+No sample document uses it and nothing in the stack supports it, so it is late
+(tier 4) and built by us: lay out one line with Parley, then place each glyph
+along the outline by arc length, rotated to the tangent, using Kurbo's
+arc-length and derivative functions. Shapes carry a glyph-anchor setting
+(centre or left) that records which of two placement rules OmniGraffle used.
+
+## Other text features
+
+| Feature | Approach | Tier |
+|---|---|---|
+| Text rotation, relative or absolute | A transform applied to the laid-out text | 4 |
+| Custom text area (offsets and size) | The relative text rectangle already in the model | 4 |
+| Convert text to shapes | Glyph outlines from the font, one Bezier shape per glyph, grouped | 4 |
+| Find and replace with regular expressions | Over `AttributedText`, preserving the styles of replaced text | 3 |
+| Spell checking | Not planned initially | — |
+| Accessibility of text being edited | AccessKit text properties, as Masonry's own editor provides | 2 |
+
+## Risks
+
+- Line breaks will not match OmniGraffle exactly: the shaping and breaking engines differ, and sometimes the fonts do. This is accepted ([18-risks-and-open-questions.md](18-risks-and-open-questions.md)). Shapes sized to their text keep their stored size on open and are re-fitted only when edited, so the difference never rearranges a document. Font substitution is reported, and `diagrat check` flags text that no longer fits.
+- Parley's API changes in most releases. Only `diagrat-text` depends on it.
