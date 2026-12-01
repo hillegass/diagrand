@@ -28,6 +28,20 @@ pub fn repository_document(name: &str) -> PathBuf {
 }
 
 /// Every well-formed document in this repository's corpus, in name order.
+/// A document kept on this machine only, under `corpus/local/`, which git
+/// ignores: the copies of probes that carry OmniGraffle's own pictures of
+/// its shapes and arrowheads. `None`, with a note, where there is no such
+/// file, so that a test can pass without it.
+pub fn local_document(name: &str) -> Option<PathBuf> {
+    let path = repository_root().join("local").join(name);
+    if path.exists() {
+        Some(path)
+    } else {
+        eprintln!("corpus/local/{name} is not on this machine; skipping what needs it");
+        None
+    }
+}
+
 pub fn repository_documents() -> Vec<PathBuf> {
     let found = documents_below(&repository_root().join("features"));
     assert!(!found.is_empty(), "the corpus has gone missing");

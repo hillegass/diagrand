@@ -13,7 +13,7 @@
 use diagrat_format::plist_io::Dictionary;
 
 use crate::color::Color;
-use crate::geometry::Vec2;
+use crate::geometry::{Point, Vec2};
 use crate::raw::{self, Fields, Node, Source, Written};
 
 /// The style of one graphic.
@@ -57,7 +57,9 @@ impl Style {
         let colors = [
             &mut self.fill.color,
             &mut self.fill.gradient_color,
+            &mut self.fill.middle_color,
             &mut self.stroke.color,
+            &mut self.stroke.gap_color,
             &mut self.shadow.color,
         ];
         for color in colors.into_iter().flatten() {
@@ -134,6 +136,14 @@ pub struct Fill {
     pub gradient_color: Option<Color>,
     /// The direction of a linear gradient, in degrees.
     pub gradient_angle: f64,
+    /// The colour between the two ends of a three-colour gradient.
+    pub middle_color: Option<Color>,
+    /// Where between the ends the gradient is halfway, from 0 to 1. `None`
+    /// is the middle.
+    pub middle_fraction: Option<f64>,
+    /// The centre of a radial gradient, from -1 to 1 across the shape with
+    /// `{0, 0}` its centre. `None` is the centre.
+    pub gradient_center: Option<Point>,
     source: Source,
 }
 
@@ -150,9 +160,20 @@ impl Node for Fill {
             kind: FillKind::from_code(raw::integer(dict, "FillType")),
             color: Color::read_key(dict, "Color"),
             gradient_color: Color::read_key(dict, "GradientColor"),
-            gradient_angle: raw::number(dict, "GradientAngle").unwrap_or(0.0),
+            // A linear gradient that states no angle runs from top to bottom.
+            gradient_angle: raw::number(dict, "GradientAngle").unwrap_or(
+                if raw::integer(dict, "FillType") == Some(2) {
+                    90.0
+                } else {
+                    0.0
+                },
+            ),
+            middle_color: Color::read_key(dict, "MiddleColor"),
+            middle_fraction: raw::number(dict, "MiddleFraction"),
+            gradient_center: raw::point(dict, "GradientCenter"),
             source: Source::read(dict, |key, value| {
-                matches!(key, "Color" | "GradientColor") && Color::understands(value)
+                matches!(key, "Color" | "GradientColor" | "MiddleColor")
+                    && Color::understands(value)
             }),
         }
     }
@@ -179,6 +200,10 @@ impl Fill {
         } else {
             fields.real_unless("GradientAngle", self.gradient_angle, 0.0);
         }
+        fields.optional_real("MiddleFraction", self.middle_fraction);
+        if let Some(center) = self.gradient_center {
+            fields.pair("GradientCenter", center.x, center.y);
+        }
         fields.finish()
     }
 
@@ -192,6 +217,10 @@ impl Fill {
         written.child(
             "GradientColor",
             self.gradient_color.as_ref().and_then(Color::write),
+        );
+        written.child(
+            "MiddleColor",
+            self.middle_color.as_ref().and_then(Color::write),
         );
         written.unless_empty(&self.source)
     }
@@ -288,6 +317,8 @@ pub struct Stroke {
     /// For a double stroke, the share of the width that is the gap between
     /// the two lines. `None` for a single stroke.
     pub gap_ratio: Option<f64>,
+    /// The colour of that gap. `None` is the default, white.
+    pub gap_color: Option<Color>,
     pub routing: Routing,
     /// The arrowhead at the last point, by name. `None` for no arrowhead.
     pub head_arrow: Option<String>,
@@ -328,6 +359,7 @@ impl Node for Stroke {
             outer: raw::flag(dict, "Outer").unwrap_or(false),
             freehand: raw::flag(dict, "FreeHand").unwrap_or(false),
             gap_ratio: raw::number(dict, "GapRatio"),
+            gap_color: Color::read_key(dict, "GapColor"),
             routing: Routing::from_keys(
                 raw::integer(dict, "LineType").unwrap_or(0),
                 raw::flag(dict, "Bezier").unwrap_or(false),
@@ -337,7 +369,7 @@ impl Node for Stroke {
             head_scale: raw::number(dict, "HeadScale").unwrap_or(1.0),
             tail_scale: raw::number(dict, "TailScale").unwrap_or(1.0),
             source: Source::read(dict, |key, value| {
-                key == "Color" && Color::understands(value)
+                matches!(key, "Color" | "GapColor") && Color::understands(value)
             }),
         }
     }
@@ -410,6 +442,7 @@ impl Stroke {
             self.canonical(),
         );
         written.child("Color", self.color.as_ref().and_then(Color::write));
+        written.child("GapColor", self.gap_color.as_ref().and_then(Color::write));
         written.unless_empty(&self.source)
     }
 }
@@ -705,5 +738,40 @@ mod tests {
         assert_eq!(written["FillType"], 2.into());
         assert_eq!(written["GradientAngle"], Value::Real(0.0));
         assert!(written.contains_key("GradientColor"));
+    }
+
+    #[test]
+    fn a_linear_gradient_with_no_angle_runs_downward() {
+        // OmniGraffle drew such a fill from top to bottom, and wrote the
+        // angle in as 90 when it saved.
+        let unstated = dict(&[("FillType", 2.into())]);
+        let fill = Fill::parse(&unstated);
+        assert_eq!(fill.gradient_angle, 90.0);
+        assert_eq!(fill.write().unwrap().dict, unstated);
+        assert_eq!(
+            Fill::parse(&dict(&[("FillType", 3.into())])).gradient_angle,
+            0.0
+        );
+    }
+
+    #[test]
+    fn a_double_stroke_keeps_the_colour_of_its_gap() {
+        let original = dict(&[
+            ("GapRatio", Value::Real(0.5)),
+            ("GapColor", color(1.0, 1.0, 0.0)),
+            ("Width", Value::Real(8.0)),
+        ]);
+        let mut stroke = Stroke::parse(&original);
+        assert_eq!(stroke.gap_ratio, Some(0.5));
+        assert!(
+            stroke
+                .gap_color
+                .as_ref()
+                .unwrap()
+                .same(&Color::srgb(1.0, 1.0, 0.0))
+        );
+        assert_eq!(stroke.write().unwrap().dict, original);
+        stroke.gap_color = None;
+        assert!(!stroke.write().unwrap().dict.contains_key("GapColor"));
     }
 }

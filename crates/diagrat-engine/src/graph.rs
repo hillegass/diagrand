@@ -300,9 +300,9 @@ mod tests {
         let mut graphic = Graphic::new(
             id,
             GraphicKind::Line(Line {
-                points: Vec::new(),
                 tail: tail.map(Connection::to),
                 head: head.map(Connection::to),
+                ..Line::default()
             }),
         );
         graphic.style.stroke.head_arrow = Some("FilledArrow".into());

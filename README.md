@@ -5,10 +5,9 @@ OmniGraffle 7 documents. It is being built for Linux, also runs on macOS, and
 comes with a command-line tool designed so that a person or an AI agent can
 understand a diagram without seeing it.
 
-It is early. The headless foundation exists: every kind of OmniGraffle
-document can be read, inspected from the command line, and written back with
-nothing lost. There is no window, no drawing and no editing from the command
-line yet.
+It is early. The headless part exists: every kind of OmniGraffle document
+can be read, inspected and drawn from the command line, and written back with
+nothing lost. There is no window yet, and no editing from the command line.
 
 ## What works today
 
@@ -16,13 +15,17 @@ line yet.
 |---|---|
 | Reading `.graffle`, `.gstencil` and `.gtemplate` | Zipped, package and flat documents, with XML, binary or gzip-compressed plists |
 | Writing | Zipped and flat documents, in the form they were read in. Packages are not written yet. |
-| The document model | Canvases, layers, shapes, lines, groups, tables, fill, stroke, shadow, text, connections and labels, for schema versions 13 to 16 |
+| The document model | Canvases, layers, shapes, lines, groups, tables, fill, stroke, shadow, text, connections and labels, for schema versions 4 to 16 |
+| Drawing | Every built-in shape and arrowhead, Bezier and custom shapes, gradients, dashes, shadows, routed lines, labels, styled text and bitmap images, as PNG, SVG or PDF |
 | Losing nothing | A document that is opened and saved comes back identical, including everything diagrat does not yet understand |
-| The `diagrat` tool | `info`, `describe`, `graph` and `raw` |
+| The `diagrat` tool | `info`, `describe`, `graph`, `raw` and `render` |
 | Undo and redo | The mechanism, with three commands so far |
 
-Documents from OmniGraffle 5 and earlier (schema versions 4 and 6) are
-recognised and declined; `diagrat raw` can still show what is in them.
+Not drawn yet: PDF images inside shapes, and the fancier fills and strokes
+(stipple and marker fills, hand-drawn strokes). `render` lists
+whatever it could not draw as the document asks. The shapes and arrowheads
+are diagrat's own drawings of what OmniGraffle names, so the drawn ones
+(cloud, heart, puzzle piece) differ a little in their curves.
 
 ## Building
 
@@ -42,6 +45,7 @@ diagrat info FILE                       one screen: format, canvases, counts, fo
 diagrat describe FILE [--canvas NAME]   every canvas, layer and object
 diagrat graph FILE [--canvas N] [--dot] the shapes that lines connect, and the lines
 diagrat raw FILE [KEYPATH] [--json]     the property list underneath
+diagrat render FILE -o OUT.png|.svg|.pdf  a picture of a canvas
 ```
 
 `describe` lists objects back to front, each with the `#ID` and `@name` used
@@ -86,6 +90,13 @@ leaves: #3 #4
 unconnected: #11
 ```
 
+`render` draws a canvas and says what it wrote and what it left out:
+
+```
+$ diagrat render corpus/features/flow.graffle -o flow.png --scale 2
+flow.graffle — canvas 1 "Flow" → flow.png  PNG 1600×1200 px (800×600 pt at 2×)
+```
+
 Text taken from a document is always printed inside quotes, with control
 characters escaped. A document is treated as data from an unknown source:
 nothing in one is ever executed, and its text cannot act on a terminal or pass
@@ -97,7 +108,9 @@ for instructions.
 crates/
   diagrat-format   plists, and the ways a document is packed on disk
   diagrat-model    the typed document, and reading and writing it without loss
-  diagrat-text     text: reading RTF
+  diagrat-text     text: reading RTF, and setting it in lines
+  diagrat-geom     shape outlines, line routes, arrowheads
+  diagrat-render   a canvas as a display list, and as SVG, PNG and PDF
   diagrat-engine   the connection graph; commands, undo and redo
   diagrat-cli      the diagrat tool
   diagrat-corpus   finds the test documents (tests only)
@@ -122,8 +135,9 @@ shipped inside it are also read in place: every one must pass through diagrat
 and come out unchanged. Those documents are never copied into this repository.
 
 OmniGraffle is also the reference for behaviour. Documents written by diagrat
-have been opened and re-saved in it, and the results are kept as tests; see
-`Plan/research/reverse-oracle.md`.
+have been opened and re-saved in it, and the results are kept as tests; the
+routes diagrat works out for lines are held to the routes OmniGraffle saved in
+its own documents. See `Plan/research/reverse-oracle.md`.
 
 ## The plan
 

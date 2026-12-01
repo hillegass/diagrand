@@ -61,7 +61,7 @@ shape" through OmniGraffle's automation, so the corpus grows without hand work.
 |---|---|
 | Documents we author, including ones saved through OmniGraffle | Yes. A document refers to built-in shapes by name and does not contain their outlines. |
 | Reference pictures and geometry of our own documents that show only our own drawing (Bezier shapes, lines, text, fills) | Yes |
-| Reference pictures of OmniGraffle's built-in shapes and arrowheads | No. They are pictures of Omni's outlines. Kept in a local cache on the Mac. |
+| Reference pictures of OmniGraffle's built-in shapes and arrowheads | No. They are pictures of Omni's outlines. Kept in a local cache on the Mac: `corpus/local/`, which git ignores. The probes `shapes2` and `arrows2` are committed with their pictures taken out. |
 | Omni's bundled documents, and pictures or text listings made from them | No. Local cache only. |
 
 The consequence is two sets of tests. Tests on committed material run

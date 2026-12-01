@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use diagrat_format::plist_io::Dictionary;
 
-use crate::geometry::Size;
+use crate::geometry::{BezPath, Rect, Size};
 use crate::graphic::Graphic;
 use crate::issue::{Issue, IssueKind};
 use crate::raw::{self, Fields, Node, Source, Written};
@@ -56,10 +56,55 @@ pub struct Canvas {
     pub horizontal_guides: Vec<f64>,
     /// The ruler scale, as OmniGraffle writes it: `1 in = 1 ft`.
     pub display_scale: Option<String>,
+    /// The outlines this canvas defines for its own shapes to name. Read
+    /// only: they are written back as they were read.
+    custom_shapes: Arc<Vec<CustomShape>>,
     source: Source,
 }
 
+/// An outline defined by a canvas, which its shapes refer to by name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CustomShape {
+    pub name: String,
+    /// The outline, in a frame whose origin is the centre of a shape's bounds
+    /// and whose unit is their full width and height.
+    pub outline: BezPath,
+    /// Where text goes, in fractions of the frame from its top left corner.
+    pub text_area: Option<Rect>,
+}
+
+impl CustomShape {
+    fn read(dict: &Dictionary) -> Option<Self> {
+        Some(Self {
+            name: raw::string(dict, "ShapeName")?,
+            outline: raw::path(dict, "StrokePath")?,
+            // Imported outlines state an empty text area, meaning none.
+            text_area: raw::rect(dict, "TextBounds")
+                .filter(|area| area.width > 0.0 && area.height > 0.0),
+        })
+    }
+}
+
 impl Canvas {
+    /// Every key of a canvas's dictionary that the model reads. In a document
+    /// of the old layout these are the keys of the root that belong to the
+    /// canvas and not to the document.
+    pub(crate) const KEYS: &[&str] = &[
+        "UniqueID",
+        "SheetTitle",
+        "CanvasSize",
+        "CanvasSizingMode",
+        "ActiveLayerIndex",
+        "VerticalGuides",
+        "HorizontalGuides",
+        "DisplayScale",
+        "ExportShapes",
+        "Layers",
+        "GraphicsList",
+        "BackgroundGraphic",
+        "GridInfo",
+    ];
+
     /// An empty canvas with one layer.
     pub fn new(id: i64, name: impl Into<String>) -> Self {
         Self {
@@ -67,6 +112,11 @@ impl Canvas {
             name: name.into(),
             ..Self::parse_shallow(&Dictionary::new(), Source::New)
         }
+    }
+
+    /// The outline a canvas defines under a name, if it defines one.
+    pub fn custom_shape(&self, name: &str) -> Option<&CustomShape> {
+        self.custom_shapes.iter().find(|shape| shape.name == name)
     }
 
     /// Every top-level graphic, back to front across all layers: the order
@@ -201,6 +251,13 @@ impl Canvas {
             horizontal_guides: raw::list(dict, "HorizontalGuides", raw::as_number)
                 .unwrap_or_default(),
             display_scale: raw::string(dict, "DisplayScale"),
+            custom_shapes: Arc::new(
+                raw::dictionaries(dict, "ExportShapes")
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(CustomShape::read)
+                    .collect(),
+            ),
             source,
         }
     }

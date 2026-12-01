@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 
-pub use kurbo::{Point, Size, Vec2};
+pub use kurbo::{BezPath, Point, Size, Vec2};
 
 /// A rectangle stored the way the file stores it: an origin and a size.
 ///

@@ -159,8 +159,157 @@ The model now uses these defaults, and the two files are a test of them
 whether a default is stated or left out. Each default was changed in turn to
 check that the test fails when one is wrong.
 
+## Third look: the picture and the routes
+
+Tier 1 needed to know what things look like, and both earlier copies already
+held the answer. A flat document saved by OmniGraffle carries a picture of its
+first canvas under the root key `!Preview`: a JPEG about 2,000 pixels wide,
+cropped to the objects with a small margin. For `flow2.graffle` that is
+OmniGraffle's own drawing of a document diagrat wrote, at 2.8 pixels to the
+point. Beside it, every line saved by OmniGraffle carries its route
+(`LogicalPath`), and the documents installed with the application hold about
+3,000 of those.
+
+From the picture of `flow2.graffle`, measured against diagrat's first render:
+
+- **An arrowhead is stroked as well as filled.** `FilledArrow` on a one-point line measured 9.9 by 7.4 points: a triangle 8 long and 6 wide, outlined by a one-point stroke with mitred corners. The arrowhead of a thicker line is outlined by a thicker stroke.
+- **The tip sits back from the end of the line**, so that the mitred point just reaches the stroke of the shape it arrives at. For `FilledArrow` on a one-point line the tip of the triangle is 1.9 points from the outline.
+- **Dashes grow with the line.** Pattern 1 on a two-point stroke repeats every 16 points, not every 8. A pattern's lengths are for a line one point wide.
+- **Pattern 1 is four on, four off**, as the name in the scripting interface says, which supports reading the pattern numbers as positions in that list.
+- **A linear gradient at 90 degrees runs from `Color` at the top to `GradientColor` at the bottom.**
+- `RoundRect` at 160 by 60 has ends that are close to half ellipses about 22 points deep. One proportion cannot say whether the outline stretches with the shape; diagrat's does for now.
+- Text in Helvetica Neue 12 sits where diagrat puts it: centred in the shape's text area.
+
+From the saved routes (`crates/diagrat-geom/tests/routes.rs` holds the router
+to these):
+
+- **A curved line is a chain of cubic curves through its points.** At each interior point the two handles are 0.283305 of the vector from the point before to the point after; the first and last points have handles of no length. Two points make a straight line. All 98 free curved routes in the installed documents follow this exactly.
+- **A line attached to a shape that has magnets takes one, even if it names none**: the magnet nearest to where a line aimed at the middle of the shape would have crossed its outline. This rule took curved routes between shapes from 86% agreement to 99.8%.
+- **An orthogonal line names no magnet but leaves from the middle of a side**: the side its nearest magnet is on, or the side that faces the other end. Between two shapes it runs out, across a bar and in.
+- **In these documents the bar is not half way between the ends.** An arrowhead pushes it away: by 2.45 points for `FilledArrow` on a one-point line, 6.95 on a four-point line. The fourth run below shows that this is how older builds routed, and that the current build puts the bar half way.
+- **A saved route already has its bends rounded** where the line has a corner radius, and the radius is cut down to fit the stubs at each end.
+- OmniGraffle's orthogonal routes begin and end with a stub of about 10 points, and a route between two shapes almost in line has a slightly slanted middle segment. Diagrat does neither.
+
+Agreement with the saved routes, counting a route as the same if it stays
+within half a point of the other all along (the orthogonal ones are mostly
+from older builds; see the fourth run):
+
+| Kind of line | The same | Of |
+|---|---|---|
+| Straight, free | 344 | 344 |
+| Straight, attached | 1,216 | 1,221 |
+| Curved, free | 98 | 98 |
+| Curved, attached | 860 | 862 |
+| Orthogonal, attached | 68 | 118 |
+
+**Labels.** In `flow2.graffle` a label at position 0.4 with offset -8 on a
+line heading right came back 8 points below the line, 0.4 of the way along the
+part between the two shapes. So the position is measured along what shows of
+the line, and a positive offset is to the left of the direction of travel.
+Whether the stroke of the shape at each end, or the arrowhead, shortens what
+is measured is not settled: one label came back half a point from where the
+simple rule puts it.
+
+## Fourth run: the three probes
+
+`shapes.graffle`, `arrows.graffle` and `strokes.graffle` were opened in
+OmniGraffle 7.26.1 and saved as `shapes2`, `arrows2` and `strokes2`. Each copy
+carries a picture of its first canvas, and `arrows2` carries the routes and
+label bounds of its other two.
+
+### Shapes
+
+Most of diagrat's first drawings were the right kind of thing. Nine were not,
+and were redrawn (still as our own drawings, from what the picture shows the
+shape to be):
+
+| Shape | What it is |
+|---|---|
+| `Patch` | A seal with a jagged edge, not a plaque. |
+| `Delete` | The "not allowed" sign: a ring with a bar across it. |
+| `Speech Bubble` | An oval balloon with a tail at the lower left. |
+| `Bolt` | A broad flash from left to right. `Lightning Bolt` is a thin one falling from the top left. |
+| `Sticky` | A note that flares toward the bottom, with curved sides. |
+| `Trapazoid` | Wide at the top. |
+| `Pentagon` | Its base is at 0.9 of the height, not the bottom of the frame. |
+| `RoundRect` | A box whose sides bow outward. It stretches with the shape, like every built-in outline. |
+| `SingleLine` | A rule across the middle, with no fill at all. |
+
+Also: `RoundedStack` is a tight stack, a fortieth of the width between cards;
+the arrow shapes have shorter heads than first drawn; and **the angles of an
+adjustable wedge or arc are bearings**, 0 straight up and growing clockwise.
+
+### Arrowheads
+
+Twenty-seven of the thirty were the right kind of thing. `HalfStickArrow` has
+its one barb on the right of the line; `SharpBackArrow` points back along the
+line, away from its end, and `SharpBackCross` is that with a bar;
+`DimensionArrow` is a stick arrow against a bar.
+
+**An arrowhead grows more slowly than its line.** Measured from the picture
+at widths 0.5, 1, 2, 4 and 6, with the stroke taken off: the head is its
+drawn size times (4 + width) / 5 for a line of one point or more, and times
+the width below that. `HeadScale` and `TailScale` multiply that. The stroke
+around the head is as wide as the line whatever the scale, and so is the
+reach of its mitred tip, which is why the tip sits back by half a point plus
+a distance that grows with the width.
+
+### Orthogonal lines
+
+The second canvas has 69 orthogonal lines between two boxes, with every
+arrowhead at two widths. **The middle bar is exactly half way between the
+ends, whatever the arrowhead.** The documents installed with OmniGraffle show
+it off centre because older builds saved them; diagrat follows the current
+build, and all 69 routes agree.
+
+The routes also show a stub at each end before the first bend, the same at
+both ends: 6 points plus the width of the line, and longer with an arrowhead
+(for `FilledArrow`, 1.9 + 3 × width longer at scale 1). In these routes the
+stubs lie along the line and change nothing. They would matter where the
+ends are too close for both; diagrat does not model them.
+
+### Labels
+
+Eight labels half way along lines between boxes with thin and thick strokes
+came back exactly where this rule puts them: **a line gives up half the
+stroke width of the shape at each end, if that stroke is wider than one
+point, and a label's position is measured along what is left.** Arrowheads
+make no difference. The same rule accounts for the half point left over in
+`flow2.graffle`. All ten labels OmniGraffle has placed for us are now
+reproduced to a hundredth of a point
+(`labels_sit_where_omnigraffle_put_them`). Widths between one and two points
+have not been tried.
+
+### Strokes and fills
+
+- **Caps are 0 butt, 1 round, 2 square; joins are 0 mitre, 1 round, 2 bevel**, as guessed.
+- **The 25 dash patterns are the ones the scripting names describe, in that order**, and each grows with the width of the line.
+- **A linear gradient runs from `Color` to `GradientColor` along its angle**, 0 pointing right and 90 down. One that states no angle runs downward, and one that states no end colour ends in black; OmniGraffle writes both in on saving. A radial gradient has `Color` at its centre, and `GradientCenter` moves the centre by half the shape for each unit.
+- `MiddleFraction` moves the half-way point of a two-colour gradient. `MiddleColor` on such a gradient is ignored and dropped on saving.
+- **An inner stroke lies wholly inside the outline and an outer one wholly outside.** A double stroke is two lines with a white band between them, the band centred on the outline and `GapRatio` of the width.
+- **The picture shows no shadows**, though the copy still says the four test shapes cast them. Either the picture is drawn without shadows or something else is going on; shadows are unconfirmed.
+
+### The pictures, measured
+
+`crates/diagrat-render/tests/fidelity.rs` lays diagrat's picture of each probe
+over OmniGraffle's and scores every named graphic by the ink the two share
+(the area both paint over the area either paints). The pictures line up to
+the pixel once shadows are left out of ours.
+
+| Probe | Graphics | Mean | Lowest |
+|---|---|---|---|
+| Shapes | 59 | 0.93 | `Lightning Bolt` 0.43, `Bolt` 0.56, the stars 0.70 |
+| Strokes and fills | 82 | 0.94 | thin dotted lines, a fraction of a pixel out |
+| Arrowheads | 70 | 0.80 | the heads made of thin strokes: `BarBall` 0.39 |
+
+The geometric shapes, the gradients, caps, joins and filled arrowheads score
+0.9 and above. The low scores are the drawn shapes, which are ours, and thin
+strokes, where a quarter of a point is a third of the ink. Pictures are meant
+to be close and not identical, so these are kept as floors and not chased.
+
 ## Not yet learned
 
 - Whether unknown keys survive a pass through OmniGraffle. (None were in either document.)
 - The smallest document OmniGraffle will open.
-- What the cap, join and dash codes look like, and anything else about pictures: both runs compared files only.
+- What a shadow looks like: the saved pictures leave shadows out.
+- Label and line cuts for strokes between one and two points wide; the stubs of orthogonal lines where the ends are close.

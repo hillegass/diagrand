@@ -33,7 +33,20 @@ pub struct Document {
     pub modified: Option<String>,
     /// The names of the image files the document holds, such as `image3.png`.
     pub images: Vec<String>,
+    layout: Layout,
     source: Source,
+}
+
+/// Where a document keeps its canvases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Layout {
+    /// In a list, `Sheets`: every document since OmniGraffle 6.
+    #[default]
+    Sheets,
+    /// Schema versions 4 and 6, from OmniGraffle 5 and earlier, have one
+    /// canvas whose keys sit in the root beside the document's own. Such a
+    /// document is written back the same way while it still has one canvas.
+    Root,
 }
 
 /// A document, and what was tolerated while reading it.
@@ -48,20 +61,12 @@ pub struct Loaded {
 pub enum ModelError {
     /// The property list is not an OmniGraffle document at all.
     NotADocument(&'static str),
-    /// The document keeps its one canvas in the root, as OmniGraffle 5 and
-    /// earlier did. Diagrat does not read that layout yet.
-    LegacyLayout { version: i64 },
 }
 
 impl fmt::Display for ModelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotADocument(why) => write!(f, "not an OmniGraffle document: {why}"),
-            Self::LegacyLayout { version } => write!(
-                f,
-                "the document uses the layout of schema version {version}, \
-                 from OmniGraffle 5 or earlier, which is not supported yet"
-            ),
         }
     }
 }
@@ -85,9 +90,6 @@ impl Document {
             .ok_or(ModelError::NotADocument("the root is not a dictionary"))?;
         let version = raw::integer(dict, "GraphDocumentVersion")
             .ok_or(ModelError::NotADocument("it has no GraphDocumentVersion"))?;
-        if !dict.contains_key("Sheets") && dict.contains_key("GraphicsList") {
-            return Err(ModelError::LegacyLayout { version });
-        }
 
         let mut issues = Vec::new();
         if version > CURRENT_VERSION {
@@ -98,6 +100,33 @@ impl Document {
                      {CURRENT_VERSION}, and keeps what it does not understand"
                 ),
             ));
+        }
+
+        if !dict.contains_key("Sheets") && dict.contains_key("GraphicsList") {
+            // The old layout: one canvas, its keys in the root. The root is
+            // dealt out between the canvas and the document, and writing
+            // puts the two hands back together.
+            let (mut of_canvas, mut of_document) = (Dictionary::new(), Dictionary::new());
+            for (key, value) in dict {
+                if Canvas::KEYS.contains(&key.as_str()) {
+                    of_canvas.insert(key.clone(), value.clone());
+                } else {
+                    of_document.insert(key.clone(), value.clone());
+                }
+            }
+            let source = Source::read(&of_document, |_, _| false);
+            let mut document = Self::parse_shallow(&of_document, source);
+            document.layout = Layout::Root;
+            document
+                .canvases
+                .push(Arc::new(Canvas::read(&of_canvas, &mut issues)));
+            for issue in &mut issues {
+                if issue.kind != IssueKind::NewerVersion {
+                    issue.canvas = Some(1);
+                }
+            }
+            issues.extend(document.integrity());
+            return Ok(Loaded { document, issues });
         }
 
         let source = Source::read(dict, |key, value| {
@@ -138,6 +167,7 @@ impl Document {
             created: raw::string(dict, "CreationDate"),
             modified: raw::string(dict, "ModificationDate"),
             images: strings("ImageList"),
+            layout: Layout::Sheets,
             source,
         }
     }
@@ -171,8 +201,14 @@ impl Document {
             |dict| Self::parse_shallow(dict, Source::New).canonical(),
             self.canonical(),
         );
-        let canvases = self.canvases.iter().map(|canvas| canvas.write());
-        written.children(&self.source, "Sheets", canvases);
+        match (self.layout, self.canvases.as_slice()) {
+            (Layout::Root, [canvas]) => written.dict.extend(canvas.write().dict),
+            // The old layout has room for one canvas only.
+            _ => {
+                let canvases = self.canvases.iter().map(|canvas| canvas.write());
+                written.children(&self.source, "Sheets", canvases);
+            }
+        }
 
         let mut root = Value::Dictionary(written.dict);
         raw::sort_keys(&mut root);
@@ -188,6 +224,7 @@ impl Document {
     pub fn canonical_form(&self) -> Self {
         let mut document = self.clone();
         document.source = Source::New;
+        document.layout = Layout::Sheets;
         for canvas in &mut document.canvases {
             Arc::make_mut(canvas).forget_source();
         }
@@ -428,14 +465,27 @@ mod tests {
     }
 
     #[test]
-    fn the_old_single_canvas_layout_is_declined() {
+    fn the_old_single_canvas_layout_is_read() {
         let old = Value::Dictionary(dict(&[
-            ("GraphDocumentVersion", 6.into()),
+            ("GraphDocumentVersion", 4.into()),
+            ("SheetTitle", "Only".into()),
+            ("CanvasColor", Value::Dictionary(dict(&[("w", "1".into())]))),
+            ("Creator", "someone".into()),
             ("GraphicsList", Value::Array(Vec::new())),
         ]));
+        let loaded = Document::from_plist(&old).unwrap();
+        assert!(loaded.issues.is_empty(), "{:?}", loaded.issues);
+        let document = loaded.document;
+        assert_eq!(document.version, 4);
+        assert_eq!(document.creator.as_deref(), Some("someone"));
+        assert_eq!(document.canvases.len(), 1);
+        assert_eq!(document.canvases[0].name, "Only");
+        // Written back, the canvas is still in the root and nothing is lost.
+        assert_eq!(document.to_plist(), old);
+        // Read again, it is the same document.
         assert_eq!(
-            Document::from_plist(&old).unwrap_err(),
-            ModelError::LegacyLayout { version: 6 }
+            Document::from_plist(&document.to_plist()).unwrap().document,
+            document
         );
     }
 

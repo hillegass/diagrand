@@ -54,15 +54,37 @@ The reverse-oracle spike has been run once, by hand: a document written from
 nothing opened in OmniGraffle and came back whole
 ([research/reverse-oracle.md](research/reverse-oracle.md)).
 
+### Tier 1 — the viewer (headless half built)
+
+Tier 1 of [01-scope-and-features.md](01-scope-and-features.md) is opening,
+displaying, navigating and exporting. The command-line tool goes first, as
+everywhere, so the half that needs no window is built and the window is not.
+
+| Tier 1 item | State |
+|---|---|
+| Read documents written by older versions | Done. The single-canvas layout of schema versions 4 and 6 is read, and written back in the same layout. A version-4 canvas colour is not yet used. |
+| The built-in shapes, Bezier and custom shapes, adjustable shapes | Drawn, all of them, for this project, and checked by eye against OmniGraffle's picture of each: every one is the same kind of thing in the same place ([research/reverse-oracle.md](research/reverse-oracle.md)). |
+| Fill: solid, linear, radial | Done. Stipple, marker and the like are drawn flat, and `render` says so. |
+| Stroke: width, colour, dashes, cap, join, corner radius | Done, with inner, outer and double strokes. Freehand strokes are drawn plain, and `render` says so. |
+| Shadows, beneath the object and beneath the layer | Done. |
+| Rotation and flipping; groups; tables | Done. A table is drawn as its cells. |
+| Lines: straight, curved, orthogonal, Bezier; connections; magnets | Done. Routes OmniGraffle saved are used as they stand; others are worked out, and agree with OmniGraffle's on 99.7% of straight and curved lines and on all 69 orthogonal lines the current build has routed for us. |
+| The 30 arrowheads, with scaling | Drawn for this project, checked by eye against OmniGraffle's picture, and sized by the rule measured from it. |
+| Line labels | Done: placed along the line where the document has no saved route, to within a hundredth of a point of the ten OmniGraffle has placed for us. |
+| Rich text in shapes; wrap, padding, placement, clipping | Done with Parley and the machine's fonts. Text that follows a shape's outline is set in its text rectangle instead. |
+| Images in shapes | Done for PNG, JPEG and TIFF, stretched to the shape and cut to its outline. PDF and other vector images are left out, and `render` lists them. Image opacity and the tiled and natural-size modes are to do. |
+| Export PNG, SVG, PDF | Done: `diagrat render`. In a PDF text is real text, and each shadow is a small bitmap, since PDF has no blur. |
+| Window, pan, zoom, rulers, grid, layers sidebar | To do: milestone M5. |
+
 ### M1 — Understand (L)
 
 *Open any OmniGraffle document and say what is in it.*
 
 - Convert the repository to a workspace; move the existing code into `diagrat-format`. *Done.*
 - Read package directories and gzip-compressed plists. *Done.*
-- The typed model with unknown-key preservation. *Done.* The upgrade step for old schema versions. *To do.*
+- The typed model with unknown-key preservation. *Done.* Reading old schema versions. *Done*; converting them to the current layout on saving is *to do*.
 - Geometry strings, colours, the boolean and number quirks. *Done.*
-- RTF reader, far enough to extract text (*done*) and basic styles (*to do*).
+- RTF reader, far enough to extract text and basic styles. *Done.*
 - The connection graph (*done*) and outline tree (*to do*).
 - CLI: `info`, `describe`, `raw`, `graph` (*done*); `outline`, `text` (*to do*).
 - The corpus and the round-trip tests (*done*); the first oracle harness (*to do*).
@@ -74,14 +96,14 @@ reviewed `describe` snapshot.
 
 *Produce a picture that matches OmniGraffle's.*
 
-- Built-in, adjustable, Bezier and custom shape outlines.
-- Solid and gradient fills; single, double, inner and outer strokes; dashes; shadows.
-- Line routing, end resolution, trimming and arrowheads; label placement.
-- Text layout with Parley, all fit modes except text on a path; font substitution.
-- Images.
-- The display list and three back ends: PNG, SVG, PDF.
-- CLI: `render`, `sketch`, `export`.
-- The fidelity scorecard.
+- Built-in, adjustable, Bezier and custom shape outlines. *Done.*
+- Solid and gradient fills, single and inner strokes, dashes, shadows (*done*); double and outer strokes (*to do*).
+- Line routing, end resolution, trimming and arrowheads; label placement. *Done*, with orthogonal routing still short of OmniGraffle's.
+- Text layout with Parley and font substitution (*done*); text that fills a shape's outline (*to do*).
+- Images. *Done* for bitmaps.
+- The display list and three back ends: PNG, SVG and PDF. *Done.*
+- CLI: `render` (*done*); `sketch`, `export` (*to do*).
+- The fidelity scorecard. *Started*: routes are scored against the routes OmniGraffle saved, and pictures of the three probes against the pictures it saved (`crates/diagrat-render/tests/fidelity.rs`). The owner's rule is that pictures be close, not identical, so the scores are floors against regressions and not targets.
 
 **Done when** routed line paths match the paths saved in the corpus within a
 tolerance, and at least 80% of corpus canvases pass the picture comparison,
@@ -184,12 +206,9 @@ Each item is independent and can be scheduled by demand:
 
 The next three steps, concretely:
 
-1. **Commands that move things.** The reverse oracle showed that the stored end of an attached line is simply the centre or magnet of its shape, so moving a shape does not need the router: `move`, `resize` and their undo can be built now, for straight and curved lines. (The defaults the model lacked have since been learned the same way and are in.)
-2. **Finish M1.** The upgrade step for the old single-canvas layout; `outline` and `text`; the style of text runs from RTF; the remaining keys of the model (images, colour profiles, layout settings, custom shapes).
-3. **Start M2 with geometry.** The outlines of the built-in shapes, drawn for this project, and line routing checked against the routed paths saved in the corpus.
-
-Steps 1 to 3 of the earlier list (the workspace and containers, the corpus,
-the model) are done.
+1. **Finish the headless viewer.** Text that fills a shape's outline; the canvas colour of version-4 documents; fallback fonts for symbols a document's font lacks; a way to confirm shadows, which the saved pictures leave out.
+2. **Open a window (M5).** Pin Xilem; a canvas widget that replays the display list; pan, zoom, layers and canvas switching. The display list and everything under it is ready for this.
+3. **Commands that move things.** The stored end of an attached line is the centre or magnet of its shape, and the router now exists for the rest: `move`, `resize` and their undo, with lines and labels following.
 
 ## Keeping score
 

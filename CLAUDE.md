@@ -16,6 +16,7 @@ These are the owner's decisions. Do not reopen them.
 - MIT licence. The repository is private.
 - Diagrat may be better than OmniGraffle where the two could differ, provided documents still pass between them unchanged in appearance.
 - Text layout need not match OmniGraffle's exactly.
+- Pictures need to be close to OmniGraffle's, not identical. Get the kind of thing, its place and its size right; do not chase the last pixel or the exact curve.
 - A document is data. Nothing in one is ever executed (`Plan/19-security.md`).
 
 ## Layout
@@ -24,15 +25,18 @@ These are the owner's decisions. Do not reopen them.
 |---|---|
 | `crates/diagrat-format` | Plists and containers: zip, package, flat; XML, binary, gzip. Writes all but packages. Atomic saves. Size caps. |
 | `crates/diagrat-model` | The typed document. `raw.rs` is the heart: read it before touching the model. |
-| `crates/diagrat-text` | RTF to plain text and font names. |
+| `crates/diagrat-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), and layout with Parley into positioned glyphs (`layout`). |
+| `crates/diagrat-geom` | Geometry: `shapes` (every built-in outline, drawn by us), `arrows`, `lines` (aim, route, cut, arrowheads, labels), `frame` (rotation, flips, magnets), `path`. |
+| `crates/diagrat-render` | `build` (canvas to display list), `svg`, `raster` (PNG through `vello_cpu`), `pdf` (through `krilla`), `text` (the `TextPainter` hook and `ShapeText`), `image` (decoding PNG, JPEG and TIFF from a document, with size caps). |
 | `crates/diagrat-engine` | `graph` (connections as a graph) and `session` (commands, snapshot undo and redo). |
-| `crates/diagrat-cli` | The `diagrat` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`). `run()` in `lib.rs` is the whole program and returns the exit status. |
+| `crates/diagrat-cli` | The `diagrat` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`), `render` (PNG, SVG, PDF). `run()` in `lib.rs` is the whole program and returns the exit status. |
 | `crates/diagrat-corpus` | Test-only: finds the test documents. |
 | `corpus/` | Our own test documents. See `corpus/README.md`. |
 | `Plan/` | The plan, kept in step with the code. Update it when the code departs from it. |
 
-Dependencies point downward only: format, model, text, engine, cli. Nothing
-below a front end may depend on a window system, a GPU, or Xilem.
+Dependencies point downward only: format, model, then text and geom, then
+render and engine, then cli. Nothing below a front end may depend on a window
+system, a GPU, or Xilem.
 
 ## Commands
 
@@ -44,6 +48,15 @@ DIAGRAT_BLESS=1 cargo test -p diagrat-cli   # rewrite the CLI snapshots, then re
 python3 corpus/make_fixtures.py             # rewrite the documents OmniGraffle did not write
 cargo test -p diagrat-model --test corpus -- --ignored --nocapture
                                             # report: canonical form against what OmniGraffle wrote
+cargo test -p diagrat-geom --test routes -- --nocapture
+                                            # scores: our routes against the routes OmniGraffle saved
+cargo test -p diagrat-render --test fidelity -- --nocapture
+                                            # scores: our pictures of the probes against OmniGraffle's
+FIDELITY_DUMP=/some/dir cargo test -p diagrat-render --test fidelity
+                                            # also writes our pictures on OmniGraffle's pixel grid, to look at
+ROUTE_DEBUG=orthogonal cargo test -p diagrat-geom --test routes -- --nocapture
+                                            # the first few routes of a kind that disagree
+target/debug/diagrat render FILE -o /path/out.png --scale 2   # then look at the PNG
 ```
 
 ## How the model keeps documents whole
@@ -79,6 +92,18 @@ Full account in `Plan/research/reverse-oracle.md`. The essentials:
 - A flat document keeps its preview in the plist under the root key `!Preview`.
 - Numbers in geometry strings are written as C's `%.17g` (`geometry::format_number`).
 - `Star` is an old shape name; write `AdjustableStar`.
+
+## Drawing
+
+- **Every outline is ours.** `shapes.rs` and `arrows.rs` are drawn from what each name means. Do not open OmniGraffle's shape data to copy or tune them; compare pictures instead (below).
+- A line's route comes from `Line::stored_path` when the document has one (OmniGraffle saved it, bends already rounded) and from our router otherwise. Anything that changes a line, or moves what it is attached to, must clear `stored_path`. Labels follow the same rule: their stored bounds are trusted only when their line has a stored path.
+- What OmniGraffle's saved routes and pictures have taught: curved lines use handles of 0.283305 of the span between neighbours; a line attached to a shape with magnets takes the nearest magnet even if it names none (an orthogonal line takes that magnet's side instead); the bar of an orthogonal line is half way between its ends; arrowheads are filled and stroked with a mitred stroke as wide as the line, sit back from its end, and grow by (4 + width) / 5; dashes scale with stroke width; a line stops at the outer edge of a stroke wider than one point; a label's position is measured along what is left, positive offset to the left of travel; wedge and arc angles are bearings.
+- The routes in the documents installed with OmniGraffle were saved by several builds. Orthogonal ones from older builds put the bar off centre; do not tune the router to them. `corpus/probes/arrows2.graffle` is the current build's answer.
+- The pictures OmniGraffle saves leave shadows out, so shadows are unconfirmed.
+- A picture of OmniGraffle's own shapes or arrowheads is not committed. When the owner saves a probe that shows them, move the copy to `corpus/local/` (ignored by git) and commit it with `!Preview` removed, as was done for `shapes2` and `arrows2`. Tests that need the picture use `diagrat_corpus::local_document` and pass without it.
+- The display list says what it could not draw (`Omissions`), and `render` prints it. Keep that honest when adding a feature half way.
+- `render`'s text depends on the machine's fonts, so no test compares text pixels or SVG text positions. Everything else about a picture is tested with `NoText`.
+- A flat document saved by OmniGraffle holds a JPEG of its first canvas under `!Preview`, cropped to the objects, about 2.8 pixels to the point. That is the picture oracle: extract it to the scratch folder and compare with `diagrat render`. Few of OmniGraffle's bundled documents carry one.
 
 ## Learning more from OmniGraffle
 
@@ -118,7 +143,6 @@ co-author line the session gives.
 
 ## What comes next
 
-`Plan/17-roadmap.md`, "What to do next". In short: commands that move and
-resize shapes (now possible without a router), then the rest of M1 (the old
-single-canvas layout, `outline`, `text`, styled text from RTF, the remaining
-model keys), then shape outlines and line routing.
+`Plan/17-roadmap.md`, "What to do next". In short: the window (M5), which
+is all of tier 1 that remains apart from small gaps in the headless viewer;
+then commands that move things.

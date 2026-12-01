@@ -1,0 +1,24 @@
+//! Pictures of canvases.
+//!
+//! A canvas is walked once to make a [`DisplayList`]: a short list of fills,
+//! strokes, clips and shadows in the order they are painted. Back ends turn
+//! that list into SVG or into pixels. Because every back end starts from the
+//! same list, the screen, an export and a test all show the same picture.
+//!
+//! Nothing here needs a window or a GPU.
+
+mod build;
+mod display;
+mod image;
+mod pdf;
+mod raster;
+mod svg;
+mod text;
+
+pub use build::{Options, build, build_with, dash_pattern};
+pub use display::{Brush, DisplayList, Glyph, GlyphRun, Item, Omissions, Rgba, Stop};
+pub use image::{Bitmap, DocumentImages, ImageError, Images, MAX_IMAGE_PIXELS, NoImages};
+pub use pdf::{PdfError, to_pdf};
+pub use raster::{MAX_PIXELS, MAX_SIDE, Picture, RasterError, paint, to_png};
+pub use svg::to_svg;
+pub use text::{NoText, ShapeText, TextPainter};

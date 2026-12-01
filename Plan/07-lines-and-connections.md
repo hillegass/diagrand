@@ -8,6 +8,17 @@ CLI reports are all derived from it.
 All of this is geometry with no user interface, so it lives in `diagrat-geom`
 and is tested headlessly.
 
+Built: aiming, routing of all four kinds, cutting at outlines, arrowheads and
+label placement (`crates/diagrat-geom/src/lines.rs`). Not built: line hops,
+connections to a group's members by the group's setting, and `settle`. The
+router is held to the routes OmniGraffle saved; the scores and what was
+learned from them are in
+[research/reverse-oracle.md](research/reverse-oracle.md), which corrects this
+file in three places: a line attached to a shape with magnets takes the
+nearest one even when it names none; an arrowhead is stroked as well as
+filled and sits back from the end of the line; and a label's position is
+measured along the part of the line between its shapes.
+
 ## What a line stores
 
 | Stored | Meaning |

@@ -4,6 +4,16 @@ Rendering turns a canvas into a picture: on screen, in a PNG, an SVG or a PDF.
 All four come from one traversal that produces one display list
 ([02-architecture.md](02-architecture.md)).
 
+## What is built
+
+`crates/diagrat-render` builds the display list and writes SVG, PNG and PDF;
+`diagrat render` is its front end. Bitmap images in shapes are drawn. The
+screen adapter, the caches and the fills of tier 4 are not built. Two
+things differ from the design below:
+
+- A shadow is its own kind of group, `PushShadow`: what is inside is painted as its shadow and not as itself, so each graphic that casts one is listed twice. The back ends map it to a drop-shadow filter that keeps only the shadow.
+- The list records its own shortfalls. Whatever is left out or approximated (an unknown outline drawn as a rectangle, an image, a marker fill drawn flat) is listed by object, and `render` prints the list. A picture that is silently wrong is worse than one that says where it falls short.
+
 ## Pipeline
 
 ```

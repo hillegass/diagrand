@@ -55,10 +55,17 @@ The dependency arrows only point downward. `cargo deny` and a workspace test
 enforce that no crate below the front ends depends on `xilem`, `masonry`,
 `winit` or `wgpu`.
 
-Built so far: `diagrat-format`, `diagrat-model`, `diagrat-text` (reading RTF
-only), `diagrat-engine` (the graph and the session) and `diagrat-cli` (four
+Built so far: `diagrat-format`; `diagrat-model`; `diagrat-text` (reading RTF
+with its styles, and layout with Parley); `diagrat-geom` (outlines, magnets,
+line routes, arrowheads, labels); `diagrat-render` (the display list, SVG and
+PNG); `diagrat-engine` (the graph and the session); and `diagrat-cli` (five
 commands). A further crate, `diagrat-corpus`, exists only for tests: it finds
 the test documents ([16-testing-and-oracle.md](16-testing-and-oracle.md)).
+
+One departure from the table above: `diagrat-render` asks for text through a
+trait, `TextPainter`, and is handed something that knows how to set it. The
+builder of display lists therefore does not need fonts, and everything about
+a picture except its text is tested without any.
 
 ## Decisions
 

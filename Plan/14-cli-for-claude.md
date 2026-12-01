@@ -12,12 +12,12 @@ Anything the GUI can do, the CLI can do, by construction.
 
 ## What exists
 
-`diagrat info`, `describe`, `graph` (text and `--dot`) and `raw` (text and
-`--json`) are built, in `crates/diagrat-cli`. They cover step 1 of the loop
-below. Their real output for this repository's own documents is kept under
-`crates/diagrat-cli/tests/snapshots/`, which is the best place to see what the
-tool prints today. `--json` for the other commands, selectors, and everything
-that edits, checks or renders are still to come.
+`diagrat info`, `describe`, `graph` (text and `--dot`), `raw` (text and
+`--json`) and `render` (PNG, SVG and PDF) are built, in `crates/diagrat-cli`. They
+cover steps 1 and 4 of the loop below. Their real output for this repository's
+own documents is kept under `crates/diagrat-cli/tests/snapshots/`, which is
+the best place to see what the tool prints today. `--json` for the other
+commands, selectors, and everything that edits or checks are still to come.
 
 Three things were settled in building them:
 
@@ -96,7 +96,7 @@ catch most problems before an image is needed.
 | Command | Purpose |
 |---|---|
 | `check FILE` | Lint the diagram (see the list of checks below). |
-| `render FILE -o OUT` | PNG, SVG or PDF. Options: `--canvas`, `--scale`, `--region x,y,w,h`, `--object SELECTOR --pad 20`, `--annotate`. |
+| `render FILE -o OUT` | PNG, SVG or PDF. Options: `--canvas`, `--scale`, `--region x,y,w,h`, `--object SELECTOR --pad 20`, `--annotate`. *Built for PNG, SVG and PDF, with `--canvas`, `--scale`, `--format`, `--transparent` and `--hidden-layers`. It prints what it wrote, where the picture's corner is on the canvas, what it could not draw as the document asks, and which fonts it had to replace.* |
 | `sketch FILE` | A coarse Unicode drawing of the canvas for a quick sense of layout. |
 
 `render --annotate` exists so that an image can be tied back to the text:

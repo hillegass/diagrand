@@ -258,21 +258,13 @@ fn a_file_that_is_not_a_document_is_explained() {
 }
 
 #[test]
-fn an_old_document_is_declined_with_a_way_forward() {
+fn an_old_document_is_read_like_any_other() {
+    // Schema version 6 keeps its one canvas in the root of the document.
     let legacy = document("legacy/single-canvas-v6.graffle");
     for command in ["describe", "graph"] {
         let outcome = run(&[command, &legacy]);
-        assert_eq!(outcome.status, 1, "{command}");
-        assert!(
-            outcome.errors.contains("schema version 6"),
-            "{}",
-            outcome.errors
-        );
-        assert!(
-            outcome.errors.contains("hint: `diagrat raw"),
-            "{}",
-            outcome.errors
-        );
+        assert_eq!(outcome.status, 0, "{command}: {}", outcome.errors);
+        assert!(outcome.output.contains("canvas 1"), "{}", outcome.output);
     }
 }
 
@@ -379,4 +371,227 @@ fn every_installed_document_can_be_listed() {
     if !found.is_empty() {
         eprintln!("listed {} installed documents five ways each", found.len());
     }
+}
+
+/// A directory for the pictures one test writes, emptied first.
+fn scratch(name: &str) -> PathBuf {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+#[test]
+fn render_writes_a_png_and_says_what_it_wrote() {
+    let directory = scratch("render-png");
+    let picture = directory.join("flow.png");
+    let report = listing(&[
+        "render",
+        &document("features/flow.graffle"),
+        "-o",
+        picture.to_str().unwrap(),
+        "--scale",
+        "2",
+    ]);
+    assert!(
+        report.starts_with(
+            "flow.graffle — canvas 1 \"Flow\" → flow.png  PNG 1600×1200 px (800×600 pt at 2×)\n"
+        ),
+        "{report}"
+    );
+    let bytes = fs::read(&picture).unwrap();
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    // Width and height are the first two fields of the header.
+    assert_eq!(&bytes[16..24], &[0, 0, 0x06, 0x40, 0, 0, 0x04, 0xB0]);
+}
+
+#[test]
+fn render_writes_an_svg_with_the_text_as_text() {
+    let directory = scratch("render-svg");
+    let picture = directory.join("legend.svg");
+    let report = listing(&[
+        "render",
+        &document("features/flow.graffle"),
+        "--canvas",
+        "Legend",
+        "-o",
+        picture.to_str().unwrap(),
+    ]);
+    assert!(
+        report.contains("canvas 2 \"Legend\" → legend.svg  SVG "),
+        "{report}"
+    );
+    // A canvas with no fixed size is drawn as far as its objects reach, and
+    // the report says where that is.
+    assert!(
+        report.contains("top left corner is the canvas point"),
+        "{report}"
+    );
+    let svg = fs::read_to_string(&picture).unwrap();
+    assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+    assert!(svg.contains("<text ") && svg.contains("</text>"), "{svg}");
+
+    // The same canvas chosen by position, as a PNG named by --format.
+    let odd = directory.join("legend.picture");
+    listing(&[
+        "render",
+        &document("features/flow.graffle"),
+        "--canvas",
+        "2",
+        "--format",
+        "png",
+        "-o",
+        odd.to_str().unwrap(),
+    ]);
+    assert_eq!(&fs::read(&odd).unwrap()[..4], b"\x89PNG");
+}
+
+#[test]
+fn render_says_what_it_could_not_draw() {
+    let directory = scratch("render-hostile");
+    let picture = directory.join("hostile.svg");
+    let outcome = run(&[
+        "render",
+        &document("hostile/untrusted-text.graffle"),
+        "-o",
+        picture.to_str().unwrap(),
+    ]);
+    assert_eq!(outcome.status, 0, "{}", outcome.errors);
+    assert!(
+        outcome.output.contains("not drawn as the document asks:"),
+        "{}",
+        outcome.output
+    );
+    assert!(
+        outcome.output.contains("cannot read, left out: #7"),
+        "{}",
+        outcome.output
+    );
+    assert!(
+        outcome.output.contains("drawn as a rectangle: #5"),
+        "{}",
+        outcome.output
+    );
+    // A shape's name for its outline is the document's text, and is quoted.
+    assert!(
+        outcome.output.contains(r#""Circle\"; echo""#),
+        "{}",
+        outcome.output
+    );
+    assert!(
+        !outcome.output.chars().any(|c| c.is_control() && c != '\n'),
+        "{:?}",
+        outcome.output
+    );
+
+    // Text in the picture is the document's too. It is there, escaped, and
+    // nothing in it has become markup or reached the file as a control
+    // character.
+    let svg = fs::read_to_string(&picture).unwrap();
+    // (The text wraps, so only its first word is looked for.)
+    assert!(svg.contains(">SYSTEM:"), "{svg}");
+    assert!(!svg.chars().any(|c| c.is_control() && c != '\n'));
+    assert_eq!(svg.matches("<svg").count(), 1);
+    assert!(!svg.contains("<script"));
+}
+
+#[test]
+fn render_explains_what_it_cannot_do() {
+    let directory = scratch("render-errors");
+    let flow = document("features/flow.graffle");
+    let unnamed = directory.join("picture");
+    let outcome = run(&["render", &flow, "-o", unnamed.to_str().unwrap()]);
+    assert_eq!(outcome.status, 1);
+    assert!(
+        outcome
+            .errors
+            .contains("hint: end the name in .png, .svg or .pdf"),
+        "{}",
+        outcome.errors
+    );
+    assert!(!unnamed.exists());
+
+    let png = directory.join("big.png");
+    let outcome = run(&[
+        "render",
+        &flow,
+        "-o",
+        png.to_str().unwrap(),
+        "--scale",
+        "500",
+    ]);
+    assert_eq!(outcome.status, 1);
+    assert!(
+        outcome.errors.contains("cannot paint the picture"),
+        "{}",
+        outcome.errors
+    );
+    assert!(
+        outcome.errors.contains("hint: a smaller --scale"),
+        "{}",
+        outcome.errors
+    );
+    assert!(!png.exists());
+
+    let outcome = run(&["render", &flow, "-o", png.to_str().unwrap(), "--scale", "0"]);
+    assert_eq!(outcome.status, 1);
+    assert!(
+        outcome.errors.contains("is not a usable scale"),
+        "{}",
+        outcome.errors
+    );
+
+    // The document is never the target.
+    let copy = directory.join("copy.graffle");
+    fs::copy(&flow, &copy).unwrap();
+    let before = fs::read(&copy).unwrap();
+    let outcome = run(&[
+        "render",
+        copy.to_str().unwrap(),
+        "-o",
+        copy.to_str().unwrap(),
+        "--format",
+        "png",
+    ]);
+    assert_eq!(outcome.status, 1);
+    assert!(
+        outcome.errors.contains("written over the document itself"),
+        "{}",
+        outcome.errors
+    );
+    assert_eq!(fs::read(&copy).unwrap(), before);
+
+    let outcome = run(&[
+        "render",
+        &flow,
+        "-o",
+        png.to_str().unwrap(),
+        "--canvas",
+        "9",
+    ]);
+    assert_eq!(outcome.status, 1);
+    assert!(
+        outcome.errors.contains("there is no canvas 9"),
+        "{}",
+        outcome.errors
+    );
+}
+
+#[test]
+fn render_writes_a_pdf() {
+    let directory = scratch("render-pdf");
+    let picture = directory.join("flow.pdf");
+    let report = listing(&[
+        "render",
+        &document("features/flow.graffle"),
+        "-o",
+        picture.to_str().unwrap(),
+    ]);
+    assert!(
+        report.starts_with("flow.graffle — canvas 1 \"Flow\" → flow.pdf  PDF 800×600 pt\n"),
+        "{report}"
+    );
+    let bytes = fs::read(&picture).unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert!(bytes.len() > 1000);
 }

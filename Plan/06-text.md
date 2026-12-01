@@ -6,10 +6,29 @@ and does not set text along a path. Those are ours.
 
 ## What is built
 
-`crates/diagrat-text` reads RTF far enough to recover the plain text and the
-names in the font table. It has no recursion, bounds nesting and output, and
-skips destinations it does not know. All 3,496 texts in the corpus read
-cleanly through it.
+`crates/diagrat-text` has three parts, each usable alone:
+
+- `rtf` reads Cocoa's RTF, for its plain text and font names or for its styles as well. It has no recursion, bounds nesting and output, and skips destinations it does not know.
+- `attributed` is the styled text: runs of character attributes and one entry for each paragraph.
+- `layout` sets an attributed text with Parley and returns positioned glyphs with their font data, which a renderer draws without knowing Parley.
+
+All 3,516 texts in the corpus read with their styles and are set, wrapped and
+unwrapped. `diagrat-render` places the result in a shape: text area, padding,
+vertical placement, wrapping and clipping.
+
+What building it taught:
+
+- **Fontique does not look fonts up by PostScript name**, which is what documents use. The crate tries the name as a family, then reads the PostScript names of that family's faces, then falls back on an index of every installed face, then on traits read from the name. On the Mac it was built on, 27 of the corpus's 29 font names come out in exactly the named face.
+- **Two faces of one family can share every trait.** Avenir-Book and Avenir-Roman are both weight 400. Such a face is registered under a family of its own so that it can be asked for.
+- **The classic RTF colour table is in Generic RGB**, not sRGB; the expanded table says which space each colour is in. Colours keep their space and are converted for drawing.
+- Parley's line breaking for Chinese, Japanese and Thai needs its `complex-scripts` feature, which is on.
+
+Not done: tab stops; fallback to another font for a symbol the named font
+lacks (such text shows empty boxes); a table of substitutes for missing
+fonts, which all become a sans-serif; text that follows a shape's outline;
+writing RTF; editing. Nothing has been checked on Linux, where Fontique needs
+fontconfig, and line heights, superscripts and paragraph spacing follow
+guesses at Cocoa's rules that no picture has yet confirmed.
 
 One thing the corpus taught that the research had missed: text outside Latin-1
 is not always written as Unicode escapes. Under a font whose `fcharset` names
@@ -19,8 +38,6 @@ character may take two bytes, and the second can be 0x5C, a backslash. The
 reader therefore gathers each run of such escapes and decodes it as a whole,
 in the character set of the current font, using `encoding_rs`. The RTF writer
 will need the same care, or should write Unicode escapes throughout.
-
-Styles of runs, attributed text, layout and editing are still to come.
 
 ## What the format requires
 
@@ -108,7 +125,7 @@ The work on our side is fitting text to shapes:
 
 ### 4. Fonts
 
-- Fonts are looked up by PostScript name through Fontique, which uses Fontconfig on Linux and Core Text on macOS.
+- Fonts are found through Fontique, which uses Fontconfig on Linux and Core Text on macOS. It knows families and traits, not PostScript names, so the lookup by PostScript name is ours (see "What is built").
 - Missing fonts go through the substitution table ([15-platforms.md](15-platforms.md)). The document keeps the original name.
 - A font list for the GUI and for `diagrat fonts` comes from the same source.
 - A small set of bundled free fonts makes tests and new documents identical on every machine.

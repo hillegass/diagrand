@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use diagrat_format::graffle::GraffleFile;
-use diagrat_model::{Canvas, Document, GraphicKind, Issue, ModelError};
+use diagrat_model::{Canvas, Document, GraphicKind, Issue};
 use diagrat_text::rtf;
 
 use crate::text::{count, number, quote};
@@ -118,11 +118,6 @@ pub(crate) fn run(path: &Path, out: &mut String) -> Result<(), Failure> {
     let file = open_file(path)?;
     writeln!(out, "{}", display_name(path))?;
 
-    let version = file
-        .data
-        .as_dictionary()
-        .and_then(|root| root.get("GraphDocumentVersion"))
-        .and_then(|version| version.as_signed_integer());
     match Document::from_plist(&file.data) {
         Ok(loaded) => {
             write_format(out, &file, Some(loaded.document.version))?;
@@ -130,16 +125,6 @@ pub(crate) fn run(path: &Path, out: &mut String) -> Result<(), Failure> {
             write_resources(out, &file)?;
             write!(out, "  issues      ")?;
             write_issues(out, &loaded.issues, "    ")?;
-        }
-        Err(error @ ModelError::LegacyLayout { .. }) => {
-            // An old document can still be identified, if not read.
-            write_format(out, &file, version)?;
-            write_resources(out, &file)?;
-            writeln!(out, "  not read    {error}")?;
-            writeln!(
-                out,
-                "              `diagrat raw` can still show what is in it"
-            )?;
         }
         Err(error) => {
             return Err(Failure::new(format!(

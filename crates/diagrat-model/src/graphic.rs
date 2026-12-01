@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use diagrat_format::plist_io::{Dictionary, Value};
 
-use crate::geometry::{Point, Rect};
+use crate::geometry::{self, BezPath, Point, Rect};
 use crate::issue::{Issue, IssueKind};
 use crate::raw::{self, Fields, Node, Source, Written};
 use crate::style::Style;
@@ -14,6 +14,9 @@ pub const MAX_NESTING: usize = 64;
 
 /// What a graphic is. The file has few kinds: a text box, an image, a line
 /// label and a table cell are all shapes.
+// Most graphics are shapes, so boxing the largest variant would save little
+// and cost a pointer hop on every access.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum GraphicKind {
     Shape(Shape),
@@ -79,6 +82,12 @@ pub struct Shape {
     /// The name of the outline: a built-in shape such as `Circle`, or a custom
     /// shape defined on the canvas.
     pub shape: String,
+    /// What the outline needs beyond its name: the points of a Bezier shape,
+    /// the proportions of an adjustable one.
+    pub data: ShapeData,
+    /// Where text goes, as a rectangle in fractions of the frame. `None` uses
+    /// the text area that belongs to the outline.
+    pub text_area: Option<Rect>,
     pub text: TextBlock,
     pub text_placement: VerticalPlacement,
     pub text_fit: TextFit,
@@ -96,6 +105,8 @@ impl Default for Shape {
             class: ShapeClass::Ordinary,
             bounds: Rect::default(),
             shape: DEFAULT_SHAPE.into(),
+            data: ShapeData::default(),
+            text_area: None,
             text: TextBlock::default(),
             text_placement: VerticalPlacement::Middle,
             text_fit: TextFit::Overflow,
@@ -162,11 +173,116 @@ impl TextFit {
     }
 }
 
+/// What an outline needs beyond its name: the `ShapeData` dictionary.
+///
+/// Which fields mean anything depends on the shape. They are kept side by
+/// side, as the file keeps them, so that changing a shape's name loses none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapeData {
+    /// A Bezier shape's outline, as the file stores it: for each segment its
+    /// starting vertex and two control points, in a frame whose origin is the
+    /// centre of the bounds and whose unit is their full width and height.
+    pub unit_points: Vec<Point>,
+    /// Whether the Bezier outline is left open.
+    pub open: bool,
+    /// Further closed outlines of a Bezier shape, which cut holes in it.
+    pub additional_unit_points: Vec<Vec<Point>>,
+    /// The width of an adjustable arrow's head, in points.
+    pub arrow_width: Option<f64>,
+    /// The share of an adjustable arrow's height taken by its shaft.
+    pub shaft_ratio: Option<f64>,
+    /// Where an adjustable arc or wedge starts and ends, in degrees.
+    pub start_angle: Option<f64>,
+    pub end_angle: Option<f64>,
+    /// The number of points of an adjustable star.
+    pub star_points: Option<i64>,
+    /// How far in the inner corners of an adjustable star sit, from 0 to 1.
+    pub inner_radius: Option<f64>,
+    source: Source,
+}
+
+impl Default for ShapeData {
+    fn default() -> Self {
+        Self::with_source(Source::New)
+    }
+}
+
+impl Node for ShapeData {
+    fn parse(dict: &Dictionary) -> Self {
+        Self {
+            unit_points: raw::list(dict, "UnitPoints", raw::as_point).unwrap_or_default(),
+            open: raw::flag(dict, "open").unwrap_or(false),
+            additional_unit_points: raw::list(dict, "AdditionalUnitPoints", raw::as_points)
+                .unwrap_or_default(),
+            arrow_width: raw::number(dict, "width"),
+            shaft_ratio: raw::number(dict, "ratio"),
+            start_angle: raw::number(dict, "startAngle"),
+            end_angle: raw::number(dict, "endAngle"),
+            star_points: raw::integer(dict, "starPoints"),
+            inner_radius: raw::number(dict, "innerRadius"),
+            source: Source::read(dict, |_, _| false),
+        }
+    }
+
+    fn source_mut(&mut self) -> &mut Source {
+        &mut self.source
+    }
+}
+
+impl ShapeData {
+    fn canonical(&self) -> Dictionary {
+        let mut fields = Fields::default();
+        if !self.unit_points.is_empty() {
+            fields.points("UnitPoints", &self.unit_points);
+        }
+        fields.boolean_if_set("open", self.open);
+        if !self.additional_unit_points.is_empty() {
+            let outlines = self
+                .additional_unit_points
+                .iter()
+                .map(|points| {
+                    let points = points
+                        .iter()
+                        .map(|point| Value::String(geometry::format_pair(point.x, point.y)));
+                    Value::Array(points.collect())
+                })
+                .collect();
+            fields.value("AdditionalUnitPoints", Value::Array(outlines));
+        }
+        fields.optional_real("width", self.arrow_width);
+        fields.optional_real("ratio", self.shaft_ratio);
+        fields.optional_real("startAngle", self.start_angle);
+        fields.optional_real("endAngle", self.end_angle);
+        if let Some(points) = self.star_points {
+            fields.integer("starPoints", points);
+        }
+        fields.optional_real("innerRadius", self.inner_radius);
+        fields.finish()
+    }
+
+    fn write(&self) -> Option<Written> {
+        raw::merge(
+            &self.source,
+            |dict| Self::parse(dict).canonical(),
+            self.canonical(),
+        )
+        .unless_empty(&self.source)
+    }
+}
+
 /// A line: a path through points, whose ends may be attached to graphics.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Line {
     /// The tail first, the head last. Stored even for attached ends.
     pub points: Vec<Point>,
+    /// The handles of a Bezier line, two for each segment, as offsets: the
+    /// first from the segment's starting point and the second from its end.
+    pub control_points: Vec<Point>,
+    /// The route OmniGraffle saved with the line, before it is cut back at the
+    /// shapes it joins. This is a cache of what the rest of the line implies,
+    /// and is not written from here: whoever changes a line, or moves what it
+    /// is attached to, must clear it.
+    pub stored_path: Option<BezPath>,
     /// What the first point is attached to: the source of a connection.
     pub tail: Option<Connection>,
     /// What the last point is attached to: the destination.
@@ -571,6 +687,7 @@ impl Graphic {
         match &mut self.kind {
             GraphicKind::Shape(shape) => {
                 shape.text.source = Source::New;
+                shape.data.source = Source::New;
                 if let Some(label) = &mut shape.label_of {
                     label.source = Source::New;
                 }
@@ -651,6 +768,8 @@ impl Graphic {
                 class: shape_class.unwrap_or_default(),
                 bounds: raw::rect(dict, "Bounds").unwrap_or_default(),
                 shape: raw::string(dict, "Shape").unwrap_or_else(|| DEFAULT_SHAPE.into()),
+                data: ShapeData::parse_optional(raw::dictionary(dict, "ShapeData")),
+                text_area: raw::rect(dict, "TextRelativeArea"),
                 text: TextBlock::parse_optional(raw::dictionary(dict, "Text")),
                 text_placement: match raw::integer(dict, "TextPlacement") {
                     Some(0) => VerticalPlacement::Top,
@@ -668,6 +787,8 @@ impl Graphic {
             }),
             "LineGraphic" => GraphicKind::Line(Line {
                 points: raw::list(dict, "Points", raw::as_point).unwrap_or_default(),
+                control_points: raw::list(dict, "ControlPoints", raw::as_point).unwrap_or_default(),
+                stored_path: raw::path(dict, "LogicalPath"),
                 tail: raw::dictionary(dict, "Tail").map(Connection::parse),
                 head: raw::dictionary(dict, "Head").map(Connection::parse),
             }),
@@ -686,7 +807,7 @@ impl Graphic {
         };
 
         let children: &[&str] = match &kind {
-            GraphicKind::Shape(_) => &["Style", "FontInfo", "Text", "Line"],
+            GraphicKind::Shape(_) => &["Style", "FontInfo", "Text", "Line", "ShapeData"],
             GraphicKind::Line(_) => &["Style", "FontInfo", "Tail", "Head"],
             GraphicKind::Group(_) | GraphicKind::Table(_) => &["Style", "FontInfo", "Graphics"],
             GraphicKind::Other(_) => &["Style", "FontInfo"],
@@ -747,6 +868,9 @@ impl Graphic {
                 if shape.shape != DEFAULT_SHAPE {
                     fields.string("Shape", &shape.shape);
                 }
+                if let Some(area) = &shape.text_area {
+                    fields.rect("TextRelativeArea", area);
+                }
                 fields.integer_unless(
                     "TextPlacement",
                     match shape.text_placement {
@@ -765,7 +889,12 @@ impl Graphic {
                     fields.integer("ImageID", image);
                 }
             }
-            GraphicKind::Line(line) => fields.points("Points", &line.points),
+            GraphicKind::Line(line) => {
+                fields.points("Points", &line.points);
+                if !line.control_points.is_empty() {
+                    fields.points("ControlPoints", &line.control_points);
+                }
+            }
             GraphicKind::Group(group) | GraphicKind::Table(group) => {
                 fields.yes_no_unless("GroupConnect", group.connects_as_one, false);
             }
@@ -785,6 +914,7 @@ impl Graphic {
         match &self.kind {
             GraphicKind::Shape(shape) => {
                 written.child("Text", shape.text.write());
+                written.child("ShapeData", shape.data.write());
                 written.child(
                     "Line",
                     shape.label_of.as_ref().and_then(|label| label.write()),
@@ -1039,7 +1169,7 @@ mod tests {
             GraphicKind::Line(Line {
                 points: vec![Point::new(0.0, 0.0), Point::new(50.0, 0.0)],
                 tail: Some(Connection::to(1)),
-                head: None,
+                ..Line::default()
             }),
         );
         assert_eq!(
@@ -1124,5 +1254,127 @@ mod tests {
             nested,
             "what was not read is still written"
         );
+    }
+
+    fn strings(values: &[&str]) -> Value {
+        Value::Array(values.iter().map(|&value| value.into()).collect())
+    }
+
+    #[test]
+    fn reads_what_an_outline_needs_and_writes_back_only_what_changes() {
+        let mut original = circle();
+        original.insert("Shape".into(), "Bezier".into());
+        original.insert(
+            "TextRelativeArea".into(),
+            "{{0.10000000000000001, 0.15}, {0.8, 0.7}}".into(),
+        );
+        original.insert(
+            "ShapeData".into(),
+            Value::Dictionary(dict(&[
+                (
+                    "UnitPoints",
+                    strings(&["{-0.5, 0}", "{-0.5, 0}", "{0.5, 0}", "{0.5, 0}", "{0.5, 0}"]),
+                ),
+                ("open", true.into()),
+                ("SomethingNew", 7.into()),
+            ])),
+        );
+        let graphic = Graphic::read(&original, 0, &mut Vec::new());
+        let shape = graphic.as_shape().unwrap();
+        assert_eq!(shape.data.unit_points.len(), 5);
+        assert_eq!(shape.data.unit_points[2], Point::new(0.5, 0.0));
+        assert!(shape.data.open);
+        assert_eq!(shape.text_area, Some(Rect::new(0.1, 0.15, 0.8, 0.7)));
+        assert_eq!(graphic.write().dict, original);
+
+        // Closing the outline changes one key and keeps the one diagrat
+        // does not know.
+        let mut closed = graphic.clone();
+        if let GraphicKind::Shape(shape) = &mut closed.kind {
+            shape.data.open = false;
+        }
+        let written = closed.write().dict;
+        let data = written["ShapeData"].as_dictionary().unwrap();
+        assert!(!data.contains_key("open"));
+        assert_eq!(data["SomethingNew"], Value::from(7));
+        assert_eq!(
+            data["UnitPoints"],
+            original["ShapeData"].as_dictionary().unwrap()["UnitPoints"]
+        );
+        assert_eq!(written["TextRelativeArea"], original["TextRelativeArea"]);
+    }
+
+    #[test]
+    fn a_shape_with_no_shape_data_gains_none() {
+        let original = circle();
+        let graphic = Graphic::read(&original, 0, &mut Vec::new());
+        assert_eq!(
+            graphic.as_shape().unwrap().data,
+            ShapeData::with_source(Source::Absent)
+        );
+        assert!(!graphic.write().dict.contains_key("ShapeData"));
+
+        let mut star = graphic.clone();
+        if let GraphicKind::Shape(shape) = &mut star.kind {
+            shape.data.star_points = Some(7);
+        }
+        let written = star.write().dict;
+        assert_eq!(
+            written["ShapeData"],
+            Value::Dictionary(dict(&[("starPoints", 7.into())]))
+        );
+    }
+
+    #[test]
+    fn reads_the_handles_and_the_saved_route_of_a_line() {
+        let mut original = line();
+        original.insert("ControlPoints".into(), strings(&["{10, 0}", "{-10, 5}"]));
+        let element = |kind: &str, points: &[(&str, &str)]| {
+            let mut entries = vec![("element", Value::from(kind))];
+            entries.extend(points.iter().map(|&(key, point)| (key, Value::from(point))));
+            Value::Dictionary(dict(&entries))
+        };
+        original.insert(
+            "LogicalPath".into(),
+            Value::Dictionary(dict(&[(
+                "elements",
+                Value::Array(vec![
+                    element("MOVETO", &[("point", "{10, 20}")]),
+                    element(
+                        "CURVETO",
+                        &[
+                            ("control1", "{20, 20}"),
+                            ("control2", "{100, 25.5}"),
+                            ("point", "{110, 20.5}"),
+                        ],
+                    ),
+                ]),
+            )])),
+        );
+        let graphic = Graphic::read(&original, 0, &mut Vec::new());
+        let line = graphic.as_line().unwrap();
+        assert_eq!(
+            line.control_points,
+            [Point::new(10.0, 0.0), Point::new(-10.0, 5.0)]
+        );
+        let route = line.stored_path.as_ref().unwrap();
+        assert_eq!(route.elements().len(), 2);
+        assert_eq!(graphic.write().dict, original);
+
+        // A route with a piece diagrat cannot read is not half used.
+        let mut odd = original.clone();
+        odd.insert(
+            "LogicalPath".into(),
+            Value::Dictionary(dict(&[(
+                "elements",
+                Value::Array(vec![
+                    element("MOVETO", &[("point", "{10, 20}")]),
+                    element("ARCTO", &[("point", "{110, 20.5}")]),
+                ]),
+            )])),
+        );
+        let graphic = Graphic::read(&odd, 0, &mut Vec::new());
+        assert_eq!(graphic.as_line().unwrap().stored_path, None);
+        assert_eq!(graphic.write().dict, odd);
     }
 }

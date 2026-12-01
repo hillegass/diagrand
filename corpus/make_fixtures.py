@@ -403,8 +403,254 @@ def defaults_probe():
     write("probes/defaults.graffle", document([canvas]))
 
 
+BUILT_IN_SHAPES = [
+    "Rectangle", "Circle", "RoundRect", "Diamond", "Pentagon", "Hexagon", "Octagon",
+    "HorizontalTriangle", "VerticalTriangle", "RightTriangle", "House", "Subprocess",
+    "ParallelLines", "VerticalParallelLines", "Parallelogram", "Trapazoid", "SlopedRect",
+    "Cylinder", "DisplayShape", "DocumentShape", "NoteShape", "iOSAppIcon", "Cloud", "Cross",
+    "SemiCircle", "Cube", "HorizontalBrackets", "VerticalBrackets", "RoundedStack", "AndGate",
+    "OrGate", "Heart", "Patch", "Speech Bubble", "Think Bubble", "Bolt", "Sticky",
+    "Puzzle Piece", "Delete", "SingleLine", "QuarterCircle", "QuarterArc", "Star",
+    "VerticalArrow", "HorizontalArrow", "DoubleHorizontalArrow", "Lightning Bolt",
+]
+
+ARROWHEADS = [
+    "FilledArrow", "Arrow", "FilledBall", "Ball", "FilledDoubleArrow", "DoubleArrow",
+    "FilledBox", "Box", "FilledDiamond", "Diamond", "CrowsFeet", "Fork", "StickArrow",
+    "HalfStickArrow", "DoubleStickArrow", "Bar", "UMLInheritance", "SharpArrow",
+    "SharpBackArrow", "SharpBackCross", "CrowBar", "CrowBall", "BarBall", "DoubleBar",
+    "NegativeControls", "DimensionArrow", "EmptyCenterBall", "FilledCenterBall", "UML2Socket",
+    "NonNavigable",
+]
+
+
+def shapes_probe():
+    """Asks OmniGraffle what each built-in shape looks like.
+
+    Every outline diagrat draws is its own drawing of a shape OmniGraffle
+    names. Open this in OmniGraffle and save it under another name: the copy
+    carries a picture of the canvas, which shows each shape as OmniGraffle
+    draws it, in the same place diagrat draws it. The shapes are in the order
+    of `BUILT_IN_SHAPES`, eight to a row, and each is named.
+    """
+    graphics = []
+    columns, cell_w, cell_h, w, h = 8, 58, 44, 48, 32
+
+    def place(name, shape_name, size=(w, h), **extra):
+        index = len(graphics)
+        x = 10 + (index % columns) * cell_w
+        y = 10 + (index // columns) * cell_h
+        g = shape(index + 1, (x, y, *size), shape=shape_name, fill="D9E6F2", name=name, **extra)
+        graphics.append(g)
+        return g
+
+    for name in BUILT_IN_SHAPES:
+        place(name, name)
+    # Shapes whose proportions the document sets.
+    place("AdjustableArrow", "AdjustableArrow", ShapeData={"width": 16.0, "ratio": 0.5})
+    place("AdjustableDoubleArrow", "AdjustableDoubleArrow", ShapeData={"width": 12.0, "ratio": 0.4})
+    place("AdjustableStar", "AdjustableStar", ShapeData={})
+    place("AdjustableWedge 0 to 90", "AdjustableWedge", ShapeData={"startAngle": 0.0, "endAngle": 90.0})
+    place("AdjustableArc 0 to 90", "AdjustableArc", ShapeData={"startAngle": 0.0, "endAngle": 90.0})
+    place("AdjustableWedge 45 to 270", "AdjustableWedge", ShapeData={"startAngle": 45.0, "endAngle": 270.0})
+    # The same outline at other proportions: is it stretched, or kept round?
+    g = place("RoundRect tall", "RoundRect", size=(20, 36))
+    g = place("RoundRect square", "RoundRect", size=(34, 34))
+    g = place("Rectangle corner 8", "Rectangle")
+    g["Style"]["stroke"] = {"CornerRadius": 8.0}
+    g = place("Diamond corner 5", "Diamond")
+    g["Style"]["stroke"] = {"CornerRadius": 5.0}
+    g = place("HorizontalTriangle turned 30", "HorizontalTriangle", Rotation=30.0)
+    g = place("RightTriangle flipped", "RightTriangle", HFlip="YES")
+
+    rows = (len(graphics) + columns - 1) // columns
+    size = (20 + columns * cell_w, 20 + rows * cell_h)
+    canvas = sheet(1, "Shapes", size, [layer("Layer 1")], list(reversed(graphics)))
+    write("probes/shapes.graffle", document([canvas]))
+
+
+def arrows_probe():
+    """Asks OmniGraffle what each arrowhead looks like, and how it grows.
+
+    The first canvas has every arrowhead on a line one point wide and again
+    on a line three points wide, then one arrowhead at several widths and
+    scales. The picture OmniGraffle saves with its copy shows them.
+
+    The second canvas is for the routes OmniGraffle saves, not the picture:
+    an arrowhead moves the middle bar of an orthogonal line, and the saved
+    routes will say by how much for each arrowhead and width.
+    """
+    graphics = []
+    next_id = [1]
+
+    def arrow(x, y, length, head, width=1.0, tail="0", **stroke):
+        style = {"HeadArrow": head, "TailArrow": tail, "Cap": 0}
+        if width != 1.0:
+            style["Width"] = float(width)
+        style.update(stroke)
+        g = line(next_id[0], [(x, y), (x + length, y)], stroke=style,
+                 Name="%s width %g %s" % (head, width, stroke or ""))
+        next_id[0] += 1
+        graphics.append(g)
+
+    columns, cell_w = 5, 72
+    for index, name in enumerate(ARROWHEADS):
+        arrow(12 + (index % columns) * cell_w, 14 + (index // columns) * 16, 48, name)
+    top = 14 + 6 * 16 + 14
+    for index, name in enumerate(ARROWHEADS):
+        arrow(12 + (index % columns) * cell_w, top + (index // columns) * 34, 48, name, width=3.0)
+    top += 6 * 34 + 6
+    # One arrowhead at several widths, then at several scales.
+    for index, width in enumerate([0.5, 1.0, 2.0, 4.0, 6.0]):
+        arrow(12 + index * cell_w, top + 20, 48, "FilledArrow", width=width)
+    for index, scale in enumerate([0.5, 1.0, 1.5, 2.0]):
+        arrow(12 + index * cell_w, top + 70, 48, "FilledArrow", width=2.0, HeadScale=scale)
+    arrow(12 + 4 * cell_w, top + 70, 48, "FilledArrow", width=2.0, tail="FilledArrow")
+    heads = sheet(1, "Arrowheads", (20 + columns * cell_w, top + 100), [layer("Layer 1")],
+                  list(reversed(graphics)))
+
+    # Pairs of boxes joined by an orthogonal line, the head below and to the
+    # right of the tail.
+    graphics = []
+    cases = [("FilledArrow", w, 1.0, "0") for w in (1.0, 2.0, 3.0, 4.0, 6.0)]
+    cases += [("FilledArrow", 2.0, 0.5, "0"), ("FilledArrow", 2.0, 2.0, "0"),
+              ("0", 1.0, 1.0, "FilledArrow"), ("0", 3.0, 1.0, "FilledArrow"),
+              ("0", 1.0, 1.0, "0"), ("0", 4.0, 1.0, "0")]
+    for name in ARROWHEADS[1:]:
+        cases += [(name, 1.0, 1.0, "0"), (name, 3.0, 1.0, "0")]
+    per_row = 10
+    for index, (head, width, scale, tail) in enumerate(cases):
+        x = 10 + (index % per_row) * 120
+        y = 10 + (index // per_row) * 150
+        a, b, l = next_id[0], next_id[0] + 1, next_id[0] + 2
+        next_id[0] += 3
+        graphics.append(shape(a, (x, y, 40, 20)))
+        graphics.append(shape(b, (x + 60, y + 110, 40, 20)))
+        stroke = {"HeadArrow": head, "TailArrow": tail, "LineType": 2}
+        if width != 1.0:
+            stroke["Width"] = width
+        if scale != 1.0:
+            stroke["HeadScale"] = scale
+        graphics.append(line(l, [(x + 20, y + 20), (x + 80, y + 110)], tail={"ID": a},
+                             head={"ID": b}, stroke=stroke,
+                             Name="%s width %g scale %g tail %s" % (head, width, scale, tail)))
+    rows = (len(cases) + per_row - 1) // per_row
+    bars = sheet(2, "Bars", (20 + per_row * 120, 20 + rows * 150), [layer("Layer 1")],
+                 list(reversed(graphics)))
+
+    # Where does a label go? Each line joins two boxes, one above the other,
+    # and carries a label half way along. The boxes' strokes and the line's
+    # arrowhead vary; the bounds OmniGraffle gives each label say what the
+    # label is half way along.
+    graphics = []
+    cases = [(1.0, 1.0, "0"), (1.0, 6.0, "0"), (6.0, 1.0, "0"), (6.0, 6.0, "0"),
+             (1.0, 1.0, "FilledArrow"), (1.0, 6.0, "FilledArrow"), (6.0, 6.0, "FilledArrow"),
+             (1.0, 1.0, "Ball")]
+    for index, (tail_width, head_width, head) in enumerate(cases):
+        x = 10 + index * 90
+        a, b, l, t = (next_id[0] + n for n in range(4))
+        next_id[0] += 4
+        first = shape(a, (x, 10, 60, 30))
+        first["Style"]["stroke"] = {"Width": tail_width}
+        second = shape(b, (x, 140, 60, 30))
+        second["Style"]["stroke"] = {"Width": head_width}
+        graphics += [first, second]
+        graphics.append(line(l, [(x + 30, 40), (x + 30, 140)], tail={"ID": a}, head={"ID": b},
+                             stroke={"HeadArrow": head, "TailArrow": "0"},
+                             Name="strokes %g and %g, head %s" % (tail_width, head_width, head)))
+        graphics.append(label(t, (x + 20, 83, 20, 14), "x", l, 0.5))
+    labels = sheet(3, "Labels", (20 + len(cases) * 90, 190), [layer("Layer 1")],
+                   list(reversed(graphics)))
+    write("probes/arrows.graffle", document([heads, bars, labels]))
+
+
+def strokes_probe():
+    """Asks OmniGraffle how it draws dashes, line ends, corners, gradients and
+    shadows.
+
+    The picture saved with OmniGraffle's copy answers what the file's numbers
+    do not say: which dash pattern each number is, whether dashes grow with
+    the line, which way a gradient's angle turns and which colour it starts
+    from, and how far a shadow's blur spreads.
+    """
+    graphics = []
+    next_id = [1]
+
+    def add(g):
+        g["ID"] = next_id[0]
+        next_id[0] += 1
+        graphics.append(g)
+        return g
+
+    def plain(points, name, **stroke):
+        style = {"HeadArrow": "0", "TailArrow": "0"}
+        style.update(stroke)
+        return add(line(0, points, stroke=style, Name=name))
+
+    # Every dash pattern, on a line one point wide and on one three wide.
+    for pattern in range(25):
+        y = 12 + pattern * 9
+        plain([(10, y), (150, y)], "pattern %d width 1" % pattern, Pattern=pattern, Cap=0)
+        plain([(165, y), (305, y)], "pattern %d width 3" % pattern, Pattern=pattern, Cap=0,
+              Width=3.0)
+    # The three line ends, each on a thick line beside a thin one of the
+    # same length.
+    for cap in range(3):
+        y = 20 + cap * 26
+        plain([(330, y), (400, y)], "cap %d" % cap, Cap=cap, Width=12.0,
+              Color=color(0.6, 0.6, 0.6))
+        plain([(330, y), (400, y)], "cap %d guide" % cap, Cap=0, Color=color(1, 0, 0))
+    # The three corners.
+    for join in range(3):
+        y = 110 + join * 40
+        plain([(330, y + 26), (365, y), (400, y + 26)], "join %d" % join, Join=join, Cap=0,
+              Width=12.0, Color=color(0.6, 0.6, 0.6))
+    top = 250
+    red, blue, green = color(1, 0, 0), color(0, 0, 1), color(0, 1, 0)
+    # Gradients from red to blue.
+    for index, angle in enumerate([0.0, 45.0, 90.0, 180.0, 270.0]):
+        g = add(shape(0, (10 + index * 62, top, 54, 36), name="linear %g" % angle))
+        g["Style"]["fill"] = {"Color": red, "GradientColor": blue, "FillType": 2,
+                              "GradientAngle": angle}
+    g = add(shape(0, (10 + 5 * 62, top, 54, 36), name="radial"))
+    g["Style"]["fill"] = {"Color": red, "GradientColor": blue, "FillType": 3}
+    g = add(shape(0, (10, top + 44, 54, 36), name="radial off centre"))
+    g["Style"]["fill"] = {"Color": red, "GradientColor": blue, "FillType": 3,
+                          "GradientCenter": "{-0.5, -0.5}"}
+    g = add(shape(0, (72, top + 44, 54, 36), name="linear with middle"))
+    g["Style"]["fill"] = {"Color": red, "GradientColor": blue, "MiddleColor": green,
+                          "FillType": 2, "GradientAngle": 0.0, "MiddleFraction": 0.25}
+    g = add(shape(0, (134, top + 44, 54, 36), name="linear no end colour"))
+    g["Style"]["fill"] = {"Color": red, "FillType": 2}
+    # Shadows: the default one, then offset with no blur, then a wide blur,
+    # then one that falls just beneath its shape and over the shape before it.
+    for index, (name, shadow) in enumerate([
+        ("shadow default", {}),
+        ("shadow offset 6 no blur", {"ShadowVector": "{6, 6}", "Fuzziness": 0.0}),
+        ("shadow blur 8", {"ShadowVector": "{0, 0}", "Fuzziness": 8.0}),
+        ("shadow beneath", {"ShadowVector": "{-12, 4}", "Beneath": "YES"}),
+    ]):
+        g = add(shape(0, (10 + index * 62, top + 96, 40, 28), fill="FFFFFF", name=name))
+        g["Style"]["shadow"] = shadow
+    # Strokes that are not a plain line down the middle of the outline.
+    for index, (name, stroke) in enumerate([
+        ("stroke centred 8", {"Width": 8.0}),
+        ("stroke inner 8", {"Width": 8.0, "Inner": True}),
+        ("stroke outer 8", {"Width": 8.0, "Outer": True}),
+        ("stroke double 8", {"Width": 8.0, "GapRatio": 0.5}),
+    ]):
+        g = add(shape(0, (16 + index * 70, top + 150, 46, 30), fill="D9E6F2", name=name))
+        stroke["Color"] = color(0, 0, 0, 0.5)
+        g["Style"]["stroke"] = stroke
+    canvas = sheet(1, "Strokes", (420, top + 200), [layer("Layer 1")], list(reversed(graphics)))
+    write("probes/strokes.graffle", document([canvas]))
+
+
 if __name__ == "__main__":
     flow()
     hostile()
     legacy()
     defaults_probe()
+    shapes_probe()
+    arrows_probe()
+    strokes_probe()

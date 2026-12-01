@@ -24,7 +24,7 @@
 
 use diagrat_format::plist_io::{Dictionary, Value};
 
-use crate::geometry::{self, Point, Rect, Size};
+use crate::geometry::{self, BezPath, Point, Rect, Size};
 
 /// Where a node came from.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -253,6 +253,37 @@ pub(crate) fn list<T>(
     convert: impl Fn(&Value) -> Option<T>,
 ) -> Option<Vec<T>> {
     dict.get(key)?.as_array()?.iter().map(convert).collect()
+}
+
+/// Reads an array of points.
+pub(crate) fn as_points(value: &Value) -> Option<Vec<Point>> {
+    value.as_array()?.iter().map(as_point).collect()
+}
+
+/// Reads a path as the file writes one: `{elements: [...]}`, each element a
+/// dictionary naming `MOVETO`, `LINETO`, `CURVETO` or `CLOSE` and its points.
+/// An element diagrat cannot read spoils the whole path, since a path with a
+/// piece missing is a different path.
+pub(crate) fn path(dict: &Dictionary, key: &str) -> Option<BezPath> {
+    let elements = dictionary(dict, key)?.get("elements")?.as_array()?;
+    let mut path = BezPath::new();
+    for element in elements {
+        let element = element.as_dictionary()?;
+        match element.get("element")?.as_string()? {
+            "MOVETO" => path.move_to(point(element, "point")?),
+            // A path cannot begin with anything but a move.
+            _ if path.elements().is_empty() => return None,
+            "LINETO" => path.line_to(point(element, "point")?),
+            "CURVETO" => path.curve_to(
+                point(element, "control1")?,
+                point(element, "control2")?,
+                point(element, "point")?,
+            ),
+            "CLOSE" => path.close_path(),
+            _ => return None,
+        }
+    }
+    Some(path)
 }
 
 /// The dictionary under a key, if that is what the value is.

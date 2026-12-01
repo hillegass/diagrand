@@ -14,6 +14,7 @@ mod describe;
 mod graph;
 mod info;
 mod raw;
+mod render;
 pub mod text;
 
 use std::ffi::OsString;
@@ -23,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use diagrat_format::graffle::{GraffleFile, read_graffle_file};
-use diagrat_model::{Canvas, Document, Loaded, ModelError};
+use diagrat_model::{Canvas, Document, Loaded};
 
 /// Read and inspect OmniGraffle documents.
 #[derive(Parser)]
@@ -82,6 +83,31 @@ enum Command {
         /// Write the whole subtree as JSON.
         #[arg(long, conflicts_with = "depth")]
         json: bool,
+    },
+    /// Draw a canvas as a picture: PNG, SVG or PDF.
+    ///
+    /// A canvas of fixed size is drawn whole. Any other is drawn as far as its objects reach.
+    /// The command says what it could not draw as the document asks.
+    Render {
+        file: PathBuf,
+        /// Where to write the picture. A name ending in .png, .svg or .pdf also chooses the format.
+        #[arg(short, long, value_name = "OUT")]
+        output: PathBuf,
+        /// The canvas, by position (1 is the first) or by title. The first if not given.
+        #[arg(long, value_name = "CANVAS")]
+        canvas: Option<String>,
+        /// The kind of picture, when the name of OUT does not say.
+        #[arg(long, value_enum)]
+        format: Option<render::Format>,
+        /// Pixels to the point, for PNG. 2 is twice as sharp.
+        #[arg(long, value_name = "FACTOR", default_value_t = 1.0)]
+        scale: f64,
+        /// Leave the canvas's background out, so the picture is see-through where nothing is drawn.
+        #[arg(long)]
+        transparent: bool,
+        /// Draw layers that are switched off as well.
+        #[arg(long)]
+        hidden_layers: bool,
     },
 }
 
@@ -160,6 +186,26 @@ pub fn run(
             depth,
             json,
         } => raw::run(file, keypath.as_deref(), *depth, *json, &mut listing),
+        Command::Render {
+            file,
+            output,
+            canvas,
+            format,
+            scale,
+            transparent,
+            hidden_layers,
+        } => render::run(
+            &render::Request {
+                file,
+                output,
+                canvas: canvas.as_deref(),
+                format: *format,
+                scale: *scale,
+                transparent: *transparent,
+                hidden_layers: *hidden_layers,
+            },
+            &mut listing,
+        ),
     };
 
     let result = result.and_then(|()| Ok(output.write_all(listing.as_bytes())?));
@@ -205,16 +251,8 @@ pub(crate) fn open_file(path: &Path) -> Result<GraffleFile, Failure> {
 /// Reads a file as a document.
 pub(crate) fn open_document(path: &Path) -> Result<(GraffleFile, Loaded), Failure> {
     let file = open_file(path)?;
-    let loaded = Document::from_plist(&file.data).map_err(|error| {
-        let failure = Failure::new(format!("cannot read {}: {error}", path.display()));
-        match error {
-            ModelError::LegacyLayout { .. } => failure.hint(format!(
-                "`diagrat raw {}` can still show what is in it",
-                path.display()
-            )),
-            ModelError::NotADocument(_) => failure,
-        }
-    })?;
+    let loaded = Document::from_plist(&file.data)
+        .map_err(|error| Failure::new(format!("cannot read {}: {error}", path.display())))?;
     Ok((file, loaded))
 }
 

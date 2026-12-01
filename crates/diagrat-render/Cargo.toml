@@ -1,0 +1,21 @@
+[package]
+name = "diagrat-render"
+description = "Turns a canvas into a display list, and a display list into SVG and PNG"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+diagrat-model.workspace = true
+diagrat-geom.workspace = true
+diagrat-text.workspace = true
+kurbo.workspace = true
+vello_cpu.workspace = true
+png.workspace = true
+jpeg-decoder.workspace = true
+tiff.workspace = true
+krilla.workspace = true
+
+[dev-dependencies]
+diagrat-corpus.workspace = true
+diagrat-format.workspace = true

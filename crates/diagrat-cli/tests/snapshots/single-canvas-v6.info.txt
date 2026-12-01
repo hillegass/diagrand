@@ -1,4 +1,8 @@
 single-canvas-v6.graffle
   format      OmniGraffle document, schema version 6 (flat, XML plist)
-  not read    the document uses the layout of schema version 6, from OmniGraffle 5 or earlier, which is not supported yet
-              `diagrat raw` can still show what is in it
+  canvases    1
+    1 "Canvas 1"  fixed, size not stated · 1 layer · 1 object
+  objects     1: 1 shape
+  fonts       none
+  images      none
+  issues      none

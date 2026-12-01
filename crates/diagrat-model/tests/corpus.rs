@@ -194,11 +194,47 @@ fn hostile_documents_are_read_reported_and_kept() {
 }
 
 #[test]
-fn the_old_layout_is_declined() {
+fn the_old_layout_is_read_and_written_back_as_it_was() {
+    // Schema versions 4 and 6 keep one canvas in the root of the document.
     let path = diagrat_corpus::repository_document("legacy/single-canvas-v6.graffle");
-    let file = read_graffle_file(path).unwrap();
-    assert_eq!(
-        Document::from_plist(&file.data).unwrap_err(),
-        diagrat_model::ModelError::LegacyLayout { version: 6 }
+    let graphics = round_trip(&path);
+    assert!(graphics > 0);
+
+    let file = read_graffle_file(&path).unwrap();
+    let loaded = Document::from_plist(&file.data).unwrap();
+    assert_eq!(loaded.document.version, 6);
+    assert_eq!(loaded.document.canvases.len(), 1);
+
+    // An edit to the canvas lands in the root, where the canvas lives, and
+    // no `Sheets` appears.
+    let mut edited = loaded.document.clone();
+    std::sync::Arc::make_mut(&mut edited.canvases[0]).name = "Renamed".into();
+    let written = edited.to_plist();
+    let root = written.as_dictionary().unwrap();
+    assert_eq!(root["SheetTitle"].as_string(), Some("Renamed"));
+    assert!(!root.contains_key("Sheets"));
+    let original = file.data.as_dictionary().unwrap();
+    for (key, value) in original {
+        if key != "SheetTitle" {
+            assert_eq!(&root[key.as_str()], value, "{key} changed");
+        }
+    }
+    assert_eq!(root.len(), original.len());
+
+    // A second canvas does not fit the old layout, so both go in a list.
+    let mut grown = loaded.document.clone();
+    grown
+        .canvases
+        .push(std::sync::Arc::new(diagrat_model::Canvas::new(2, "Second")));
+    let written = grown.to_plist();
+    let sheets = written.as_dictionary().unwrap()["Sheets"]
+        .as_array()
+        .unwrap();
+    assert_eq!(sheets.len(), 2);
+    assert!(
+        !written
+            .as_dictionary()
+            .unwrap()
+            .contains_key("GraphicsList")
     );
 }
