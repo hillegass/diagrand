@@ -16,6 +16,7 @@ use std::sync::Arc;
 use diagrat_model::{Canvas, Document, Rect, Vec2};
 
 use crate::arrange::{self, Effect};
+use crate::create;
 use crate::properties::{self, Value};
 
 /// One edit to a document.
@@ -57,6 +58,30 @@ pub enum Command {
         graphic: i64,
         bounds: Rect,
     },
+    /// Makes a shape on the canvas's active layer, in front of what is
+    /// there. It casts no shadow. The report names it as created.
+    AddShape {
+        canvas: usize,
+        /// The name of its outline, such as `Rectangle`.
+        shape: String,
+        bounds: Rect,
+        name: Option<String>,
+        /// Its text, in OmniGraffle's default style.
+        text: Option<String>,
+    },
+    /// Draws a line from one graphic to another, attached at both ends,
+    /// with an arrowhead at its head and, if asked, a label at its middle.
+    Connect {
+        canvas: usize,
+        /// The ID of the graphic the line starts from.
+        tail: i64,
+        /// The ID of the graphic it points to.
+        head: i64,
+        label: Option<String>,
+    },
+    /// Takes graphics away, and the labels of any lines among them. A line
+    /// that stays but was attached to one of them is let go at that end.
+    Delete { canvas: usize, graphics: Vec<i64> },
     /// Sets a property, by its name in the table of properties
     /// ([`crate::properties`]), on graphics. A matter of style set on a
     /// group is set on everything in it that it applies to. Whatever
@@ -102,6 +127,11 @@ pub enum CommandError {
         canvas: usize,
         graphic: i64,
         class: String,
+    },
+    /// New graphics go on the active layer, and it is locked.
+    LayerLocked {
+        canvas: usize,
+        layer: String,
     },
     /// The property is not one this graphic has, nor anything in it.
     DoesNotApply {
@@ -154,6 +184,9 @@ impl fmt::Display for CommandError {
                 f,
                 "graphic #{graphic} is of a kind diagrat does not know ({class:?})"
             ),
+            Self::LayerLocked { layer, .. } => {
+                write!(f, "new objects go on the layer {layer:?}, which is locked")
+            }
             Self::DoesNotApply {
                 graphic,
                 property,
@@ -179,7 +212,9 @@ pub struct Change {
     pub canvas: usize,
     /// The graphic changed, or `None` when it is the canvas itself.
     pub graphic: Option<i64>,
-    /// The property changed, such as `name`.
+    /// The property changed, such as `name`. Two are not properties:
+    /// `created` and `removed` say that the graphic was made or taken away,
+    /// and have no before or after.
     pub property: &'static str,
     pub before: Option<String>,
     pub after: Option<String>,
@@ -320,6 +355,44 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             let followed = arrange::settle(on, &changed);
             record(&mut report, *canvas, resized, followed);
         }
+        Command::AddShape {
+            canvas,
+            shape,
+            bounds,
+            name,
+            text,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let id = create::add_shape(
+                on,
+                *canvas,
+                shape,
+                *bounds,
+                name.as_deref(),
+                text.as_deref(),
+            )?;
+            note(&mut report, *canvas, &[id], "created");
+        }
+        Command::Connect {
+            canvas,
+            tail,
+            head,
+            label,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (made, followed) = create::connect(on, *canvas, *tail, *head, label.as_deref())?;
+            note(&mut report, *canvas, &made, "created");
+            record(&mut report, *canvas, Vec::new(), followed);
+        }
+        Command::Delete { canvas, graphics } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (removed, followed) = create::delete(on, *canvas, graphics)?;
+            note(&mut report, *canvas, &removed, "removed");
+            record(&mut report, *canvas, Vec::new(), followed);
+        }
         Command::Set {
             canvas,
             graphics,
@@ -338,6 +411,19 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
         }
     }
     Ok(report)
+}
+
+/// Adds to a report that graphics were created or removed.
+fn note(report: &mut ChangeReport, canvas: usize, ids: &[i64], what: &'static str) {
+    for &id in ids {
+        report.changes.push(Change {
+            canvas,
+            graphic: Some(id),
+            property: what,
+            before: None,
+            after: None,
+        });
+    }
 }
 
 /// Adds to a report what a command did, and what followed from it. A line

@@ -20,7 +20,7 @@ nothing lost. The window is a viewer so far; editing has begun on the command li
 | Losing nothing | A document that is opened and saved comes back identical, including everything diagrat does not yet understand |
 | The `diagrat` tool | `info`, `describe`, `graph`, `raw` and `render` |
 | The window | `diagrat-app [FILE]` shows a canvas with its grid and rulers, beside a list of its canvases and layers, each document in its own window; drag or scroll to move it, hold Control or Command and scroll to magnify. Menus and keyboard shortcuts open another document, export the canvas as PNG, SVG or PDF, change the magnification and switch canvases. On a Mac the menus are in the system's menu bar; elsewhere they are in the window. |
-| Changing documents | `diagrat move`, `resize` and `set`: positions, sizes, fills, strokes, arrowheads, text and more. Attached lines and their labels follow, and the document is written back with everything else as it was. Every change can be undone exactly. |
+| Changing documents | `diagrat add`, `connect`, `delete`, `move`, `resize` and `set`: new shapes placed beside others, lines that stay attached, positions, sizes, fills, strokes, arrowheads, text and more. Attached lines and their labels follow, and the document is written back with everything else as it was. Every change can be undone exactly. |
 
 Not drawn yet: the fancier fills and strokes (stipple and marker fills,
 hand-drawn strokes), and vector images other than PDF. `render` lists
@@ -42,8 +42,9 @@ The tool is then at `target/release/diagrat`, and the window at
 [Xilem](https://github.com/linebender/xilem), which Cargo fetches.
 
 On Linux the build also needs `pkg-config` and the fontconfig development
-package (`libfontconfig1-dev` on Debian and Ubuntu). The Linux build is
-checked by CI and has not yet been used by a person.
+package (`libfontconfig1-dev` on Debian and Ubuntu). CI builds and tests on Linux
+and macOS at every push; the window has not yet been used by a person on
+Linux.
 
 ## Using the tool
 
@@ -56,10 +57,14 @@ diagrat render FILE -o OUT.png|.svg|.pdf  a picture of a canvas
 diagrat move FILE '#3' @start --by 40,0   move objects; lines and labels follow
 diagrat resize FILE '#3' --width 200      give shapes or groups a new size
 diagrat set FILE '#3' fill.color=#DAE8FC text="Done"   set properties
+diagrat add FILE shape Diamond --text "Sure?" --below @save --name sure
+diagrat connect FILE @save @sure --label yes   a line that stays attached
+diagrat delete FILE '#7'                  delete objects
+diagrat apply FILE SCRIPT                 many of those at once: one change, one write
 diagrat properties                        what set takes; also: shapes, arrows
 ```
 
-`move`, `resize` and `set` change FILE in place; `-o OUT` writes elsewhere and `--dry-run`
+Every command from `move` to `delete` changes FILE in place; `-o OUT` writes elsewhere and `--dry-run`
 only says what would change.
 
 `describe` lists objects back to front, each with the `#ID` and `@name` used

@@ -46,10 +46,14 @@ shape. OmniGraffle replaced them:
 
 | End | What OmniGraffle stores in `Points` |
 |---|---|
-| Attached to a shape, no magnet, straight or curved line | The **centre** of the shape |
+| Attached to a shape, no magnet, whatever the kind of line | The **centre** of the shape |
 | Attached to a magnet | The position of the magnet |
-| Attached, orthogonal line | A point on the outline of the shape |
 | Not attached | The point as given |
+
+(An earlier version of this table said that an orthogonal line stores a point
+on the outline. That was never checked, and is wrong: the sixth run, below,
+shows the centre, and all 140 orthogonal ends without a magnet in the
+documents OmniGraffle has saved for us are at the centre of their shapes.)
 
 The documents shipped with OmniGraffle agree: of 779 straight or curved ends
 attached without a magnet, 752 are exactly at the centre of their target, and
@@ -348,7 +352,62 @@ the canvas that was in its window (432 of 640 points), so the two shapes on
 the right of each row were not seen. They use the same rules as the six that
 were.
 
+## Sixth run: a document diagrat had edited
+
+`corpus/probes/moved.graffle` was `features/flow.graffle` after four edits
+with `diagrat move` and `resize`: the diamond moved, the group moved, the
+rounded rectangle resized about its middle, the circle moved to a place.
+`moved2.graffle` is OmniGraffle's copy.
+
+**OmniGraffle kept all of it.** Every shape is where diagrat put it. The two
+straight lines have the points diagrat stored and the routes diagrat works
+out, and the label on one of them is where diagrat placed it, to the last
+digit of both coordinates. The route OmniGraffle saved for the orthogonal
+line is the one diagrat draws: out of the diamond's right corner, down, and
+into the magnet on the rectangle's left. Its picture of the canvas and
+diagrat's agree in every shape and line.
+
+**One thing diagrat had wrong.** It stored the orthogonal line's free end on
+the outline of the diamond, at (260, 200). OmniGraffle wrote the middle of
+the diamond, (200, 200), as it does for every kind of line. Diagrat now
+stores the middle (or the magnet) for an orthogonal line too.
+
+**One thing OmniGraffle did that diagrat does not.** It drew the label of the
+orthogonal line at (214, 318), away from the line and on the edge of another
+shape. That is exactly where the label would be if the line left the bottom
+of the diamond and ran down and then across: two fifths of the way along that
+route, eight points to its right. But the route OmniGraffle saved, and drew,
+leaves the diamond's right corner. So on opening a document whose line has no
+saved route, OmniGraffle seems to place labels along a first, rougher route
+and then to route the line properly without moving them. Diagrat keeps the
+label on the line.
+
+`corpus/probes/moved-routed.graffle` asked whether diagrat can prevent that.
+Its first canvas gives the orthogonal line its route, and both canvases
+store the end at the middle of the diamond. `moved-routed2.graffle` is the
+answer:
+
+| Canvas | The line in the file | Where OmniGraffle left the label |
+|---|---|---|
+| With route | Has `LogicalPath` | On the line, exactly where diagrat put it |
+| Middle only | No `LogicalPath` | Off the line, at (214, 318), as before |
+
+OmniGraffle kept the route it was given as given, corner for corner. On the
+second canvas, which it never drew (only the first was showing), the route it
+saved is the rough one: from the middle of the diamond straight down and then
+across. That is the route the label was placed along both times. So: **given
+no route, OmniGraffle makes a rough one on opening, places labels along it,
+and routes the line properly only when it draws it, leaving the labels
+behind. Given a route, it believes it.**
+
+Diagrat therefore writes the route of every line it aims again
+(`Line::set_route`), where it used only to drop the stale one. This also
+means OmniGraffle shows the route diagrat worked out until something makes
+it route the line again, which is one more reason for the router to agree
+with OmniGraffle's.
+
 ## Not yet learned
+
 
 
 - Whether unknown keys survive a pass through OmniGraffle. (None were in either document.)

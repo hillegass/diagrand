@@ -7,16 +7,22 @@
 //! its line now runs. Without the second step a document would be left with
 //! lines pointing at where shapes used to be.
 //!
+//! A line that is aimed again is also given its route as it now stands
+//! (`Line::set_route`), which is written with it. OmniGraffle, opening a
+//! document in which a line has no route, draws the line rightly but places
+//! its labels along a rougher route of its own; given the route, it keeps
+//! the labels where diagrat put them (`corpus/probes/moved-routed2.graffle`).
+//!
 //! What a line stores for an attached end is where it is aimed: the middle
-//! of the shape, or a magnet, or for an orthogonal line the point where it
-//! meets the shape. The route OmniGraffle saved with a line is a cache of
+//! of the shape, or a magnet. That is so for an orthogonal line too, though
+//! its route begins on the outline. The route OmniGraffle saved with a line is a cache of
 //! that, and is dropped whenever the line is aimed again.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use diagrat_geom::{logical_path, route};
-use diagrat_model::{Canvas, Graphic, GraphicKind, Point, Rect, Vec2};
+use diagrat_geom::{Frame, logical_path, magnet_point, route};
+use diagrat_model::{Canvas, Connection, Graphic, GraphicKind, Point, Rect, Routing, Vec2};
 
 use crate::session::CommandError;
 
@@ -341,6 +347,27 @@ fn touched(canvas: &Canvas, changed: &BTreeSet<i64>, id: i64) -> bool {
         })
 }
 
+/// Where an end attached to a shape is aimed: the magnet it names, or the
+/// middle of the shape. `None` if what it is attached to is not there, or
+/// is a line.
+fn aim_of(connection: &Connection, canvas: &Canvas) -> Option<Point> {
+    let target = canvas.find(connection.target)?;
+    if target.as_line().is_some() {
+        return None;
+    }
+    let frame = Frame::of(target)?;
+    let magnet = connection
+        .magnet
+        .and_then(|number| usize::try_from(number).ok())
+        .and_then(|number| number.checked_sub(1))
+        .and_then(|index| target.magnets.get(index));
+    let aim = match magnet {
+        Some(magnet) => magnet_point(&frame, *magnet),
+        None => frame.bounds.center(),
+    };
+    (aim.x.is_finite() && aim.y.is_finite()).then_some(aim)
+}
+
 /// The most times lines are aimed again in one settling. A line attached to
 /// a line attached to a line needs three; a document that needs more than
 /// this is left as far as it got.
@@ -419,6 +446,19 @@ pub(crate) fn settle(canvas: &mut Canvas, changed: &BTreeSet<i64>) -> Vec<Effect
                     new_last = end;
                 }
             }
+            // An orthogonal line's route begins on the outline of what it
+            // is attached to, but what the file stores for that end is,
+            // as for any line, the magnet it names or the middle of the
+            // shape. (So OmniGraffle writes it, in every one of the 142
+            // such ends it has saved for us.)
+            if graphic.style.stroke.routing == Routing::Orthogonal {
+                if let Some(aim) = line.tail.as_ref().and_then(|tail| aim_of(tail, canvas)) {
+                    new_first = aim;
+                }
+                if let Some(aim) = line.head.as_ref().and_then(|head| aim_of(head, canvas)) {
+                    new_last = aim;
+                }
+            }
             let moved = (new_first, new_last) != (first, last);
             if moved {
                 canvas.modify(id, |graphic| {
@@ -426,6 +466,20 @@ pub(crate) fn settle(canvas: &mut Canvas, changed: &BTreeSet<i64>) -> Vec<Effect
                         let end = line.points.len() - 1;
                         line.points[0] = new_first;
                         line.points[end] = new_last;
+                    }
+                });
+            }
+            // The line's route as it now stands goes with it into the
+            // file, so that whatever opens the document has it.
+            let fresh = canvas
+                .find(id)
+                .and_then(|graphic| route(graphic, canvas))
+                .map(|routed| routed.logical)
+                .filter(|path| path.segments().next().is_some());
+            if let Some(fresh) = fresh {
+                canvas.modify(id, |graphic| {
+                    if let GraphicKind::Line(line) = &mut graphic.kind {
+                        line.set_route(fresh);
                     }
                 });
             }

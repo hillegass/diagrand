@@ -350,27 +350,49 @@ pub struct Line {
     /// The handles of a Bezier line, two for each segment, as offsets: the
     /// first from the segment's starting point and the second from its end.
     pub control_points: Vec<Point>,
-    /// The route OmniGraffle saved with the line, before it is cut back at the
-    /// shapes it joins. This is a cache of what the rest of the line implies,
-    /// and is not written from here: whoever changes a line, or moves what it
-    /// is attached to, must drop it with [`Line::forget_route`].
+    /// The route of the line before it is cut back at the shapes it joins:
+    /// the one OmniGraffle saved with it, or one worked out since. This is a
+    /// cache of what the rest of the line implies. Whoever changes a line,
+    /// or moves what it is attached to, must drop it with
+    /// [`Line::forget_route`] or replace it with [`Line::set_route`].
     pub stored_path: Option<BezPath>,
-    /// Set when the saved route was dropped, so that the file's copy of it
-    /// is not written back. Use [`Line::forget_route`] to drop a route.
-    pub route_forgotten: bool,
+    /// Where the route came from, which decides whether it is written.
+    pub route: RouteState,
     /// What the first point is attached to: the source of a connection.
     pub tail: Option<Connection>,
     /// What the last point is attached to: the destination.
     pub head: Option<Connection>,
 }
 
+/// Where the route held with a line came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RouteState {
+    /// It is the file's, or there is none. The file's own copy is written
+    /// back as it was, unless the line has changed, when it is left out.
+    #[default]
+    AsRead,
+    /// It was dropped as stale. None is written.
+    Forgotten,
+    /// It was worked out for the line as it now stands, and is written.
+    Computed,
+}
+
 impl Line {
-    /// Drops the route that was saved with the line, because the line or
-    /// something it is attached to has changed. The line is then routed
-    /// afresh wherever its route is wanted, and written without one.
+    /// Drops the route held with the line, because the line or something it
+    /// is attached to has changed. The line is then routed afresh wherever
+    /// its route is wanted, and written without one.
     pub fn forget_route(&mut self) {
         self.stored_path = None;
-        self.route_forgotten = true;
+        self.route = RouteState::Forgotten;
+    }
+
+    /// Gives the line a route worked out for it as it now stands. It is
+    /// written with the line, so that whatever opens the document next has
+    /// the route and need not guess at it. (OmniGraffle, given a line with
+    /// no route, places the line's labels along a rough one of its own.)
+    pub fn set_route(&mut self, route: BezPath) {
+        self.stored_path = Some(route);
+        self.route = RouteState::Computed;
     }
 }
 
@@ -878,7 +900,7 @@ impl Graphic {
                 points: raw::list(dict, "Points", raw::as_point).unwrap_or_default(),
                 control_points: raw::list(dict, "ControlPoints", raw::as_point).unwrap_or_default(),
                 stored_path: raw::path(dict, "LogicalPath"),
-                route_forgotten: false,
+                route: RouteState::AsRead,
                 tail: raw::dictionary(dict, "Tail").map(Connection::parse),
                 head: raw::dictionary(dict, "Head").map(Connection::parse),
             }),
@@ -1014,13 +1036,21 @@ impl Graphic {
             GraphicKind::Line(line) => {
                 written.child("Tail", line.tail.as_ref().and_then(Connection::write));
                 written.child("Head", line.head.as_ref().and_then(Connection::write));
-                if written.changed || line.route_forgotten {
-                    // The routed path is a cache of what the fields imply,
-                    // and it is not written from here. A line that has
-                    // changed, or whose route was dropped because something
-                    // it is attached to changed, is written without one
-                    // rather than with a stale one.
-                    written.dict.remove("LogicalPath");
+                // The route is a cache of what the fields imply. One worked
+                // out for the line as it stands is written. Otherwise a line
+                // that has changed, or whose route was dropped because
+                // something it is attached to changed, is written without
+                // one rather than with a stale one.
+                match (line.route, &line.stored_path) {
+                    (RouteState::Computed, Some(route)) => {
+                        written
+                            .dict
+                            .insert("LogicalPath".into(), raw::path_value(route));
+                    }
+                    (RouteState::AsRead, _) if !written.changed => {}
+                    _ => {
+                        written.dict.remove("LogicalPath");
+                    }
                 }
             }
             GraphicKind::Group(group) | GraphicKind::Table(group) => {
@@ -1347,6 +1377,59 @@ mod tests {
         assert!(!text.contains_key("RTFD"));
         assert_eq!(text["Text"].as_string(), Some("{\\rtf1 Goodbye}"));
         assert_eq!(text["TextAlongPathGlyphAnchor"].as_string(), Some("center"));
+    }
+
+    #[test]
+    fn a_route_worked_out_for_a_line_is_written_and_read_back() {
+        let mut graphic = read(&line());
+        let mut route = BezPath::new();
+        route.move_to((10.0, 20.0));
+        route.line_to((60.0, 20.0));
+        route.curve_to((70.0, 20.0), (70.0, 30.0), (70.0, 40.5));
+        route.quad_to((70.0, 50.0), (110.0, 50.0));
+        route.close_path();
+        if let GraphicKind::Line(line) = &mut graphic.kind {
+            line.points[1] = Point::new(110.0, 50.0);
+            line.set_route(route.clone());
+            assert_eq!(line.route, RouteState::Computed);
+        }
+        let written = graphic.write().dict;
+        let elements = written["LogicalPath"].as_dictionary().unwrap()["elements"]
+            .as_array()
+            .unwrap();
+        let names: Vec<&str> = elements
+            .iter()
+            .map(|element| {
+                element.as_dictionary().unwrap()["element"]
+                    .as_string()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(names, ["MOVETO", "LINETO", "CURVETO", "CURVETO", "CLOSE"]);
+        assert_eq!(
+            elements[2].as_dictionary().unwrap()["point"].as_string(),
+            Some("{70, 40.5}")
+        );
+        // Read back, it is the same path, but for the one curve the file
+        // has no name for, which comes back as its equal of the next degree.
+        let again = read(&written);
+        let line = again.as_line().unwrap();
+        assert_eq!(line.route, RouteState::AsRead);
+        let read_back = line.stored_path.clone().unwrap();
+        assert_eq!(read_back.elements().len(), route.elements().len());
+        use kurbo::{ParamCurve as _, Shape as _};
+        for (a, b) in read_back.segments().zip(route.segments()) {
+            for t in [0.0, 0.3, 0.7, 1.0] {
+                assert!((a.eval(t) - b.eval(t)).hypot() < 1e-9);
+            }
+        }
+        assert!((read_back.area() - route.area()).abs() < 1e-9);
+        // And a route that was dropped is not written, whatever the file had.
+        let mut dropped = read(&written);
+        if let GraphicKind::Line(line) = &mut dropped.kind {
+            line.forget_route();
+        }
+        assert!(!dropped.write().dict.contains_key("LogicalPath"));
     }
 
     #[test]

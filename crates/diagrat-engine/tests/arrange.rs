@@ -224,9 +224,23 @@ fn moving_everything_moves_every_route_and_label_by_the_same_distance() {
             let moved = &session.document().canvases[index];
             for (id, route_before) in before {
                 let line = moved.find(id).unwrap();
-                assert!(
-                    line.as_line().unwrap().stored_path.is_none(),
-                    "{name}: line {id} kept a saved route"
+                // The route that goes into the file is the line's route as
+                // it now stands, not the one it was read with.
+                let kept = line.as_line().unwrap().stored_path.clone();
+                assert_eq!(
+                    kept,
+                    diagrat_geom::route(
+                        &{
+                            let mut bare = line.clone();
+                            if let diagrat_model::GraphicKind::Line(inner) = &mut bare.kind {
+                                inner.forget_route();
+                            }
+                            bare
+                        },
+                        moved
+                    )
+                    .map(|routed| routed.logical),
+                    "{name}: line {id} has a stale route"
                 );
                 let route_after = logical_path(line, moved);
                 let wanted = kurbo::Affine::translate(by) * route_before;
@@ -411,11 +425,28 @@ fn a_moved_document_is_written_without_stale_routes_or_picture() {
     };
     assert_eq!(saved_routes(&file), [5, 6, 7]);
 
-    // Moving the circle changes the one line attached to it.
+    // Moving the circle changes the one line attached to it, which is
+    // written with its new route in place of the old.
+    let old_route = document.canvases[0]
+        .find(5)
+        .and_then(Graphic::as_line)
+        .and_then(|line| line.stored_path.clone())
+        .unwrap();
     let mut session = Session::new(document);
     session.apply(&move_by(&[1], 25.0, 0.0)).unwrap();
     let written = file_for(&file, session.document());
-    assert_eq!(saved_routes(&written), [6, 7]);
+    assert_eq!(saved_routes(&written), [5, 6, 7]);
+    let reread = Document::from_plist(&written.data).unwrap().document;
+    let new_route = reread.canvases[0]
+        .find(5)
+        .and_then(Graphic::as_line)
+        .and_then(|line| line.stored_path.clone())
+        .unwrap();
+    assert_ne!(new_route, old_route);
+    assert_eq!(
+        new_route,
+        logical_path(reread.canvases[0].find(5).unwrap(), &reread.canvases[0])
+    );
     assert!(
         !written
             .data
@@ -425,8 +456,7 @@ fn a_moved_document_is_written_without_stale_routes_or_picture() {
     );
     assert_eq!(written.form, file.form);
 
-    // Read back, it is the document the session holds, but for the routes
-    // that were kept, which the session never dropped either.
+    // Read back, the document is as the session holds it.
     let again = Document::from_plist(&written.data).unwrap().document;
     let circle = again.canvases[0].find(1).and_then(Graphic::bounds).unwrap();
     assert_eq!(circle, Rect::new(125.0, 40.0, 80.0, 80.0));

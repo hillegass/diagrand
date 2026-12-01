@@ -115,10 +115,10 @@ with every failure explained.
 
 *Edit documents safely, without a GUI.*
 
-- `Command`, `Session`, snapshot undo, change reports, and `settle` (re-route, re-label, resize canvas). *Done* for moving and resizing: `Command::Move` and `Command::SetBounds`, after which every line attached to what changed is aimed again, the route OmniGraffle saved with it is dropped, and its labels follow (`crates/diagrat-engine/src/arrange.rs`). Growing a flexible canvas to fit is to do.
+- `Command`, `Session`, snapshot undo, change reports, and `settle` (re-route, re-label, resize canvas). *Done* for moving and resizing: `Command::Move` and `Command::SetBounds`, after which every line attached to what changed is aimed again, the route OmniGraffle saved with it is dropped, and its labels follow (`crates/diagrat-engine/src/arrange.rs`). The route of each such line is written with it. Growing a flexible canvas to fit is to do.
 - The writer: sparse defaults, regenerated caches, previews; the RTF writer. *The RTF writer is done for text in one style* (`diagrat-text/src/rtf_write.rs`); text of several styles, regenerated caches and previews are to do.
 - The property table. *Done*, with 38 properties (`crates/diagrat-engine/src/properties.rs`): each has a name, the kind of value it takes, what it applies to, and how it is read and set. `set`, `properties` and, later, the inspectors are driven by it. A test holds that every property takes back what it gives, on every graphic of four documents.
-- CLI: `new`, `add`, `connect`, `set`, `move`, `resize`, `align`, `distribute`, `order`, `group`, `delete`, `duplicate`, `apply`, with relative placement and selectors. *`move`, `resize` and `set` are done*, with `#ID` and `@name` addressing, `-o` and `--dry-run`; the rest is to do.
+- CLI: `new`, `add`, `connect`, `set`, `move`, `resize`, `align`, `distribute`, `order`, `group`, `delete`, `duplicate`, `apply`, with relative placement and selectors. *`move`, `resize`, `set`, `add` (shapes), `connect`, `delete` and `apply` are done*, with `#ID` and `@name` addressing, relative placement, `-o` and `--dry-run`; the rest is to do.
 - CLI: `check`, `relations`, `diff`, `styles`, `show`, `properties`.
 - The Claude Code skill and the first agent evaluation tasks.
 
@@ -216,10 +216,10 @@ Three things about tier 1 still need a person:
 
 Tier 2, in the order planned ([14-cli-for-claude.md](14-cli-for-claude.md), "Build order"):
 
-1. **Have OmniGraffle check an edited document.** `corpus/probes/moved.graffle` is the flow document after four edits by `diagrat move` and `resize`. Opened and saved in OmniGraffle as `moved2.graffle`, it shows whether OmniGraffle puts the lines and labels where diagrat did.
+1. **OmniGraffle has checked an edited document**, and kept what diagrat wrote ([research/reverse-oracle.md](research/reverse-oracle.md), sixth run). A second probe showed that a line must be written with its route, or OmniGraffle moves its label off it; diagrat now writes the route of every line it aims again.
 2. **`set`** is done: fill, stroke, text and the other properties, from one property table that the inspectors will also use.
-3. **`add` and `connect`**, with relative placement (`--right-of`, `--below`), then `delete`, `duplicate`, `group`, `order`.
-4. **`apply`**: many commands, one write.
+3. **`add`, `connect` and `delete`** are done, with relative placement (`--right-of`, `--below`). To do: free lines, text boxes, layers and canvases through `add`; `duplicate`, `group`, `order`.
+4. **`apply`** is done: many commands, one write.
 5. **`check`, `relations`, `sketch`**: the tool's substitute for eyesight.
 6. Selection, moving and resizing in the window, on the same commands.
 

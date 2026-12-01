@@ -344,6 +344,22 @@ impl Listing<'_> {
     }
 }
 
+/// The line a listing gives a graphic, without what is inside it: its
+/// reference, kind, place, style and text.
+pub(crate) fn one_line(graphic: &Graphic) -> String {
+    let mut out = String::new();
+    let mut listing = Listing {
+        out: &mut out,
+        text_limit: crate::text::DEFAULT_TEXT_LIMIT,
+        budget: 1,
+        omitted: 0,
+        shortened: false,
+    };
+    // Writing to a string cannot fail.
+    let _ = listing.graphic(graphic, 0);
+    out.lines().next().unwrap_or_default().to_owned()
+}
+
 /// `#12`, or `#12 @start` for a graphic with a name.
 pub(crate) fn reference(graphic: &Graphic) -> String {
     match &graphic.name {

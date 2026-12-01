@@ -25,7 +25,8 @@ pub use document::{CURRENT_VERSION, Document, Loaded, ModelError};
 pub use geometry::{BezPath, Point, Rect, Size, Vec2};
 pub use graphic::{
     Alignment, Connection, FontInfo, Graphic, GraphicKind, Group, ImageSizing, LabelAttachment,
-    Line, MAX_NESTING, Shape, ShapeClass, ShapeData, TextBlock, TextFit, VerticalPlacement,
+    Line, MAX_NESTING, RouteState, Shape, ShapeClass, ShapeData, TextBlock, TextFit,
+    VerticalPlacement,
 };
 pub use issue::{Issue, IssueKind};
 pub use style::{Cap, Fill, FillKind, Join, Routing, Shadow, Stroke, Style};

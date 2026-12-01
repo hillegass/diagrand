@@ -19,7 +19,7 @@ own documents is kept under `crates/diagrat-cli/tests/snapshots/`, which is
 the best place to see what the tool prints today. `--json` for the other
 commands, selectors, and everything that checks are still to come.
 
-Editing has begun, with `move`, `resize` and `set`:
+Editing has begun, with `move`, `resize`, `set`, `add`, `connect`, `delete` and `apply`:
 
 ```
 $ diagrat move flow.graffle '#2' --by 40,0
@@ -38,9 +38,15 @@ wrote flow.graffle
 - `move` takes `--by DX,DY` or `--to X,Y` (the top left corner of the box around the objects); `resize` takes `--width`, `--height` and `--centered`.
 - Every editing command takes `--canvas`, `-o OUT` and `--dry-run`. The document is written in place, atomically, unless `-o` names another file; nothing is written if nothing changed or anything was refused. A package cannot be written yet: with `-o` it is written as a zipped document.
 - `set` takes any number of `name=value` pairs, on any number of objects, in any order: `diagrat set FILE '#3' fill.color=#DAE8FC stroke.width=2 text="Done"`. The properties come from one table in the engine (`properties.rs`): 38 so far, covering name, lock, position and size, rotation, shape, fill, stroke, line type and arrowheads, shadow, text and its font, size, colour, alignment and padding, and a label's place on its line. A matter of style set on a group is set on everything in it. Text is replaced whole, in the style of its first character; rich text is to come.
+- `add FILE shape [OUTLINE]` makes a shape `--at X,Y` or beside another object (`--right-of`, `--left-of`, `--below`, `--above`, with `--gap`, 40 by default): centred on that object and, unless `--width` or `--height` says otherwise, the same size. `--name` and `--text` name and fill it, and any `name=value` settings are applied to it as it is made. It goes on the canvas's active layer, in front, and casts no shadow.
+- `connect FILE FROM TO` draws a line attached at both ends, with an arrowhead at TO, `--label TEXT` at its middle, and any settings for the line (`line.type=orthogonal`). Relative placement means no coordinates need be worked out: `add … --right-of @fail` then `connect @fail @retry`.
+- `delete FILE OBJECTS` takes objects away, and the labels of deleted lines with them. A line that stays but was attached to something deleted is let go at that end, where it was seen to end, as OmniGraffle does.
+- `apply FILE SCRIPT` runs a script of those commands, one to a line and each without its file, on one document as one change and one write; `-` reads the script from standard input. Blank lines and lines beginning with `#` are skipped. Words are split as a shell splits them, and inside double quotes `\n` is a new line, so text of several lines fits on one. A line that fails stops everything, is named by its number, and nothing is written. A test holds that a script and the same commands run one by one write the same bytes.
+- What is made is reported as `+` and the line `describe` would give it; what is deleted as `-` and the line it had.
 - `properties` lists them, and `properties NAME` says what one takes and applies to. `shapes` and `arrows` list the names those two properties take. An unknown property suggests its neighbours, and a bad value says what would be right.
 - The report lists what was asked for first and then what followed: each line that was aimed again, and each label that moved with its line.
 - A label, a locked object and an object on a locked layer are refused, with the reason and what to do instead.
+- Every line that was aimed again is written with its new route, which OmniGraffle needs in order to leave the line's labels where diagrat put them ([research/reverse-oracle.md](research/reverse-oracle.md), sixth run).
 - A picture of the document that came with the file (OmniGraffle's preview) is left out once the document has changed, since it would show something else. Writing a fresh one is to do. The modification date in the file is not touched, so the same edit always writes the same bytes.
 
 Three things were settled in building them:

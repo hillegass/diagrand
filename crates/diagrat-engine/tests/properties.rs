@@ -122,9 +122,14 @@ fn style_set_on_a_group_reaches_what_is_in_it_and_a_name_stays_on_the_group() {
             .iter()
             .map(|(id, property, ..)| (*id, *property))
             .collect::<Vec<_>>(),
-        // The two shapes in the group, and then the label of the line that
-        // stops at the edge of a stroke now wider.
-        [(4, "stroke.width"), (13, "stroke.width"), (10, "label")]
+        // The two shapes in the group; then the line that stops at the
+        // edge of a stroke now wider, aimed afresh, and its label.
+        [
+            (4, "stroke.width"),
+            (13, "stroke.width"),
+            (7, "route"),
+            (10, "label")
+        ]
     );
     assert_eq!(read(&session, 12, "stroke.width"), None);
 
@@ -214,15 +219,16 @@ fn what_changes_a_shape_or_a_line_takes_lines_and_labels_with_it() {
         })
     );
 
-    // A line that turns straight is aimed afresh: its end at the magnet,
-    // its start at the middle of the diamond. Its label goes with it. (The
+    // A line that turns straight keeps the ends it stored, the magnet and
+    // the middle of the diamond, since those are what any line stores. Its
+    // route changes, and its label goes with it. (The
     // diamond is first moved down, so that the orthogonal line has a bend
     // to lose.)
     set(&mut session, &[2], "y", "300");
     let label = bounds(&session, 10);
     let report = set(&mut session, &[7], "line.type", "straight");
     let properties: Vec<&str> = said(&report).iter().map(|change| change.1).collect();
-    assert_eq!(properties, ["line.type", "route", "label"]);
+    assert_eq!(properties, ["line.type", "label"]);
     assert_eq!(ends(&session, 7).0, bounds(&session, 2).center());
     assert_ne!(bounds(&session, 10), label);
 

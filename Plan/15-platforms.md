@@ -33,16 +33,17 @@ the lints. The tests of every crate that ran passed but one, and that one was
 a real fault that Linux's fonts exposed and the Mac's default font had
 hidden: text in a shape did not move down to find room when its font's lines
 were not as tall as first guessed. It is fixed, and the test now tries
-several fonts and sizes. The run stopped at that failure, so the tests of
-`diagrat-ui-kit` have still not run on Linux; the workflow now runs every
-crate's tests whatever fails. Nobody has yet opened the window on a Linux
-desktop.
+several fonts and sizes. The second run, the same day, passed on Ubuntu and
+on macOS: format, lints and every test of every crate, the widgets' among
+them. So the headless core, the command-line tool and the widgets as far as
+tests reach are verified on Linux. Nobody has yet opened the window on a
+Linux desktop.
 
 What was done on the Mac beforehand:
 
 - The whole workspace type-checks for `x86_64-unknown-linux-gnu` (`cargo check --workspace --target x86_64-unknown-linux-gnu`), which exercises the code that exists only off the Mac: the in-window menu bar in place of the system's, Control as the primary modifier.
 - The in-window menu bar, which is what Linux will show, is tested on the Mac in the headless harness, and `DIAGRAT_MENUS=window` shows it in a real window there.
-- A CI workflow (`.github/workflows/ci.yml`) builds, lints and tests on Ubuntu and macOS at every push to `master`. Until a run has passed on Ubuntu, treat Linux as unverified.
+- A CI workflow (`.github/workflows/ci.yml`) builds, lints and tests on Ubuntu and macOS at every push to `master`. It passes on both.
 
 To build on Linux: `pkg-config` and the fontconfig development package are needed at build time (Fontique links fontconfig); the Wayland, X11 and xkbcommon libraries are loaded at run time. Checking from a Mac needs a stand-in `pkg-config` that answers `-lfontconfig`, since nothing is linked; tests cannot be type-checked that way, because the test harness pulls in a C library that wants a Linux C compiler.
 

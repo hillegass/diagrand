@@ -8,6 +8,7 @@ something to read on any machine. Run it again after changing it:
     python3 corpus/make_fixtures.py
 """
 
+import copy
 import pathlib
 import plistlib
 
@@ -763,6 +764,49 @@ def image_offsets_probe():
     write_zipped("probes/image-offsets.graffle", doc, {"image1.png": png(40, 20, pixel)})
 
 
+def moved_routed_probe():
+    """Whether a route saved with a line puts its label on the line.
+
+    OmniGraffle's copy of `moved.graffle` drew the label of the orthogonal
+    line away from that line, as if the line left the bottom of the diamond,
+    though the route it then saved leaves the diamond's right corner. The
+    document it was given stored that end on the outline and gave the line no
+    route. This asks which of those it was. Both canvases store the end at
+    the middle of the diamond, as OmniGraffle does; the first also gives the
+    line its route, as OmniGraffle saved it.
+    """
+    source = HERE / "probes" / "moved.graffle"
+    with open(source, "rb") as f:
+        doc = plistlib.load(f)
+    doc.pop("!Preview", None)
+
+    def prepare(sheet, with_route):
+        for g in sheet["GraphicsList"]:
+            if g.get("Class") == "LineGraphic" and g["ID"] == 7:
+                g["Points"] = ["{200, 200}", "{340, 310}"]
+                g.pop("LogicalPath", None)
+                if with_route:
+                    points = ["{260, 200}", "{300, 200}", "{300, 310}", "{340, 310}"]
+                    g["LogicalPath"] = {
+                        "elements": [
+                            {"element": "MOVETO" if i == 0 else "LINETO", "point": point}
+                            for i, point in enumerate(points)
+                        ]
+                    }
+        return sheet
+
+    first = prepare(copy.deepcopy(doc["Sheets"][0]), True)
+    first["SheetTitle"] = "With route"
+    second = prepare(copy.deepcopy(doc["Sheets"][0]), False)
+    second["SheetTitle"] = "Middle only"
+    second["UniqueID"] = 3
+    doc["Sheets"] = [first, second]
+    path = HERE / "probes" / "moved-routed.graffle"
+    with open(path, "wb") as f:
+        plistlib.dump(doc, f, fmt=plistlib.FMT_XML, sort_keys=False)
+    print("wrote", path.relative_to(HERE.parent))
+
+
 if __name__ == "__main__":
     flow()
     hostile()
@@ -773,3 +817,4 @@ if __name__ == "__main__":
     strokes_probe()
     images_probe()
     image_offsets_probe()
+    moved_routed_probe()

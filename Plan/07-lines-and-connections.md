@@ -54,7 +54,7 @@ The first reverse-oracle run
 ([research/reverse-oracle.md](research/reverse-oracle.md)) corrected two
 things this file had assumed:
 
-- **The stored end of an attached line is where it is aimed**, not where it is seen to stop: the centre of the shape, or the magnet. Only orthogonal lines store a point on the outline. OmniGraffle recomputes these on opening.
+- **The stored end of an attached line is where it is aimed**, not where it is seen to stop: the centre of the shape, or the magnet. That is so for orthogonal lines too, though their routes begin on the outline. A line that diagrat has aimed again is written with its route (`LogicalPath`): without one, OmniGraffle places the line's labels along a rough route of its own. OmniGraffle recomputes these on opening.
 - **`LogicalPath` is the path before trimming.** For a straight line between two shapes it runs centre to centre. It is recomputed on opening and is not required. As a reference for routing it is exact for orthogonal and curved lines; the cut at the outline and the arrowhead has to be checked against pictures instead.
 
 ### 1. Resolving ends

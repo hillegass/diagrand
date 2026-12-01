@@ -218,6 +218,29 @@ fn text_from_a_document_cannot_act_on_the_reader() {
                 "--dry-run",
             ],
             vec!["set", path, "#4", "text=\u{1b}[2Jnew\u{202e}", "--dry-run"],
+            // What is made and what is deleted are described like the rest.
+            vec![
+                "add",
+                path,
+                "shape",
+                "--at",
+                "5,5",
+                "--text",
+                "\u{1b}]0;x\u{7}",
+                "--name",
+                "a\u{202e}b",
+                "--dry-run",
+            ],
+            vec![
+                "connect",
+                path,
+                "#4",
+                "#5",
+                "--label",
+                "\u{1b}[31m",
+                "--dry-run",
+            ],
+            vec!["delete", path, "#3,#4,#5", "--dry-run"],
         ] {
             let output = listing(&arguments);
             let found = output.chars().find(|c| is_unsafe(*c));
@@ -345,6 +368,10 @@ fn the_command_line_is_checked() {
         "move",
         "resize",
         "set",
+        "add",
+        "connect",
+        "delete",
+        "apply",
         "properties",
         "shapes",
         "arrows",
@@ -680,7 +707,7 @@ fn move_says_what_it_would_do_and_writes_nothing_on_a_dry_run() {
         "flow.graffle — canvas 1 \"Flow\"\n\
          moved 1 object by (40,0); 3 lines and 2 labels followed\n\
          \x20 ~ #2 @check  position (80,180) → (120,180)\n\
-         \x20 ~ #7  line now runs (240,220) to (300,220)  (was (200,220) to (300,220))\n\
+         \x20 ~ #7  line now runs (180,220) to (300,220)  (was (200,220) to (300,220))\n\
          \x20 ~ #6  line now runs (180,220) to (140,360)  (was (140,260) to (140,330))\n\
          \x20 ~ #5  line now runs (140,80) to (180,220)  (was (140,120) to (140,180))\n\
          \x20 ~ #10  label at (228,212) → (255,221)\n\
@@ -912,12 +939,14 @@ fn an_edited_copy_of_omnigraffles_document_loses_only_what_went_stale() {
     assert!(raw_before.contains("!Preview"));
     listing(&["move", path, "#1", "--by", "25,0"]);
     let raw_after = listing(&["raw", path, "--json"]);
-    // The picture of the canvas as it was is gone, and so is the saved
-    // route of the one line that follows the circle. The other lines keep
-    // theirs.
+    // The picture of the canvas as it was is gone. Every line still has a
+    // route: the one line that follows the circle has a new one, and the
+    // others keep theirs.
     assert!(!raw_after.contains("!Preview"));
     assert_eq!(raw_before.matches("LogicalPath").count(), 4);
-    assert_eq!(raw_after.matches("LogicalPath").count(), 3);
+    assert_eq!(raw_after.matches("LogicalPath").count(), 4);
+    assert!(raw_before.contains("\"{140, 80}\"") && !raw_after.contains("\"{140, 80}\""));
+    assert!(raw_after.contains("\"{165, 80}\""), "{raw_after}");
     // Everything OmniGraffle added that diagrat does not model is kept.
     for key in ["PrintInfo", "WindowInfo", "ApplicationVersion", "GridInfo"] {
         assert!(raw_after.contains(key), "{key} was lost");
@@ -928,38 +957,6 @@ fn an_edited_copy_of_omnigraffles_document_loses_only_what_went_stale() {
         "{described}"
     );
     assert!(described.ends_with("issues: none\n"), "{described}");
-}
-
-/// `corpus/probes/moved.graffle` is `flow.graffle` after four edits made
-/// with this tool. It is there for OmniGraffle to open and save, so that
-/// what OmniGraffle makes of a document diagrat has changed can be compared
-/// with what diagrat made of it. This holds the probe to the commands: if
-/// they come to do something else, the probe (and its copy) must be made
-/// again.
-#[test]
-fn the_moved_probe_is_what_these_commands_make_of_the_flow() {
-    let directory = scratch("moved-probe");
-    let copy = directory.join("moved.graffle");
-    fs::copy(repository_document("features/flow.graffle"), &copy).unwrap();
-    let path = copy.to_str().unwrap();
-    listing(&["move", path, "#2", "--by", "60,-20"]);
-    listing(&["move", path, "@fail", "--by", "40,90"]);
-    listing(&[
-        "resize",
-        path,
-        "@save",
-        "--width",
-        "200",
-        "--height",
-        "70",
-        "--centered",
-    ]);
-    listing(&["move", path, "@start", "--to", "400,60"]);
-    assert_eq!(
-        fs::read(&copy).unwrap(),
-        fs::read(repository_document("probes/moved.graffle")).unwrap(),
-        "the probe is no longer what the commands make"
-    );
 }
 
 #[test]
@@ -1077,7 +1074,7 @@ fn set_refuses_what_it_cannot_do_and_says_what_it_could() {
         (
             vec!["set", path, "#1", "shape=Blob"],
             "\"Blob\" is not a shape; the shapes are: Rectangle, Circle",
-            "diagrat properties shape",
+            "diagrat properties lists what each property takes",
         ),
         (
             vec!["set", path, "#7", "head=Pointy"],
@@ -1170,4 +1167,375 @@ fn the_tool_says_what_can_be_set_and_what_shapes_and_arrowheads_there_are() {
     let arrows = listing(&["arrows"]);
     assert!(arrows.starts_with("arrowheads (30 in all)"), "{arrows}");
     assert!(arrows.contains("  none FilledArrow Arrow "), "{arrows}");
+}
+
+#[test]
+fn a_diagram_is_built_up_by_adding_and_connecting() {
+    let directory = scratch("add");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+
+    // Beside another object: centred on it, the same size, the gap away.
+    let report = listing(&[
+        "add",
+        path,
+        "shape",
+        "--name",
+        "retry",
+        "--text",
+        "Retry",
+        "--right-of",
+        "@fail",
+        "--gap",
+        "40",
+        "fill.color=#E1D5E7",
+    ]);
+    assert_eq!(
+        report,
+        "flow.graffle — canvas 1 \"Flow\"\n\
+         added 1 shape\n\
+         \x20 + #14 @retry  shape Rectangle  (514,190) 174×60  fill #E1D5E7  stroke #000000 1  \"Retry\"\n\
+         wrote flow.graffle\n"
+    );
+    let report = listing(&["connect", path, "@fail", "@retry", "--label", "again"]);
+    assert_eq!(
+        report,
+        "flow.graffle — canvas 1 \"Flow\"\n\
+         added 1 line and its label\n\
+         \x20 + #15  line straight  #12 → #14  stroke #000000 1  arrow none→FilledArrow\n\
+         \x20 + #16  label on #15  (474.5,212.5) 39×15  \"again\"\n\
+         wrote flow.graffle\n"
+    );
+    // Below, with a size and an outline of its own; and a line with its
+    // properties set as it is made.
+    let report = listing(&[
+        "add", path, "shape", "Diamond", "--text", "Sure?", "--below", "@save", "--name", "sure",
+        "--width", "120", "--height", "80",
+    ]);
+    assert!(
+        report.contains("+ #17 @sure  shape Diamond  (80,430) 120×80"),
+        "{report}"
+    );
+    let report = listing(&[
+        "connect",
+        path,
+        "@save",
+        "@sure",
+        "line.type=orthogonal",
+        "stroke.color=#006600",
+    ]);
+    assert!(
+        report
+            .contains("+ #18  line orthogonal  #3 → #17  stroke #006600 1  arrow none→FilledArrow"),
+        "{report}"
+    );
+    assert!(report.contains("added 1 line\n"), "{report}");
+    // At a place, in the default size.
+    let report = listing(&["add", path, "shape", "Circle", "--at", "600,400"]);
+    assert!(
+        report.contains("+ #19  shape Circle  (600,400) 120×60"),
+        "{report}"
+    );
+
+    // The document is sound, the graph has the new edges, and what was
+    // added moves like anything else, its line and label following.
+    let described = listing(&["describe", path]);
+    assert!(described.ends_with("issues: none\n"), "{described}");
+    let graph = listing(&["graph", path]);
+    assert!(graph.contains("#12") && graph.contains("#14"), "{graph}");
+    let report = listing(&["move", path, "@retry", "--by", "0,100"]);
+    assert!(report.contains("1 line and 1 label followed"), "{report}");
+    let picture = directory.join("built.png");
+    listing(&["render", path, "-o", picture.to_str().unwrap()]);
+}
+
+#[test]
+fn delete_takes_labels_with_lines_and_lets_go_of_lines_that_stay() {
+    let directory = scratch("delete");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let report = listing(&["delete", path, "#6"]);
+    assert_eq!(
+        report,
+        "flow.graffle — canvas 1 \"Flow\"\n\
+         deleted 2 objects\n\
+         \x20 - #6  line straight  #2 → #3  stroke #000000 1  arrow none→FilledArrow\n\
+         \x20 - #9  label on #6  (129,280) 22×14  \"yes\"\n\
+         wrote flow.graffle\n"
+    );
+    // A shape goes; the two lines still attached to it stay, each let go
+    // at that end, and are no longer edges of the graph.
+    let report = listing(&["delete", path, "@check"]);
+    assert!(report.contains("deleted 1 object"), "{report}");
+    assert!(report.contains("- #2 @check  shape Diamond"), "{report}");
+    assert!(
+        report.contains("~ #5  line straight  #1 → (140,180)") && report.contains("let go"),
+        "{report}"
+    );
+    assert!(
+        report.contains("~ #7  line orthogonal  (200,220) → #4 magnet 4"),
+        "{report}"
+    );
+    let described = listing(&["describe", path]);
+    assert!(!described.contains("@check"), "{described}");
+    assert!(described.ends_with("issues: none\n"), "{described}");
+    // A group goes with all that is in it.
+    let report = listing(&["delete", path, "@fail", "--dry-run"]);
+    assert!(report.contains("deleted 3 objects"), "{report}");
+}
+
+#[test]
+fn add_connect_and_delete_refuse_what_makes_no_sense() {
+    let directory = scratch("add-errors");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let before = fs::read(&copy).unwrap();
+    for (arguments, error, hint) in [
+        (
+            vec!["add", path, "shape", "Blob", "--at", "1,1"],
+            "\"Blob\" is not a shape",
+            "diagrat shapes lists the shapes",
+        ),
+        (
+            vec!["add", path, "shape", "--name", "start", "--at", "1,1"],
+            "an object is already named @start",
+            "choose another",
+        ),
+        (
+            vec!["add", path, "shape"],
+            "say where the shape goes",
+            "--at 100,200",
+        ),
+        (
+            vec!["add", path, "shape", "--at", "1,1", "--below", "@save"],
+            "say where the shape goes in one way only",
+            "--right-of",
+        ),
+        (
+            vec!["add", path, "shape", "Circle", "Diamond", "--at", "1,1"],
+            "\"Diamond\" is one word too many",
+            "diagrat add FILE shape Diamond",
+        ),
+        (
+            vec!["add", path, "shape", "--at", "1,1", "--width", "0"],
+            "a shape needs a place and a size greater than nought",
+            "a size is a number greater than nought",
+        ),
+        (
+            vec!["add", path, "shape", "--at", "1,1", "fill.colour=#FF0000"],
+            "there is no property called \"fill.colour\"",
+            "did you mean one of: fill, fill.color",
+        ),
+        (
+            vec!["add", path, "shape", "--canvas", "2", "--at", "1,1"],
+            "new objects go on the layer \"Layer 1\", which is locked",
+            "active layer",
+        ),
+        (
+            vec!["connect", path, "@save", "@save"],
+            "a line cannot join graphic #3 to itself",
+            "two different shapes",
+        ),
+        (
+            vec!["connect", path, "@save", "#5"],
+            "graphic #5 is not something a line can join",
+            "two different shapes",
+        ),
+        (
+            vec!["connect", path, "@save", "@nobody"],
+            "no object is named @nobody",
+            "the names on this canvas are",
+        ),
+        (
+            vec!["connect", path, "@save", "#1,#2"],
+            "\"#1,#2\" names more than one object",
+            "one object to one other",
+        ),
+        (
+            vec!["connect", path, "@save", "@start", "head=Pointy"],
+            "\"Pointy\" is not an arrowhead",
+            "diagrat properties head",
+        ),
+        (
+            vec!["delete", path, "#77"],
+            "there is no object #77 on this canvas",
+            "diagrat describe FILE",
+        ),
+        (
+            vec!["delete", path, "#5", "--canvas", "Legend"],
+            "graphic #5 is on a locked layer",
+            "locked layer",
+        ),
+    ] {
+        let outcome = run(&arguments);
+        assert_eq!(outcome.status, 1, "{arguments:?}: {}", outcome.output);
+        assert_eq!(outcome.output, "", "{arguments:?}");
+        assert!(
+            outcome.errors.contains(error),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+        assert!(
+            outcome.errors.contains(hint),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+        assert_eq!(
+            fs::read(&copy).unwrap(),
+            before,
+            "{arguments:?} wrote the file"
+        );
+    }
+}
+
+#[test]
+fn apply_runs_a_script_as_one_change_and_one_write() {
+    let directory = scratch("apply");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let script = directory.join("script.txt");
+    fs::write(
+        &script,
+        "# Add a retry step after the error.\n\
+         add shape Rectangle --name retry --text \"Try\\nagain\" --right-of @fail --gap 40\n\
+         connect @fail @retry --label 'again'\n\
+         set @retry fill.color=#E1D5E7\n\
+         \n\
+         move @save --by 0,40\n",
+    )
+    .unwrap();
+    let report = listing(&["apply", path, script.to_str().unwrap()]);
+    assert_eq!(
+        report,
+        "flow.graffle — canvas 1 \"Flow\"\n\
+         applied 4 commands; 1 line and 1 label followed\n\
+         \x20 + #14 @retry  shape Rectangle  (514,190) 174×60  fill #E1D5E7  stroke #000000 1  \"Try\\nagain\"\n\
+         \x20 + #15  line straight  #12 → #14  stroke #000000 1  arrow none→FilledArrow\n\
+         \x20 + #16  label on #15  (474.5,212.5) 39×15  \"again\"\n\
+         \x20 ~ #14 @retry  fill.color #FFFFFF → #E1D5E7\n\
+         \x20 ~ #3 @save  position (60,330) → (60,370)\n\
+         \x20 ~ #6  line now runs (140,220) to (140,400)  (was (140,260) to (140,330))\n\
+         \x20 ~ #9  label at (129,280) → (129,307.5)\n\
+         wrote flow.graffle\n"
+    );
+    let described = listing(&["describe", path]);
+    assert!(
+        described.contains("#14 @retry  shape Rectangle"),
+        "{described}"
+    );
+    assert!(described.ends_with("issues: none\n"), "{described}");
+
+    // The same script as separate commands makes the same document.
+    let other = copy_of("features/flow.graffle", &scratch("apply-separately"));
+    let separate = other.to_str().unwrap();
+    listing(&[
+        "add",
+        separate,
+        "shape",
+        "Rectangle",
+        "--name",
+        "retry",
+        "--text",
+        "Try\nagain",
+        "--right-of",
+        "@fail",
+        "--gap",
+        "40",
+    ]);
+    listing(&["connect", separate, "@fail", "@retry", "--label", "again"]);
+    listing(&["set", separate, "@retry", "fill.color=#E1D5E7"]);
+    listing(&["move", separate, "@save", "--by", "0,40"]);
+    assert_eq!(fs::read(&copy).unwrap(), fs::read(&other).unwrap());
+
+    // A dry run writes nothing, and -o writes elsewhere.
+    let before = fs::read(&copy).unwrap();
+    let again = directory.join("again.txt");
+    fs::write(&again, "delete @retry\n").unwrap();
+    let report = listing(&["apply", path, again.to_str().unwrap(), "--dry-run"]);
+    assert!(report.contains("applied 1 command;") || report.contains("applied 1 command\n"));
+    assert!(report.ends_with("dry run: nothing written\n"), "{report}");
+    assert_eq!(fs::read(&copy).unwrap(), before);
+    let elsewhere = directory.join("without.graffle");
+    listing(&[
+        "apply",
+        path,
+        again.to_str().unwrap(),
+        "-o",
+        elsewhere.to_str().unwrap(),
+    ]);
+    assert_eq!(fs::read(&copy).unwrap(), before);
+    assert!(!listing(&["describe", elsewhere.to_str().unwrap()]).contains("@retry"));
+}
+
+#[test]
+fn a_script_that_fails_anywhere_changes_nothing_and_names_the_line() {
+    let directory = scratch("apply-errors");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let before = fs::read(&copy).unwrap();
+    for (script, error, hint) in [
+        (
+            "delete @save\nmove @nobody --by 1,1\n",
+            "line 2: no object is named @nobody",
+            // The names are those left after line 1.
+            "the names on this canvas are: @check @fail @note @start",
+        ),
+        (
+            "frobnicate @x\n",
+            "line 1: unrecognized subcommand 'frobnicate'",
+            "a line is a command without its file",
+        ),
+        (
+            "\n# a comment\nmove @save --by 1,1 --dry-run\n",
+            "line 3: --canvas, -o and --dry-run belong to apply",
+            "diagrat apply FILE SCRIPT",
+        ),
+        (
+            "describe\n",
+            "line 1: that command does not change a document",
+            "a script may use: add, connect, delete, move, resize, set",
+        ),
+        ("set @save text=\"open\n", "line 1: a \" is not closed", ""),
+        (
+            "set @save fill.color=red\n",
+            "line 1: \"red\" is not a value for fill.color",
+            "diagrat properties fill.color",
+        ),
+    ] {
+        let file = directory.join("script.txt");
+        fs::write(&file, script).unwrap();
+        let outcome = run(&["apply", path, file.to_str().unwrap()]);
+        assert_eq!(outcome.status, 1, "{script:?}: {}", outcome.output);
+        assert_eq!(outcome.output, "", "{script:?}");
+        assert!(
+            outcome.errors.contains(error),
+            "{script:?}: {}",
+            outcome.errors
+        );
+        assert!(
+            outcome.errors.contains(hint),
+            "{script:?}: {}",
+            outcome.errors
+        );
+        assert_eq!(
+            fs::read(&copy).unwrap(),
+            before,
+            "{script:?} wrote the file"
+        );
+    }
+    let outcome = run(&["apply", path, "/no/such/script"]);
+    assert_eq!(outcome.status, 1);
+    assert!(
+        outcome.errors.contains("cannot read /no/such/script"),
+        "{}",
+        outcome.errors
+    );
+    // A script of nothing but comments does nothing, and says so.
+    let file = directory.join("empty.txt");
+    fs::write(&file, "\n# nothing to do\n").unwrap();
+    let report = listing(&["apply", path, file.to_str().unwrap()]);
+    assert!(
+        report.ends_with("nothing to change; nothing written\n"),
+        "{report}"
+    );
 }

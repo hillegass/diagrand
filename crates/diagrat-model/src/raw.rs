@@ -286,6 +286,56 @@ pub(crate) fn path(dict: &Dictionary, key: &str) -> Option<BezPath> {
     Some(path)
 }
 
+/// A path as a document holds one: the inverse of [`path`]. A curve of the
+/// second degree, which the file has no name for, is written as the curve
+/// of the third degree that draws the same.
+pub(crate) fn path_value(path: &BezPath) -> Value {
+    use kurbo::PathEl;
+    let point = |point: Point| Value::String(geometry::format_pair(point.x, point.y));
+    let element = |name: &str, points: &[(&str, Point)]| {
+        let mut dict = Dictionary::new();
+        dict.insert("element".into(), Value::String(name.into()));
+        for (key, at) in points {
+            dict.insert((*key).into(), point(*at));
+        }
+        Value::Dictionary(dict)
+    };
+    let mut last = Point::ZERO;
+    let mut elements = Vec::new();
+    for piece in path.elements() {
+        match *piece {
+            PathEl::MoveTo(to) => {
+                elements.push(element("MOVETO", &[("point", to)]));
+                last = to;
+            }
+            PathEl::LineTo(to) => {
+                elements.push(element("LINETO", &[("point", to)]));
+                last = to;
+            }
+            PathEl::QuadTo(control, to) => {
+                let first = last + (control - last) * (2.0 / 3.0);
+                let second = to + (control - to) * (2.0 / 3.0);
+                elements.push(element(
+                    "CURVETO",
+                    &[("control1", first), ("control2", second), ("point", to)],
+                ));
+                last = to;
+            }
+            PathEl::CurveTo(first, second, to) => {
+                elements.push(element(
+                    "CURVETO",
+                    &[("control1", first), ("control2", second), ("point", to)],
+                ));
+                last = to;
+            }
+            PathEl::ClosePath => elements.push(element("CLOSE", &[])),
+        }
+    }
+    let mut dict = Dictionary::new();
+    dict.insert("elements".into(), Value::Array(elements));
+    Value::Dictionary(dict)
+}
+
 /// The dictionary under a key, if that is what the value is.
 pub(crate) fn dictionary<'a>(dict: &'a Dictionary, key: &str) -> Option<&'a Dictionary> {
     dict.get(key)?.as_dictionary()

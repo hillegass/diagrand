@@ -1,0 +1,276 @@
+//! Making shapes and connections, and deleting.
+//!
+//! The document is `corpus/features/flow.graffle`; `tests/arrange.rs` says
+//! what is on its first canvas.
+
+use diagrat_corpus::repository_document;
+use diagrat_engine::graph::Graph;
+use diagrat_engine::save::file_for;
+use diagrat_engine::session::{ChangeReport, Command, CommandError, Session};
+use diagrat_format::graffle::{GraffleFile, read_graffle_file};
+use diagrat_geom::route;
+use diagrat_model::{Document, Graphic, Rect};
+use diagrat_text::rtf::plain_text;
+
+fn open(name: &str) -> (Document, GraffleFile) {
+    let file = read_graffle_file(repository_document(name)).unwrap();
+    let loaded = Document::from_plist(&file.data).unwrap();
+    (loaded.document, file)
+}
+
+fn graphic(session: &Session, id: i64) -> Option<&Graphic> {
+    session.document().canvases[0].find(id)
+}
+
+fn said(report: &ChangeReport) -> Vec<(i64, &'static str)> {
+    report
+        .changes
+        .iter()
+        .map(|change| (change.graphic.unwrap(), change.property))
+        .collect()
+}
+
+fn add(session: &mut Session, shape: &str, bounds: Rect, text: Option<&str>) -> i64 {
+    let report = session
+        .apply(&Command::AddShape {
+            canvas: 0,
+            shape: shape.to_owned(),
+            bounds,
+            name: None,
+            text: text.map(str::to_owned),
+        })
+        .unwrap();
+    assert_eq!(report.changes.len(), 1);
+    assert_eq!(report.changes[0].property, "created");
+    report.changes[0].graphic.unwrap()
+}
+
+#[test]
+fn a_shape_is_made_with_the_next_id_and_survives_a_save() {
+    let (document, file) = open("features/flow.graffle");
+    let original = document.clone();
+    let mut session = Session::new(document);
+    let bounds = Rect::new(500.0, 300.0, 120.0, 60.0);
+    let id = add(&mut session, "Diamond", bounds, Some("New"));
+    // The largest ID on the canvas was 13.
+    assert_eq!(id, 14);
+    let made = graphic(&session, id).unwrap();
+    let shape = made.as_shape().unwrap();
+    assert_eq!((shape.shape.as_str(), shape.bounds), ("Diamond", bounds));
+    assert_eq!(plain_text(shape.text.rtf.as_deref().unwrap()), "New");
+    assert!(!made.style.shadow.draws, "a new shape casts no shadow");
+    assert!(made.style.fill.draws && made.style.stroke.draws);
+    // The next one made has the next ID.
+    assert_eq!(add(&mut session, "Circle", bounds, None), 15);
+
+    // Written and read again, both are there as made, and the document
+    // has no faults.
+    let written = file_for(&file, session.document());
+    let loaded = Document::from_plist(&written.data).unwrap();
+    assert!(loaded.issues.is_empty(), "{:?}", loaded.issues);
+    let again = loaded.document.canvases[0].find(14).unwrap();
+    assert_eq!(again.as_shape().unwrap().bounds, bounds);
+    assert_eq!(again.as_shape().unwrap().shape, "Diamond");
+    assert!(!again.style.shadow.draws);
+    assert!(loaded.document.canvases[0].find(15).is_some());
+
+    assert!(session.undo() && session.undo());
+    assert_eq!(**session.document(), original);
+}
+
+#[test]
+fn a_connection_is_attached_aimed_and_labelled() {
+    let mut session = Session::new(open("features/flow.graffle").0);
+    let report = session
+        .apply(&Command::Connect {
+            canvas: 0,
+            tail: 3,
+            head: 12,
+            label: Some("then".into()),
+        })
+        .unwrap();
+    assert_eq!(said(&report), [(14, "created"), (15, "created")]);
+
+    let canvas = &session.document().canvases[0];
+    let line = canvas.find(14).unwrap();
+    let ends = line.as_line().unwrap();
+    assert_eq!(ends.tail.as_ref().map(|tail| tail.target), Some(3));
+    assert_eq!(ends.head.as_ref().map(|head| head.target), Some(12));
+    // Stored ends are the middles of what they are attached to.
+    assert_eq!(
+        ends.points[0],
+        canvas.find(3).unwrap().bounds().unwrap().center()
+    );
+    assert_eq!(
+        ends.points[1],
+        canvas.find(12).unwrap().bounds().unwrap().center()
+    );
+    assert_eq!(line.style.stroke.head_arrow.as_deref(), Some("FilledArrow"));
+    assert!(!line.style.fill.draws && !line.style.shadow.draws);
+
+    // The label is a label of that line, at its middle, drawn as text
+    // alone.
+    let label = canvas.find(15).unwrap();
+    let attachment = label.as_shape().unwrap().label_of.clone().unwrap();
+    assert_eq!((attachment.line, attachment.position), (14, 0.5));
+    let wanted = route(line, canvas).unwrap().label_center(0.5, 0.0).unwrap();
+    assert!((label.bounds().unwrap().center() - wanted).hypot() < 1e-9);
+    assert!(!label.style.fill.draws && !label.style.stroke.draws);
+
+    // The canvas's graph has the new edge.
+    let graph = Graph::of(canvas);
+    assert!(
+        graph
+            .edges
+            .iter()
+            .any(|edge| edge.line == 14 && edge.tail == Some(3) && edge.head == Some(12)),
+        "{:?}",
+        graph.edges
+    );
+    // And the line follows its shapes like any other.
+    let report = session
+        .apply(&Command::Move {
+            canvas: 0,
+            graphics: vec![3],
+            by: diagrat_model::Vec2::new(0.0, 100.0),
+        })
+        .unwrap();
+    assert!(said(&report).contains(&(14, "route")));
+    assert!(said(&report).contains(&(15, "label")));
+}
+
+#[test]
+fn what_cannot_be_made_is_refused() {
+    let (document, _) = open("features/flow.graffle");
+    let original = document.clone();
+    let mut session = Session::new(document);
+    let shape = |shape: &str, bounds: Rect, canvas: usize| Command::AddShape {
+        canvas,
+        shape: shape.to_owned(),
+        bounds,
+        name: None,
+        text: None,
+    };
+    let fine = Rect::new(0.0, 0.0, 10.0, 10.0);
+    for command in [
+        shape("Blob", fine, 0),
+        shape("Circle", Rect::new(0.0, 0.0, 0.0, 10.0), 0),
+        shape("Circle", Rect::new(f64::NAN, 0.0, 10.0, 10.0), 0),
+    ] {
+        assert!(matches!(
+            session.apply(&command),
+            Err(CommandError::BadValue(_))
+        ));
+    }
+    // The second canvas's active layer is locked.
+    assert_eq!(
+        session.apply(&shape("Circle", fine, 1)),
+        Err(CommandError::LayerLocked {
+            canvas: 1,
+            layer: "Layer 1".into()
+        })
+    );
+    let connect = |tail, head| Command::Connect {
+        canvas: 0,
+        tail,
+        head,
+        label: None,
+    };
+    // To itself, to a line, to a label, to nothing.
+    for (tail, head) in [(3, 3), (3, 5), (9, 3)] {
+        assert!(matches!(
+            session.apply(&connect(tail, head)),
+            Err(CommandError::BadValue(_))
+        ));
+    }
+    assert!(matches!(
+        session.apply(&connect(3, 99)),
+        Err(CommandError::NoSuchGraphic { .. })
+    ));
+    assert!(!session.can_undo());
+    assert_eq!(**session.document(), original);
+}
+
+#[test]
+fn deleting_takes_labels_with_lines_and_lets_go_of_lines_that_stay() {
+    let (document, file) = open("features/flow.graffle");
+    let original = document.clone();
+    let mut session = Session::new(document);
+
+    // A line goes with its label.
+    let report = session
+        .apply(&Command::Delete {
+            canvas: 0,
+            graphics: vec![6],
+        })
+        .unwrap();
+    assert_eq!(said(&report), [(6, "removed"), (9, "removed")]);
+    assert!(graphic(&session, 6).is_none() && graphic(&session, 9).is_none());
+
+    // A shape goes; the lines attached to it stay, let go at that end and
+    // left where they were seen to end.
+    let seen = {
+        let canvas = &session.document().canvases[0];
+        let routed = route(canvas.find(5).unwrap(), canvas).unwrap();
+        use kurbo::ParamCurve as _;
+        routed.between.segments().last().unwrap().end()
+    };
+    let report = session
+        .apply(&Command::Delete {
+            canvas: 0,
+            graphics: vec![2],
+        })
+        .unwrap();
+    assert_eq!(said(&report)[0], (2, "removed"));
+    assert!(said(&report).contains(&(5, "attachment")));
+    assert!(said(&report).contains(&(7, "attachment")));
+    let line = graphic(&session, 5).unwrap().as_line().unwrap();
+    assert!(line.head.is_none() && line.tail.is_some());
+    assert!((*line.points.last().unwrap() - seen).hypot() < 1e-9);
+    let other = graphic(&session, 7).unwrap().as_line().unwrap();
+    assert!(other.tail.is_none() && other.head.is_some());
+
+    // One member of a group goes and the group stays; then the group goes
+    // with what is left in it.
+    session
+        .apply(&Command::Delete {
+            canvas: 0,
+            graphics: vec![13],
+        })
+        .unwrap();
+    assert_eq!(graphic(&session, 12).unwrap().members().len(), 1);
+    let report = session
+        .apply(&Command::Delete {
+            canvas: 0,
+            graphics: vec![12],
+        })
+        .unwrap();
+    assert_eq!(said(&report)[..2], [(12, "removed"), (4, "removed")]);
+
+    // What is left is a sound document.
+    let written = file_for(&file, session.document());
+    let loaded = Document::from_plist(&written.data).unwrap();
+    assert!(loaded.issues.is_empty(), "{:?}", loaded.issues);
+    assert!(loaded.document.canvases[0].find(2).is_none());
+
+    // Deleting is undone like anything else.
+    while session.undo() {}
+    assert_eq!(**session.document(), original);
+
+    // What is locked, or not there, is not deleted.
+    assert!(matches!(
+        session.apply(&Command::Delete {
+            canvas: 1,
+            graphics: vec![5]
+        }),
+        Err(CommandError::Locked { .. })
+    ));
+    assert!(matches!(
+        session.apply(&Command::Delete {
+            canvas: 0,
+            graphics: vec![1, 99]
+        }),
+        Err(CommandError::NoSuchGraphic { .. })
+    ));
+    assert!(graphic(&session, 1).is_some());
+}

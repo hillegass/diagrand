@@ -1,4 +1,5 @@
-//! Commands that change a document: `move`, `resize` and `set`.
+//! Commands that change a document: `move`, `resize`, `set`, `add`,
+//! `connect` and `delete`.
 //!
 //! Each one opens the document, works out which objects are meant, applies
 //! commands to a session, says exactly what changed, and writes the
@@ -15,7 +16,7 @@ use diagrat_engine::session::{ChangeReport, Command, Session};
 use diagrat_format::graffle::{Container, GraffleFile, write_graffle_file};
 use diagrat_model::{Canvas, Graphic, Rect, Vec2};
 
-use crate::describe::reference;
+use crate::describe::{one_line, reference};
 use crate::text::{count, handle, number, quote_limited};
 use crate::{Failure, canvas_heading, choose_canvas, display_name, open_document};
 
@@ -29,25 +30,33 @@ pub(crate) struct Target<'a> {
 }
 
 /// A document open for editing.
-struct Edit<'a> {
+pub(crate) struct Edit<'a> {
     target: &'a Target<'a>,
     original: GraffleFile,
     session: Session,
+    /// The document as it was opened, to describe what is taken away.
+    before: std::sync::Arc<diagrat_model::Document>,
     /// The canvas being edited, counting from 0.
     canvas: usize,
     report: ChangeReport,
+    /// What to suggest when the engine refuses a value, which depends on
+    /// what the command was doing.
+    on_bad_value: &'static str,
 }
 
 impl<'a> Edit<'a> {
-    fn open(target: &'a Target<'a>) -> Result<Self, Failure> {
+    pub(crate) fn open(target: &'a Target<'a>) -> Result<Self, Failure> {
         let (original, loaded) = open_document(target.file)?;
         let canvas = choose_canvas(&loaded.document, target.canvas)?;
+        let session = Session::new(loaded.document);
         Ok(Self {
             target,
             original,
-            session: Session::new(loaded.document),
+            before: session.document().clone(),
+            session,
             canvas,
             report: ChangeReport::default(),
+            on_bad_value: "give plain numbers, in points",
         })
     }
 
@@ -56,17 +65,20 @@ impl<'a> Edit<'a> {
     }
 
     fn apply(&mut self, command: &Command) -> Result<(), Failure> {
-        let report = self
-            .session
-            .apply(command)
-            .map_err(|error| Failure::new(error.to_string()).hint(advice(&error)))?;
+        let report = self.session.apply(command).map_err(|error| {
+            let hint = match &error {
+                diagrat_engine::session::CommandError::BadValue(_) => self.on_bad_value.to_owned(),
+                other => advice(other),
+            };
+            Failure::new(error.to_string()).hint(hint)
+        })?;
         self.report.changes.extend(report.changes);
         Ok(())
     }
 
     /// Says what changed and writes the document, unless there is nothing
     /// to write or the command asked for a dry run.
-    fn finish(self, summary: &str, out: &mut String) -> Result<(), Failure> {
+    pub(crate) fn finish(self, summary: &str, out: &mut String) -> Result<(), Failure> {
         let canvas = self.canvas();
         writeln!(
             out,
@@ -99,6 +111,26 @@ impl<'a> Edit<'a> {
         }
         writeln!(out)?;
         for change in &self.report.changes {
+            // What was made is described as a listing would describe it,
+            // and what was taken away as it was.
+            if let (Some(id), "created" | "removed") = (change.graphic, change.property) {
+                let (mark, from) = if change.property == "created" {
+                    ("+", canvas)
+                } else {
+                    ("-", &*self.before.canvases[self.canvas])
+                };
+                let line = from.find(id).map_or_else(|| format!("#{id}"), one_line);
+                writeln!(out, "  {mark} {line}")?;
+                continue;
+            }
+            if change.property == "attachment" {
+                let name = change
+                    .graphic
+                    .and_then(|id| canvas.find(id))
+                    .map_or_else(String::new, one_line);
+                writeln!(out, "  ~ {name}  (let go of what was deleted)")?;
+                continue;
+            }
             let name = change
                 .graphic
                 .and_then(|id| canvas.find(id))
@@ -180,6 +212,10 @@ fn advice(error: &diagrat_engine::session::CommandError) -> String {
             "a line runs between its ends; move or resize the shapes it joins".into()
         }
         E::UnknownKind { .. } => "leave it out; diagrat keeps it as it is".into(),
+        E::LayerLocked { .. } => {
+            "new objects go on the canvas's active layer; diagrat describe FILE shows the layers"
+                .into()
+        }
         E::DoesNotApply { property, .. } => {
             format!("diagrat properties {property} says what it applies to")
         }
@@ -320,14 +356,12 @@ fn extent(canvas: &Canvas, ids: &[i64]) -> Option<Rect> {
 
 /// `move`: by a distance, or so that the corner of the box around the
 /// objects comes to a place.
-pub(crate) fn run_move(
-    target: &Target<'_>,
+pub(crate) fn step_move(
+    edit: &mut Edit<'_>,
     objects: &[String],
     by: Option<&str>,
     to: Option<&str>,
-    out: &mut String,
-) -> Result<(), Failure> {
-    let mut edit = Edit::open(target)?;
+) -> Result<String, Failure> {
     let ids = resolve(edit.canvas(), objects)?;
     let by = match (by, to) {
         (Some(by), None) => {
@@ -357,24 +391,22 @@ pub(crate) fn run_move(
         number(by.x),
         number(by.y)
     );
-    edit.finish(&summary, out)
+    Ok(summary)
 }
 
 /// `resize`: to a width, a height or both, keeping the top left corner
 /// where it is, or the middle.
-pub(crate) fn run_resize(
-    target: &Target<'_>,
+pub(crate) fn step_resize(
+    edit: &mut Edit<'_>,
     objects: &[String],
     width: Option<f64>,
     height: Option<f64>,
     centered: bool,
-    out: &mut String,
-) -> Result<(), Failure> {
+) -> Result<String, Failure> {
     if width.is_none() && height.is_none() {
         return Err(Failure::new("give --width, --height or both")
             .hint("diagrat resize FILE '#3' --width 200 --height 80"));
     }
-    let mut edit = Edit::open(target)?;
     let ids = resolve(edit.canvas(), objects)?;
     for &id in &ids {
         let Some(old) = edit.canvas().find(id).and_then(Graphic::bounds) else {
@@ -409,17 +441,13 @@ pub(crate) fn run_resize(
         count(ids.len(), "object", "objects"),
         if centered { ", about the middle" } else { "" }
     );
-    edit.finish(&summary, out)
+    Ok(summary)
 }
 
 /// `set`: one or more properties, each as `name=value`, on some objects.
 /// The arguments are taken apart here: one that reads `name=value` and does
 /// not begin with `#` or `@` is a property, and the rest name objects.
-pub(crate) fn run_set(
-    target: &Target<'_>,
-    arguments: &[String],
-    out: &mut String,
-) -> Result<(), Failure> {
+pub(crate) fn step_set(edit: &mut Edit<'_>, arguments: &[String]) -> Result<String, Failure> {
     let example = "diagrat set FILE '#3' fill.color=#DAE8FC stroke.width=2";
     let mut objects = Vec::new();
     let mut assignments = Vec::new();
@@ -438,7 +466,6 @@ pub(crate) fn run_set(
             .hint(format!("give properties as name=value: {example}")));
     }
 
-    let mut edit = Edit::open(target)?;
     let ids = resolve(edit.canvas(), &objects)?;
     let mut names = Vec::new();
     for (name, text) in assignments {
@@ -456,19 +483,12 @@ pub(crate) fn run_set(
         let value = property.parse(text).map_err(|why| {
             Failure::new(why).hint(format!("diagrat properties {name} says more"))
         })?;
+        edit.on_bad_value = "diagrat properties lists what each property takes";
         edit.apply(&Command::Set {
             canvas: edit.canvas,
             graphics: ids.clone(),
             property: property.name.to_owned(),
             value,
-        })
-        .map_err(|failure| {
-            // What is wrong with a value is for the property to say.
-            if failure.hint.as_deref() == Some("give plain numbers, in points") {
-                failure.hint(format!("diagrat properties {name} says more"))
-            } else {
-                failure
-            }
         })?;
         if !names.contains(&property.name) {
             names.push(property.name);
@@ -479,5 +499,317 @@ pub(crate) fn run_set(
         names.join(", "),
         count(ids.len(), "object", "objects")
     );
+    Ok(summary)
+}
+
+/// Where a new shape goes: at a place, or beside another object.
+pub(crate) struct Placement<'a> {
+    pub at: Option<&'a str>,
+    pub right_of: Option<&'a str>,
+    pub left_of: Option<&'a str>,
+    pub below: Option<&'a str>,
+    pub above: Option<&'a str>,
+    pub gap: f64,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+}
+
+/// The size a new shape has when nothing says otherwise.
+const DEFAULT_SIZE: (f64, f64) = (120.0, 60.0);
+
+impl Placement<'_> {
+    /// The bounds of the new shape. Beside another object it is centred on
+    /// that object's middle and, unless a size is given, as large.
+    fn bounds(&self, canvas: &Canvas) -> Result<Rect, Failure> {
+        let example = "--at 100,200, or --right-of @start, --left-of, --below, --above '#3'";
+        let beside = [
+            (self.right_of, (1.0, 0.0)),
+            (self.left_of, (-1.0, 0.0)),
+            (self.below, (0.0, 1.0)),
+            (self.above, (0.0, -1.0)),
+        ];
+        let mut given = beside
+            .iter()
+            .filter_map(|(object, way)| object.map(|o| (o, *way)));
+        let relative = given.next();
+        if given.next().is_some() || (relative.is_some() && self.at.is_some()) {
+            return Err(Failure::new("say where the shape goes in one way only").hint(example));
+        }
+        if !(self.gap.is_finite() && self.gap >= 0.0) {
+            return Err(Failure::new("--gap must be a distance of nought or more"));
+        }
+        match (relative, self.at) {
+            (Some((object, (across, down))), _) => {
+                let ids = resolve(canvas, &[object.to_owned()])?;
+                let near = extent(canvas, &ids)
+                    .ok_or_else(|| Failure::new("that object has no place to be beside"))?;
+                let width = self.width.unwrap_or(near.width);
+                let height = self.height.unwrap_or(near.height);
+                let center = near.center();
+                // Half of each, and the gap, along the way; centred across it.
+                let x = center.x + across * (near.width / 2.0 + self.gap + width / 2.0);
+                let y = center.y + down * (near.height / 2.0 + self.gap + height / 2.0);
+                Ok(Rect::new(x - width / 2.0, y - height / 2.0, width, height))
+            }
+            (None, Some(at)) => {
+                let (x, y) = pair(at, "a place")?;
+                Ok(Rect::new(
+                    x,
+                    y,
+                    self.width.unwrap_or(DEFAULT_SIZE.0),
+                    self.height.unwrap_or(DEFAULT_SIZE.1),
+                ))
+            }
+            (None, None) => Err(Failure::new("say where the shape goes").hint(example)),
+        }
+    }
+}
+
+/// Applies `name=value` settings to graphics just made.
+fn apply_settings(edit: &mut Edit<'_>, ids: &[i64], settings: &[String]) -> Result<(), Failure> {
+    for setting in settings {
+        let Some((name, text)) = setting.split_once('=') else {
+            return Err(
+                Failure::new(format!("{} is not a setting", crate::text::quote(setting)))
+                    .hint("give properties as name=value, such as fill.color=#DAE8FC"),
+            );
+        };
+        let name = name.trim();
+        let Some(property) = properties::find(name) else {
+            let near = properties::suggestions(name);
+            let shown: Vec<&str> = near.iter().take(12).copied().collect();
+            return Err(Failure::new(format!(
+                "there is no property called {}",
+                crate::text::quote(name)
+            ))
+            .hint(format!("did you mean one of: {}", shown.join(", "))));
+        };
+        let value = property.parse(text).map_err(|why| {
+            Failure::new(why).hint(format!("diagrat properties {name} says more"))
+        })?;
+        edit.on_bad_value = "diagrat properties lists what each property takes";
+        edit.apply(&Command::Set {
+            canvas: edit.canvas,
+            graphics: ids.to_vec(),
+            property: property.name.to_owned(),
+            value,
+        })?;
+    }
+    Ok(())
+}
+
+/// The IDs a report says were created, in order.
+fn created(report: &ChangeReport) -> Vec<i64> {
+    report
+        .changes
+        .iter()
+        .filter(|change| change.property == "created")
+        .filter_map(|change| change.graphic)
+        .collect()
+}
+
+/// What `finish` should say of things just made: only that they were made.
+/// How each came to look as it does is not news.
+fn only_what_was_made(report: &mut ChangeReport, made: &[i64]) {
+    report.changes.retain(|change| {
+        change.property == "created" || !change.graphic.is_some_and(|id| made.contains(&id))
+    });
+}
+
+/// `add shape`: one shape, at a place or beside another object.
+pub(crate) fn step_add_shape(
+    edit: &mut Edit<'_>,
+    shape: &str,
+    name: Option<&str>,
+    text: Option<&str>,
+    placement: &Placement<'_>,
+    settings: &[String],
+) -> Result<String, Failure> {
+    edit.on_bad_value = "diagrat shapes lists the shapes; a size is a number greater than nought";
+    let bounds = placement.bounds(edit.canvas())?;
+    let mut taken = false;
+    if let Some(name) = name {
+        edit.canvas().walk(|graphic, _| {
+            taken |= graphic.name.as_deref() == Some(name);
+        });
+    }
+    if let Some(name) = name.filter(|_| taken) {
+        return Err(
+            Failure::new(format!("an object is already named {}", handle(name)))
+                .hint("names are how objects are found again; choose another"),
+        );
+    }
+    edit.apply(&Command::AddShape {
+        canvas: edit.canvas,
+        shape: shape.to_owned(),
+        bounds,
+        name: name.map(str::to_owned),
+        text: text.map(str::to_owned),
+    })?;
+    let made = created(&edit.report);
+    apply_settings(edit, &made, settings)?;
+    only_what_was_made(&mut edit.report, &made);
+    Ok("added 1 shape".to_owned())
+}
+
+/// `connect`: a line from one object to another, attached at both ends.
+pub(crate) fn step_connect(
+    edit: &mut Edit<'_>,
+    from: &str,
+    to: &str,
+    label: Option<&str>,
+    settings: &[String],
+) -> Result<String, Failure> {
+    let one = |object: &str, edit: &Edit<'_>| -> Result<i64, Failure> {
+        match resolve(edit.canvas(), &[object.to_owned()])?.as_slice() {
+            [id] => Ok(*id),
+            _ => Err(Failure::new(format!(
+                "{} names more than one object",
+                crate::text::quote(object)
+            ))
+            .hint("a line joins one object to one other: diagrat connect FILE @start '#3'")),
+        }
+    };
+    let (tail, head) = (one(from, edit)?, one(to, edit)?);
+    edit.on_bad_value = "a line joins two different shapes, groups or tables";
+    edit.apply(&Command::Connect {
+        canvas: edit.canvas,
+        tail,
+        head,
+        label: label.map(str::to_owned),
+    })?;
+    let made = created(&edit.report);
+    // Settings are for the line; its label keeps its own look.
+    apply_settings(edit, &made[..1.min(made.len())], settings)?;
+    only_what_was_made(&mut edit.report, &made);
+    let summary = if made.len() > 1 {
+        "added 1 line and its label"
+    } else {
+        "added 1 line"
+    };
+    Ok(summary.to_owned())
+}
+
+/// `delete`: objects, with the labels of any lines among them.
+pub(crate) fn step_delete(edit: &mut Edit<'_>, objects: &[String]) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.apply(&Command::Delete {
+        canvas: edit.canvas,
+        graphics: ids,
+    })?;
+    let removed = edit
+        .report
+        .changes
+        .iter()
+        .filter(|change| change.property == "removed")
+        .count();
+    let summary = format!("deleted {}", count(removed, "object", "objects"));
+    Ok(summary)
+}
+
+/// Opens a document, carries out one step on it, says what changed and
+/// writes it.
+pub(crate) fn run(
+    target: &Target<'_>,
+    out: &mut String,
+    step: impl FnOnce(&mut Edit<'_>) -> Result<String, Failure>,
+) -> Result<(), Failure> {
+    let mut edit = Edit::open(target)?;
+    let summary = step(&mut edit)?;
     edit.finish(&summary, out)
+}
+
+/// Splits a line of a script into words, as a shell would: at spaces, but
+/// not inside quotes. Inside double quotes a backslash makes the next
+/// character plain, and `\n` and `\t` are a new line and a tab, so that
+/// text of several lines can be written on one.
+pub(crate) fn words(line: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut started = false;
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '\'' => {
+                started = true;
+                loop {
+                    match characters.next() {
+                        Some('\'') => break,
+                        Some(inside) => word.push(inside),
+                        None => return Err("a ' is not closed".to_owned()),
+                    }
+                }
+            }
+            '"' => {
+                started = true;
+                loop {
+                    match characters.next() {
+                        Some('"') => break,
+                        Some('\\') => match characters.next() {
+                            Some('n') => word.push('\n'),
+                            Some('t') => word.push('\t'),
+                            Some(escaped) => word.push(escaped),
+                            None => return Err("a \" is not closed".to_owned()),
+                        },
+                        Some(inside) => word.push(inside),
+                        None => return Err("a \" is not closed".to_owned()),
+                    }
+                }
+            }
+            '\\' => {
+                started = true;
+                match characters.next() {
+                    Some(escaped) => word.push(escaped),
+                    None => return Err("a \\ at the end of the line escapes nothing".to_owned()),
+                }
+            }
+            space if space.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            other => {
+                started = true;
+                word.push(other);
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    Ok(words)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words;
+
+    #[test]
+    fn a_line_is_split_as_a_shell_would_split_it() {
+        let split = |line: &str| words(line).unwrap();
+        assert_eq!(split("move @a --by 10,0"), ["move", "@a", "--by", "10,0"]);
+        assert_eq!(
+            split("  set   '#3'  text=\"Two words\"  "),
+            ["set", "#3", "text=Two words"]
+        );
+        assert_eq!(
+            split(r#"add shape --text "Line one\nLine \"two\"" --name 'it''s'"#),
+            [
+                "add",
+                "shape",
+                "--text",
+                "Line one\nLine \"two\"",
+                "--name",
+                "its"
+            ]
+        );
+        assert_eq!(split(r"set @a name=a\ b"), ["set", "@a", "name=a b"]);
+        assert_eq!(split("set @a text=''"), ["set", "@a", "text="]);
+        assert_eq!(split(""), Vec::<String>::new());
+        assert_eq!(split("   "), Vec::<String>::new());
+        assert!(words("set @a text='open").is_err());
+        assert!(words("set @a text=\"open").is_err());
+        assert!(words("set @a text=\\").is_err());
+    }
 }

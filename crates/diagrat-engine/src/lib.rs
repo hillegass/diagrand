@@ -5,6 +5,7 @@
 //!   and undoes them.
 //! - `arrange` moves and resizes graphics, and has the lines and labels that
 //!   depend on them follow.
+//! - `create` makes shapes and connections, and takes graphics away.
 //! - [`properties`] is the table of what can be set by name, and how.
 //! - [`save`] turns an edited document back into a file.
 //!
@@ -12,6 +13,7 @@
 //! behind it.
 
 mod arrange;
+mod create;
 pub mod graph;
 pub mod properties;
 pub mod save;

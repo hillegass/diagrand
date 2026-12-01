@@ -12,7 +12,7 @@ use diagrat_corpus::repository_document;
 use diagrat_engine::graph::{Graph, text_of};
 use diagrat_format::graffle::read_graffle_file;
 use diagrat_format::plist_io::Value;
-use diagrat_model::{Canvas, Color, Document, Graphic, GraphicKind, ImageSizing, Routing};
+use diagrat_model::{Canvas, Color, Document, Graphic, GraphicKind, ImageSizing};
 
 fn open(name: &str) -> (Document, Value) {
     let file = read_graffle_file(repository_document(name)).unwrap();
@@ -205,16 +205,13 @@ fn omnigraffle_aims_attached_ends_at_centres_and_magnets() {
                 }
                 None => bounds.center(),
             };
-            // Orthogonal lines are the exception: they store a point on the
-            // outline, which is not checked here.
-            let orthogonal = graphic.style.stroke.routing == Routing::Orthogonal;
-            if !orthogonal || connection.magnet.is_some() {
-                assert_eq!(*point, expected, "#{}", graphic.id);
-                checked += 1;
-            }
+            // Whatever the line's kind: an orthogonal line's route begins on
+            // the outline, but its stored end is the middle like any other.
+            assert_eq!(*point, expected, "#{}", graphic.id);
+            checked += 1;
         }
     });
-    assert_eq!(checked, 5);
+    assert_eq!(checked, 6);
 }
 
 /// What OmniGraffle adds for itself: a routed path for every line, a preview,
@@ -524,4 +521,235 @@ fn a_manual_size_needs_a_scale_or_an_offset_to_be_read_as_one() {
     assert_eq!(saved.image_sizing, Stretched);
     assert_eq!((saved.image_scale, saved.image_offset), (None, None));
     assert_eq!(shape_of(&third, 1).image_sizing, Stretched);
+}
+
+/// What OmniGraffle made of a document diagrat had edited.
+///
+/// `corpus/probes/moved.graffle` was `flow.graffle` after four edits by
+/// `diagrat move` and `resize`; `moved2.graffle` is OmniGraffle's copy. The
+/// same four edits are made here, and what they leave is held to what
+/// OmniGraffle kept: every shape where diagrat put it, every line stored
+/// as diagrat stores it, and the label of the straight line exactly where
+/// diagrat placed it.
+///
+/// Two things were learned from the copy. OmniGraffle stores the end of an
+/// orthogonal line at the middle of its shape, where diagrat had stored the
+/// point on the outline; diagrat now does as OmniGraffle does. And
+/// OmniGraffle drew the label of the orthogonal line away from that line,
+/// though the route it saved for the line is the one diagrat works out: see
+/// `Plan/research/reverse-oracle.md`.
+#[test]
+fn omnigraffle_keeps_what_diagrat_moved() {
+    use diagrat_engine::session::{Command, Session};
+    use diagrat_model::{Point, Rect, Vec2};
+
+    let (flow, _) = open("features/flow.graffle");
+    let (theirs, _) = open("probes/moved2.graffle");
+    let mut session = Session::new(flow);
+    let by = |graphics: &[i64], x: f64, y: f64| Command::Move {
+        canvas: 0,
+        graphics: graphics.to_vec(),
+        by: Vec2::new(x, y),
+    };
+    for command in [
+        by(&[2], 60.0, -20.0),
+        by(&[12], 40.0, 90.0),
+        // 200 by 70 about its middle.
+        Command::SetBounds {
+            canvas: 0,
+            graphic: 3,
+            bounds: Rect::new(40.0, 325.0, 200.0, 70.0),
+        },
+        // To 400,60.
+        by(&[1], 300.0, 20.0),
+    ] {
+        session.apply(&command).unwrap();
+    }
+    let ours = &session.document().canvases[0];
+    let theirs = &theirs.canvases[0];
+
+    let mut compared = 0;
+    for (graphic, _) in graphics(theirs) {
+        let mine = ours
+            .find(graphic.id)
+            .unwrap_or_else(|| panic!("#{} is missing", graphic.id));
+        match (&graphic.kind, &mine.kind) {
+            (GraphicKind::Line(their_line), GraphicKind::Line(my_line)) => {
+                assert_eq!(my_line.points, their_line.points, "line #{}", graphic.id);
+                compared += 1;
+            }
+            (GraphicKind::Shape(their_shape), GraphicKind::Shape(my_shape)) => {
+                if their_shape.label_of.is_some() && graphic.id == 10 {
+                    // The label of the orthogonal line, below.
+                    continue;
+                }
+                let (a, b) = (my_shape.bounds, their_shape.bounds);
+                let close =
+                    (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6 && a.size() == b.size();
+                assert!(close, "#{}: {a:?} against {b:?}", graphic.id);
+                compared += 1;
+            }
+            _ => {}
+        }
+    }
+    // Six shapes, three lines and one label.
+    assert_eq!(compared, 10);
+
+    // The route OmniGraffle saved for the orthogonal line is the one
+    // diagrat works out for it: out of the diamond's right corner, down,
+    // and into the magnet on the rectangle's left.
+    let saved = theirs
+        .find(7)
+        .unwrap()
+        .as_line()
+        .unwrap()
+        .stored_path
+        .clone()
+        .unwrap();
+    let worked_out = diagrat_geom::logical_path(ours.find(7).unwrap(), ours);
+    let corners = |path: &diagrat_model::BezPath| -> Vec<Point> {
+        let mut corners: Vec<Point> = Vec::new();
+        for segment in path.segments() {
+            use kurbo::ParamCurve as _;
+            for point in [segment.start(), segment.end()] {
+                if corners
+                    .last()
+                    .is_none_or(|last| (*last - point).hypot() > 1e-6)
+                {
+                    corners.push(point);
+                }
+            }
+        }
+        // Points along a straight run are not corners.
+        let mut turns: Vec<Point> = Vec::new();
+        for (index, point) in corners.iter().enumerate() {
+            let straight = index > 0
+                && index + 1 < corners.len()
+                && ((corners[index - 1].x == point.x && point.x == corners[index + 1].x)
+                    || (corners[index - 1].y == point.y && point.y == corners[index + 1].y));
+            if !straight {
+                turns.push(*point);
+            }
+        }
+        turns
+    };
+    let expected = [
+        Point::new(260.0, 200.0),
+        Point::new(300.0, 200.0),
+        Point::new(300.0, 310.0),
+        Point::new(340.0, 310.0),
+    ];
+    assert_eq!(corners(&saved), expected);
+    assert_eq!(corners(&worked_out), expected);
+
+    // Diagrat puts that line's label on the line: two fifths of the way
+    // along what shows of it, eight points to the right of its travel.
+    let mine = ours.find(10).unwrap().bounds().unwrap();
+    assert!(
+        (mine.center() - Point::new(292.0, 236.0)).hypot() < 1e-6,
+        "{mine:?}"
+    );
+    // OmniGraffle drew it as if the line left the bottom of the diamond
+    // and ran down and then across: at 214,318, off the line it belongs to.
+    let other = theirs.find(10).unwrap().bounds().unwrap();
+    assert!(
+        (other.center() - Point::new(214.0, 318.0)).hypot() < 1e-3,
+        "{other:?}"
+    );
+}
+
+/// Whether a route saved with a line keeps its label on the line.
+///
+/// `corpus/probes/moved-routed.graffle` has the moved flow on two canvases.
+/// On the first the orthogonal line carries its route; on the second it
+/// does not. `moved-routed2.graffle` is OmniGraffle's copy. With the route,
+/// OmniGraffle left the label where diagrat had put it, on the line.
+/// Without, it moved the label off the line, as it had in `moved2`. So
+/// diagrat writes the route of every line it aims again, and this holds
+/// that it does.
+#[test]
+fn a_saved_route_keeps_omnigraffle_from_moving_a_label_off_its_line() {
+    use diagrat_engine::save::file_for;
+    use diagrat_engine::session::{Command, Session};
+    use diagrat_model::{Point, Vec2};
+
+    let (theirs, _) = open("probes/moved-routed2.graffle");
+    let label = |canvas: usize| {
+        theirs.canvases[canvas]
+            .find(10)
+            .and_then(|graphic| graphic.bounds())
+            .unwrap()
+            .center()
+    };
+    // On the line: two fifths along, eight points to its right.
+    assert!(
+        (label(0) - Point::new(292.0, 236.0)).hypot() < 1e-3,
+        "{:?}",
+        label(0)
+    );
+    // Off it.
+    assert!(
+        (label(1) - Point::new(214.0, 318.0)).hypot() < 1e-3,
+        "{:?}",
+        label(1)
+    );
+    // The route OmniGraffle was given on the first canvas it kept as given.
+    let kept = theirs.canvases[0]
+        .find(7)
+        .and_then(|graphic| graphic.as_line())
+        .and_then(|line| line.stored_path.clone())
+        .unwrap();
+    let ends: Vec<Point> = kept
+        .segments()
+        .map(|segment| kurbo::ParamCurve::end(&segment))
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            Point::new(300.0, 200.0),
+            Point::new(300.0, 310.0),
+            Point::new(340.0, 310.0)
+        ]
+    );
+
+    // What diagrat writes after moving the diamond has that route in it,
+    // for the orthogonal line and for the straight ones alike.
+    let file =
+        diagrat_format::graffle::read_graffle_file(repository_document("features/flow.graffle"))
+            .unwrap();
+    let flow = Document::from_plist(&file.data).unwrap().document;
+    let mut session = Session::new(flow);
+    session
+        .apply(&Command::Move {
+            canvas: 0,
+            graphics: vec![2],
+            by: Vec2::new(60.0, -20.0),
+        })
+        .unwrap();
+    session
+        .apply(&Command::Move {
+            canvas: 0,
+            graphics: vec![12],
+            by: Vec2::new(40.0, 90.0),
+        })
+        .unwrap();
+    let written = file_for(&file, session.document());
+    let reread = Document::from_plist(&written.data).unwrap().document;
+    for id in [5, 6, 7] {
+        let line = reread.canvases[0].find(id).unwrap();
+        let route = line
+            .as_line()
+            .and_then(|line| line.stored_path.clone())
+            .unwrap_or_else(|| panic!("line #{id} was written without its route"));
+        if id == 7 {
+            assert_eq!(route, kept);
+        }
+        // Read back, the route is taken as the file's own, and writing the
+        // document again changes nothing.
+        assert_eq!(
+            line.as_line().unwrap().route,
+            diagrat_model::RouteState::AsRead
+        );
+    }
+    assert_eq!(reread.to_plist(), written.data);
 }
