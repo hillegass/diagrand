@@ -4,7 +4,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use diagrat_render::{
-    DisplayList, DocumentImages, Omissions, Options, ShapeText, build_with, to_pdf, to_png, to_svg,
+    Colors, DisplayList, DocumentImages, Omissions, Options, ShapeText, build_with, to_pdf, to_png,
+    to_svg,
 };
 
 use crate::{Failure, canvas_heading, choose_canvas, display_name, open_document, text};
@@ -79,6 +80,7 @@ pub(crate) fn run(request: &Request<'_>, out: &mut String) -> Result<(), Failure
         hidden_layers: request.hidden_layers,
         text: true,
         grid: false,
+        colors: Colors::of(document),
     };
     let mut painter = ShapeText::with_system_fonts();
     let mut images = DocumentImages::new(&file.resources);
@@ -144,6 +146,21 @@ pub(crate) fn run(request: &Request<'_>, out: &mut String) -> Result<(), Failure
             out,
             "fonts not on this machine, and what was used instead: {}",
             substitutions.join(", ")
+        )?;
+    }
+    let last_resorts: Vec<String> = painter.last_resorts().map(text::quote).collect();
+    if !last_resorts.is_empty() {
+        writeln!(
+            out,
+            "symbols the document's fonts do not have, drawn in: {}",
+            last_resorts.join(", ")
+        )?;
+    }
+    if painter.missing_characters() > 0 {
+        writeln!(
+            out,
+            "{} that no font on this machine has, drawn as its font draws what it lacks",
+            text::count(painter.missing_characters(), "character", "characters"),
         )?;
     }
     Ok(())

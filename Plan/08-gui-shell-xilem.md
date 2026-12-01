@@ -21,19 +21,27 @@ needed**.
 ## What is built
 
 `crates/diagrat-app` is the window, on Xilem's `main` at commit `0703de27`
-(30 November 2026), pinned in the workspace `Cargo.toml`. It is a viewer so
-far:
+(30 November 2026), pinned in the workspace `Cargo.toml`. It is a viewer:
 
 - `replay.rs` passes a display list to the toolkit's painter. Fills, strokes, gradients, clips, images and glyph runs each map to one call, as hoped.
-- `canvas.rs` is the canvas: one Masonry widget that owns the magnification and the place, and a Xilem view around it. Dragging and the wheel move the picture, the wheel with Control or Command (or a pinch) magnifies about the pointer, and none of that goes through Xilem; only a change of magnification is reported, for the window to show.
-- `main.rs` is the window: canvases and layers down the side; buttons to open a document, export the canvas and change the magnification; the canvas. With no document it offers to open one. Files are chosen through the system's dialogs (`rfd`), for now on the main thread.
-- The canvas takes keys once it has been clicked: arrows move the picture, and with Control or Command `=`, `-`, `0` and `9` magnify, reduce, give the actual size and fit. These belong to the canvas; shortcuts for the whole window wait for the menu bar.
+- `canvas.rs` is the canvas: one Masonry widget that owns the magnification and the place, and a Xilem view around it. Dragging and the wheel move the picture, the wheel with Control or Command (or a pinch) magnifies about the pointer, and none of that goes through Xilem; only a change of magnification is reported, for the window to show. It also paints the rulers ([09-canvas-and-tools.md](09-canvas-and-tools.md)).
+- `main.rs` is the program and its windows. Each document has a window of its own (`Win`): opening another makes another window, placed a little along and down from the last, and a window with nothing in it takes the first document it is given. Closing the last window ends the program. Whatever can be done is a `Command`; the menus, the keyboard shortcuts and the buttons all run commands. Down the side are the canvases and the layers, each layer with a small picture of itself. The window's title is the document's name.
+- `work.rs` is everything slow: reading a document, drawing a canvas, writing a picture, and waiting on a file dialog. The window sends a request and hears back with a reply; meanwhile it stays free to move and repaint. Fonts are found there too, the first time text is set. A drawing carries a number, so that one that comes back for a document since closed or a setting since changed is dropped.
 - Only the items in view are passed to the painter. Each item's extent is worked out once for a picture.
 
-Three things were learned:
+`crates/diagrat-ui-kit` has begun, with what the viewer needed:
+
+- **Commands as data** (`command.rs`, no toolkit types): a `Menu` of `Entry`s, each with a label, a `Shortcut`, whether it can be run now and whether it is checked. One description feeds the menu bar in the window, the system's menu bar and the table of shortcuts. A shortcut names a "primary" modifier, which is Command on a Mac and Control elsewhere.
+- **`shortcuts`**: a widget at the root of the window. The toolkit sends a key to the focused widget and then outward to the root, and to the root alone when nothing has the focus; so the root sees exactly the keys nothing inside wanted. A shortcut whose command is switched off is still swallowed.
+- **`menu_bar`**: a menu bar drawn in the window, for Linux. A title opens its menu in the toolkit's subwindow layer; a click or a press dragged to a row runs it; moving along the bar changes menu; arrows, Return and Escape work while a menu is open. Check marks, separators and dimmed rows are drawn. Submenus are to do.
+- **`NativeMenus`** (macOS): the same menus built as the system's through `muda`, between an application menu and a Window menu. The system's menu bar belongs to no window, so it shows the menus of the window in front and what is chosen there is run in that window; the root widget of each window reports when its window comes to the front (`Shortcuts::on_focus`). Every window listens for the menu bar's choices, one at a time, so that closing a window leaves the menus heard. The system runs their shortcuts, so on a Mac the root widget is given only the keys that are in no menu (the arrows). `DIAGRAT_MENUS=window` shows the in-window bar on a Mac instead, to look at it there.
+
+Five things were learned:
 
 - **The toolkit's filter for shadows draws the thing as well as its shadow**, and whether its GPU renderer blurs at all was not something to find out by crashing. So shadows are painted into small bitmaps before the list reaches the screen (`DisplayList::with_shadows_as_images`), the same step PDF export uses.
-- **The canvas can be tested with no window.** Masonry's test harness lays the widget out, sends it pointer events and renders it to pixels on the CPU; the tests drag the picture and check where it went.
+- **Widgets can be tested with no window.** Masonry's test harness lays a widget out, sends it pointer and key events and renders it to pixels on the CPU, subwindows included; the tests drag the picture, open menus and choose from them.
+- **So can the whole window.** A Xilem view can be built into its widget with a `ViewCtx` made by hand and given to the same harness. `the_whole_window_is_laid_out` does this, and with `DIAGRAT_APP_DUMP` set it writes the pictures: the way to see the window without looking at anyone's screen.
+- **When the toolkit replaces one attached subwindow with another of the same type it forgets the new one.** A menu that gives way to another is removed first, by hand.
 - Xilem uses Parley 0.12 and diagrat's text crate 0.13. Both are built, and the font data type they share is the same, so glyph runs pass straight through.
 
 ## What exists and what does not
@@ -50,8 +58,8 @@ Three things were learned:
 | Text input methods (IME), HiDPI | Yes | Use. Test with fcitx5 and ibus. |
 | Accessibility tree (AccessKit, AT-SPI on Linux) | Yes for built-in widgets | Our widgets and the canvas must add their own nodes. |
 | Number field with stepper, dropdown, tooltip | Masonry widget only, no Xilem view | Write the Xilem views. |
-| **Menu bar, context menus, pop-up menus** | No | Build in `diagrat-ui-kit` on Masonry's subwindow layer. |
-| **Keyboard accelerators** | No | A root widget that matches key events against the command table. |
+| **Menu bar, context menus, pop-up menus** | No | Built in `diagrat-ui-kit` on Masonry's subwindow layer: the menu bar. Context and pop-up menus to do. |
+| **Keyboard accelerators** | No | Built: a root widget that matches key events against the command table. |
 | **Modal dialogs and sheets** | No | In-window overlay with a scrim. Native file dialogs through `rfd`. |
 | **Tabs** | No | Build: tab bar plus `IndexedStack`. |
 | **Tree view** | No | Build, for the Layers and Outline tabs. |
@@ -70,8 +78,8 @@ possible to offer them upstream or swap them for upstream versions later.
 
 | Widget | Used for | Notes |
 |---|---|---|
-| `Menu`, `MenuBar`, `ContextMenu` | All menus | Items come from the command table, so labels, shortcuts and enabled state have one source. Submenus, check marks, separators, keyboard navigation. |
-| `Shortcuts` (root widget) | Accelerators | Supports remappable shortcut sets and single-key tool hot keys. Text fields take keys first when focused. |
+| `Menu`, `MenuBar`, `ContextMenu` | All menus | Items come from the command table, so labels, shortcuts and enabled state have one source. Check marks, separators and keyboard navigation are *built*; submenus and context menus are to do. |
+| `Shortcuts` (root widget) | Accelerators | *Built.* Keys with and without the primary modifier. Text fields take keys first when focused. Remappable shortcut sets are to do. |
 | `Tabs` | Sidebar and inspector tabs | |
 | `Tree` | Layers and Outline tabs | Disclosure, inline rename, multi-select, drag to reorder and re-parent, per-row accessory buttons. |
 | `ColorWell`, `ColorPicker` | Every colour control | Swatches, sliders, hex entry, opacity. Accepts dropped colours. |
@@ -101,7 +109,7 @@ AppState
 - Panels are components over sub-state, adapted with `lens` and `map_state`.
 - Panels whose inputs have not changed are wrapped in `memoize`, so a drag on the canvas does not rebuild the inspectors.
 - Every control emits a `Command` (or a view-state change); nothing edits the document directly.
-- File dialogs, saving, export and layout run as Xilem `task`s.
+- File dialogs, saving, export and layout run away from the window, in a Xilem `worker` (`work.rs`): *built* for opening, drawing and export.
 
 ## Window layout
 

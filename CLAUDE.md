@@ -25,18 +25,19 @@ These are the owner's decisions. Do not reopen them.
 |---|---|
 | `crates/diagrat-format` | Plists and containers: zip, package, flat; XML, binary, gzip. Writes all but packages. Atomic saves. Size caps. |
 | `crates/diagrat-model` | The typed document. `raw.rs` is the heart: read it before touching the model. |
-| `crates/diagrat-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), and layout with Parley into positioned glyphs (`layout`). |
+| `crates/diagrat-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), and layout with Parley into positioned glyphs (`layout`): in a rectangle, or line by line in whatever room a shape's outline leaves (`layout_in`). Symbols the named font lacks get a font that has them. |
 | `crates/diagrat-geom` | Geometry: `shapes` (every built-in outline, drawn by us), `arrows`, `lines` (aim, route, cut, arrowheads, labels), `frame` (rotation, flips, magnets), `path`. |
-| `crates/diagrat-render` | `build` (canvas to display list), `svg`, `raster` (PNG through `vello_cpu`), `pdf` (through `krilla`), `text` (the `TextPainter` hook and `ShapeText`), `image` (decoding PNG, JPEG and TIFF from a document, with size caps, and converting from the file's colour profile to sRGB). |
+| `crates/diagrat-render` | `build` (canvas to display list), `svg`, `raster` (PNG through `vello_cpu`), `pdf` (through `krilla`), `text` (the `TextPainter` hook and `ShapeText`), `image` (decoding PNG, JPEG and TIFF from a document and painting the first page of a PDF through `hayro`, with size caps, and converting from the file's colour profile to sRGB), `color` (fill, stroke and shadow colours from whatever space they name to sRGB). |
 | `crates/diagrat-engine` | `graph` (connections as a graph) and `session` (commands, snapshot undo and redo). |
 | `crates/diagrat-cli` | The `diagrat` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`), `render` (PNG, SVG, PDF). `run()` in `lib.rs` is the whole program and returns the exit status. |
-| `crates/diagrat-app` | The window, on Xilem `main` at a pinned commit: `replay` (display list to the toolkit's painter), `canvas` (the Masonry widget that owns pan and zoom, and its Xilem view), `main` (the window: open, export, canvas list). The only crate that may depend on Xilem, Masonry, winit or wgpu. |
+| `crates/diagrat-ui-kit` | Widgets the toolkit lacks, knowing nothing of diagrams: `command` (menus and shortcuts as data, no toolkit types), `shortcuts` (the root widget that turns unwanted keys into commands), `menu_bar` (a menu bar in the window, for Linux), `native` (the same menus in the system's menu bar on macOS, through `muda`). |
+| `crates/diagrat-app` | The window, on Xilem `main` at a pinned commit: `replay` (display list to the toolkit's painter), `canvas` (the Masonry widget that owns pan and zoom and paints the rulers, and its Xilem view), `ruler` (where a ruler's marks fall), `work` (reading, drawing, exporting and waiting on file dialogs, away from the window), `main` (the window: commands, menus, canvas and layer lists). With `diagrat-ui-kit`, the only crates that may depend on Xilem, Masonry, winit or wgpu. |
 | `crates/diagrat-corpus` | Test-only: finds the test documents. |
 | `corpus/` | Our own test documents. See `corpus/README.md`. |
 | `Plan/` | The plan, kept in step with the code. Update it when the code departs from it. |
 
 Dependencies point downward only: format, model, then text and geom, then
-render and engine, then cli. Nothing below a front end may depend on a window
+render and engine, then cli; ui-kit, then app. Nothing below a front end may depend on a window
 system, a GPU, or Xilem.
 
 ## Commands
@@ -59,6 +60,10 @@ FIDELITY_DUMP=/some/dir cargo test -p diagrat-render --test fidelity
 ROUTE_DEBUG=orthogonal cargo test -p diagrat-geom --test routes -- --nocapture
                                             # the first few routes of a kind that disagree
 target/debug/diagrat render FILE -o /path/out.png --scale 2   # then look at the PNG
+DIAGRAT_APP_DUMP=/some/dir cargo test -p diagrat-app -p diagrat-ui-kit
+                                            # writes pictures of the whole window, the rulers and an open menu
+DIAGRAT_MENUS=window cargo run -p diagrat-app -- FILE
+                                            # on a Mac, the menu bar Linux will have
 ```
 
 ## How the model keeps documents whole
@@ -103,17 +108,27 @@ Full account in `Plan/research/reverse-oracle.md`. The essentials:
 - The routes in the documents installed with OmniGraffle were saved by several builds. Orthogonal ones from older builds put the bar off centre; do not tune the router to them. `corpus/probes/arrows2.graffle` is the current build's answer.
 - The pictures OmniGraffle saves leave shadows out, so shadows are unconfirmed.
 - A picture of OmniGraffle's own shapes or arrowheads is not committed. When the owner saves a probe that shows them, move the copy to `corpus/local/` (ignored by git) and commit it with `!Preview` removed, as was done for `shapes2` and `arrows2`. Tests that need the picture use `diagrat_corpus::local_document` and pass without it.
+- Colours are converted to sRGB as the list is built. A colour that names no space is taken as Generic RGB (gamma 1.8): unconfirmed, though OmniGraffle does keep such a colour unchanged when it saves.
+- An image is stretched, or tiled (`TiledImage`), or at a manual size (`ManualSizeImage` with a `Scale` or an `Offset` beside it; without either OmniGraffle stretches it, even where it wrote the key itself, so always write the scale): at its own size times `Scale` (one if absent), in the middle of the shape unless an `Offset` moves it. An offset of 1 puts the image just outside the shape, to the right or upward, and counts for no more than 1. Tiles are laid from where the single image would be. These are OmniGraffle's rules, measured from `corpus/probes/images2.graffle` and `image-offsets2` and `3`.
+- A PDF image is painted by `hayro` inside caps on its size, but not on its time.
 - The display list says what it could not draw (`Omissions`), and `render` prints it. Keep that honest when adding a feature half way.
 - `render`'s text depends on the machine's fonts, so no test compares text pixels or SVG text positions. Everything else about a picture is tested with `NoText`.
-- A flat document saved by OmniGraffle holds a JPEG of its first canvas under `!Preview`, cropped to the objects, about 2.8 pixels to the point. That is the picture oracle: extract it to the scratch folder and compare with `diagrat render`. Few of OmniGraffle's bundled documents carry one.
+- A flat document saved by OmniGraffle holds a JPEG of its first canvas under `!Preview`, cropped to the objects, about 2.8 pixels to the point. That is the picture oracle: extract it to the scratch folder and compare with `diagrat render`. A zipped document's `preview.jpeg` may instead show only what was in OmniGraffle's window, magnified more: find the scale and the place from a shape's own outline in the picture, not from the canvas, and measure with a script (Pillow is installed) and not by eye. Few of OmniGraffle's bundled documents carry one.
 
 ## The window
 
 - Xilem is pinned by commit in the workspace `Cargo.toml` (`xilem` and `masonry_testing`, same `rev`). Its API has no stable release to go by: read the source of the pinned commit under `~/.cargo/git/checkouts/xilem-*/` before guessing, and its `imaging` painter under `~/.cargo/git/checkouts/imaging-*/`.
-- Test the canvas widget with `masonry_testing::TestHarness` (see the tests in `canvas.rs`): it lays the widget out, sends pointer events and renders to pixels with no window. `DIAGRAT_APP_DUMP=/some/dir cargo test -p diagrat-app` writes what it rendered.
-- Do not capture the owner's screen to see the window. Start `diagrat-app` only briefly, to check that it comes up, and ask the owner to look.
+- **Each document has its own window** (`Win` in `main.rs`; `App` holds them). A view's callbacks take `&mut App` and carry the window's id (`app.run(id, command)`, `app.win(id)`), because a window may be gone by the time a message for it arrives; such a message is dropped. The system's menu bar on macOS speaks for `App::front`.
+- **Everything that can be done is a `Command`** (`main.rs`). Menus, shortcuts and buttons run commands through `App::run`; a new thing to do is a new command, an entry in `Win::menus`, and nothing else. The menus are data (`diagrat_ui_kit::Menu`) and feed the system's menu bar on macOS and the in-window bar elsewhere.
+- **Nothing slow runs in the window.** `Win::send` a `Request`, and take the `Reply` in `Win::heard`; each window has a worker, and all share one set of fonts. A drawing carries the number `Win::drawing`, which goes up whenever what is drawn changes, so a late reply is dropped. Tests drive this with no threads: `Bench` in `main.rs` carries out the requests by hand.
+- Test widgets with `masonry_testing::TestHarness` (the tests in `canvas.rs` and `menu_bar.rs`): it lays the widget out, sends pointer and key events and renders to pixels with no window, subwindows included. A widget at the root is given the whole window whatever it measures.
+- The whole window can be painted with no screen: `painted` in `main.rs` builds the Xilem view into its widget with a `ViewCtx` made by hand. Look at the pictures it writes before asking the owner to look at the window.
+- Do not capture the owner's screen to see the window, and do not script its menus or dialogs. Start `diagrat-app` only briefly, to check that it comes up.
+- On macOS the system runs the shortcuts of commands that are in menus, so the `shortcuts` widget is given only the keys that are in no menu. Do not give it both, or a key runs its command twice.
+- When the toolkit replaces one attached subwindow with another of the same type, it forgets the new one. Remove the old one first (`MenuBarWidget::show`).
 - `cargo tree -p diagrat-cli | grep -E 'xilem|masonry|winit|wgpu'` must print nothing.
 - The screen never gets a `PushShadow`: lists are lowered with `with_shadows_as_images` first.
+- Linux cannot be built here (no container or virtual machine), only type-checked: `cargo check --workspace --target x86_64-unknown-linux-gnu`, with `PKG_CONFIG` pointing at a stand-in script that prints `-lfontconfig` and `PKG_CONFIG_ALLOW_CROSS=1`, and without `--all-targets` (the test harness needs a C compiler for Linux). The real build and test run is CI's (`.github/workflows/ci.yml`).
 
 ## Learning more from OmniGraffle
 
@@ -144,6 +159,10 @@ fails until it is.
 - XML plists cannot hold control characters (Python's `plistlib` refuses) or UIDs; the hostile fixture is a binary plist for that reason.
 - In zsh, an unquoted variable is not split into words. Drive loops over commands from Python.
 - Dependencies are optimised in dev builds (`[profile.dev.package."*"]`) because the tests parse the whole corpus.
+- `rustfmt` rewraps code, so text copied from an earlier edit may no longer match the file. Before a scripted replacement, look at the lines as they are now; and make a script check every pattern before it writes anything, or a failure half way leaves some files changed and others not.
+- `sips --cropOffset 0 0` crops from the centre, not the corner; use `1 1`. `sips -s format png file.pdf` rasterises a PDF, which is how PDF output was looked at.
+- To see OmniGraffle's picture of a flat document: the `!Preview` dictionary's `data` is a JPEG. For a zipped one it is the entry `preview.jpeg`. Write such pictures to the scratch folder, never into the repository.
+- `env!("CARGO_TARGET_TMPDIR")` exists only in integration tests (`tests/*.rs`), not in unit tests inside a binary crate.
 
 ## Git
 
@@ -151,8 +170,33 @@ Commit and push only when asked, and then directly on `master`; there are no
 feature branches or pull requests here. Commit messages end with the
 co-author line the session gives.
 
+`corpus/features/imagetest.graffle` is the owner's own test document, with a
+personal photograph in it. It is left untracked on purpose: do not add it to
+a commit unless the owner says to. (`git add -A` picks it up; take it back
+out with `git reset -q corpus/features/imagetest.graffle`.) The tests pass
+with or without it.
+
+Before committing a document OmniGraffle saved, check it for the owner's name
+and home path, and for a picture of OmniGraffle's own shapes (see "Drawing").
+
+## Where things stand
+
+Tier 0 and tier 1 are built. As of 1 December 2026, on the Mac: 362 tests
+pass, clippy and rustfmt are clean, and the workspace type-checks for Linux.
+
+What nobody has yet seen or done, and so is not verified:
+
+- The owner has used the menus and opened documents, and said the menus work well. Several documents at once, each in its own window, were built after that and have not been looked at: two windows were made by the program itself without error, and that is all that is known. In particular, whether the system's menus follow the window in front.
+- Exporting from the window.
+- Anything at all on Linux. The CI workflow has never run: it runs at the first push that includes it.
+- What a shadow should look like; a colour with no named space. Each needs the owner and OmniGraffle (`Plan/17-roadmap.md`, "What to do next").
+
+Small things left undone on purpose: submenus and context menus in the kit;
+a marker on the rulers for the pointer; print; `cargo deny` in CI; PDF export
+keeping wide-gamut colours; vector images other than PDF.
+
+Then tier 2 begins with commands that move things (`Plan/17-roadmap.md`).
+
 ## What comes next
 
-`Plan/17-roadmap.md`, "What to do next". In short: the rest of the window
-(a menu bar and window-wide shortcuts, which need `diagrat-ui-kit`; rulers);
-then commands that move things.
+See "Where things stand" above and `Plan/17-roadmap.md`, "What to do next".

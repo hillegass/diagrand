@@ -7,8 +7,16 @@ All four come from one traversal that produces one display list
 ## What is built
 
 `crates/diagrat-render` builds the display list and writes SVG, PNG and PDF;
-`diagrat render` is its front end. Bitmap images in shapes are drawn. The
-screen adapter, the caches and the fills of tier 4 are not built. Two
+`diagrat render` is its front end. Images in shapes are drawn: PNG, JPEG and
+TIFF decoded, and the first page of a PDF painted through `hayro` at 144
+pixels to the inch. An image's opacity is honoured. An image is stretched to the shape,
+or drawn once at its own size times a scale, in the middle of the shape or
+moved from it by an offset, or tiled at that size with one copy where the
+single image would be. The spellings and the placement are OmniGraffle's,
+measured from its copies of two probes
+([research/reverse-oracle.md](research/reverse-oracle.md)).
+The screen adapter is in `diagrat-app`. The caches and the fills of tier 4
+are not built. Two
 things differ from the design below:
 
 - A shadow is its own kind of group, `PushShadow`: what is inside is painted as its shadow and not as itself, so each graphic that casts one is listed twice. The back ends map it to a drop-shadow filter that keeps only the shadow.
@@ -137,11 +145,21 @@ convert it to outlines for exact appearance.
 
 ## Colour
 
-Built so far: an image inside a document is converted to sRGB from the
-colour profile embedded in its file (`moxcms`), when it is decoded. Without
-that, a photograph from a phone, which is in a wide or HDR colour space,
-looks grey and washed out. The colours of fills, strokes and text are still
-taken as sRGB whatever space the document names.
+Built: an image inside a document is converted to sRGB from the colour
+profile embedded in its file (`moxcms`), when it is decoded. Without that, a
+photograph from a phone, which is in a wide or HDR colour space, looks grey
+and washed out.
+
+The colours of fills, gradients, strokes, shadows and the canvas are
+converted to sRGB as the display list is built (`color.rs`), from the space
+each names: a profile in the document's `ColorProfiles` through `moxcms`; the
+named spaces (`srgb`, `drgb`, `gg22`, `grgb`, `argb`) by rule; CMYK without a
+profile by the plain rule. Text colours come from the RTF and were converted
+already. **Unconfirmed:** a colour that names no space is taken as Generic
+RGB or generic grey (gamma 1.8), which is what such colours meant in old
+documents. OmniGraffle keeps such a colour as it is when it saves, which fits,
+but no picture of one has been compared. None of the documents installed
+with OmniGraffle has such a fill or stroke.
 
 
 Colours are converted to sRGB for display, using the document's ICC profiles
@@ -149,7 +167,7 @@ where a colour refers to one (`moxcms`). Vello renders in sRGB, and no
 colour-managed output path exists in the stack, so:
 
 - wide-gamut colours are clipped on screen and in PNG;
-- PDF export can keep the original colour values and attach the profile;
+- PDF export could keep the original colour values and attach the profile; it does not yet, and writes the converted ones;
 - the model keeps the original values either way, so nothing is lost on save.
 
 ## Back ends

@@ -1,130 +1,149 @@
 //! The diagrat application.
 //!
-//! So far a viewer: it opens a document, shows a canvas that can be dragged
-//! about and magnified, and exports a picture of it. Everything it shows
-//! comes from the same display list the command-line tool draws from.
+//! So far a viewer: it opens documents, each in a window of its own, shows a
+//! canvas that can be dragged about and magnified, and exports a picture of
+//! it. Everything it shows comes from the same display list the command-line
+//! tool draws from.
+//!
+//! Whatever can be done is a [`Command`]. The menus, the keyboard shortcuts
+//! and the buttons all run commands, so each thing is done in one place.
+//! Reading, drawing and writing happen away from the window (`work`), which
+//! hears of the result when it is ready.
 
 mod canvas;
 mod replay;
+mod ruler;
+mod work;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use diagrat_format::graffle::read_graffle_file;
-use diagrat_model::Document;
-use diagrat_render::{
-    DisplayList, DocumentImages, Options, ShapeText, build_with, to_pdf, to_png, to_svg,
+use diagrat_model::RulerScale;
+use diagrat_ui_kit::{
+    Binding, Entry, Item, KeyName, Menu, Shortcut, bindings, menu_bar, shortcuts,
 };
+use kurbo::Vec2;
 use xilem::core::one_of::Either;
-use xilem::view::{FlexExt as _, flex_col, flex_row, label, text_button};
+use xilem::core::{MessageProxy, fork};
+use xilem::dpi::LogicalPosition;
+use xilem::masonry::layout::Length;
+use xilem::masonry::properties::types::CrossAxisAlignment;
+use xilem::style::Style as _;
+use xilem::tokio::sync::Mutex;
+use xilem::tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use xilem::view::{
+    FlexExt as _, flex_col, flex_row, image, label, portal, sized_box, task, text_button, worker,
+};
 use xilem::winit::error::EventLoopError;
-use xilem::{EventLoop, WidgetView, WindowOptions, Xilem};
+use xilem::{AppState, EventLoop, WidgetView, WindowId, WindowView, Xilem, window};
 
-use crate::canvas::{ViewCommand, ZOOM_STEP, diagram};
+use crate::canvas::{LINE, ViewCommand, ZOOM_STEP, diagram};
+use crate::work::{Drawn, Loaded, Purpose, Reply, Request, THUMBNAIL};
 
-/// How finely shadows are painted for the screen, in pixels to the point.
-const SHADOW_SCALE: f64 = 3.0;
-
-/// How finely a PNG is exported, in pixels to the point.
-const EXPORT_SCALE: f64 = 2.0;
+/// The name of the program, as its menus and windows give it.
+const NAME: &str = "diagrat";
 
 /// The kinds of document diagrat opens.
 const DOCUMENT_KINDS: [&str; 3] = ["graffle", "gstencil", "gtemplate"];
 
-/// One open document, as the window sees it.
+/// How wide the list of canvases and layers is, in pixels.
+const SIDEBAR_WIDTH: f64 = 220.0;
+
+/// How many steps Shift makes of one, when moving the picture with the keys.
+const LONG_STEP: f64 = 4.0;
+
+/// Where the second window is put, and how far each one after it is moved
+/// along and down, so that a new window does not hide the one before.
+const CASCADE: (f64, f64) = (90.0, 30.0);
+
+/// After this many windows the places begin again.
+const CASCADE_LENGTH: usize = 10;
+
+/// Something the program can be asked to do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Command {
+    Open,
+    Export,
+    ZoomIn,
+    ZoomOut,
+    ActualSize,
+    Fit,
+    /// Show or hide the grids of canvases that have one.
+    Grid,
+    Rulers,
+    Sidebar,
+    /// Move the view over the picture by so many steps across and down.
+    Pan(f64, f64),
+    PreviousCanvas,
+    NextCanvas,
+    Canvas(usize),
+}
+
+/// Where the menus are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuStyle {
+    /// Along the top of each window, drawn by diagrat.
+    InWindow,
+    /// In the system's menu bar.
+    System,
+}
+
+impl MenuStyle {
+    /// The system's menu bar where there is one. `DIAGRAT_MENUS=window`
+    /// asks for the menus in the window regardless, to see them there.
+    fn here() -> Self {
+        let in_window = std::env::var_os("DIAGRAT_MENUS").is_some_and(|value| value == "window");
+        if cfg!(target_os = "macos") && !in_window {
+            Self::System
+        } else {
+            Self::InWindow
+        }
+    }
+}
+
+/// One open document, as its window sees it.
 struct Open {
-    name: String,
-    path: PathBuf,
-    document: Document,
-    /// The files the document carries: its images.
-    resources: BTreeMap<String, Vec<u8>>,
+    loaded: Arc<Loaded>,
     /// Which canvas is showing.
     canvas: usize,
-    /// The picture of each canvas, once it has been asked for.
-    pictures: Vec<Option<Arc<DisplayList>>>,
+    /// Each canvas as last drawn, with the number of the drawing.
+    drawn: Vec<Option<(u64, Drawn)>>,
+    /// The number of the drawing each canvas was last asked for.
+    asked: Vec<u64>,
 }
 
-impl Open {
-    fn read(path: &Path) -> Result<Self, String> {
-        let file = read_graffle_file(path)
-            .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
-        let loaded = Document::from_plist(&file.data)
-            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        if loaded.document.canvases.is_empty() {
-            return Err(format!("{} has no canvases", path.display()));
-        }
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        Ok(Self {
-            name,
-            path: path.to_owned(),
-            pictures: vec![None; loaded.document.canvases.len()],
-            document: loaded.document,
-            resources: file.resources,
-            canvas: 0,
-        })
-    }
-
-    /// The picture of the canvas that is showing, as the document has it:
-    /// shadows and all.
-    fn draw(&self, options: &Options, text: &mut ShapeText) -> DisplayList {
-        let mut images = DocumentImages::new(&self.resources);
-        build_with(
-            &self.document.canvases[self.canvas],
-            options,
-            text,
-            &mut images,
-        )
-    }
-
-    /// The picture of the canvas that is showing, for the screen.
-    fn picture(&mut self, text: &mut ShapeText) -> Arc<DisplayList> {
-        if let Some(picture) = &self.pictures[self.canvas] {
-            return picture.clone();
-        }
-        // The screen's renderer is not asked to blur.
-        // The screen shows the grid; an exported picture does not.
-        let options = Options {
-            grid: true,
-            ..Options::default()
-        };
-        let picture = Arc::new(
-            self.draw(&options, text)
-                .with_shadows_as_images(SHADOW_SCALE),
-        );
-        self.pictures[self.canvas] = Some(picture.clone());
-        picture
-    }
-
-    /// Writes a picture of the canvas that is showing. The kind of picture
-    /// is told from the end of the name.
-    fn export(&self, to: &Path, text: &mut ShapeText) -> Result<(), String> {
-        let extension = to
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .map(str::to_ascii_lowercase);
-        if to.canonicalize().ok() == self.path.canonicalize().ok() {
-            return Err("the picture would be written over the document itself".into());
-        }
-        let list = self.draw(&Options::default(), text);
-        let bytes = match extension.as_deref() {
-            Some("png") => to_png(&list, EXPORT_SCALE).map_err(|error| error.to_string())?,
-            Some("svg") => to_svg(&list).into_bytes(),
-            Some("pdf") => to_pdf(&list).map_err(|error| error.to_string())?,
-            _ => return Err("the name must end in .png, .svg or .pdf".into()),
-        };
-        std::fs::write(to, bytes).map_err(|error| format!("cannot write {}: {error}", to.display()))
-    }
+/// What the system's menu bar tells the program.
+#[derive(Debug)]
+enum MenuMessage {
+    /// The program is running, so the menus can be set up.
+    Started,
+    /// A command was chosen: its number.
+    Chosen(usize),
 }
 
-/// The window's state.
-struct App {
+/// One window: a document, or the offer to open one, and how it is being
+/// looked at.
+struct Win {
+    id: WindowId,
+    /// How many windows were opened before this one, which decides where on
+    /// the screen it is put.
+    place: usize,
     open: Option<Open>,
-    text: ShapeText,
+    /// Documents this window's worker has read that belong in windows of
+    /// their own, because this one already has a document. The program
+    /// collects them ([`App::settle`]).
+    arrivals: Vec<Loaded>,
+    /// Counts the things that change how a canvas is drawn: another
+    /// document, the grid switched on or off. A drawing that comes back
+    /// with an older number is for something no longer wanted.
+    drawing: u64,
+    /// Where requests for work go, once the worker is there to take them.
+    work: Option<UnboundedSender<Request>>,
+    /// Requests made before it was.
+    waiting: Vec<Request>,
+    /// What is being worked on, to say so.
+    busy: Option<&'static str>,
     /// The magnification the canvas reports.
     zoom: f64,
     /// The last thing asked of the view, numbered so that asking again
@@ -132,158 +151,744 @@ struct App {
     command: (u64, ViewCommand),
     /// What the last thing done came to, if it is worth saying.
     message: Option<String>,
+    grid: bool,
+    rulers: bool,
+    sidebar: bool,
+}
+
+/// The commands chosen in the system's menu bar, as they arrive. Every
+/// window listens, one at a time, so that closing a window does not leave
+/// the menus unheard.
+type MenuEvents = Arc<Mutex<UnboundedReceiver<usize>>>;
+
+/// The program's state: its windows, and what is not any one window's.
+struct App {
+    running: bool,
+    /// The windows, in the order they were opened. There is always one
+    /// while the program runs.
+    windows: Vec<Win>,
+    /// How many windows have been opened in all.
+    opened: usize,
+    /// The window in front: the one the system's menus speak for.
+    front: WindowId,
+    menus: MenuStyle,
+    menu_events: Option<MenuEvents>,
+    /// Whether the program has got as far as running.
+    started: bool,
+    /// The commands in the system's menus, by number.
+    system_commands: Vec<Command>,
+    #[cfg(target_os = "macos")]
+    system_menus: Option<diagrat_ui_kit::NativeMenus>,
+}
+
+impl AppState for App {
+    fn keep_running(&self) -> bool {
+        self.running
+    }
 }
 
 impl App {
-    fn new() -> Self {
-        Self {
-            open: None,
-            text: ShapeText::with_system_fonts(),
-            zoom: 1.0,
-            command: (0, ViewCommand::Fit),
-            message: None,
+    /// The program with one window and nothing in it.
+    fn new(menus: MenuStyle) -> Self {
+        let first = Win::new(0);
+        let mut app = Self {
+            running: true,
+            front: first.id,
+            windows: vec![first],
+            opened: 1,
+            menus,
+            menu_events: None,
+            started: false,
+            system_commands: Vec::new(),
+            #[cfg(target_os = "macos")]
+            system_menus: None,
+        };
+        if menus == MenuStyle::System {
+            app.connect_system_menus();
+        }
+        app
+    }
+
+    #[cfg(target_os = "macos")]
+    fn connect_system_menus(&mut self) {
+        let (sender, receiver) = xilem::tokio::sync::mpsc::unbounded_channel();
+        self.menu_events = Some(Arc::new(Mutex::new(receiver)));
+        self.system_menus = Some(diagrat_ui_kit::NativeMenus::new(NAME, move |index| {
+            let _ = sender.send(index);
+        }));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn connect_system_menus(&mut self) {
+        self.menus = MenuStyle::InWindow;
+    }
+
+    /// Puts the menus in the system's menu bar, if that is where they go
+    /// and the program has started.
+    fn show_system_menus(&mut self, menus: &[Menu<Command>]) {
+        #[cfg(target_os = "macos")]
+        if self.started
+            && let Some(system) = &mut self.system_menus
+        {
+            self.system_commands = system.show(menus);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = menus;
+    }
+
+    fn win(&mut self, id: WindowId) -> Option<&mut Win> {
+        self.windows.iter_mut().find(|win| win.id == id)
+    }
+
+    /// The window in front.
+    fn front(&self) -> Option<&Win> {
+        self.windows
+            .iter()
+            .find(|win| win.id == self.front)
+            .or(self.windows.last())
+    }
+
+    /// Does in a window what a menu, a key or a button asked. A window that
+    /// has gone is asked nothing.
+    fn run(&mut self, id: WindowId, command: Command) {
+        if let Some(win) = self.win(id) {
+            win.run(command);
         }
     }
 
-    fn load(&mut self, path: &Path) {
-        match Open::read(path) {
-            Ok(open) => {
-                self.open = Some(open);
-                self.message = None;
-            }
-            Err(message) => self.message = Some(message),
+    /// Takes in what came of some work a window asked for.
+    fn heard(&mut self, id: WindowId, reply: Reply) {
+        if let Some(win) = self.win(id) {
+            win.heard(reply);
         }
+        self.settle();
+    }
+
+    /// Hears that a window has come to the front, or left it.
+    fn focused(&mut self, id: WindowId, focused: bool) {
+        if focused && self.windows.iter().any(|win| win.id == id) {
+            self.front = id;
+        }
+    }
+
+    /// Gives each document that was read for a window which already had one
+    /// a window of its own, looked at the way the window it came from is.
+    fn settle(&mut self) {
+        for index in 0..self.windows.len() {
+            let from = &mut self.windows[index];
+            let arrivals = std::mem::take(&mut from.arrivals);
+            let (grid, rulers, sidebar) = (from.grid, from.rulers, from.sidebar);
+            for loaded in arrivals {
+                let mut win = Win::new(self.opened);
+                self.opened += 1;
+                (win.grid, win.rulers, win.sidebar) = (grid, rulers, sidebar);
+                win.show(loaded);
+                // A new window comes up in front.
+                self.front = win.id;
+                self.windows.push(win);
+            }
+        }
+    }
+
+    /// A window was closed. With the last one the program ends.
+    fn close(&mut self, id: WindowId) {
+        self.windows.retain(|win| win.id != id);
+        match self.windows.last() {
+            None => self.running = false,
+            Some(last) if self.front == id => self.front = last.id,
+            Some(_) => {}
+        }
+    }
+}
+
+impl Win {
+    /// A window with nothing in it.
+    fn new(place: usize) -> Self {
+        Self {
+            id: WindowId::next(),
+            place,
+            open: None,
+            arrivals: Vec::new(),
+            drawing: 0,
+            work: None,
+            waiting: Vec::new(),
+            busy: None,
+            zoom: 1.0,
+            command: (0, ViewCommand::Fit),
+            message: None,
+            grid: true,
+            rulers: true,
+            sidebar: true,
+        }
+    }
+
+    /// Where on the screen the window is first put. `None` leaves the first
+    /// window to the system.
+    fn position(&self) -> Option<LogicalPosition<f64>> {
+        (self.place > 0).then(|| {
+            let step = ((self.place - 1) % CASCADE_LENGTH) as f64 * CASCADE.1;
+            LogicalPosition::new(CASCADE.0 + step, CASCADE.0 + step)
+        })
+    }
+
+    /// Asks for some work.
+    fn send(&mut self, request: Request) {
+        match &self.work {
+            Some(work) => {
+                // The worker lasts as long as the window; if it is gone the
+                // program is closing.
+                let _ = work.send(request);
+            }
+            None => self.waiting.push(request),
+        }
+    }
+
+    /// Takes on the worker, and gives it what was asked before it came.
+    fn employ(&mut self, work: UnboundedSender<Request>) {
+        for request in self.waiting.drain(..) {
+            let _ = work.send(request);
+        }
+        self.work = Some(work);
+    }
+
+    /// Shows a document that has been read.
+    fn show(&mut self, loaded: Loaded) {
+        let canvases = loaded.document.canvases.len();
+        self.drawing += 1;
+        self.open = Some(Open {
+            loaded: Arc::new(loaded),
+            canvas: 0,
+            drawn: vec![None; canvases],
+            asked: vec![0; canvases],
+        });
+        self.message = None;
+        self.want_drawing();
+    }
+
+    /// Asks for the canvas that is showing to be drawn, unless it has been
+    /// or has been asked for.
+    fn want_drawing(&mut self) {
+        let drawing = self.drawing;
+        let grid = self.grid;
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let canvas = open.canvas;
+        let current = matches!(&open.drawn[canvas], Some((number, _)) if *number == drawing);
+        if current || open.asked[canvas] == drawing {
+            return;
+        }
+        open.asked[canvas] = drawing;
+        let request = Request::Draw {
+            document: open.loaded.clone(),
+            serial: drawing,
+            canvas,
+            grid,
+            // The small pictures of the layers do not change with the grid.
+            thumbnails: open.drawn[canvas].is_none(),
+        };
+        self.send(request);
     }
 
     fn ask(&mut self, command: ViewCommand) {
         self.command = (self.command.0 + 1, command);
     }
 
-    /// Asks which document to open, and opens it.
-    fn choose_document(&mut self) {
-        let chosen = rfd::FileDialog::new()
-            .set_title("Open a document")
-            .add_filter("OmniGraffle documents", &DOCUMENT_KINDS)
-            .pick_file();
-        if let Some(path) = chosen {
-            self.load(&path);
+    fn turn_to(&mut self, canvas: usize) {
+        if let Some(open) = &mut self.open
+            && canvas < open.drawn.len()
+            && canvas != open.canvas
+        {
+            open.canvas = canvas;
+            self.want_drawing();
         }
     }
 
-    /// Asks where to write a picture of the canvas, and writes it.
-    fn choose_export(&mut self) {
-        let Some(open) = &self.open else {
-            return;
+    /// Does what a menu, a key or a button asked.
+    fn run(&mut self, command: Command) {
+        match command {
+            Command::Open => {
+                let dialog = rfd::AsyncFileDialog::new()
+                    .set_title("Open a document")
+                    .add_filter("OmniGraffle documents", &DOCUMENT_KINDS)
+                    .pick_file();
+                self.send(Request::Choose(
+                    Purpose::Open,
+                    Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
+                ));
+            }
+            Command::Export => {
+                let Some(open) = &self.open else {
+                    return;
+                };
+                let stem = Path::new(&open.loaded.name)
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "diagram".into());
+                let dialog = rfd::AsyncFileDialog::new()
+                    .set_title("Export the canvas")
+                    .set_file_name(format!("{stem}.png"))
+                    .add_filter("PNG picture", &["png"])
+                    .add_filter("SVG picture", &["svg"])
+                    .add_filter("PDF document", &["pdf"])
+                    .save_file();
+                self.send(Request::Choose(
+                    Purpose::Export,
+                    Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
+                ));
+            }
+            Command::ZoomIn => self.ask(ViewCommand::ZoomBy(ZOOM_STEP)),
+            Command::ZoomOut => self.ask(ViewCommand::ZoomBy(1.0 / ZOOM_STEP)),
+            Command::ActualSize => self.ask(ViewCommand::ActualSize),
+            Command::Fit => self.ask(ViewCommand::Fit),
+            Command::Pan(across, down) => {
+                self.ask(ViewCommand::PanBy(Vec2::new(across, down) * LINE));
+            }
+            Command::Grid => {
+                self.grid = !self.grid;
+                // Every canvas is now drawn wrongly; each is drawn again
+                // when it is next shown.
+                self.drawing += 1;
+                self.want_drawing();
+            }
+            Command::Rulers => self.rulers = !self.rulers,
+            Command::Sidebar => self.sidebar = !self.sidebar,
+            Command::Canvas(canvas) => self.turn_to(canvas),
+            Command::PreviousCanvas => {
+                if let Some(open) = &self.open {
+                    self.turn_to(open.canvas.saturating_sub(1));
+                }
+            }
+            Command::NextCanvas => {
+                if let Some(open) = &self.open {
+                    self.turn_to(open.canvas + 1);
+                }
+            }
+        }
+    }
+
+    /// Takes in what came of some work.
+    fn heard(&mut self, reply: Reply) {
+        match reply {
+            Reply::Chosen(_, None) => {}
+            Reply::Chosen(Purpose::Open, Some(path)) => {
+                self.busy = Some("opening");
+                self.send(Request::Open(path));
+            }
+            Reply::Chosen(Purpose::Export, Some(to)) => {
+                if let Some(open) = &self.open {
+                    let request = Request::Export {
+                        document: open.loaded.clone(),
+                        canvas: open.canvas,
+                        to,
+                    };
+                    self.busy = Some("exporting");
+                    self.send(request);
+                }
+            }
+            Reply::Opened(result) => {
+                self.busy = None;
+                match result {
+                    // A window with nothing in it takes the document. One
+                    // that has a document keeps it, and the new one is set
+                    // aside for a window of its own.
+                    Ok(loaded) if self.open.is_none() => self.show(*loaded),
+                    Ok(loaded) => self.arrivals.push(*loaded),
+                    Err(message) => self.message = Some(message),
+                }
+            }
+            Reply::Drawn {
+                serial,
+                canvas,
+                drawn,
+            } => {
+                let Some(open) = &mut self.open else {
+                    return;
+                };
+                if serial != self.drawing || canvas >= open.drawn.len() {
+                    // For a document since closed, or a setting since
+                    // changed.
+                    return;
+                }
+                let Some(mut drawn) = drawn else {
+                    return;
+                };
+                if drawn.thumbnails.is_empty()
+                    && let Some((_, before)) = open.drawn[canvas].take()
+                {
+                    drawn.thumbnails = before.thumbnails;
+                }
+                open.drawn[canvas] = Some((serial, drawn));
+            }
+            Reply::Exported(result) => {
+                self.busy = None;
+                self.message = Some(match result {
+                    Ok(to) => format!("exported to {}", to.display()),
+                    Err(message) => format!("not exported: {message}"),
+                });
+            }
+        }
+    }
+
+    /// The menus, as they stand now.
+    fn menus(&self) -> Vec<Menu<Command>> {
+        let open = self.open.as_ref();
+        let has_document = open.is_some();
+        let canvas_at = open.map_or(0, |open| open.canvas);
+        let canvas_count = open.map_or(0, |open| open.drawn.len());
+        let view = |command, label: &str, key: char| -> Item<Command> {
+            Entry::new(command, label)
+                .shortcut(Shortcut::primary(key))
+                .enabled(has_document)
+                .into()
         };
-        let stem = Path::new(&open.name)
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "diagram".into());
-        let chosen = rfd::FileDialog::new()
-            .set_title("Export the canvas")
-            .set_file_name(format!("{stem}.png"))
-            .add_filter("PNG picture", &["png"])
-            .add_filter("SVG picture", &["svg"])
-            .add_filter("PDF document", &["pdf"])
-            .save_file();
-        if let Some(path) = chosen {
-            self.message = Some(match open.export(&path, &mut self.text) {
-                Ok(()) => format!("exported to {}", path.display()),
-                Err(message) => format!("not exported: {message}"),
+        let mut canvases: Vec<Item<Command>> = vec![
+            Entry::new(Command::PreviousCanvas, "Previous Canvas")
+                .shortcut(Shortcut {
+                    primary: true,
+                    shift: false,
+                    key: KeyName::ArrowUp,
+                })
+                .enabled(canvas_at > 0)
+                .into(),
+            Entry::new(Command::NextCanvas, "Next Canvas")
+                .shortcut(Shortcut {
+                    primary: true,
+                    shift: false,
+                    key: KeyName::ArrowDown,
+                })
+                .enabled(canvas_at + 1 < canvas_count)
+                .into(),
+        ];
+        if let Some(open) = open {
+            canvases.push(Item::Separator);
+            for (index, canvas) in open.loaded.document.canvases.iter().enumerate() {
+                canvases.push(
+                    Entry::new(Command::Canvas(index), canvas_title(index, &canvas.name))
+                        .checked(index == open.canvas)
+                        .into(),
+                );
+            }
+        }
+        vec![
+            Menu::new(
+                "File",
+                vec![
+                    Entry::new(Command::Open, "Open…")
+                        .shortcut(Shortcut::primary('o'))
+                        .into(),
+                    Item::Separator,
+                    Entry::new(Command::Export, "Export…")
+                        .shortcut(Shortcut::primary('e'))
+                        .enabled(has_document)
+                        .into(),
+                ],
+            ),
+            Menu::new(
+                "View",
+                vec![
+                    view(Command::ZoomIn, "Zoom In", '='),
+                    view(Command::ZoomOut, "Zoom Out", '-'),
+                    view(Command::ActualSize, "Actual Size", '0'),
+                    view(Command::Fit, "Fit in Window", '9'),
+                    Item::Separator,
+                    Entry::new(Command::Grid, "Grid")
+                        .shortcut(Shortcut::primary('\''))
+                        .checked(self.grid)
+                        .into(),
+                    Entry::new(Command::Rulers, "Rulers")
+                        .shortcut(Shortcut::primary('r'))
+                        .checked(self.rulers)
+                        .into(),
+                    Entry::new(Command::Sidebar, "Sidebar")
+                        .shortcut(Shortcut::primary('1'))
+                        .checked(self.sidebar)
+                        .into(),
+                ],
+            ),
+            Menu::new("Canvas", canvases),
+        ]
+    }
+
+    /// The keys that run commands from the window itself. Where the menus
+    /// are the system's, it runs their shortcuts; here are the rest.
+    fn keys(&self, style: MenuStyle, menus: &[Menu<Command>]) -> Vec<Binding<Command>> {
+        let has_document = self.open.is_some();
+        let mut keys = Vec::new();
+        for (key, across, down) in [
+            (KeyName::ArrowLeft, -1.0, 0.0),
+            (KeyName::ArrowRight, 1.0, 0.0),
+            (KeyName::ArrowUp, 0.0, -1.0),
+            (KeyName::ArrowDown, 0.0, 1.0),
+        ] {
+            keys.push(Binding {
+                shortcut: Shortcut::plain(key),
+                command: Command::Pan(across, down),
+                enabled: has_document,
+            });
+            keys.push(Binding {
+                shortcut: Shortcut::plain(key).with_shift(),
+                command: Command::Pan(across * LONG_STEP, down * LONG_STEP),
+                enabled: has_document,
             });
         }
+        if style == MenuStyle::InWindow {
+            keys.extend(bindings(menus));
+        }
+        keys
+    }
+
+    /// What the window is called: the document, then the program.
+    fn title(&self) -> String {
+        match &self.open {
+            Some(open) => format!("{} — {NAME}", open.loaded.name),
+            None => NAME.to_owned(),
+        }
+    }
+
+    /// The line of news beside the buttons.
+    fn status(&self) -> String {
+        let mut status = String::new();
+        if let Some(open) = &self.open {
+            status.push_str(&open.loaded.name);
+            if let Some((_, drawn)) = &open.drawn[open.canvas] {
+                let size = drawn.picture.area;
+                status.push_str(&format!(
+                    " — {:.0} × {:.0} pt — {:.0}%",
+                    size.width(),
+                    size.height(),
+                    self.zoom * 100.0
+                ));
+                let left_out = drawn.picture.omissions.count();
+                if left_out > 0 {
+                    status.push_str(&format!(
+                        " — {left_out} objects not drawn as the document asks"
+                    ));
+                }
+            }
+        }
+        for news in [self.busy, self.message.as_deref()].into_iter().flatten() {
+            if !status.is_empty() {
+                status.push_str(" — ");
+            }
+            status.push_str(news);
+        }
+        status
     }
 }
 
-fn view(app: &mut App) -> impl WidgetView<App> + use<> {
-    let message = app.message.clone();
-    let Some(open) = &mut app.open else {
-        // Nothing is open: say so, and offer to open something.
-        return Either::A(flex_col((
-            label(message.unwrap_or_else(|| "No document is open.".into())),
-            text_button("Open…", App::choose_document),
-        )));
-    };
-    let picture = open.picture(&mut app.text);
-    let canvas = &open.document.canvases[open.canvas];
+/// What a canvas is called in lists: its name, or its place if it has none.
+fn canvas_title(index: usize, name: &str) -> String {
+    if name.is_empty() {
+        format!("Canvas {}", index + 1)
+    } else {
+        name.to_owned()
+    }
+}
 
+/// The list of canvases and layers down the side.
+fn sidebar(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
     let canvases: Vec<_> = open
+        .loaded
         .document
         .canvases
         .iter()
         .enumerate()
         .map(|(index, canvas)| {
             let mark = if index == open.canvas { "▸ " } else { "   " };
-            let title = if canvas.name.is_empty() {
-                format!("{mark}Canvas {}", index + 1)
-            } else {
-                format!("{mark}{}", canvas.name)
-            };
-            text_button(title, move |app: &mut App| {
-                if let Some(open) = &mut app.open {
-                    open.canvas = index;
+            text_button(
+                format!("{mark}{}", canvas_title(index, &canvas.name)),
+                move |app: &mut App| app.run(id, Command::Canvas(index)),
+            )
+        })
+        .collect();
+    let canvas = &open.loaded.document.canvases[open.canvas];
+    let thumbnails = open.drawn[open.canvas]
+        .as_ref()
+        .map(|(_, drawn)| drawn.thumbnails.as_slice())
+        .unwrap_or_default();
+    let layers: Vec<_> = canvas
+        .layers
+        .iter()
+        .enumerate()
+        .map(|(index, layer)| {
+            let mut name = layer.name.clone();
+            for (is, note) in [
+                (!layer.visible, " (hidden)"),
+                (layer.locked, " (locked)"),
+                (!layer.prints, " (not printed)"),
+            ] {
+                if is {
+                    name.push_str(note);
+                }
+            }
+            let picture = thumbnails.get(index).cloned().flatten().map(|picture| {
+                sized_box(image(picture))
+                    .fixed_width(Length::const_px(THUMBNAIL.0 / 2.0))
+                    .fixed_height(Length::const_px(THUMBNAIL.1 / 2.0))
+            });
+            flex_row((picture, label(name)))
+        })
+        .collect();
+    sized_box(portal(
+        flex_col((label("Canvases"), canvases, label("Layers"), layers))
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .padding(Length::const_px(8.0)),
+    ))
+    .fixed_width(Length::const_px(SIDEBAR_WIDTH))
+}
+
+/// Everything in a window below the menus.
+fn body(win: &Win) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    let button = move |title: &str, command: Command| {
+        text_button(title.to_owned(), move |app: &mut App| app.run(id, command))
+    };
+    let status = win.status();
+    let Some(open) = &win.open else {
+        // Nothing is open: say so, and offer to open something.
+        let news = if status.is_empty() {
+            "No document is open.".to_owned()
+        } else {
+            status
+        };
+        return Either::A(flex_col((label(news), button("Open…", Command::Open))));
+    };
+
+    let toolbar = flex_row((
+        button("Open…", Command::Open),
+        button("Export…", Command::Export),
+        button("−", Command::ZoomOut),
+        button("+", Command::ZoomIn),
+        button("Actual size", Command::ActualSize),
+        button("Fit", Command::Fit),
+        label(status),
+    ))
+    .padding(Length::const_px(6.0));
+
+    let canvas = &open.loaded.document.canvases[open.canvas];
+    let rulers = win.rulers.then(|| {
+        canvas
+            .display_scale
+            .as_deref()
+            .and_then(RulerScale::parse)
+            .unwrap_or_default()
+    });
+    let picture = match &open.drawn[open.canvas] {
+        Some((_, drawn)) => Either::A(
+            diagram(
+                drawn.picture.clone(),
+                win.command,
+                move |app: &mut App, zoom| {
+                    if let Some(win) = app.win(id) {
+                        win.zoom = zoom;
+                    }
+                },
+            )
+            .rulers(rulers),
+        ),
+        // Asked for and not yet come.
+        None => Either::B(flex_col(label("Drawing…"))),
+    };
+    let side = win.sidebar.then(|| sidebar(id, open));
+    Either::B(
+        flex_col((
+            toolbar,
+            flex_row((side, picture.flex(1.0)))
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .flex(1.0),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(0.0)),
+    )
+}
+
+/// Waits on the system's menu bar and passes on what is chosen there. Each
+/// window runs one of these; whichever has the turn hears the next choice,
+/// and when its window closes the turn passes to another.
+async fn menu_events(proxy: MessageProxy<MenuMessage>, events: Option<MenuEvents>) {
+    if proxy.message(MenuMessage::Started).is_err() {
+        return;
+    }
+    let Some(events) = events else {
+        return;
+    };
+    loop {
+        let chosen = events.lock().await.recv().await;
+        let Some(index) = chosen else {
+            break;
+        };
+        if proxy.message(MenuMessage::Chosen(index)).is_err() {
+            break;
+        }
+    }
+}
+
+/// The contents of one window.
+fn view(style: MenuStyle, win: &Win) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    let menus = win.menus();
+    let keys = win.keys(style, &menus);
+    let run = move |app: &mut App, command: Command| app.run(id, command);
+    let contents = match style {
+        MenuStyle::InWindow => Either::A(
+            flex_col((menu_bar(&menus, run), body(win).flex(1.0)))
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .gap(Length::const_px(0.0)),
+        ),
+        MenuStyle::System => Either::B(body(win)),
+    };
+    let background = (
+        worker(
+            work::run,
+            move |app: &mut App, sender| {
+                if let Some(win) = app.win(id) {
+                    win.employ(sender);
+                }
+            },
+            move |app: &mut App, reply: Reply| app.heard(id, reply),
+        ),
+        task(
+            |proxy, app: &mut App| menu_events(proxy, app.menu_events.clone()),
+            |app: &mut App, message: MenuMessage| match message {
+                MenuMessage::Started => app.started = true,
+                MenuMessage::Chosen(index) => {
+                    // The menu bar belongs to no window; what is chosen
+                    // there is meant for the one in front.
+                    if let Some(command) = app.system_commands.get(index).copied() {
+                        app.run(app.front, command);
+                    }
+                }
+            },
+        ),
+    );
+    shortcuts(fork(contents, background), keys, run)
+        .on_focus(move |app: &mut App, focused| app.focused(id, focused))
+}
+
+/// Every window the program has.
+fn windows(app: &mut App) -> std::vec::IntoIter<WindowView<App>> {
+    app.settle();
+    if let Some(menus) = app.front().map(Win::menus) {
+        app.show_system_menus(&menus);
+    }
+    let style = app.menus;
+    let all: Vec<_> = app
+        .windows
+        .iter()
+        .map(|win| {
+            let id = win.id;
+            let position = win.position();
+            window(id, win.title(), view(style, win)).with_options(move |options| {
+                let options = options.on_close(move |app: &mut App| app.close(id));
+                match position {
+                    Some(position) => options.with_initial_position(position),
+                    None => options,
                 }
             })
         })
         .collect();
-    let layers: Vec<_> = canvas
-        .layers
-        .iter()
-        .map(|layer| {
-            let mark = if layer.visible { "●" } else { "○" };
-            label(format!("{mark} {}", layer.name))
-        })
-        .collect();
-    let sidebar = flex_col((label("Canvases"), canvases, label("Layers"), layers));
-
-    let size = picture.area;
-    let left_out = {
-        let omissions = &picture.omissions;
-        omissions.unknown_shapes.len()
-            + omissions.images.len()
-            + omissions.fills.len()
-            + omissions.strokes.len()
-            + omissions.texts.len()
-    };
-    let mut status = format!(
-        "{} — {:.0} × {:.0} pt — {:.0}%",
-        open.name,
-        size.width(),
-        size.height(),
-        app.zoom * 100.0
-    );
-    if left_out > 0 {
-        status.push_str(&format!(
-            " — {left_out} objects not drawn as the document asks"
-        ));
-    }
-    if let Some(message) = message {
-        status.push_str(" — ");
-        status.push_str(&message);
-    }
-
-    let toolbar = flex_row((
-        text_button("Open…", App::choose_document),
-        text_button("Export…", App::choose_export),
-        text_button("−", |app: &mut App| {
-            app.ask(ViewCommand::ZoomBy(1.0 / ZOOM_STEP));
-        }),
-        text_button("+", |app: &mut App| app.ask(ViewCommand::ZoomBy(ZOOM_STEP))),
-        text_button("Actual size", |app: &mut App| {
-            app.ask(ViewCommand::ActualSize);
-        }),
-        text_button("Fit", |app: &mut App| app.ask(ViewCommand::Fit)),
-        label(status),
-    ));
-
-    Either::B(flex_row((
-        sidebar,
-        flex_col((
-            toolbar,
-            diagram(picture, app.command, |app: &mut App, zoom| app.zoom = zoom).flex(1.0),
-        ))
-        .flex(1.0),
-    )))
+    all.into_iter()
 }
 
 fn main() -> ExitCode {
@@ -294,21 +899,20 @@ fn main() -> ExitCode {
         eprintln!("FILE is a .graffle, .gstencil or .gtemplate document");
         return ExitCode::from(2);
     }
-    let mut app = App::new();
-    let mut title = "diagrat".to_owned();
+    let mut app = App::new(MenuStyle::here());
     if let Some(path) = path {
-        app.load(&path);
-        match &app.open {
-            Some(open) => title = format!("{} — diagrat", open.name),
-            None => {
-                // A document named on the command line that cannot be
-                // opened is an error there, not a window saying so.
-                eprintln!("error: {}", app.message.unwrap_or_default());
+        // A document named on the command line that cannot be opened is an
+        // error there, not a window saying so. There is no window yet to
+        // keep waiting, so it is read here.
+        match work::read(&path) {
+            Ok(loaded) => app.windows[0].show(loaded),
+            Err(message) => {
+                eprintln!("error: {message}");
                 return ExitCode::from(1);
             }
         }
     }
-    match run(app, title) {
+    match run(app) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: the window could not be opened: {error}");
@@ -317,64 +921,578 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(app: App, title: String) -> Result<(), EventLoopError> {
-    Xilem::new_simple(app, view, WindowOptions::new(title)).run_in(EventLoop::with_user_event())
+fn run(app: App) -> Result<(), EventLoopError> {
+    #[cfg_attr(not(target_os = "macos"), expect(unused_mut))]
+    let mut event_loop = EventLoop::with_user_event();
+    #[cfg(target_os = "macos")]
+    if app.menus == MenuStyle::System {
+        use xilem::winit::platform::macos::EventLoopBuilderExtMacOS as _;
+        // The menu bar is ours to fill.
+        event_loop.with_default_menu(false);
+    }
+    Xilem::new(app, windows).run_in(event_loop)
 }
 
 #[cfg(test)]
 mod tests {
     use diagrat_corpus::repository_document;
+    use diagrat_ui_kit::command::{Row, number};
+    use xilem::tokio::sync::mpsc::unbounded_channel;
 
     use super::*;
+    use crate::work::{Type, carry_out};
 
-    #[test]
-    fn a_document_is_opened_and_its_canvases_exported() {
-        let mut open = Open::read(&repository_document("features/flow.graffle")).unwrap();
-        assert_eq!(open.name, "flow.graffle");
-        assert_eq!(open.document.canvases.len(), 2);
-        let mut text = ShapeText::with_system_fonts();
+    /// The program with workers that work when told to.
+    struct Bench {
+        app: App,
+        /// Each window's worker: where its requests are sent, and where
+        /// they arrive.
+        workers: Vec<(
+            WindowId,
+            UnboundedSender<Request>,
+            UnboundedReceiver<Request>,
+        )>,
+        text: Type,
+    }
 
-        // A picture is made once for each canvas and kept.
-        let first = open.picture(&mut text);
-        assert!(Arc::ptr_eq(&first, &open.picture(&mut text)));
-        open.canvas = 1;
-        assert!(!Arc::ptr_eq(&first, &open.picture(&mut text)));
-
-        let directory =
-            std::env::temp_dir().join(format!("diagrat-app-export-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).unwrap();
-        for (name, start) in [
-            ("legend.png", &b"\x89PNG"[..]),
-            ("legend.svg", b"<svg"),
-            ("legend.PDF", b"%PDF"),
-        ] {
-            let to = directory.join(name);
-            open.export(&to, &mut text).unwrap();
-            assert!(std::fs::read(&to).unwrap().starts_with(start), "{name}");
+    impl Bench {
+        fn new() -> Self {
+            let mut bench = Self {
+                app: App::new(MenuStyle::InWindow),
+                workers: Vec::new(),
+                text: Type::default(),
+            };
+            bench.staff();
+            bench
         }
-        // A name that says no kind of picture is refused, and so is the
-        // document's own.
-        assert!(open.export(&directory.join("legend"), &mut text).is_err());
-        assert!(
-            open.export(&directory.join("legend.txt"), &mut text)
-                .is_err()
-        );
-        let copy = directory.join("copy.graffle");
-        std::fs::copy(repository_document("features/flow.graffle"), &copy).unwrap();
-        let copied = Open::read(&copy).unwrap();
-        let before = std::fs::read(&copy).unwrap();
-        assert!(copied.export(&copy, &mut text).is_err());
-        assert_eq!(std::fs::read(&copy).unwrap(), before);
-        let _ = std::fs::remove_dir_all(&directory);
+
+        /// Gives every window that has no worker one of the bench's.
+        fn staff(&mut self) {
+            for win in &mut self.app.windows {
+                if !self.workers.iter().any(|(id, ..)| *id == win.id) {
+                    let (sender, requests) = unbounded_channel();
+                    win.employ(sender.clone());
+                    self.workers.push((win.id, sender, requests));
+                }
+            }
+        }
+
+        /// Carries out everything asked for so far, and whatever that leads
+        /// to. Returns how many requests there were.
+        fn work(&mut self) -> usize {
+            let mut done = 0;
+            loop {
+                self.staff();
+                let mut replies = Vec::new();
+                for (id, _, requests) in &mut self.workers {
+                    while let Ok(request) = requests.try_recv() {
+                        done += 1;
+                        if let Some(reply) = carry_out(request, &self.text) {
+                            replies.push((*id, reply));
+                        }
+                    }
+                }
+                if replies.is_empty() {
+                    return done;
+                }
+                for (id, reply) in replies {
+                    self.app.heard(id, reply);
+                }
+            }
+        }
+
+        /// The window in front.
+        fn front(&self) -> &Win {
+            self.app.front().unwrap()
+        }
+
+        fn run(&mut self, command: Command) {
+            self.app.run(self.app.front, command);
+        }
+
+        /// What the window in front hears from its worker.
+        fn heard(&mut self, reply: Reply) {
+            self.app.heard(self.app.front, reply);
+        }
+
+        /// Chooses a document in the front window's Open dialog.
+        fn open(&mut self, document: &str) {
+            let path = repository_document(document);
+            self.heard(Reply::Chosen(Purpose::Open, Some(path)));
+            self.work();
+        }
+
+        fn titles(&self) -> Vec<String> {
+            self.app.windows.iter().map(Win::title).collect()
+        }
+    }
+
+    fn picture(win: &Win) -> Option<&Arc<diagrat_render::DisplayList>> {
+        let open = win.open.as_ref()?;
+        open.drawn[open.canvas]
+            .as_ref()
+            .map(|(_, drawn)| &drawn.picture)
     }
 
     #[test]
-    fn what_cannot_be_opened_says_why() {
-        let missing = Open::read(Path::new("/no/such/document.graffle"));
-        assert!(missing.err().unwrap().contains("cannot open"));
-        let mut app = App::new();
-        app.load(Path::new("/no/such/document.graffle"));
-        assert!(app.open.is_none() && app.message.is_some());
+    fn a_chosen_document_is_read_and_drawn_away_from_the_window() {
+        let mut bench = Bench::new();
+        assert_eq!(bench.titles(), ["diagrat"]);
+        let path = repository_document("features/flow.graffle");
+        bench.heard(Reply::Chosen(Purpose::Open, Some(path)));
+        // Nothing has happened yet but the asking.
+        assert!(bench.front().open.is_none());
+        assert_eq!(bench.front().status(), "opening");
+        // Reading leads to drawing the first canvas.
+        assert_eq!(bench.work(), 2);
+        // The window that had nothing in it took the document.
+        assert_eq!(bench.titles(), ["flow.graffle — diagrat"]);
+        assert!(picture(bench.front()).is_some());
+        assert!(
+            bench
+                .front()
+                .status()
+                .starts_with("flow.graffle — 800 × 600 pt")
+        );
+        let open = bench.front().open.as_ref().unwrap();
+        let (_, drawn) = open.drawn[0].as_ref().unwrap();
+        assert_eq!(
+            drawn.thumbnails.len(),
+            open.loaded.document.canvases[0].layers.len()
+        );
+        // A dialog closed without choosing asks for nothing.
+        bench.heard(Reply::Chosen(Purpose::Open, None));
+        bench.heard(Reply::Chosen(Purpose::Export, None));
+        assert_eq!(bench.work(), 0);
+    }
+
+    #[test]
+    fn another_document_opens_in_another_window() {
+        let mut bench = Bench::new();
+        bench.open("features/flow.graffle");
+        let first = bench.app.front;
+        let first_picture = picture(bench.front()).unwrap().clone();
+        bench.run(Command::NextCanvas);
+        bench.run(Command::Rulers);
+        bench.work();
+
+        // Opening a second document leaves the first where it was.
+        bench.open("probes/strokes.graffle");
+        assert_eq!(
+            bench.titles(),
+            ["flow.graffle — diagrat", "strokes.graffle — diagrat"]
+        );
+        let second = bench.app.front;
+        assert_ne!(first, second, "the new window is in front");
+        assert!(picture(bench.front()).is_some(), "and it is drawn");
+        // It is looked at the way the window it came from is, and is put
+        // where it does not hide that one.
+        assert!(!bench.front().rulers);
+        assert!(bench.app.windows[0].position().is_none());
+        assert!(bench.front().position().is_some());
+        // The first window still shows what it showed.
+        let old = &bench.app.windows[0];
+        assert_eq!(old.open.as_ref().unwrap().canvas, 1);
+        assert!(old.busy.is_none());
+        assert!(!Arc::ptr_eq(&first_picture, picture(old).unwrap()));
+
+        // Each window is asked its own things.
+        bench.app.run(first, Command::PreviousCanvas);
+        assert_eq!(bench.app.windows[0].open.as_ref().unwrap().canvas, 0);
+        assert_eq!(bench.app.windows[1].open.as_ref().unwrap().canvas, 0);
+        bench.app.run(second, Command::ZoomIn);
+        assert_eq!(
+            bench.app.windows[0].command.0 + 1,
+            bench.app.windows[1].command.0
+        );
+
+        // The same document can be opened twice, for two views of it.
+        bench.open("features/flow.graffle");
+        assert_eq!(bench.app.windows.len(), 3);
+        assert_ne!(
+            bench.app.windows[1].position(),
+            bench.app.windows[2].position()
+        );
+    }
+
+    #[test]
+    fn the_front_window_is_the_one_last_brought_forward() {
+        let mut bench = Bench::new();
+        bench.open("features/flow.graffle");
+        bench.open("probes/strokes.graffle");
+        let (first, second) = (bench.app.windows[0].id, bench.app.windows[1].id);
+        assert_eq!(bench.app.front, second);
+
+        // Leaving the front changes nothing until another window comes to it.
+        bench.app.focused(second, false);
+        assert_eq!(bench.app.front, second);
+        bench.app.focused(first, true);
+        assert_eq!(bench.front().title(), "flow.graffle — diagrat");
+        // The system's menus are the front window's.
+        bench.run(Command::NextCanvas);
+        assert_eq!(bench.app.windows[0].open.as_ref().unwrap().canvas, 1);
+        assert_eq!(bench.app.windows[1].open.as_ref().unwrap().canvas, 0);
+        // A window that is not there cannot come to the front.
+        bench.app.focused(WindowId::next(), true);
+        assert_eq!(bench.app.front, first);
+    }
+
+    #[test]
+    fn closing_windows_leaves_the_rest_and_the_last_ends_the_program() {
+        let mut bench = Bench::new();
+        bench.open("features/flow.graffle");
+        bench.open("probes/strokes.graffle");
+        let (first, second) = (bench.app.windows[0].id, bench.app.windows[1].id);
+
+        bench.app.close(second);
+        assert_eq!(bench.titles(), ["flow.graffle — diagrat"]);
+        assert_eq!(bench.app.front, first);
+        assert!(bench.app.running);
+        // What a closed window's worker still has to say is let go.
+        bench.app.heard(second, Reply::Chosen(Purpose::Open, None));
+        bench.app.run(second, Command::ZoomIn);
+        bench
+            .app
+            .heard(second, Reply::Opened(Err("too late".into())));
+        assert_eq!(bench.titles(), ["flow.graffle — diagrat"]);
+        assert!(bench.front().message.is_none());
+
+        bench.app.close(first);
+        assert!(bench.app.windows.is_empty());
+        assert!(!bench.app.running);
+    }
+
+    #[test]
+    fn each_canvas_is_drawn_once_when_first_shown() {
+        let mut bench = Bench::new();
+        bench.open("features/flow.graffle");
+        let first = picture(bench.front()).unwrap().clone();
+
+        bench.run(Command::NextCanvas);
+        assert!(
+            picture(bench.front()).is_none(),
+            "not drawn until the work is done"
+        );
+        assert_eq!(bench.work(), 1);
+        let second = picture(bench.front()).unwrap().clone();
+        assert!(!Arc::ptr_eq(&first, &second));
+        // There is no third canvas.
+        bench.run(Command::NextCanvas);
+        assert_eq!(bench.front().open.as_ref().unwrap().canvas, 1);
+
+        // Going back asks for nothing: the picture was kept.
+        bench.run(Command::PreviousCanvas);
+        bench.run(Command::PreviousCanvas);
+        assert_eq!(bench.work(), 0);
+        assert!(Arc::ptr_eq(&first, picture(bench.front()).unwrap()));
+        bench.run(Command::Canvas(1));
+        bench.run(Command::Canvas(7));
+        assert_eq!(bench.work(), 0);
+        assert!(Arc::ptr_eq(&second, picture(bench.front()).unwrap()));
+    }
+
+    #[test]
+    fn switching_the_grid_draws_again_and_keeps_the_small_pictures() {
+        let mut bench = Bench::new();
+        bench.open("features/flow.graffle");
+        let before = picture(bench.front()).unwrap().clone();
+        let thumbnails = |win: &Win| {
+            let open = win.open.as_ref().unwrap();
+            open.drawn[open.canvas].as_ref().unwrap().1.thumbnails.len()
+        };
+        let layers = thumbnails(bench.front());
+        assert!(layers > 0);
+
+        bench.run(Command::Grid);
+        // The old picture stays up until the new one comes.
+        assert!(Arc::ptr_eq(&before, picture(bench.front()).unwrap()));
+        assert_eq!(bench.work(), 1);
+        assert!(!Arc::ptr_eq(&before, picture(bench.front()).unwrap()));
+        assert_eq!(thumbnails(bench.front()), layers);
+
+        // A drawing that comes back for a setting since changed is dropped.
+        let stale = bench.front().drawing;
+        bench.run(Command::Grid);
+        let shown = picture(bench.front()).unwrap().clone();
+        bench.heard(Reply::Drawn {
+            serial: stale,
+            canvas: 0,
+            drawn: Some(Drawn {
+                picture: before.clone(),
+                thumbnails: Vec::new(),
+            }),
+        });
+        assert!(Arc::ptr_eq(&shown, picture(bench.front()).unwrap()));
+    }
+
+    #[test]
+    fn what_goes_wrong_is_said_and_nothing_is_lost() {
+        let mut bench = Bench::new();
+        bench.open("features/flow.graffle");
+        bench.heard(Reply::Chosen(
+            Purpose::Open,
+            Some("/no/such/document.graffle".into()),
+        ));
+        bench.work();
+        // The document that was open still is, and no window was made for
+        // the one that could not be read.
+        assert_eq!(bench.titles(), ["flow.graffle — diagrat"]);
+        assert!(bench.front().status().contains("cannot open"));
+
+        bench.heard(Reply::Chosen(
+            Purpose::Export,
+            Some("/no/such/folder/flow.png".into()),
+        ));
+        assert!(bench.front().status().contains("exporting"));
+        bench.work();
+        assert!(bench.front().status().contains("not exported"));
+
+        let to = std::env::temp_dir().join(format!("diagrat-app-{}.svg", std::process::id()));
+        bench.heard(Reply::Chosen(Purpose::Export, Some(to.clone())));
+        bench.work();
+        assert!(bench.front().status().contains("exported to"));
+        assert!(std::fs::read(&to).unwrap().starts_with(b"<svg"));
+        let _ = std::fs::remove_file(&to);
+    }
+
+    #[test]
+    fn requests_made_before_the_worker_comes_are_kept_for_it() {
+        let mut win = Win::new(0);
+        win.show(work::read(&repository_document("features/flow.graffle")).unwrap());
+        assert_eq!(win.waiting.len(), 1);
+        let (sender, mut requests) = unbounded_channel();
+        win.employ(sender);
+        assert!(win.waiting.is_empty());
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::Draw {
+                canvas: 0,
+                grid: true,
+                thumbnails: true,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn menus_say_what_can_be_done_now() {
+        let mut bench = Bench::new();
+        let entry = |win: &Win, wanted: Command| {
+            let menus = win.menus();
+            let (rows, commands) = number(&menus);
+            rows.iter()
+                .flat_map(|menu| &menu.rows)
+                .find_map(|row| match row {
+                    Row::Entry {
+                        index,
+                        enabled,
+                        checked,
+                        ..
+                    } if commands[*index] == wanted => Some((*enabled, *checked)),
+                    _ => None,
+                })
+        };
+        // With nothing open there is nothing to export or magnify.
+        assert_eq!(entry(bench.front(), Command::Open), Some((true, None)));
+        assert_eq!(entry(bench.front(), Command::Export), Some((false, None)));
+        assert_eq!(entry(bench.front(), Command::ZoomIn), Some((false, None)));
+        assert_eq!(entry(bench.front(), Command::Canvas(0)), None);
+
+        bench.open("features/flow.graffle");
+        assert_eq!(entry(bench.front(), Command::Export), Some((true, None)));
+        assert_eq!(
+            entry(bench.front(), Command::Canvas(0)),
+            Some((true, Some(true)))
+        );
+        assert_eq!(
+            entry(bench.front(), Command::Canvas(1)),
+            Some((true, Some(false)))
+        );
+        assert_eq!(
+            entry(bench.front(), Command::PreviousCanvas),
+            Some((false, None))
+        );
+        assert_eq!(
+            entry(bench.front(), Command::NextCanvas),
+            Some((true, None))
+        );
+        assert_eq!(
+            entry(bench.front(), Command::Rulers),
+            Some((true, Some(true)))
+        );
+        bench.run(Command::Rulers);
+        bench.run(Command::NextCanvas);
+        assert_eq!(
+            entry(bench.front(), Command::Rulers),
+            Some((true, Some(false)))
+        );
+        assert_eq!(
+            entry(bench.front(), Command::NextCanvas),
+            Some((false, None))
+        );
+
+        // In the window, every shortcut in the menus is a key; with the
+        // system's menu bar only the keys that are in no menu are.
+        let menus = bench.front().menus();
+        let in_window = bench.front().keys(MenuStyle::InWindow, &menus);
+        assert!(in_window.iter().any(|key| key.command == Command::Open));
+        let beside_system = bench.front().keys(MenuStyle::System, &menus);
+        assert_eq!(beside_system.len(), 8);
+        assert!(
+            beside_system
+                .iter()
+                .all(|key| matches!(key.command, Command::Pan(..)))
+        );
+        // No key is bound twice.
+        for (index, key) in in_window.iter().enumerate() {
+            assert!(
+                !in_window[..index]
+                    .iter()
+                    .any(|other| other.shortcut == key.shortcut),
+                "{:?} is bound twice",
+                key.shortcut
+            );
+        }
+    }
+
+    /// A place for messages to go when there is no window to take them.
+    #[derive(Debug)]
+    struct Nowhere;
+
+    impl xilem::core::RawProxy for Nowhere {
+        fn send_message(
+            &self,
+            _path: Arc<[xilem::core::ViewId]>,
+            _message: xilem::core::SendMessage,
+        ) -> Result<(), xilem::core::ProxyError> {
+            Ok(())
+        }
+
+        fn dyn_debug(&self) -> &dyn std::fmt::Debug {
+            self
+        }
+    }
+
+    /// A picture of a window: the colour at each place.
+    struct Painted {
+        width: u32,
+        pixels: Vec<[u8; 4]>,
+    }
+
+    impl Painted {
+        fn at(&self, x: u32, y: u32) -> [u8; 4] {
+            self.pixels[(y * self.width + x) as usize]
+        }
+
+        /// The places along a row that are a colour.
+        fn along(&self, y: u32, colour: [u8; 4]) -> Vec<u32> {
+            (0..self.width)
+                .filter(|&x| self.at(x, y) == colour)
+                .collect()
+        }
+
+        /// How many colours there are along part of a row.
+        fn colours(&self, x: std::ops::Range<u32>, y: u32) -> usize {
+            x.map(|x| self.at(x, y))
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+        }
+    }
+
+    /// The front window's contents as first built, painted with no window.
+    fn painted(bench: &mut Bench, name: &str) -> Painted {
+        use masonry_testing::{TestHarness, TestHarnessParams};
+        use xilem::core::View as _;
+        use xilem::masonry::core::Widget as _;
+        use xilem::masonry::properties::Dimensions;
+        use xilem::masonry::widgets::Passthrough;
+
+        let runtime = Arc::new(xilem::tokio::runtime::Runtime::new().unwrap());
+        let mut ctx = xilem::ViewCtx::new(Arc::new(Nowhere), runtime);
+        let contents = view(bench.app.menus, bench.front());
+        let (pod, _state) = contents.build(&mut ctx, &mut bench.app);
+        let mut harness = TestHarness::create_with(
+            xilem::masonry::theme::default_property_set(),
+            Passthrough::new(pod.new_widget)
+                .prepare()
+                .with_props(Dimensions::MAX),
+            TestHarnessParams::default().with_size((900, 600)),
+        );
+        let picture = harness.render();
+        if let Some(directory) = std::env::var_os("DIAGRAT_APP_DUMP") {
+            picture
+                .save(Path::new(&directory).join(format!("{name}.png")))
+                .unwrap();
+        }
+        // Building the window gave it a worker of its own. The bench's is
+        // put back, so that work is still done when told.
+        let front = bench.app.front;
+        if let Some((_, sender, _)) = bench.workers.iter().find(|(id, ..)| *id == front) {
+            let sender = sender.clone();
+            bench.app.win(front).unwrap().employ(sender);
+        }
+        Painted {
+            width: picture.width(),
+            pixels: picture.pixels().map(|pixel| pixel.0).collect(),
+        }
+    }
+
+    #[test]
+    fn the_whole_window_is_laid_out() {
+        const PAGE: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
+        let mut bench = Bench::new();
+        let empty = painted(&mut bench, "window-empty");
+        // The menu bar runs along the top, with its titles in it.
+        assert!(empty.colours(0..200, 13) > 2, "no menu titles");
+
+        bench.open("features/flow.graffle");
+        let open = painted(&mut bench, "window-open");
+        assert!(open.colours(0..200, 13) > 2, "no menu titles");
+        // The page is showing, to the right of the list of canvases.
+        let page = open.along(400, PAGE);
+        assert!(page.len() > 300, "the page is {} pixels wide", page.len());
+        assert!(
+            f64::from(page[0]) > SIDEBAR_WIDTH,
+            "the page starts at {}",
+            page[0]
+        );
+
+        // Without the list, the page has the width to itself.
+        bench.run(Command::Sidebar);
+        let wide = painted(&mut bench, "window-no-sidebar");
+        let wider = wide.along(400, PAGE).len();
+        assert!(wider > page.len(), "{wider} against {}", page.len());
+
+        // With the system's menu bar there is none in the window, and
+        // everything sits higher.
+        let top = |picture: &Painted| (0..600).find(|&y| picture.at(600, y) == PAGE);
+        bench.app.menus = MenuStyle::System;
+        let system = painted(&mut bench, "window-system-menus");
+        assert!(
+            top(&system) < top(&wide),
+            "{:?}",
+            (top(&system), top(&wide))
+        );
+    }
+
+    #[test]
+    fn keys_and_buttons_ask_the_view() {
+        let mut bench = Bench::new();
+        bench.open("features/flow.graffle");
+        let before = bench.front().command.0;
+        bench.run(Command::ZoomIn);
+        assert_eq!(
+            bench.front().command,
+            (before + 1, ViewCommand::ZoomBy(ZOOM_STEP))
+        );
+        bench.run(Command::Pan(-1.0, 0.0));
+        assert_eq!(
+            bench.front().command,
+            (before + 2, ViewCommand::PanBy(Vec2::new(-LINE, 0.0)))
+        );
+        // Asking the same again is asking anew.
+        bench.run(Command::Fit);
+        bench.run(Command::Fit);
+        assert_eq!(bench.front().command, (before + 4, ViewCommand::Fit));
     }
 }

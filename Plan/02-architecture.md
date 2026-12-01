@@ -44,11 +44,11 @@ reasons:
 | `diagrat-geom` | Outlines of built-in shapes, magnets, line routing, arrowheads, line hops, hit testing, boolean operations, a spatial index. | `kurbo`, `linesweeper` |
 | `diagrat-text` | Attributed text, RTF reading and writing, layout with Parley, and an editing engine (caret, selection, composition) that is not tied to any widget. | `parley`, `fontique` |
 | `diagrat-layout` | Automatic layout: hierarchical, force-directed, circular, radial. | `petgraph` |
-| `diagrat-render` | Turns a canvas into a display list, and turns a display list into PNG, SVG and PDF. | `vello_cpu`, `krilla` |
+| `diagrat-render` | Turns a canvas into a display list, and turns a display list into PNG, SVG and PDF. | `vello_cpu`, `krilla`, `hayro` (PDF images), `moxcms` (colour profiles) |
 | `diagrat-io` | Import and export of other formats: DOT, SVG, outlines, images. | `usvg` |
 | `diagrat-engine` | The `Command` type, undo history, selection, selectors, spatial relations, the diagram checks. The API both front ends call. | the crates above |
 | `diagrat-cli` | The `diagrat` binary. | `diagrat-engine` |
-| `diagrat-ui-kit` | Widgets Masonry lacks: menus, tabs, tree, colour picker and so on. | `masonry` |
+| `diagrat-ui-kit` | Widgets Masonry lacks: menus, tabs, tree, colour picker and so on. | `masonry`; `muda` on macOS |
 | `diagrat-app` | The `diagrat-app` binary: windows, canvas widget, tools, inspectors. | `xilem`, `diagrat-ui-kit` |
 
 The dependency arrows only point downward. `cargo deny` and a workspace test
@@ -59,7 +59,9 @@ Built so far: `diagrat-format`; `diagrat-model`; `diagrat-text` (reading RTF
 with its styles, and layout with Parley); `diagrat-geom` (outlines, magnets,
 line routes, arrowheads, labels); `diagrat-render` (the display list, SVG and
 PNG and PDF); `diagrat-engine` (the graph and the session); `diagrat-cli` (five
-commands); and `diagrat-app` (a window that shows a canvas). A further crate, `diagrat-corpus`, exists only for tests: it finds
+commands); `diagrat-ui-kit` (commands as data, a menu bar, keyboard shortcuts,
+the system's menus on macOS); and `diagrat-app` (the viewer: a window that shows
+a canvas, with slow work done away from it). A further crate, `diagrat-corpus`, exists only for tests: it finds
 the test documents ([16-testing-and-oracle.md](16-testing-and-oracle.md)).
 
 One departure from the table above: `diagrat-render` asks for text through a

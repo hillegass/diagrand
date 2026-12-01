@@ -6,25 +6,29 @@
 //! of the window hearing of it. Only a change of magnification is reported,
 //! so that the window can show the figure.
 
+use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use diagrat_model::RulerScale;
 use diagrat_render::DisplayList;
-use kurbo::{Affine, Axis, Point, Size, Vec2};
+use kurbo::{Affine, Axis, Line, Point, Rect, Size, Stroke, Vec2};
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::masonry::accesskit::{Node, Role};
-use xilem::masonry::core::keyboard::{Key, NamedKey};
 use xilem::masonry::core::{
-    AccessCtx, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx, PointerButtonEvent,
-    PointerEvent, PointerGesture, PointerScrollEvent, PointerUpdate, PropertiesMut, PropertiesRef,
-    RegisterCtx, ScrollDelta, TextEvent, Widget, WidgetMut,
+    AccessCtx, BrushIndex, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx,
+    PointerButtonEvent, PointerEvent, PointerGesture, PointerScrollEvent, PointerUpdate,
+    PropertiesMut, PropertiesRef, RegisterCtx, ScrollDelta, Widget, WidgetMut, render_text,
 };
 use xilem::masonry::imaging::Painter;
 use xilem::masonry::layout::{LenReq, Length};
+use xilem::masonry::parley::{GenericFamily, Layout, StyleProperty};
+use xilem::masonry::theme;
 use xilem::peniko::Color;
 use xilem::{Pod, ViewCtx};
 
 use crate::replay::{Extents, Images, replay};
+use crate::ruler::marks;
 
 /// The smallest and largest magnification: 5% and 6,400%.
 const ZOOM_RANGE: (f64, f64) = (0.05, 64.0);
@@ -34,7 +38,19 @@ const FIT_SHARE: f64 = 0.94;
 
 /// The distance one notch of a wheel, or one press of an arrow key, moves
 /// the picture, in pixels.
-const LINE: f64 = 40.0;
+pub const LINE: f64 = 40.0;
+
+/// How wide a ruler is, in pixels.
+pub const RULER: f64 = 18.0;
+
+/// The size of the numbers on a ruler.
+const RULER_TEXT: f32 = 9.5;
+
+/// How long the marks on a ruler are: one with a number, and one between.
+const MARK_LENGTHS: (f64, f64) = (RULER, 5.0);
+
+/// No more numbers than this are kept set, ready to paint.
+const MOST_KEPT_NUMBERS: usize = 512;
 
 /// How much one step of magnifying magnifies.
 pub const ZOOM_STEP: f64 = 1.25;
@@ -48,6 +64,8 @@ pub enum ViewCommand {
     ActualSize,
     /// Magnify by a factor about the middle of the view.
     ZoomBy(f64),
+    /// Move the view over the picture, by so many pixels.
+    PanBy(Vec2),
 }
 
 /// Reported when the magnification changes.
@@ -71,6 +89,11 @@ pub struct DiagramWidget {
     fitted: bool,
     /// While dragging: where the pointer went down, and the origin then.
     drag: Option<(Point, Point)>,
+    /// What the rulers measure in, if they are showing.
+    rulers: Option<RulerScale>,
+    /// The numbers on the rulers, set and kept from one painting to the
+    /// next.
+    numbers: HashMap<String, Layout<BrushIndex>>,
 }
 
 impl DiagramWidget {
@@ -85,24 +108,44 @@ impl DiagramWidget {
             size: Size::ZERO,
             fitted: true,
             drag: None,
+            rulers: None,
+            numbers: HashMap::new(),
         }
+    }
+
+    /// Shows rulers along the top and the left, or takes them away.
+    pub fn with_rulers(mut self, rulers: Option<RulerScale>) -> Self {
+        self.rulers = rulers;
+        self
+    }
+
+    /// The part of the widget the picture shows through: all of it but the
+    /// rulers.
+    fn window(&self) -> Rect {
+        let edge = if self.rulers.is_some() { RULER } else { 0.0 };
+        Rect::new(
+            edge.min(self.size.width),
+            edge.min(self.size.height),
+            self.size.width,
+            self.size.height,
+        )
     }
 
     /// Magnification and place that show the whole picture in the widget.
     fn fit(&mut self) {
         let area = self.list.area;
-        if self.size.width <= 0.0 || self.size.height <= 0.0 || area.is_zero_area() {
+        let window = self.window();
+        if window.is_zero_area() || area.is_zero_area() {
             return;
         }
-        let zoom =
-            (self.size.width / area.width()).min(self.size.height / area.height()) * FIT_SHARE;
+        let zoom = (window.width() / area.width()).min(window.height() / area.height()) * FIT_SHARE;
         self.zoom = zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
         self.center_on(area.center());
         self.fitted = true;
     }
 
     fn center_on(&mut self, point: Point) {
-        self.origin = point - self.size.to_vec2() / (2.0 * self.zoom);
+        self.origin = point - self.middle().to_vec2() / self.zoom;
     }
 
     /// Magnifies by a factor, keeping the point under `anchor` (in the
@@ -129,8 +172,9 @@ impl DiagramWidget {
         true
     }
 
+    /// The middle of the part the picture shows through.
     fn middle(&self) -> Point {
-        (self.size.to_vec2() / 2.0).to_point()
+        self.window().center()
     }
 
     /// Carries points on the canvas to the widget's coordinates.
@@ -149,6 +193,22 @@ impl DiagramWidget {
         this.ctx.request_render();
     }
 
+    /// Shows rulers, or takes them away. A picture that was fitted is
+    /// fitted again to the room that is left.
+    pub fn set_rulers(this: &mut WidgetMut<'_, Self>, rulers: Option<RulerScale>) {
+        if this.widget.rulers == rulers {
+            return;
+        }
+        let had = this.widget.rulers.is_some();
+        this.widget.rulers = rulers;
+        if had != rulers.is_some() && this.widget.fitted {
+            this.widget.fit();
+            let zoom = this.widget.zoom;
+            this.ctx.submit_action::<ZoomChanged>(ZoomChanged(zoom));
+        }
+        this.ctx.request_render();
+    }
+
     /// Carries out what the window asked.
     pub fn apply(this: &mut WidgetMut<'_, Self>, command: ViewCommand) {
         let widget = &mut *this.widget;
@@ -162,10 +222,125 @@ impl DiagramWidget {
                 let middle = widget.middle();
                 widget.zoom_about(factor, middle);
             }
+            ViewCommand::PanBy(pixels) => {
+                if pixels.x.is_finite() && pixels.y.is_finite() {
+                    widget.origin += pixels / widget.zoom;
+                    widget.fitted = false;
+                }
+            }
         }
         let zoom = widget.zoom;
         this.ctx.submit_action::<ZoomChanged>(ZoomChanged(zoom));
         this.ctx.request_render();
+    }
+}
+
+impl DiagramWidget {
+    /// A number, or the name of a unit, set in the small type of the
+    /// rulers. Each is set once and kept.
+    fn number(&mut self, ctx: &mut PaintCtx<'_>, text: &str) -> &Layout<BrushIndex> {
+        if self.numbers.len() >= MOST_KEPT_NUMBERS && !self.numbers.contains_key(text) {
+            self.numbers.clear();
+        }
+        self.numbers.entry(text.to_owned()).or_insert_with(|| {
+            let (font_ctx, layout_ctx) = ctx.text_contexts();
+            let mut builder = layout_ctx.ranged_builder(font_ctx, text, 1.0, true);
+            builder.push_default(StyleProperty::FontSize(RULER_TEXT));
+            builder.push_default(GenericFamily::SystemUi);
+            let mut layout = Layout::new();
+            builder.build_into(&mut layout, text);
+            layout.break_all_lines(None);
+            layout
+        })
+    }
+
+    /// Paints the rulers over the edges of the picture: one along the top,
+    /// one down the left, and the name of the unit where they meet.
+    fn paint_rulers(
+        &mut self,
+        ctx: &mut PaintCtx<'_>,
+        painter: &mut Painter<'_>,
+        scale: RulerScale,
+    ) {
+        const PAPER: Color = theme::ZYNC_800;
+        const INK: Color = theme::ZYNC_500;
+        const NUMBERS: Color = theme::TEXT_COLOR;
+        let size = self.size;
+        let stroke = Stroke::new(1.0);
+        painter.fill_rect(Rect::new(0.0, 0.0, size.width, RULER), PAPER);
+        painter.fill_rect(Rect::new(0.0, 0.0, RULER, size.height), PAPER);
+
+        // Along the top. The ruler begins where the left one ends.
+        let start = self.origin.x + RULER / self.zoom;
+        for mark in marks(start, self.zoom, size.width - RULER, scale) {
+            // Marks sit on whole pixels, so that they are sharp.
+            let x = (RULER + mark.at).floor() + 0.5;
+            let length = if mark.label.is_some() {
+                MARK_LENGTHS.0
+            } else {
+                MARK_LENGTHS.1
+            };
+            painter
+                .stroke(Line::new((x, RULER - length), (x, RULER)), &stroke, INK)
+                .draw();
+            if let Some(label) = &mark.label {
+                let number = self.number(ctx, label);
+                render_text(
+                    painter,
+                    Affine::translate((x + 3.0, 1.0)),
+                    number,
+                    &[NUMBERS.into()],
+                    true,
+                );
+            }
+        }
+
+        // Down the left, with its numbers turned to read upward.
+        let start = self.origin.y + RULER / self.zoom;
+        for mark in marks(start, self.zoom, size.height - RULER, scale) {
+            let y = (RULER + mark.at).floor() + 0.5;
+            let length = if mark.label.is_some() {
+                MARK_LENGTHS.0
+            } else {
+                MARK_LENGTHS.1
+            };
+            painter
+                .stroke(Line::new((RULER - length, y), (RULER, y)), &stroke, INK)
+                .draw();
+            if let Some(label) = &mark.label {
+                let number = self.number(ctx, label);
+                let turned = Affine::translate((1.0, y - 3.0))
+                    * Affine::rotate(-std::f64::consts::FRAC_PI_2);
+                render_text(painter, turned, number, &[NUMBERS.into()], true);
+            }
+        }
+
+        // The corner, over the ends of both, says what the numbers count.
+        painter.fill_rect(Rect::new(0.0, 0.0, RULER, RULER), PAPER);
+        let unit = self.number(ctx, scale.unit.abbreviation());
+        let across = (RULER - f64::from(unit.width())) / 2.0;
+        let down = (RULER - f64::from(unit.height())) / 2.0;
+        render_text(
+            painter,
+            Affine::translate((across.max(0.0), down.max(0.0))),
+            unit,
+            &[INK.into()],
+            true,
+        );
+        painter
+            .stroke(
+                Line::new((0.0, RULER - 0.5), (size.width, RULER - 0.5)),
+                &stroke,
+                INK,
+            )
+            .draw();
+        painter
+            .stroke(
+                Line::new((RULER - 0.5, 0.0), (RULER - 0.5, size.height)),
+                &stroke,
+                INK,
+            )
+            .draw();
     }
 }
 
@@ -230,63 +405,6 @@ impl Widget for DiagramWidget {
         }
     }
 
-    /// Keys, when the canvas has the focus. The arrows move the picture.
-    /// With Control or Command held, `=` and `-` magnify and reduce, `0`
-    /// gives the actual size and `9` fits the picture to the window.
-    fn on_text_event(
-        &mut self,
-        ctx: &mut EventCtx<'_>,
-        _props: &mut PropertiesMut<'_>,
-        event: &TextEvent,
-    ) {
-        let TextEvent::Keyboard(key) = event else {
-            return;
-        };
-        if !key.state.is_down() {
-            return;
-        }
-        let step = if key.modifiers.shift() {
-            LINE * 4.0
-        } else {
-            LINE
-        } / self.zoom;
-        let command = key.modifiers.ctrl() || key.modifiers.meta();
-        let zoom_before = self.zoom;
-        let mut fitted = false;
-        match &key.key {
-            Key::Named(NamedKey::ArrowLeft) => self.origin.x -= step,
-            Key::Named(NamedKey::ArrowRight) => self.origin.x += step,
-            Key::Named(NamedKey::ArrowUp) => self.origin.y -= step,
-            Key::Named(NamedKey::ArrowDown) => self.origin.y += step,
-            Key::Character(character) if command => {
-                let middle = self.middle();
-                match character.as_str() {
-                    "=" | "+" => {
-                        self.zoom_about(ZOOM_STEP, middle);
-                    }
-                    "-" => {
-                        self.zoom_about(1.0 / ZOOM_STEP, middle);
-                    }
-                    "0" => {
-                        self.zoom_to(1.0, middle);
-                    }
-                    "9" => {
-                        self.fit();
-                        fitted = true;
-                    }
-                    _ => return,
-                }
-            }
-            _ => return,
-        }
-        self.fitted = fitted;
-        if self.zoom != zoom_before {
-            ctx.submit_action::<ZoomChanged>(ZoomChanged(self.zoom));
-        }
-        ctx.request_paint_only();
-        ctx.set_handled();
-    }
-
     fn accepts_focus(&self) -> bool {
         true
     }
@@ -321,7 +439,7 @@ impl Widget for DiagramWidget {
 
     fn paint(
         &mut self,
-        _ctx: &mut PaintCtx<'_>,
+        ctx: &mut PaintCtx<'_>,
         _props: &PropertiesRef<'_>,
         painter: &mut Painter<'_>,
     ) {
@@ -338,6 +456,9 @@ impl Widget for DiagramWidget {
             showing,
             &mut self.images,
         );
+        if let Some(scale) = self.rulers {
+            self.paint_rulers(ctx, painter, scale);
+        }
     }
 
     fn accessibility_role(&self) -> Role {
@@ -371,6 +492,7 @@ where
     Diagram {
         list,
         command,
+        rulers: None,
         on_zoom,
         phantom: PhantomData,
     }
@@ -380,8 +502,17 @@ where
 pub struct Diagram<State, F> {
     list: Arc<DisplayList>,
     command: (u64, ViewCommand),
+    rulers: Option<RulerScale>,
     on_zoom: F,
     phantom: PhantomData<fn() -> State>,
+}
+
+impl<State, F> Diagram<State, F> {
+    /// Shows rulers along the top and the left, measuring in a unit.
+    pub fn rulers(mut self, rulers: Option<RulerScale>) -> Self {
+        self.rulers = rulers;
+        self
+    }
 }
 
 impl<State, F> ViewMarker for Diagram<State, F> {}
@@ -396,7 +527,9 @@ where
 
     fn build(&self, ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
         (
-            ctx.with_action_widget(|ctx| ctx.create_pod(DiagramWidget::new(self.list.clone()))),
+            ctx.with_action_widget(|ctx| {
+                ctx.create_pod(DiagramWidget::new(self.list.clone()).with_rulers(self.rulers))
+            }),
             (),
         )
     }
@@ -409,6 +542,9 @@ where
         mut element: Mut<'_, Self::Element>,
         _: &mut State,
     ) {
+        if prev.rulers != self.rulers {
+            DiagramWidget::set_rulers(&mut element, self.rulers);
+        }
         if !Arc::ptr_eq(&prev.list, &self.list) {
             DiagramWidget::set_picture(&mut element, self.list.clone());
         }
@@ -562,42 +698,67 @@ mod tests {
     }
 
     #[test]
-    fn keys_move_and_magnify_once_the_canvas_has_the_focus() {
-        use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent, Modifiers};
-
+    fn the_window_can_move_the_view_by_a_step() {
         let mut harness = harness(400, 400);
-        let key = |key: Key, modifiers: Modifiers| {
-            TextEvent::Keyboard(KeyboardEvent {
-                state: KeyState::Down,
-                key,
-                modifiers,
-                ..KeyboardEvent::default()
-            })
-        };
-        // A click gives the canvas the focus.
-        harness.mouse_move(Point::new(200.0, 200.0));
-        harness.mouse_button_press(None);
-        harness.mouse_button_release(None);
-
         let (fitted, before) = view_of(&mut harness);
-        harness.process_text_event(key(Key::Named(NamedKey::ArrowRight), Modifiers::default()));
-        let (_, after) = view_of(&mut harness);
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::apply(&mut widget, ViewCommand::PanBy(Vec2::new(LINE, 0.0)));
+        });
+        let (zoom, after) = view_of(&mut harness);
+        assert_eq!(zoom, fitted);
         // The view moves right, so the picture moves left, by one step.
         let moved = after * START_AT - before * START_AT;
         assert!(
             (moved.x + LINE).abs() < 1e-9 && moved.y.abs() < 1e-9,
             "{moved:?}"
         );
+        // A step that is no number moves nothing.
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::apply(&mut widget, ViewCommand::PanBy(Vec2::new(f64::NAN, 0.0)));
+        });
+        assert_eq!(view_of(&mut harness).1, after);
+    }
 
-        harness.process_text_event(key(Key::Character("=".into()), Modifiers::CONTROL));
-        assert!((view_of(&mut harness).0 - fitted * ZOOM_STEP).abs() < 1e-12);
-        harness.process_text_event(key(Key::Character("0".into()), Modifiers::META));
-        assert_eq!(view_of(&mut harness).0, 1.0);
-        harness.process_text_event(key(Key::Character("9".into()), Modifiers::CONTROL));
-        assert_eq!(view_of(&mut harness).0, fitted);
-        // Without the modifier, a character is not a command.
-        harness.process_text_event(key(Key::Character("0".into()), Modifiers::default()));
-        assert_eq!(view_of(&mut harness).0, fitted);
+    #[test]
+    fn rulers_take_the_top_and_left_and_the_picture_fits_in_the_rest() {
+        let mut harness = harness(400, 400);
+        let (plain, _) = view_of(&mut harness);
+        let without = harness.render();
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_rulers(&mut widget, Some(RulerScale::default()));
+        });
+        let (ruled, view) = view_of(&mut harness);
+        // 800 points across in what is left of 400 pixels.
+        assert!(
+            (ruled - (400.0 - RULER) / 800.0 * FIT_SHARE).abs() < 1e-9,
+            "{ruled}"
+        );
+        // The middle of the canvas is in the middle of what is left.
+        let middle = view * Point::new(400.0, 300.0);
+        let expected = Point::new((400.0 + RULER) / 2.0, (400.0 + RULER) / 2.0);
+        assert!((middle - expected).hypot() < 1e-6, "{middle:?}");
+
+        let with = harness.render();
+        if let Some(directory) = std::env::var_os("DIAGRAT_APP_DUMP") {
+            with.save(std::path::Path::new(&directory).join("canvas-rulers.png"))
+                .unwrap();
+        }
+        // The rulers cover the desk along the top and the left, and leave
+        // the rest alone.
+        assert_eq!(without.get_pixel(200, 5).0, DESK);
+        assert_ne!(with.get_pixel(200, 5).0, DESK);
+        assert_ne!(with.get_pixel(5, 200).0, DESK);
+        assert_eq!(with.get_pixel(395, 395).0, DESK);
+        assert_eq!(seen(&mut harness, START_AT), START);
+        // Somewhere along the top there is a mark: not all one colour.
+        let top: std::collections::HashSet<[u8; 4]> = (RULER as u32 + 1..400)
+            .map(|x| with.get_pixel(x, RULER as u32 - 3).0)
+            .collect();
+        assert!(top.len() > 1, "the top ruler has no marks");
+
+        // Taking them away gives the room back.
+        harness.edit_root_widget(|mut widget| DiagramWidget::set_rulers(&mut widget, None));
+        assert_eq!(view_of(&mut harness).0, plain);
     }
 
     #[test]

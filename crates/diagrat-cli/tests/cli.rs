@@ -447,6 +447,40 @@ fn render_writes_an_svg_with_the_text_as_text() {
 }
 
 #[test]
+fn render_draws_images_stretched_tiled_and_at_a_size_of_their_own() {
+    let directory = scratch("render-images");
+    // The probes and OmniGraffle's copies of them are drawn with nothing to
+    // report: every way of fitting an image that they use is one whose
+    // drawing OmniGraffle has shown.
+    for (name, canvas, size) in [
+        ("images", "Images", "640×480"),
+        ("images2", "Images", "640×480"),
+        ("image-offsets", "Offsets", "640×260"),
+        ("image-offsets2", "Offsets", "640×260"),
+        ("image-offsets3", "Offsets", "640×260"),
+    ] {
+        let picture = directory.join(format!("{name}.png"));
+        let report = listing(&[
+            "render",
+            &document(&format!("probes/{name}.graffle")),
+            "-o",
+            picture.to_str().unwrap(),
+        ]);
+        assert!(
+            report.starts_with(&format!(
+                "{name}.graffle — canvas 1 \"{canvas}\" → {name}.png  PNG {size} px"
+            )),
+            "{report}"
+        );
+        assert!(
+            !report.contains("not drawn as the document asks"),
+            "{report}"
+        );
+        assert_eq!(&fs::read(&picture).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+    }
+}
+
+#[test]
 fn render_says_what_it_could_not_draw() {
     let directory = scratch("render-hostile");
     let picture = directory.join("hostile.svg");

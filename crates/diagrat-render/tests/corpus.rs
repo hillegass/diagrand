@@ -9,7 +9,7 @@ use std::path::Path;
 use diagrat_corpus::{hostile_documents, installed_documents, repository_documents};
 use diagrat_format::graffle::read_graffle_file;
 use diagrat_model::Document;
-use diagrat_render::{DocumentImages, Item, Options, ShapeText, build_with, paint, to_svg};
+use diagrat_render::{Colors, DocumentImages, Item, Options, ShapeText, build_with, paint, to_svg};
 
 /// Draws each canvas of one document. Returns how many canvases, and how
 /// many items their display lists held.
@@ -22,10 +22,14 @@ fn draw(path: &Path, text: &mut ShapeText) -> (usize, usize) {
     };
     let mut items = 0;
     let mut drawn_images = 0;
+    let options = Options {
+        colors: Colors::of(&loaded.document),
+        ..Options::default()
+    };
     for canvas in &loaded.document.canvases {
         let name = format!("{} / {}", path.display(), canvas.name);
         let mut images = DocumentImages::new(&file.resources);
-        let list = build_with(canvas, &Options::default(), text, &mut images);
+        let list = build_with(canvas, &options, text, &mut images);
         assert!(list.is_balanced(), "{name}: pushes and pops do not match");
         assert!(
             list.area.width() > 0.0 && list.area.height() > 0.0,

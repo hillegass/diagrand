@@ -25,12 +25,16 @@ pub struct Bitmap {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    /// How many pixels make an inch of the image at its own size. At 72, a
+    /// pixel is a point. It matters only to an image shown at its own size
+    /// or tiled; one stretched to its shape is as large as its shape.
+    pub dpi: u32,
 }
 
 /// Why an image could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageError {
-    /// Not PNG, JPEG or TIFF, the kinds diagrat reads.
+    /// Not PNG, JPEG, TIFF or PDF, the kinds diagrat reads.
     UnknownFormat,
     /// Larger than diagrat will decode.
     TooLarge,
@@ -41,7 +45,27 @@ pub enum ImageError {
 }
 
 impl Bitmap {
-    /// Decodes an image file, telling its kind from its first bytes.
+    /// An image of pixels that are a point each.
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        Self {
+            width,
+            height,
+            rgba,
+            dpi: 72,
+        }
+    }
+
+    /// The size of the image in points, at its own size.
+    pub fn natural_size(&self) -> kurbo::Size {
+        let scale = 72.0 / f64::from(self.dpi.clamp(1, 100_000));
+        kurbo::Size::new(
+            f64::from(self.width) * scale,
+            f64::from(self.height) * scale,
+        )
+    }
+
+    /// Decodes an image file, telling its kind from its first bytes. A PDF
+    /// is an image too: its first page, painted.
     pub fn decode(bytes: &[u8]) -> Result<Self, ImageError> {
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             decode_png(bytes)
@@ -49,6 +73,8 @@ impl Bitmap {
             decode_jpeg(bytes)
         } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
             decode_tiff(bytes)
+        } else if is_pdf(bytes) {
+            decode_pdf(bytes)
         } else {
             Err(ImageError::UnknownFormat)
         }
@@ -77,11 +103,7 @@ impl Bitmap {
                 _ => return Err(ImageError::UnsupportedPixels),
             }
         }
-        Ok(Self {
-            width,
-            height,
-            rgba,
-        })
+        Ok(Self::new(width, height, rgba))
     }
 
     /// The image as a PNG file.
@@ -154,12 +176,19 @@ fn decode_png(bytes: &[u8]) -> Result<Bitmap, ImageError> {
     // Palettes, 16-bit samples and the like all become 8-bit grey or RGB.
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|_| ImageError::Damaged)?;
-    let (width, height, profile) = {
+    let (width, height, profile, dpi) = {
         let info = reader.info();
+        // A picture of a screen with fine pixels says how fine they are,
+        // and is half or a third the size its pixel count suggests.
+        let dpi = info.pixel_dims.and_then(|dims| match dims.unit {
+            png::Unit::Meter => Some((f64::from(dims.xppu) * 0.0254).round() as u32),
+            png::Unit::Unspecified => None,
+        });
         (
             info.width,
             info.height,
             info.icc_profile.as_ref().map(|profile| profile.to_vec()),
+            dpi.filter(|dpi| (MIN_DPI..=MAX_DPI).contains(dpi)),
         )
     };
     check_size(width, height)?;
@@ -179,6 +208,95 @@ fn decode_png(bytes: &[u8]) -> Result<Bitmap, ImageError> {
     if let Some(profile) = profile {
         bitmap.convert_from_profile(&profile);
     }
+    if let Some(dpi) = dpi {
+        bitmap.dpi = dpi;
+    }
+    Ok(bitmap)
+}
+
+/// The coarsest and finest pixels an image is believed about.
+const MIN_DPI: u32 = 36;
+const MAX_DPI: u32 = 2400;
+
+/// The largest PDF that is painted as an image: 32 MiB.
+const MAX_PDF_BYTES: usize = 32 << 20;
+
+/// The most pixels a PDF is painted into. A page is painted at
+/// [`PDF_DPI`] unless that would take more, and then more coarsely.
+const MAX_PDF_PIXELS: f64 = 16_000_000.0;
+
+/// How finely a PDF is painted: twice as fine as points, so that it stays
+/// sharp when its shape is magnified a little.
+const PDF_DPI: f64 = 144.0;
+
+/// Whether a file is a PDF. The mark may come a little after the start.
+fn is_pdf(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(1024)];
+    head.windows(5).any(|window| window == b"%PDF-")
+}
+
+/// Paints the first page of a PDF.
+///
+/// A PDF is a program for drawing a page, in a language with no loops and no
+/// way to reach outside the page, and painting it runs nothing else: no
+/// scripts, no actions, no links are followed. It is still by far the most
+/// intricate kind of file a document can hold, so the painter is kept from
+/// taking the program down with it: a file it cannot manage costs the
+/// picture one image.
+fn decode_pdf(bytes: &[u8]) -> Result<Bitmap, ImageError> {
+    if bytes.len() > MAX_PDF_BYTES {
+        return Err(ImageError::TooLarge);
+    }
+    let data = bytes.to_vec();
+    std::panic::catch_unwind(move || paint_pdf(data)).unwrap_or(Err(ImageError::Damaged))
+}
+
+fn paint_pdf(data: Vec<u8>) -> Result<Bitmap, ImageError> {
+    use hayro::hayro_interpret::InterpreterSettings;
+    use hayro::hayro_syntax::Pdf;
+    use hayro::{PixmapSettings, RenderCache, RenderSettings};
+
+    let pdf = Pdf::new(data).map_err(|_| ImageError::Damaged)?;
+    let page = pdf.pages().first().ok_or(ImageError::Damaged)?;
+    let (width, height) = page.render_dimensions();
+    let (width, height) = (f64::from(width), f64::from(height));
+    if !(width.is_finite() && height.is_finite() && width >= 1.0 && height >= 1.0) {
+        return Err(ImageError::Damaged);
+    }
+    let scale = (PDF_DPI / 72.0)
+        .min((MAX_PDF_PIXELS / (width * height)).sqrt())
+        .min(f64::from(MAX_SIDE) / width.max(height));
+    if width * scale < 1.0 || height * scale < 1.0 {
+        return Err(ImageError::TooLarge);
+    }
+    let pixmap = hayro::render(
+        page,
+        &RenderCache::new(),
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings {
+            x_scale: scale as f32,
+            y_scale: scale as f32,
+            ..PixmapSettings::default()
+        },
+    );
+    let (pixels_wide, pixels_high) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
+    check_size(pixels_wide, pixels_high)?;
+    // The painter multiplies colour by alpha; a bitmap does not.
+    let mut rgba = pixmap.data_as_u8_slice().to_vec();
+    if rgba.len() != pixels_wide as usize * pixels_high as usize * 4 {
+        return Err(ImageError::Damaged);
+    }
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        let alpha = u32::from(pixel[3]);
+        if alpha != 0 && alpha != 255 {
+            for channel in &mut pixel[..3] {
+                *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+    let mut bitmap = Bitmap::new(pixels_wide, pixels_high, rgba);
+    bitmap.dpi = ((72.0 * scale).round() as u32).max(1);
     Ok(bitmap)
 }
 
@@ -300,13 +418,13 @@ mod tests {
 
     fn checker() -> Bitmap {
         // Two by two: red, green, blue, and a half-clear white.
-        Bitmap {
-            width: 2,
-            height: 2,
-            rgba: vec![
+        Bitmap::new(
+            2,
+            2,
+            vec![
                 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128,
             ],
-        }
+        )
     }
 
     #[test]
@@ -320,7 +438,12 @@ mod tests {
     #[test]
     fn what_is_not_an_image_is_refused_quietly() {
         assert_eq!(Bitmap::decode(b""), Err(ImageError::UnknownFormat));
-        assert_eq!(Bitmap::decode(b"%PDF-1.4"), Err(ImageError::UnknownFormat));
+        assert_eq!(
+            Bitmap::decode(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+            Err(ImageError::UnknownFormat)
+        );
+        // A PDF is read as an image; this is not much of one.
+        assert_eq!(Bitmap::decode(b"%PDF-1.4"), Err(ImageError::Damaged));
         // A file that starts like an image and is not one.
         assert_eq!(
             Bitmap::decode(b"\x89PNG\r\n\x1a\nnonsense"),
@@ -427,11 +550,7 @@ mod tests {
         // Every cut of a real profile is read or passed over, never a panic.
         let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
         for length in (0..p3.len()).step_by(7) {
-            let mut bitmap = Bitmap {
-                width: 1,
-                height: 1,
-                rgba: pixel.to_vec(),
-            };
+            let mut bitmap = Bitmap::new(1, 1, pixel.to_vec());
             bitmap.convert_from_profile(&p3[..length]);
             assert_eq!(bitmap.rgba.len(), 4);
         }

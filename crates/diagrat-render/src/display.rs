@@ -53,6 +53,15 @@ impl Omissions {
             && self.strokes.is_empty()
             && self.texts.is_empty()
     }
+
+    /// How many things were not drawn as the document asks.
+    pub fn count(&self) -> usize {
+        self.unknown_shapes.len()
+            + self.images.len()
+            + self.fills.len()
+            + self.strokes.len()
+            + self.texts.len()
+    }
 }
 
 /// One step in painting a picture.

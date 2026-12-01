@@ -4,12 +4,12 @@
 use std::sync::Arc;
 
 use diagrat_model::{
-    Canvas, CanvasSizing, Color, Connection, FillKind, Graphic, GraphicKind, Group, Layer, Line,
-    Point, Rect, Shape, Size, Vec2,
+    Canvas, CanvasSizing, Color, Connection, FillKind, Graphic, GraphicKind, Group, ImageSizing,
+    Layer, Line, Point, Rect, Shape, Size, Vec2,
 };
 use diagrat_render::{
-    Bitmap, Brush, Images, Item, NoText, Options, RasterError, build, build_with, dash_pattern,
-    paint, to_svg,
+    Bitmap, Brush, Colors, Images, Item, NoText, Options, RasterError, build, build_with,
+    dash_pattern, paint, to_svg,
 };
 
 fn shape(id: i64, name: &str, bounds: Rect) -> Graphic {
@@ -420,11 +420,7 @@ impl Images for OneImage {
 #[test]
 fn an_image_fills_its_shape_and_shows_through_the_outline() {
     // Two pixels: red on the left, blue on the right.
-    let image = Arc::new(Bitmap {
-        width: 2,
-        height: 1,
-        rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],
-    });
+    let image = Arc::new(Bitmap::new(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]));
     let mut pictured = shape(1, "Circle", Rect::new(20.0, 20.0, 80.0, 40.0));
     pictured.style.fill.draws = false;
     pictured.style.stroke.draws = false;
@@ -490,11 +486,7 @@ fn a_pdf_holds_everything_a_picture_can() {
     let mut arrow = line(2, &[(10.0, 70.0), (110.0, 70.0)]);
     arrow.style.stroke.head_arrow = Some("FilledArrow".into());
     let canvas = canvas(Some((120.0, 80.0)), vec![("only", vec![fancy, arrow])]);
-    let image = Arc::new(Bitmap {
-        width: 1,
-        height: 1,
-        rgba: vec![0, 255, 0, 128],
-    });
+    let image = Arc::new(Bitmap::new(1, 1, vec![0, 255, 0, 128]));
     let list = build_with(
         &canvas,
         &Options::default(),
@@ -579,4 +571,430 @@ fn the_grid_is_drawn_only_when_asked_for_and_shown() {
     gridded.grid.visible = true;
     gridded.grid.spacing = Some(0.001);
     assert!(strokes(&gridded, &with_grid)[0] < 200);
+}
+
+#[test]
+fn colours_are_brought_to_srgb_from_the_space_the_document_names() {
+    // The same numbers three times: as sRGB, in a profile the document
+    // carries, and in that profile when the picture is not told of it.
+    let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    let mut wide = filled(1, Rect::new(0.0, 0.0, 10.0, 10.0), [1.0, 0.0, 0.0]);
+    let mut in_p3 = Color::srgb(1.0, 0.2, 0.2);
+    in_p3.space = Some("abc123".into());
+    wide.style.fill.color = Some(in_p3.clone());
+    wide.style.fill.kind = FillKind::Linear;
+    wide.style.fill.gradient_color = Some(in_p3.clone());
+    wide.style.stroke.draws = true;
+    wide.style.stroke.color = Some(in_p3.clone());
+    wide.style.shadow.draws = true;
+    wide.style.shadow.color = Some(in_p3);
+    let canvas = canvas(Some((20.0, 20.0)), vec![("only", vec![wide])]);
+
+    let unconverted = [255, 51, 51, 255];
+    let colors_of = |options: &Options| -> Vec<[u8; 4]> {
+        let list = build(&canvas, options, &mut NoText);
+        let mut colors = Vec::new();
+        for item in &list.items {
+            match item {
+                Item::Fill {
+                    brush: Brush::Linear { stops, .. },
+                    ..
+                } => colors.extend(stops.iter().map(|stop| stop.color)),
+                Item::PushShadow { color, .. } => colors.push(*color),
+                item => colors.extend(solid(item)),
+            }
+        }
+        colors
+    };
+    let plain = colors_of(&Options::default());
+    // The page, then the shadow, both ends of the fill, and the stroke.
+    assert_eq!(plain.len(), 5 + 3, "{plain:?}");
+    assert!(plain[1..].iter().all(|color| *color == unconverted));
+
+    let told = Options {
+        colors: Colors::default().with_profile("abc123", &p3),
+        ..Options::default()
+    };
+    let converted = colors_of(&told);
+    assert_eq!(converted[0], WHITE);
+    // A red beyond what sRGB can show: red as far as it goes, and less of
+    // the others than the numbers said.
+    for color in &converted[1..] {
+        assert!(
+            color[0] == 255 && color[1] < 40 && color[2] < 45,
+            "{color:?}"
+        );
+    }
+}
+
+#[test]
+fn a_canvas_with_a_colour_and_no_background_graphic_is_that_colour() {
+    use diagrat_format::plist_io::{Dictionary, Value};
+    use diagrat_model::Document;
+
+    // The layout of schema version 4: one canvas, its keys in the root, and
+    // its colour stated on its own.
+    let colour: Dictionary = [
+        ("r".to_owned(), Value::Real(0.0)),
+        ("g".to_owned(), Value::Real(0.0)),
+        ("b".to_owned(), Value::Real(1.0)),
+        ("space".to_owned(), Value::String("srgb".into())),
+    ]
+    .into_iter()
+    .collect();
+    let root: Dictionary = [
+        ("GraphDocumentVersion".to_owned(), Value::Integer(4.into())),
+        ("GraphicsList".to_owned(), Value::Array(Vec::new())),
+        ("CanvasColor".to_owned(), Value::Dictionary(colour)),
+        ("CanvasSize".to_owned(), Value::String("{50, 40}".into())),
+    ]
+    .into_iter()
+    .collect();
+    let root = Value::Dictionary(root);
+    let document = Document::from_plist(&root).unwrap().document;
+    let canvas = &document.canvases[0];
+    assert!(canvas.background.is_none());
+    assert_eq!(
+        canvas.canvas_color().map(Color::hex).as_deref(),
+        Some("#0000FF")
+    );
+
+    let list = build(canvas, &Options::default(), &mut NoText);
+    assert_eq!(list.items.iter().filter_map(solid).next(), Some(BLUE));
+    // The colour goes back where it came from.
+    assert_eq!(document.to_plist(), root);
+
+    // A background graphic, where there is one, has the say.
+    let mut newer = (**canvas).clone();
+    newer.background = Some(Arc::new(filled(
+        0,
+        Rect::new(0.0, 0.0, 50.0, 40.0),
+        [1.0, 0.0, 0.0],
+    )));
+    let list = build(&newer, &Options::default(), &mut NoText);
+    assert_eq!(list.items.iter().filter_map(solid).next(), Some(RED));
+}
+
+/// A shape that shows image 1 and nothing else.
+fn pictured(id: i64, bounds: Rect, sizing: ImageSizing, opacity: f64) -> Graphic {
+    let mut graphic = shape(id, "Rectangle", bounds);
+    graphic.style.fill.draws = false;
+    graphic.style.stroke.draws = false;
+    if let GraphicKind::Shape(shape) = &mut graphic.kind {
+        shape.image = Some(1);
+        shape.image_sizing = sizing;
+        shape.image_opacity = opacity;
+    }
+    graphic
+}
+
+#[test]
+fn an_image_is_as_faint_as_the_document_says() {
+    let image = Arc::new(Bitmap::new(1, 1, vec![255, 0, 0, 255]));
+    let bounds = Rect::new(10.0, 10.0, 20.0, 20.0);
+    let canvas = canvas(
+        Some((40.0, 40.0)),
+        vec![(
+            "only",
+            vec![pictured(1, bounds, ImageSizing::Stretched, 0.5)],
+        )],
+    );
+    let list = build_with(
+        &canvas,
+        &Options::default(),
+        &mut NoText,
+        &mut OneImage(image.clone()),
+    );
+    assert!(list.omissions.is_empty());
+    let opacity = list.items.iter().find_map(|item| match item {
+        Item::Image { opacity, .. } => Some(*opacity),
+        _ => None,
+    });
+    assert_eq!(opacity, Some(0.5));
+    // Red at half strength over the white page.
+    let pixel = paint(&list, 1.0).unwrap().pixel(20, 20);
+    assert!(
+        pixel[0] == 255 && pixel[1].abs_diff(128) < 4 && pixel[2].abs_diff(128) < 4,
+        "{pixel:?}"
+    );
+    assert!(to_svg(&list).contains(r#"opacity="0.5""#));
+
+    // Numbers that are no opacity do no harm.
+    for (wild, drawn) in [(7.0, 1.0), (-1.0, 0.0), (f64::NAN, 1.0)] {
+        let canvas = canvas_of_one(pictured(1, bounds, ImageSizing::Stretched, wild));
+        let list = build_with(
+            &canvas,
+            &Options::default(),
+            &mut NoText,
+            &mut OneImage(image.clone()),
+        );
+        assert!(
+            list.items
+                .iter()
+                .any(|item| matches!(item, Item::Image { opacity, .. } if *opacity == drawn)),
+            "{wild}"
+        );
+    }
+}
+
+fn canvas_of_one(graphic: Graphic) -> Canvas {
+    canvas(Some((40.0, 40.0)), vec![("only", vec![graphic])])
+}
+
+#[test]
+fn an_image_can_be_shown_at_a_size_of_its_own_or_tiled() {
+    // Four pixels by four: red on the left half, blue on the right.
+    let mut rgba = Vec::new();
+    for _ in 0..4 {
+        rgba.extend([
+            255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255,
+        ]);
+    }
+    let image = Arc::new(Bitmap::new(4, 4, rgba));
+    let drawn = |bounds: Rect, sizing, scale: Option<(f64, f64)>, offset: Option<Point>| {
+        let mut graphic = pictured(7, bounds, sizing, 1.0);
+        if let GraphicKind::Shape(shape) = &mut graphic.kind {
+            shape.image_scale = scale;
+            shape.image_offset = offset;
+        }
+        let list = build_with(
+            &canvas_of_one(graphic),
+            &Options::default(),
+            &mut NoText,
+            &mut OneImage(image.clone()),
+        );
+        assert!(list.is_balanced());
+        list
+    };
+    let row = |list: &diagrat_render::DisplayList, y: u32, places: &[(u32, [u8; 4])]| {
+        let picture = paint(list, 1.0).unwrap();
+        for &(x, wanted) in places {
+            assert_eq!(picture.pixel(x, y), wanted, "at {x},{y}");
+        }
+    };
+
+    // The shape runs from 10 to 30 across and from 10 to 22 down; its
+    // middle is at 20, 16.
+    let bounds = Rect::new(10.0, 10.0, 20.0, 12.0);
+
+    // At a manual size the image is drawn once, in the middle: here four
+    // points square, with the page showing around it.
+    let manual = drawn(bounds, ImageSizing::Manual, Some((1.0, 1.0)), None);
+    row(
+        &manual,
+        15,
+        &[
+            (17, WHITE),
+            (18, RED),
+            (19, RED),
+            (20, BLUE),
+            (21, BLUE),
+            (22, WHITE),
+        ],
+    );
+    row(&manual, 13, &[(19, WHITE)]);
+    row(&manual, 18, &[(19, WHITE)]);
+    assert!(manual.omissions.is_empty());
+
+    // Twice as wide and no taller. (Where red meets blue the two are
+    // blended, as an enlarged image is.)
+    let wide = drawn(bounds, ImageSizing::Manual, Some((2.0, 1.0)), None);
+    row(
+        &wide,
+        15,
+        &[
+            (15, WHITE),
+            (16, RED),
+            (18, RED),
+            (21, BLUE),
+            (23, BLUE),
+            (24, WHITE),
+        ],
+    );
+    row(&wide, 13, &[(19, WHITE)]);
+
+    // With no scale it is at its own size.
+    let plain = drawn(bounds, ImageSizing::Manual, None, None);
+    row(
+        &plain,
+        15,
+        &[(17, WHITE), (18, RED), (21, BLUE), (22, WHITE)],
+    );
+
+    // An offset moves it. One whole would put it just outside the shape:
+    // across, half of 20 and 4 points, which is 12. A quarter is 3 points
+    // to the right, and a quarter of half of 12 and 4 is 2 points upward.
+    let moved = drawn(
+        bounds,
+        ImageSizing::Manual,
+        None,
+        Some(Point::new(0.25, 0.25)),
+    );
+    row(
+        &moved,
+        13,
+        &[(20, WHITE), (21, RED), (24, BLUE), (25, WHITE)],
+    );
+    row(&moved, 11, &[(22, WHITE)]);
+    row(&moved, 12, &[(22, RED)]);
+    row(&moved, 15, &[(22, RED)]);
+    row(&moved, 16, &[(22, WHITE)]);
+    assert!(moved.omissions.is_empty());
+
+    // An offset of one carries it just out of the shape, and a larger one
+    // carries it no further: nothing of it shows.
+    for offset in [
+        Point::new(1.0, 0.0),
+        Point::new(10.0, 5.0),
+        Point::new(0.0, -15.0),
+    ] {
+        let gone = drawn(bounds, ImageSizing::Manual, None, Some(offset));
+        row(
+            &gone,
+            15,
+            &[(11, WHITE), (19, WHITE), (20, WHITE), (28, WHITE)],
+        );
+        row(&gone, 11, &[(11, WHITE), (20, WHITE), (28, WHITE)]);
+        row(&gone, 20, &[(11, WHITE), (20, WHITE), (28, WHITE)]);
+    }
+
+    // Tiled, one copy is in the middle of the shape and the rest are laid
+    // from it. A shape 18 points wide has its middle at 19, so copies begin
+    // at 9, 13, 17, 21 and 25, and the shape's edge cuts the first in half.
+    let narrow = Rect::new(10.0, 10.0, 18.0, 12.0);
+    let tiled = drawn(narrow, ImageSizing::Tiled, None, None);
+    row(
+        &tiled,
+        15,
+        &[
+            (9, WHITE),
+            (10, RED),
+            (11, BLUE),
+            (12, BLUE),
+            (13, RED),
+            (14, RED),
+            (15, BLUE),
+            (26, RED),
+            (27, BLUE),
+            (28, WHITE),
+        ],
+    );
+    row(&tiled, 9, &[(15, WHITE)]);
+    row(&tiled, 10, &[(15, BLUE)]);
+    row(&tiled, 21, &[(15, BLUE)]);
+    row(&tiled, 22, &[(15, WHITE)]);
+    assert!(tiled.omissions.is_empty());
+
+    // An offset moves the copies with the one in the middle. A whole
+    // offset across is half of 18 and 4 points, eleven: a point short of
+    // three copies, so the copies that began at 9 and 13 begin at 12 and 16.
+    let slid = drawn(narrow, ImageSizing::Tiled, None, Some(Point::new(1.0, 0.0)));
+    row(
+        &slid,
+        15,
+        &[
+            (10, BLUE),
+            (11, BLUE),
+            (12, RED),
+            (13, RED),
+            (14, BLUE),
+            (16, RED),
+        ],
+    );
+    // And beyond one it moves no further.
+    let further = drawn(narrow, ImageSizing::Tiled, None, Some(Point::new(7.0, 0.0)));
+    row(
+        &further,
+        15,
+        &[(10, BLUE), (12, RED), (14, BLUE), (16, RED)],
+    );
+
+    // At half size the copies are two points wide: red, blue, red, blue.
+    let small = drawn(narrow, ImageSizing::Tiled, Some((0.5, 0.5)), None);
+    row(
+        &small,
+        15,
+        &[(10, RED), (11, BLUE), (12, RED), (13, BLUE), (27, BLUE)],
+    );
+
+    // A shape far too large to tile has its image stretched, and one with no
+    // size has nothing drawn in it; neither is a failure.
+    for bounds in [
+        Rect::new(0.0, 0.0, 9000.0, 9000.0),
+        Rect::new(0.0, 0.0, 0.0, 0.0),
+        Rect::new(0.0, 0.0, f64::NAN, 5.0),
+    ] {
+        drawn(bounds, ImageSizing::Tiled, None, None);
+        drawn(bounds, ImageSizing::Tiled, Some((1e-9, 1e9)), None);
+        drawn(bounds, ImageSizing::Manual, Some((1e300, 1e300)), None);
+    }
+
+    // Stretched, as before, nothing is reported, whatever else is said.
+    let stretched = drawn(
+        bounds,
+        ImageSizing::Stretched,
+        Some((2.0, 2.0)),
+        Some(Point::new(3.0, 3.0)),
+    );
+    row(
+        &stretched,
+        15,
+        &[(10, RED), (17, RED), (22, BLUE), (29, BLUE)],
+    );
+    assert!(stretched.omissions.is_empty());
+}
+
+#[test]
+fn a_pdf_in_a_shape_is_painted_as_an_image() {
+    // A page 60 points by 40: red, with a blue square in its top left
+    // corner. Diagrat's own PDF writer makes it.
+    let page = canvas(
+        Some((60.0, 40.0)),
+        vec![(
+            "only",
+            vec![
+                filled(1, Rect::new(0.0, 0.0, 60.0, 40.0), [1.0, 0.0, 0.0]),
+                filled(2, Rect::new(0.0, 0.0, 20.0, 20.0), [0.0, 0.0, 1.0]),
+            ],
+        )],
+    );
+    let pdf = diagrat_render::to_pdf(&build(&page, &Options::default(), &mut NoText)).unwrap();
+    assert!(pdf.starts_with(b"%PDF-"));
+
+    let bitmap = Bitmap::decode(&pdf).unwrap();
+    // Painted at two pixels to the point, and it knows it.
+    assert_eq!((bitmap.width, bitmap.height, bitmap.dpi), (120, 80, 144));
+    assert_eq!(bitmap.natural_size(), kurbo::Size::new(60.0, 40.0));
+    let pixel = |x: usize, y: usize| -> [u8; 4] {
+        let at = (y * bitmap.width as usize + x) * 4;
+        bitmap.rgba[at..at + 4].try_into().unwrap()
+    };
+    assert_eq!(pixel(10, 10), BLUE);
+    assert_eq!(pixel(100, 60), RED);
+    assert_eq!(pixel(60, 10), RED);
+
+    // What says it is a PDF and is not one costs an image and no more.
+    use diagrat_render::ImageError;
+    assert_eq!(
+        Bitmap::decode(b"%PDF-1.7\nnothing more"),
+        Err(ImageError::Damaged)
+    );
+    assert_eq!(
+        Bitmap::decode(b"junk before %PDF-1.4 and junk after"),
+        Err(ImageError::Damaged)
+    );
+    // Every cut of a real one is read or refused, and never brings the
+    // program down.
+    for length in (0..pdf.len()).step_by(pdf.len() / 40 + 1) {
+        let _ = Bitmap::decode(&pdf[..length]);
+    }
+    let mut scrambled = pdf.clone();
+    for index in (0..scrambled.len()).step_by(97) {
+        scrambled[index] = scrambled[index].wrapping_add(31);
+    }
+    let _ = Bitmap::decode(&scrambled);
+    // One too large to consider is refused before it is read.
+    let mut huge = pdf.clone();
+    huge.resize(33 << 20, b' ');
+    assert_eq!(Bitmap::decode(&huge), Err(ImageError::TooLarge));
 }

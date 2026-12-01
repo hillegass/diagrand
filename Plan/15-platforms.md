@@ -14,7 +14,7 @@ but nothing in the design rules it out.
 | GPU rendering (wgpu) | Vulkan, or OpenGL ES on older hardware | Metal |
 | Fonts (Fontique) | Fontconfig | Core Text |
 | Accessibility (AccessKit) | AT-SPI | NSAccessibility |
-| Menu bar | In-window, our own widget | Native, through `muda` |
+| Menu bar | In-window, our own widget (*built*) | Native, through `muda` (*built*) |
 | File dialogs (`rfd`) | XDG desktop portal | Native panels |
 | Clipboard | Our own layer, below | `NSPasteboard`, through the same trait |
 | Printing | PDF handed to the print portal | PDF handed to the system print panel |
@@ -24,6 +24,16 @@ The platform-specific parts are implementations of traits defined in the core
 macOS implementation, and an in-memory one for tests.
 
 ## Linux details
+
+### Where the Linux build stands
+
+Nothing here has yet run on Linux. What has been done on the Mac:
+
+- The whole workspace type-checks for `x86_64-unknown-linux-gnu` (`cargo check --workspace --target x86_64-unknown-linux-gnu`), which exercises the code that exists only off the Mac: the in-window menu bar in place of the system's, Control as the primary modifier.
+- The in-window menu bar, which is what Linux will show, is tested on the Mac in the headless harness, and `DIAGRAT_MENUS=window` shows it in a real window there.
+- A CI workflow (`.github/workflows/ci.yml`) builds, lints and tests on Ubuntu and macOS at every push to `master`. Its first run will be the first Linux build and test run; until it has passed, treat Linux as unverified.
+
+To build on Linux: `pkg-config` and the fontconfig development package are needed at build time (Fontique links fontconfig); the Wayland, X11 and xkbcommon libraries are loaded at run time. Checking from a Mac needs a stand-in `pkg-config` that answers `-lfontconfig`, since nothing is linked; tests cannot be type-checked that way, because the test harness pulls in a C library that wants a Linux C compiler.
 
 ### Display servers
 

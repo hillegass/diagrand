@@ -95,6 +95,22 @@ pub struct Shape {
     pub wraps: bool,
     /// The image that fills the shape, by its number in the document.
     pub image: Option<i64>,
+    /// How much of what is behind the image it hides: 1 hides it all.
+    pub image_opacity: f64,
+    /// How the image is fitted to the shape.
+    ///
+    /// For reading only, so far, like the scale and offset below: a change
+    /// here is not written.
+    pub image_sizing: ImageSizing,
+    /// How much larger than its own size an image that is not stretched is
+    /// drawn, across and down. `None` when the document gives no scale,
+    /// which means its own size.
+    pub image_scale: Option<(f64, f64)>,
+    /// How far an image that is not stretched is moved from the middle of
+    /// the shape, as the document states it: 1 across puts it just outside
+    /// the right edge and -1 just outside the left; 1 down the page puts it
+    /// just above the top. `None` leaves it in the middle.
+    pub image_offset: Option<Point>,
     /// Set when this shape is the label of a line.
     pub label_of: Option<LabelAttachment>,
 }
@@ -112,8 +128,64 @@ impl Default for Shape {
             text_fit: TextFit::Overflow,
             wraps: true,
             image: None,
+            image_opacity: 1.0,
+            image_sizing: ImageSizing::Stretched,
+            image_scale: None,
+            image_offset: None,
             label_of: None,
         }
+    }
+}
+
+/// How an image is fitted to its shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ImageSizing {
+    /// Stretched to the bounds of the shape, whatever its own proportions.
+    #[default]
+    Stretched,
+    /// At its own size times a scale, repeated to cover the shape, with one
+    /// copy in the middle of the shape.
+    Tiled,
+    /// At its own size times a scale, once, in the middle of the shape.
+    Manual,
+}
+
+impl ImageSizing {
+    /// Reads the sizing from a shape's dictionary, the way OmniGraffle was
+    /// seen to (`corpus/probes/images2.graffle` and the three generations
+    /// of `image-offsets.graffle`):
+    ///
+    /// - `TiledImage` makes it tiled; OmniGraffle writes `StretchImage`
+    ///   false beside it.
+    /// - `ManualSizeImage` makes it manual only with a `Scale` or an
+    ///   `Offset` beside it. Without either the image is stretched, even
+    ///   when OmniGraffle wrote the key itself: it leaves out a scale of
+    ///   one, and so does not read back its own manual size at scale one
+    ///   with no offset. `StretchImage` is true beside every manual size it
+    ///   writes, and decides nothing.
+    /// - Anything else, or nothing, is stretched.
+    ///
+    /// Whoever comes to write a manual size should always write its scale.
+    fn read(dict: &Dictionary) -> Self {
+        let flag = |key| raw::flag(dict, key).unwrap_or(false);
+        if flag("TiledImage") {
+            Self::Tiled
+        } else if flag("ManualSizeImage")
+            && (dict.contains_key("Scale") || dict.contains_key("Offset"))
+        {
+            Self::Manual
+        } else {
+            Self::Stretched
+        }
+    }
+
+    /// The scale of an image that is not stretched: `Scale` across, and
+    /// `ScaleY` down where it differs. `None` unless both are positive.
+    fn scale(dict: &Dictionary) -> Option<(f64, f64)> {
+        let across = raw::number(dict, "Scale")?;
+        let down = raw::number(dict, "ScaleY").unwrap_or(across);
+        let usable = |scale: f64| scale.is_finite() && scale > 0.0;
+        (usable(across) && usable(down)).then_some((across, down))
     }
 }
 
@@ -783,6 +855,10 @@ impl Graphic {
                 ),
                 wraps: raw::flag(dict, "Wrap").unwrap_or(true),
                 image: raw::integer(dict, "ImageID"),
+                image_opacity: raw::number(dict, "Opacity").unwrap_or(1.0),
+                image_sizing: ImageSizing::read(dict),
+                image_scale: ImageSizing::scale(dict),
+                image_offset: raw::point(dict, "Offset"),
                 label_of: raw::dictionary(dict, "Line").map(LabelAttachment::parse),
             }),
             "LineGraphic" => GraphicKind::Line(Line {
@@ -888,6 +964,7 @@ impl Graphic {
                 if let Some(image) = shape.image {
                     fields.integer("ImageID", image);
                 }
+                fields.real_unless("Opacity", shape.image_opacity, 1.0);
             }
             GraphicKind::Line(line) => {
                 fields.points("Points", &line.points);
@@ -1036,6 +1113,145 @@ mod tests {
         assert_eq!(shape.text_fit, TextFit::Overflow);
         assert!(graphic.style.fill.draws);
         assert!(!graphic.style.shadow.draws);
+    }
+
+    #[test]
+    fn reads_how_an_image_is_shown() {
+        let with = |entries: &[(&str, Value)]| {
+            let mut dict = circle();
+            dict.insert("ImageID".into(), 7.into());
+            for (key, value) in entries {
+                dict.insert((*key).to_owned(), value.clone());
+            }
+            dict
+        };
+        // A document that says nothing has its image stretched and solid.
+        let plain = read(&with(&[]));
+        let shape = plain.as_shape().unwrap();
+        assert_eq!(shape.image, Some(7));
+        assert_eq!(shape.image_opacity, 1.0);
+        assert_eq!(shape.image_sizing, ImageSizing::Stretched);
+
+        // As the current OmniGraffle writes a stretched image.
+        let stretched = with(&[
+            ("ManualSizeImage", "NO".into()),
+            ("StretchImage", true.into()),
+            ("Opacity", Value::Real(0.25)),
+        ]);
+        let graphic = read(&stretched);
+        let shape = graphic.as_shape().unwrap();
+        assert_eq!(shape.image_sizing, ImageSizing::Stretched);
+        assert_eq!(shape.image_opacity, 0.25);
+        // Unchanged, every key goes back as it came.
+        assert_eq!(graphic.write().dict, stretched);
+
+        // What OmniGraffle made of each spelling it was shown.
+        let manual = ("ManualSizeImage", Value::from("YES"));
+        for (entries, sizing, scale) in [
+            (
+                vec![("TiledImage", Value::from(true))],
+                ImageSizing::Tiled,
+                None,
+            ),
+            (
+                vec![("TiledImage", "YES".into()), ("StretchImage", false.into())],
+                ImageSizing::Tiled,
+                None,
+            ),
+            (
+                vec![("TiledImage", true.into()), ("Scale", Value::Real(0.5))],
+                ImageSizing::Tiled,
+                Some((0.5, 0.5)),
+            ),
+            // A manual size with nothing beside it is no manual size.
+            (vec![manual.clone()], ImageSizing::Stretched, None),
+            // As OmniGraffle writes one at the image's own size: with no
+            // scale. It reads that back as stretched, and so does diagrat.
+            (
+                vec![manual.clone(), ("StretchImage", true.into())],
+                ImageSizing::Stretched,
+                None,
+            ),
+            (
+                vec![
+                    manual.clone(),
+                    ("StretchImage", true.into()),
+                    ("Offset", "{0.25, 0.25}".into()),
+                ],
+                ImageSizing::Manual,
+                None,
+            ),
+            (
+                vec![manual.clone(), ("Crop", "{{5, 5}, {20, 10}}".into())],
+                ImageSizing::Stretched,
+                None,
+            ),
+            // As OmniGraffle writes one: with `StretchImage` true.
+            (
+                vec![
+                    manual.clone(),
+                    ("Scale", Value::Real(2.0)),
+                    ("StretchImage", true.into()),
+                ],
+                ImageSizing::Manual,
+                Some((2.0, 2.0)),
+            ),
+            (
+                vec![
+                    manual.clone(),
+                    ("Scale", Value::Real(2.0)),
+                    ("ScaleY", Value::Real(1.0)),
+                ],
+                ImageSizing::Manual,
+                Some((2.0, 1.0)),
+            ),
+            (
+                vec![manual.clone(), ("Offset", "{10, 5}".into())],
+                ImageSizing::Manual,
+                None,
+            ),
+            (
+                vec![manual.clone(), ("Scale", Value::Real(-1.0))],
+                ImageSizing::Manual,
+                None,
+            ),
+            // Not keys at all.
+            (
+                vec![("ImageSizing", 0.into())],
+                ImageSizing::Stretched,
+                None,
+            ),
+            (
+                vec![("ImageSizing", 2.into())],
+                ImageSizing::Stretched,
+                None,
+            ),
+        ] {
+            let graphic = read(&with(&entries));
+            let shape = graphic.as_shape().unwrap();
+            assert_eq!(shape.image_sizing, sizing, "{entries:?}");
+            assert_eq!(shape.image_scale, scale, "{entries:?}");
+            // None of it is touched on the way back out.
+            assert_eq!(graphic.write().dict, with(&entries), "{entries:?}");
+        }
+        let moved = read(&with(&[manual, ("Offset", "{10, 5}".into())]));
+        assert_eq!(
+            moved.as_shape().unwrap().image_offset,
+            Some(Point::new(10.0, 5.0))
+        );
+
+        // A change of opacity reaches the file, and going back to solid
+        // takes the key away again.
+        let mut graphic = read(&stretched);
+        if let GraphicKind::Shape(shape) = &mut graphic.kind {
+            shape.image_opacity = 0.5;
+        }
+        let written = graphic.write().dict;
+        assert_eq!(written.get("Opacity"), Some(&Value::Real(0.5)));
+        if let GraphicKind::Shape(shape) = &mut graphic.kind {
+            shape.image_opacity = 1.0;
+        }
+        assert!(!graphic.write().dict.contains_key("Opacity"));
     }
 
     #[test]

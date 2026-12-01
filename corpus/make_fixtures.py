@@ -646,6 +646,123 @@ def strokes_probe():
     write("probes/strokes.graffle", document([canvas]))
 
 
+def png(width, height, pixel):
+    """A PNG file. `pixel(x, y)` gives red, green, blue and alpha, 0 to 255."""
+    import struct
+    import zlib
+
+    def chunk(kind, body):
+        crc = zlib.crc32(kind + body) & 0xFFFFFFFF
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", crc)
+
+    rows = b"".join(
+        bytes([0]) + bytes(c for x in range(width) for c in pixel(x, y)) for y in range(height)
+    )
+    return (
+        bytes([0x89]) + b"PNG" + bytes([13, 10, 26, 10])
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def write_zipped(name, doc, files):
+    """Writes a document as OmniGraffle zips one: its property list, and the
+    images it holds beside it."""
+    import zipfile
+
+    path = HERE / name
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as archive:
+        entries = [("data.plist", plistlib.dumps(doc, fmt=plistlib.FMT_XML, sort_keys=True))]
+        for entry in entries + sorted(files.items()):
+            # A fixed date, so that writing the file twice writes it the same.
+            archive.writestr(zipfile.ZipInfo(entry[0], (2026, 12, 1, 12, 0, 0)), entry[1])
+    print("wrote", path.relative_to(HERE.parent))
+
+
+def images_probe():
+    """How an image is fitted to its shape.
+
+    The keys for an image shown at its own size, or tiled, have not been seen
+    in a document OmniGraffle wrote: only their names are known. Each shape
+    here tries one spelling, and is named for it. What OmniGraffle keeps on
+    saving, and what its picture of the canvas shows, say which are right.
+
+    The image is 40 pixels by 20: red at the left, blue at the right, with a
+    green pixel in its top left corner, so that a copy of it can be told from
+    a stretch of it and its corner found.
+    """
+    def pixel(x, y):
+        if x < 4 and y < 4:
+            return (0, 200, 0, 255)
+        return (220, 40, 40, 255) if x < 20 else (40, 40, 220, 255)
+
+    candidates = [
+        ("says nothing", {}),
+        ("StretchImage true, ManualSizeImage NO", {"StretchImage": True, "ManualSizeImage": "NO"}),
+        ("TiledImage true", {"TiledImage": True}),
+        ("TiledImage YES", {"TiledImage": "YES"}),
+        ("ManualSizeImage YES", {"ManualSizeImage": "YES"}),
+        ("ManualSizeImage true", {"ManualSizeImage": True}),
+        ("ImageSizing 0", {"ImageSizing": 0}),
+        ("ImageSizing 1", {"ImageSizing": 1}),
+        ("ImageSizing 2", {"ImageSizing": 2}),
+        ("Opacity 0.5", {"Opacity": 0.5}),
+        ("manual, Scale 2", {"ManualSizeImage": "YES", "Scale": 2.0}),
+        ("manual, Scale 2, ScaleY 1", {"ManualSizeImage": "YES", "Scale": 2.0, "ScaleY": 1.0}),
+        ("manual, Offset {10, 5}", {"ManualSizeImage": "YES", "Offset": "{10, 5}"}),
+        ("tiled, Scale 0.5", {"TiledImage": True, "Scale": 0.5}),
+        ("tiled, DisableImageTiling YES", {"TiledImage": True, "DisableImageTiling": "YES"}),
+        ("manual, Crop {{5, 5}, {20, 10}}", {"ManualSizeImage": "YES", "Crop": "{{5, 5}, {20, 10}}"}),
+    ]
+    graphics = []
+    for index, (name, keys) in enumerate(candidates):
+        column, row = index % 4, index // 4
+        g = shape(index + 1, (20 + column * 150, 20 + row * 110, 130, 90), name=name,
+                  fill="F2F2F2", ImageID=1, **keys)
+        g["Style"]["shadow"] = dict(NO)
+        graphics.append(g)
+    canvas = sheet(1, "Images", (640, 480), [layer("Layer 1")], list(reversed(graphics)))
+    doc = document([canvas], FileType="zipped", ImageCounter=2, ImageList=["image1.png"])
+    write_zipped("probes/images.graffle", doc, {"image1.png": png(40, 20, pixel)})
+
+
+def image_offsets_probe():
+    """Which way an offset moves an image that is not stretched.
+
+    OmniGraffle's copy of `images.graffle` showed how tiled and manually
+    sized images are drawn, but its one shape with an offset had no scale and
+    was drawn as nothing. Here every shape has a scale, and is named for what
+    it asks. The first has no offset, to measure the others against.
+    """
+    def pixel(x, y):
+        if x < 4 and y < 4:
+            return (0, 200, 0, 255)
+        return (220, 40, 40, 255) if x < 20 else (40, 40, 220, 255)
+
+    manual = {"ManualSizeImage": "YES", "Scale": 1.0}
+    candidates = [
+        ("manual, no offset", dict(manual)),
+        ("manual, Offset {10, 5}", dict(manual, Offset="{10, 5}")),
+        ("manual, Offset {-20, 0}", dict(manual, Offset="{-20, 0}")),
+        ("manual, Offset {0, 15}", dict(manual, Offset="{0, 15}")),
+        ("manual, Offset {0.25, 0.25}", dict(manual, Offset="{0.25, 0.25}")),
+        ("manual, Scale 2, Offset {10, 5}", dict(manual, Scale=2.0, Offset="{10, 5}")),
+        ("tiled, Offset {10, 5}", {"TiledImage": "YES", "Offset": "{10, 5}"}),
+        ("tiled, Scale 0.5, Offset {10, 5}", {"TiledImage": "YES", "Scale": 0.5, "Offset": "{10, 5}"}),
+    ]
+    graphics = []
+    for index, (name, keys) in enumerate(candidates):
+        column, row = index % 4, index // 4
+        g = shape(index + 1, (20 + column * 150, 20 + row * 110, 130, 90), name=name,
+                  fill="F2F2F2", ImageID=1, **keys)
+        g["Style"]["shadow"] = dict(NO)
+        graphics.append(g)
+    canvas = sheet(1, "Offsets", (640, 260), [layer("Layer 1")], list(reversed(graphics)))
+    doc = document([canvas], FileType="zipped", ImageCounter=2, ImageList=["image1.png"])
+    write_zipped("probes/image-offsets.graffle", doc, {"image1.png": png(40, 20, pixel)})
+
+
 if __name__ == "__main__":
     flow()
     hostile()
@@ -654,3 +771,5 @@ if __name__ == "__main__":
     shapes_probe()
     arrows_probe()
     strokes_probe()
+    images_probe()
+    image_offsets_probe()

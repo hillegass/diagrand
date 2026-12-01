@@ -191,6 +191,27 @@ impl Document {
         fields.finish()
     }
 
+    /// The ICC colour profiles the document carries, each with the name a
+    /// colour uses for it in its `space`. They are not part of the model:
+    /// they are written back as they were read.
+    pub fn color_profiles(&self) -> Vec<(&str, &[u8])> {
+        let Source::Read { rest, .. } = &self.source else {
+            return Vec::new();
+        };
+        rest.get("ColorProfiles")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|profile| {
+                let profile = profile.as_dictionary()?;
+                Some((
+                    profile.get("space")?.as_string()?,
+                    profile.get("data")?.as_data()?,
+                ))
+            })
+            .collect()
+    }
+
     /// Writes the document as the root of a property list.
     ///
     /// Everything that has not been changed since the document was read is
@@ -402,6 +423,39 @@ mod tests {
         let original = document(vec![shape(2), shape(3), line(4, 2, 3)]);
         let loaded = Document::from_plist(&original).unwrap();
         assert_eq!(loaded.document.to_plist(), original);
+    }
+
+    #[test]
+    fn lists_the_colour_profiles_a_document_carries() {
+        let original = document(vec![shape(2)]);
+        let none = Document::from_plist(&original).unwrap().document;
+        assert!(none.color_profiles().is_empty());
+        assert!(Document::new().color_profiles().is_empty());
+
+        let mut root = original.as_dictionary().unwrap().clone();
+        let profile = |name: &str, data: &[u8]| {
+            Value::Dictionary(dict(&[
+                ("space", name.into()),
+                ("data", Value::Data(data.to_vec())),
+            ]))
+        };
+        root.insert(
+            "ColorProfiles".into(),
+            Value::Array(vec![
+                profile("abc", &[1, 2, 3]),
+                // Entries that are not profiles are passed over.
+                Value::Dictionary(dict(&[("space", "nameless".into())])),
+                "nonsense".into(),
+                profile("def", &[4]),
+            ]),
+        );
+        let root = Value::Dictionary(root);
+        let document = Document::from_plist(&root).unwrap().document;
+        assert_eq!(
+            document.color_profiles(),
+            [("abc", &[1, 2, 3][..]), ("def", &[4][..])]
+        );
+        assert_eq!(document.to_plist(), root);
     }
 
     #[test]

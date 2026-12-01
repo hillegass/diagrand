@@ -1042,3 +1042,303 @@ fn a_face_is_taken_out_of_its_file_whole() {
     assert_eq!(lone_face(&copy, 1), None);
     assert_eq!(lone_face(&copy[..copy.len() / 2], 0), None);
 }
+
+#[test]
+fn symbols_are_told_from_writing() {
+    for symbol in [
+        '→', '✓', '★', '☎', '⌘', '∑', '◆', '❶', '☐', '•', '™', '\u{FFFD}',
+    ] {
+        assert!(is_symbol(symbol), "{symbol}");
+    }
+    // Letters of any script are not symbols, and nor is the punctuation of
+    // ordinary prose, or anything invisible.
+    for other in [
+        'a', '1', ' ', '.', 'é', 'я', '中', 'ش', '—', '“', '’', '…', '\u{200B}', '\u{200D}',
+        '\u{2028}', '🙂',
+    ] {
+        assert!(!is_symbol(other), "{other:?}");
+    }
+
+    fn stretches(text: &str) -> Vec<(&str, bool)> {
+        symbol_stretches(text, 0..text.len())
+            .into_iter()
+            .map(|(range, symbols)| (&text[range], symbols))
+            .collect()
+    }
+    assert_eq!(stretches("done"), [("done", false)]);
+    assert_eq!(
+        stretches("a → b ✓✓"),
+        [("a ", false), ("→", true), (" b ", false), ("✓✓", true)]
+    );
+    // A mark that goes with a symbol stays with it.
+    assert_eq!(
+        stretches("⚠\u{FE0F}!e\u{301}"),
+        [("⚠\u{FE0F}", true), ("!e\u{301}", false)]
+    );
+    // The stretches cover the range they were given and no more.
+    let text = "x→y";
+    assert_eq!(
+        symbol_stretches(text, 1..4),
+        [(1..4, true)],
+        "the arrow is three bytes"
+    );
+    assert_eq!(symbol_stretches(text, 2..2), [(2..2, false)]);
+    assert_eq!(symbol_stretches(text, 9..12), [(9..12, false)]);
+}
+
+#[test]
+fn a_symbol_the_font_lacks_is_drawn_in_a_family_of_last_resort() {
+    let system_resorts = fonts().last_resorts().to_vec();
+    // Every family of last resort is one this machine has.
+    for family in &system_resorts {
+        assert!(
+            LAST_RESORTS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(family))
+        );
+    }
+
+    let symbols = ["✓", "→", "★", "☎", "⌘", "☐", "⚠", "❶"];
+    let mut helped = None;
+    for symbol in symbols {
+        let text = format!("a {symbol} b");
+        let layout = set_plain(&text, &options());
+        // Every family that is reported is of the list, and drew something.
+        for family in &layout.last_resorts {
+            assert!(system_resorts.contains(family), "{family}");
+            assert!(layout.runs.iter().any(|run| &run.family == family));
+        }
+        // The writing around a symbol is in the font it was before.
+        let plain = set_plain("a", &options());
+        assert_eq!(layout.runs[0].family, plain.runs[0].family, "{symbol}");
+        let symbol_run = layout
+            .runs
+            .iter()
+            .find(|run| run.text == symbol)
+            .unwrap_or_else(|| panic!("{symbol} has no run of its own: {:?}", layout.runs));
+        if system_resorts.contains(&symbol_run.family) && symbol_run.family != plain.runs[0].family
+        {
+            assert_eq!(
+                layout.last_resorts,
+                std::slice::from_ref(&symbol_run.family)
+            );
+            assert_eq!(layout.missing, 0, "{symbol}");
+            helped.get_or_insert((symbol, plain.runs[0].clone(), symbol_run.clone()));
+        }
+    }
+    // macOS always has Lucida Grande and Apple Symbols, and Helvetica Neue
+    // has none of these symbols.
+    if cfg!(target_os = "macos") {
+        assert!(helped.is_some());
+    }
+    let Some((symbol, plain, resort)) = helped else {
+        eprintln!("no family of last resort helped here: {system_resorts:?}");
+        return;
+    };
+
+    // The same with two fonts and nothing else, so that nothing but the
+    // list of last resorts can have found the second.
+    let text = AttributedText::plain(format!("a {symbol} b"));
+    let mut alone = Fonts::empty();
+    alone.register(plain.font.data.data().to_vec());
+    assert!(alone.set_fallback(&plain.family));
+    assert!(alone.last_resorts().is_empty());
+    let without = alone.layout(&text, &options());
+    assert_eq!(without.missing, 1, "{symbol}");
+    assert!(without.last_resorts.is_empty());
+
+    alone.register(resort.font.data.data().to_vec());
+    assert_eq!(alone.last_resorts(), std::slice::from_ref(&resort.family));
+    let with = alone.layout(&text, &options());
+    assert_eq!(with.missing, 0);
+    assert_eq!(with.last_resorts, std::slice::from_ref(&resort.family));
+    let families: Vec<&str> = with.runs.iter().map(|run| run.family.as_str()).collect();
+    assert_eq!(families, [&plain.family, &resort.family, &plain.family]);
+    let texts: Vec<&str> = with.runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(texts, ["a ", symbol, " b"]);
+
+    // Asked for by name, a family of last resort is not a last resort.
+    let postscript = postscript_of(&resort);
+    let named = styled(symbol, |a| a.font = Some(postscript.clone()));
+    let layout = alone.layout(&named, &options());
+    assert!(layout.last_resorts.is_empty(), "{:?}", layout.last_resorts);
+    assert_eq!(layout.missing, 0);
+}
+
+#[test]
+fn lines_are_broken_to_the_room_each_is_given() {
+    let text = AttributedText::plain(format!(
+        "{PANGRAM} {PANGRAM} {PANGRAM}\nand a second paragraph"
+    ));
+
+    // The same room for every line is the same as a width.
+    let plain = set(&text, &wrapped(200.0));
+    let mut asked = Vec::new();
+    let even = fonts().layout_in(&text, &wrapped(200.0), &mut |top, height| {
+        asked.push((top, height));
+        Place {
+            top,
+            x: 0.0,
+            width: 200.0,
+        }
+    });
+    check(&text.text, &even);
+    let ranges = |layout: &Layout| -> Vec<Range<usize>> {
+        layout.lines.iter().map(|line| line.range.clone()).collect()
+    };
+    assert_eq!(ranges(&even), ranges(&plain));
+    assert!(close(even.height, plain.height));
+    for (a, b) in even.lines.iter().zip(&plain.lines) {
+        assert!(close(a.top, b.top) && close(a.x, b.x) && close(a.width, b.width));
+    }
+    // Every line was asked about, from the top down.
+    assert!(asked.len() >= even.lines.len());
+    assert_eq!(asked[0].0, 0.0);
+    assert!(asked.iter().all(|(_, height)| *height > 0.0));
+    assert!(asked.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+
+    // Room that widens down the page, as under the point of a triangle,
+    // and starts further left as it does.
+    let room = |top: f64| (300.0 - top * 2.0, 60.0 + top * 4.0);
+    let widening = fonts().layout_in(&text, &wrapped(500.0), &mut |top, _| {
+        let (x, width) = room(top);
+        Place { top, x, width }
+    });
+    check(&text.text, &widening);
+    assert!(widening.lines.len() > 3);
+    for line in &widening.lines {
+        let (x, width) = room(line.top);
+        assert!(
+            line.x >= x - 0.01 && line.x + line.width <= x + width + 0.01,
+            "{line:?} is outside {x}..{}",
+            x + width
+        );
+    }
+    // The first line has the least room and holds the fewest characters.
+    let lengths: Vec<usize> = widening.lines.iter().map(|line| line.range.len()).collect();
+    assert!(lengths[0] < lengths[2], "{lengths:?}");
+    // The glyphs are where their lines are.
+    for run in &widening.runs {
+        let line = widening
+            .lines
+            .iter()
+            .find(|line| line.top <= run.baseline && run.baseline <= line.bottom)
+            .expect("a run on no line");
+        assert!(run.x >= line.x - 0.01 && run.x + run.advance <= line.x + line.width + 20.0);
+    }
+
+    // A centred paragraph is centred in the room each line has.
+    let centred = LayoutOptions {
+        default_alignment: Alignment::Center,
+        ..wrapped(500.0)
+    };
+    let layout = fonts().layout_in(&text, &centred, &mut |top, _| Place {
+        top,
+        x: 100.0,
+        width: 300.0,
+    });
+    for line in &layout.lines {
+        assert!(close(line.x + line.width / 2.0, 250.0), "{line:?}");
+    }
+}
+
+#[test]
+fn a_line_goes_as_far_down_as_it_is_sent() {
+    let text = AttributedText::plain(format!("{PANGRAM} {PANGRAM}"));
+    // No line may start between 30 and 100 points down.
+    let layout = fonts().layout_in(&text, &wrapped(150.0), &mut |top, height| {
+        let top = if top + height > 30.0 && top < 100.0 {
+            100.0
+        } else {
+            top
+        };
+        Place {
+            top,
+            x: 0.0,
+            width: 150.0,
+        }
+    });
+    check(&text.text, &layout);
+    assert!(layout.lines.len() > 3);
+    assert_eq!(layout.lines[0].top, 0.0);
+    for line in &layout.lines {
+        assert!(line.bottom <= 30.01 || line.top >= 100.0, "{line:?}");
+    }
+    assert!(layout.lines.iter().any(|line| line.top == 100.0));
+    assert!(layout.height > 100.0);
+
+    // Answers that are not places at all are survived: lines never go up,
+    // and the text is all set.
+    let wild = [
+        Place {
+            top: f64::NAN,
+            x: f64::NAN,
+            width: f64::NAN,
+        },
+        Place {
+            top: -500.0,
+            x: -1e300,
+            width: -5.0,
+        },
+        Place {
+            top: f64::INFINITY,
+            x: f64::INFINITY,
+            width: f64::INFINITY,
+        },
+        Place {
+            top: 0.0,
+            x: 0.0,
+            width: 0.0,
+        },
+    ];
+    for place in wild {
+        let layout = fonts().layout_in(&text, &wrapped(150.0), &mut |_, _| place);
+        check(&text.text, &layout);
+    }
+    let empty = fonts().layout_in(
+        &AttributedText::plain(""),
+        &wrapped(150.0),
+        &mut |top, _| Place {
+            top: top + 7.0,
+            x: 0.0,
+            width: 10.0,
+        },
+    );
+    check("", &empty);
+    assert_eq!(empty.lines[0].top, 7.0);
+}
+
+#[test]
+fn a_line_that_does_not_fit_moves_down_to_where_it_does() {
+    // One long word, and room that grows down the page: 4 points more for
+    // every point down.
+    let word = "Incomprehensibilities";
+    let natural = set_plain(word, &options());
+    let needed = natural.width;
+    let text = AttributedText::plain(format!("{word} of it"));
+    let layout = fonts().layout_in(&text, &wrapped(1000.0), &mut |top, _| Place {
+        top,
+        x: 0.0,
+        width: 20.0 + top * 4.0,
+    });
+    check(&text.text, &layout);
+    let first = &layout.lines[0];
+    // The word is whole, on a line with room for it, and no lower than it
+    // had to go by more than a couple of lines.
+    assert!(text.text[first.range.clone()].starts_with(word));
+    let room = 20.0 + first.top * 4.0;
+    assert!(first.width <= room + 0.5, "{first:?} in {room}");
+    let least = (needed - 20.0) / 4.0;
+    assert!(first.top >= least - 0.5 && first.top < least + 2.5 * natural.height);
+
+    // Where there is never more room, the word stays where it was put and
+    // spills.
+    let narrow = fonts().layout_in(&text, &wrapped(1000.0), &mut |top, _| Place {
+        top,
+        x: 0.0,
+        width: 20.0,
+    });
+    check(&text.text, &narrow);
+    assert_eq!(narrow.lines[0].top, 0.0);
+    assert!(narrow.lines[0].width > 20.0);
+}

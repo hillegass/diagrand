@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use diagrat_format::plist_io::Dictionary;
 
+use crate::color::Color;
 use crate::geometry::{BezPath, Rect, Size};
 use crate::graphic::Graphic;
 use crate::issue::{Issue, IssueKind};
@@ -49,6 +50,10 @@ pub struct Canvas {
     pub active_layer: usize,
     /// The graphic that paints the canvas itself.
     pub background: Option<Arc<Graphic>>,
+    /// The colour of the canvas in the oldest documents, which have no
+    /// background graphic to say it. Read only: it is written back as it
+    /// was read.
+    canvas_color: Option<Color>,
     pub grid: Grid,
     /// The x positions of the vertical ruler guides.
     pub vertical_guides: Vec<f64>,
@@ -103,6 +108,7 @@ impl Canvas {
         "GraphicsList",
         "BackgroundGraphic",
         "GridInfo",
+        "CanvasColor",
     ];
 
     /// An empty canvas with one layer.
@@ -117,6 +123,12 @@ impl Canvas {
     /// The outline a canvas defines under a name, if it defines one.
     pub fn custom_shape(&self, name: &str) -> Option<&CustomShape> {
         self.custom_shapes.iter().find(|shape| shape.name == name)
+    }
+
+    /// The colour of the canvas itself, where the document states one apart
+    /// from a background graphic. Schema version 4 did.
+    pub fn canvas_color(&self) -> Option<&Color> {
+        self.canvas_color.as_ref()
     }
 
     /// Every top-level graphic, back to front across all layers: the order
@@ -246,6 +258,7 @@ impl Canvas {
                 .and_then(|index| usize::try_from(index).ok())
                 .unwrap_or(0),
             background: None,
+            canvas_color: Color::read_key(dict, "CanvasColor"),
             grid: Grid::parse_optional(raw::dictionary(dict, "GridInfo")),
             vertical_guides: raw::list(dict, "VerticalGuides", raw::as_number).unwrap_or_default(),
             horizontal_guides: raw::list(dict, "HorizontalGuides", raw::as_number)

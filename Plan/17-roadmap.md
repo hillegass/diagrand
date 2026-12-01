@@ -54,27 +54,29 @@ The reverse-oracle spike has been run once, by hand: a document written from
 nothing opened in OmniGraffle and came back whole
 ([research/reverse-oracle.md](research/reverse-oracle.md)).
 
-### Tier 1 — the viewer (headless half built, window begun)
+### Tier 1 — the viewer (built; three things await a person)
 
 Tier 1 of [01-scope-and-features.md](01-scope-and-features.md) is opening,
-displaying, navigating and exporting. The command-line tool goes first, as
-everywhere, so the half that needs no window is built and the window is not.
+displaying, navigating and exporting. Every item is built and tested on the
+Mac. Three things cannot be finished from here and are listed under "What to
+do next": someone using the window, a first run on Linux, and two questions
+only OmniGraffle can answer.
 
 | Tier 1 item | State |
 |---|---|
-| Read documents written by older versions | Done. The single-canvas layout of schema versions 4 and 6 is read, and written back in the same layout. A version-4 canvas colour is not yet used. |
+| Read documents written by older versions | Done. The single-canvas layout of schema versions 4 and 6 is read, and written back in the same layout. A version-4 canvas colour paints the page. |
 | The built-in shapes, Bezier and custom shapes, adjustable shapes | Drawn, all of them, for this project, and checked by eye against OmniGraffle's picture of each: every one is the same kind of thing in the same place ([research/reverse-oracle.md](research/reverse-oracle.md)). |
-| Fill: solid, linear, radial | Done. Stipple, marker and the like are drawn flat, and `render` says so. |
+| Fill: solid, linear, radial | Done, with colours converted to sRGB from whatever space the document names. Stipple, marker and the like are drawn flat, and `render` says so. |
 | Stroke: width, colour, dashes, cap, join, corner radius | Done, with inner, outer and double strokes. Freehand strokes are drawn plain, and `render` says so. |
 | Shadows, beneath the object and beneath the layer | Done. |
 | Rotation and flipping; groups; tables | Done. A table is drawn as its cells. |
 | Lines: straight, curved, orthogonal, Bezier; connections; magnets | Done. Routes OmniGraffle saved are used as they stand; others are worked out, and agree with OmniGraffle's on 99.7% of straight and curved lines and on all 69 orthogonal lines the current build has routed for us. |
 | The 30 arrowheads, with scaling | Drawn for this project, checked by eye against OmniGraffle's picture, and sized by the rule measured from it. |
 | Line labels | Done: placed along the line where the document has no saved route, to within a hundredth of a point of the ten OmniGraffle has placed for us. |
-| Rich text in shapes; wrap, padding, placement, clipping | Done with Parley and the machine's fonts. Text that follows a shape's outline is set in its text rectangle instead. |
-| Images in shapes | Done for PNG, JPEG and TIFF, stretched to the shape, cut to its outline, and converted to sRGB from the colour profile in the file. PDF and other vector images are left out, and `render` lists them. Image opacity and the tiled and natural-size modes are to do. |
+| Rich text in shapes; wrap, padding, placement, clipping | Done with Parley and the machine's fonts. Text that fills a shape follows its outline. Symbols the named font lacks are drawn in another that has them, and `render` says which. |
+| Images in shapes | Done for PNG, JPEG and TIFF, and for the first page of a PDF; stretched to the shape, cut to its outline, converted to sRGB from the colour profile in the file, and at the opacity the shape gives. Tiled images and images at a manual size, with their scale and offset, are drawn as OmniGraffle draws them. Other vector kinds are left out and listed. |
 | Export PNG, SVG, PDF | Done: `diagrat render`. In a PDF text is real text, and each shadow is a small bitmap, since PDF has no blur. |
-| Window, pan, zoom, grid display, canvas switching | Done as a first window: `diagrat-app [FILE]` shows a canvas, which can be dragged, scrolled and magnified by pointer or keys, with its grid, a list of canvases and layers, and buttons to open a document and export the canvas. It draws only what is in view: 10,000 objects take 19 ms in all and 5 ms for a window's worth, on the CPU. The canvas widget is tested without a window. Rulers, a menu bar, window-wide shortcuts and layer thumbnails are to do. |
+| Window, pan, zoom, rulers, grid display, canvas switching | Done: `diagrat-app [FILE]` shows a canvas with its grid and rulers, each document in a window of its own, which can be dragged, scrolled and magnified by pointer or keys, beside a list of canvases and of layers with a small picture of each. Menus (the system's on a Mac, in the window elsewhere) and window-wide shortcuts open a document, export the canvas and move about; all of them run one table of commands, the start of `diagrat-ui-kit`. Opening, drawing and exporting happen away from the window. It draws only what is in view: 10,000 objects take 19 ms in all and 5 ms for a window's worth, on the CPU. Widgets and the whole window are tested with no screen. |
 
 ### M1 — Understand (L)
 
@@ -97,10 +99,10 @@ reviewed `describe` snapshot.
 *Produce a picture that matches OmniGraffle's.*
 
 - Built-in, adjustable, Bezier and custom shape outlines. *Done.*
-- Solid and gradient fills, single and inner strokes, dashes, shadows (*done*); double and outer strokes (*to do*).
+- Solid and gradient fills, single, inner, outer and double strokes, dashes, shadows. *Done.*
 - Line routing, end resolution, trimming and arrowheads; label placement. *Done*, with orthogonal routing still short of OmniGraffle's.
-- Text layout with Parley and font substitution (*done*); text that fills a shape's outline (*to do*).
-- Images. *Done* for bitmaps.
+- Text layout with Parley and font substitution; text that fills a shape's outline. *Done.*
+- Images. *Done* for bitmaps and PDF.
 - The display list and three back ends: PNG, SVG and PDF. *Done.*
 - CLI: `render` (*done*); `sketch`, `export` (*to do*).
 - The fidelity scorecard. *Started*: routes are scored against the routes OmniGraffle saved, and pictures of the three probes against the pictures it saved (`crates/diagrat-render/tests/fidelity.rs`). The owner's rule is that pictures be close, not identical, so the scores are floors against regressions and not targets.
@@ -143,12 +145,12 @@ passes `check` with no warnings.
 
 *A viewer.*
 
-- Pin Xilem; set up `diagrat-ui-kit` with menus, shortcuts, tabs and a tree.
-- The window: toolbar, sidebars, canvas area, rulers, zoom controls.
-- The canvas widget: display, pan, zoom, selection highlight, hit testing.
-- Layers tab with thumbnails; canvas switching.
-- Open, export and print through native dialogs.
-- Builds for Linux (Wayland and X11) and macOS.
+- Pin Xilem (*done*); set up `diagrat-ui-kit` with menus and shortcuts (*done*), tabs and a tree (*to do, with editing*).
+- The window: toolbar, sidebar, canvas area, rulers, zoom controls. *Done*, with one sidebar.
+- The canvas widget: display, pan, zoom (*done*); selection highlight, hit testing (*to do, with editing*).
+- Layers list with thumbnails; canvas switching. *Done.*
+- Open and export through native dialogs (*done*); print (*to do*).
+- Builds for Linux (Wayland and X11) and macOS. *macOS done; Linux type-checks and awaits its first CI run.*
 
 **Done when** any corpus document can be opened, navigated and exported, and a
 10,000-object document pans and zooms smoothly.
@@ -204,11 +206,13 @@ Each item is independent and can be scheduled by demand:
 
 ## What to do next
 
-The next three steps, concretely:
+Tier 1 is built. Three things about it need a person, and then tier 2
+begins:
 
-1. **Finish the headless viewer.** Text that fills a shape's outline; the canvas colour of version-4 documents; fallback fonts for symbols a document's font lacks; a way to confirm shadows, which the saved pictures leave out.
-2. **Finish the window (M5).** The window opens, shows, moves, magnifies and exports. Still to do: a menu bar and window-wide keyboard shortcuts, which the toolkit does not have and `diagrat-ui-kit` must supply; rulers; layer thumbnails; running slow work (opening, exporting) off the main thread.
-3. **Commands that move things.** The stored end of an attached line is the centre or magnet of its shape, and the router now exists for the rest: `move`, `resize` and their undo, with lines and labels following.
+1. **Look at the window.** The owner has used the menus and opened documents. Still unseen: several documents open at once, each in its own window, with the system's menu bar following the one in front; and exporting. They are tested as far as can be without a screen ([08-gui-shell-xilem.md](08-gui-shell-xilem.md)). `DIAGRAT_MENUS=window diagrat-app FILE` shows the menu bar Linux will have.
+2. **Run on Linux.** The first push runs the CI workflow, which is the first build and test run there ([15-platforms.md](15-platforms.md)). After that, someone should open the window on a Linux desktop.
+3. **Questions for OmniGraffle.** Export a picture of a canvas with shadows (the saved previews leave them out), to compare with ours; a colour with no named space could be checked the same way. The image probes have come back and are built on ([research/reverse-oracle.md](research/reverse-oracle.md)); nothing about images is left open.
+4. **Commands that move things** (tier 2). The stored end of an attached line is the centre or magnet of its shape, and the router now exists for the rest: `move`, `resize` and their undo, with lines and labels following.
 
 ## Keeping score
 

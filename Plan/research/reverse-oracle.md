@@ -307,7 +307,49 @@ The geometric shapes, the gradients, caps, joins and filled arrowheads score
 strokes, where a quarter of a point is a third of the ink. Pictures are meant
 to be close and not identical, so these are kept as floors and not chased.
 
+## Fifth run: images
+
+Two probes. `corpus/probes/images.graffle` gave sixteen shapes the same 40 by
+20 image and said in sixteen ways how it should be fitted;
+`image-offsets.graffle` then gave eight shapes a scale and most an offset.
+`images2` and `image-offsets2` are OmniGraffle 7.26's copies, each with its
+picture, and `image-offsets3` is its copy of `image-offsets2`.
+
+**How the three ways are spelled.** OmniGraffle wrote back:
+
+| Fitted | Keys it writes |
+|---|---|
+| Stretched | `ManualSizeImage` "NO", `StretchImage` true |
+| Tiled | `TiledImage` "YES", `StretchImage` false |
+| At a manual size | `ManualSizeImage` "YES", `StretchImage` true; `Scale` unless it is one, `ScaleY` where it differs, `Offset` if there is one |
+
+- A shape that says nothing has its image stretched.
+- `TiledImage` is taken as a boolean or as "YES", and written as "YES".
+- A scale of one is left out, like every other default.
+- **`ManualSizeImage` "YES" holds only with a `Scale` or an `Offset` beside it.** Alone, as the first probe wrote it, it was taken back: the shape was drawn stretched and saved as "NO".
+- **So OmniGraffle does not read back its own manual size at scale one with no offset.** It wrote that shape as `ManualSizeImage` "YES" with `StretchImage` true and no scale; opened again (`image-offsets3`), the shape was drawn stretched and saved as "NO". `StretchImage` true decides nothing. Diagrat reads such a shape as stretched, since that is what OmniGraffle shows for it; and when diagrat comes to write a manual size it should always write the scale, so that the image survives.
+- `ImageSizing`, `DisableImageTiling` and `Crop` are not keys: each was dropped and its shape drawn as if it were not there.
+- `Opacity` is kept and drawn.
+
+**How each is drawn**, measured from the pictures:
+
+- At a manual size the image is drawn once, at its own size (a pixel to a point) times `Scale` across and `ScaleY` down, **in the middle of the shape**. Scale 2 made the 40 by 20 image 80 by 40, 25 points in from each side of a 130 by 90 shape.
+- **An offset is a fraction of the way to being just outside the shape.** Across, 1 puts the image's left edge on the shape's right edge, so the unit is half the shape's width plus half the image's; positive is to the right. Down the page it is the same with heights, and positive is **upward**. An offset of {0.25, 0.25} moved the image 21.2 points right and 13.9 up, where a quarter of 85 and of 55 are 21.25 and 13.75.
+- **No offset counts for more than one.** {10, 5} left nothing of a manually sized image in view, and moved tiles exactly as {1, 1} would.
+- Tiled, copies at the image's own size times the scale cover the shape, and **one copy is where the single image would be**: in the middle with no offset (in a shape 130 wide the copies begin 5 points in, not at the edge), and moved with an offset.
+
+All twenty-four shapes are drawn by diagrat as OmniGraffle drew them, to
+within what can be measured from its pictures (a tenth of a point). None of
+the documents installed with OmniGraffle uses a scale, an offset or a manual
+size, so these probes are all that is known of them.
+
+The picture OmniGraffle saved with `image-offsets2` shows only the part of
+the canvas that was in its window (432 of 640 points), so the two shapes on
+the right of each row were not seen. They use the same rules as the six that
+were.
+
 ## Not yet learned
+
 
 - Whether unknown keys survive a pass through OmniGraffle. (None were in either document.)
 - The smallest document OmniGraffle will open.

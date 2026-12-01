@@ -17,14 +17,16 @@ mod graphic;
 mod issue;
 mod raw;
 mod style;
+mod units;
 
 pub use canvas::{Canvas, CanvasSizing, CustomShape, Grid, Layer};
 pub use color::{Color, Components};
 pub use document::{CURRENT_VERSION, Document, Loaded, ModelError};
 pub use geometry::{BezPath, Point, Rect, Size, Vec2};
 pub use graphic::{
-    Alignment, Connection, FontInfo, Graphic, GraphicKind, Group, LabelAttachment, Line,
-    MAX_NESTING, Shape, ShapeClass, ShapeData, TextBlock, TextFit, VerticalPlacement,
+    Alignment, Connection, FontInfo, Graphic, GraphicKind, Group, ImageSizing, LabelAttachment,
+    Line, MAX_NESTING, Shape, ShapeClass, ShapeData, TextBlock, TextFit, VerticalPlacement,
 };
 pub use issue::{Issue, IssueKind};
 pub use style::{Cap, Fill, FillKind, Join, Routing, Shadow, Stroke, Style};
+pub use units::{RulerScale, Unit};

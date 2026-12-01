@@ -51,6 +51,7 @@ Every byte of a document is treated as hostile.
 | The model | Limits on group nesting depth, points per path and graphics per canvas. Dangling references are repaired and reported ([04-document-model.md](04-document-model.md)). |
 | RTF | A hand-written parser for a narrow dialect, with limits on nesting and length. Unknown groups are skipped. No object embedding, no fields, no links followed. |
 | Images | Pure-Rust decoders. A cap on decoded pixel count, checked from the header before decoding. |
+| PDF images | Painted by `hayro`, pure Rust with no unsafe code, which runs no scripts or actions: a PDF's page description has no loops. Caps of 32 MiB of input and 16 million pixels of output, and a panic while painting is caught. **Not bounded:** the time and memory the painter takes inside those caps. In the window the painting is off the main thread; in `diagrat render` a hostile PDF could make the command slow. |
 | ICC profiles | Parsed by a pure-Rust library; a profile that fails to parse falls back to sRGB. |
 | SVG import | External references in the SVG are not loaded. |
 | Rendering | A cap on output dimensions and on blur radius, so a document cannot demand an enormous bitmap. |

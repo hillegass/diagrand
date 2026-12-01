@@ -84,11 +84,7 @@ fn shadow_image(group: &[Item], scale: f64) -> Option<Item> {
         }
     }
     Some(Item::Image {
-        image: Arc::new(Bitmap {
-            width,
-            height,
-            rgba,
-        }),
+        image: Arc::new(Bitmap::new(width, height, rgba)),
         rect: region,
         opacity: 1.0,
         transform: Affine::IDENTITY,

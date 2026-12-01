@@ -42,7 +42,7 @@ snapshot identity. Moving one shape rebuilds one entry.
 - Three canvas size modes change the scrollable area: fixed, flexible (grows to fit content on enabled sides) and infinite.
 - Scroll wheel and two-finger scroll pan. Control plus scroll, and pinch, zoom about the pointer.
 - "Fit in window" and zoom presets are view state, saved per window.
-- Rulers are separate small widgets that read the camera, the canvas's ruler units and its scale.
+- Rulers run along the top and the left of the canvas, and are painted by the canvas widget itself, since it owns the camera. *Built:* marks fall at round numbers of the canvas's unit (1, 2 or 5 times a power of ten), far enough apart to read at any magnification, with shorter marks between; the unit and scale come from the canvas (`1 in = 1 ft` numbers the ruler in feet, `RulerScale` in the model); the corner names the unit. A marker for the pointer and dragging guides out of a ruler are to do.
 
 ## Hit testing
 

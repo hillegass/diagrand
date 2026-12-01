@@ -127,6 +127,11 @@ the project's main progress measure, and each roadmap milestone
 
 ## Continuous integration
 
+*Begun:* `.github/workflows/ci.yml` runs `cargo fmt --check`, `cargo clippy`
+with warnings as errors and `cargo test` on Ubuntu and macOS at every push to
+`master`, and checks that the command-line tool has not come to depend on the
+window toolkit. `cargo deny` and the headless compositor are to do.
+
 - Linux runners build and test everything except the oracle harness.
 - Rendering in CI uses the CPU renderer, so no GPU is needed.
 - The GUI tests run under a headless Wayland compositor.

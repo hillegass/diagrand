@@ -9,6 +9,7 @@ license.workspace = true
 diagrat-format.workspace = true
 diagrat-model.workspace = true
 diagrat-render.workspace = true
+diagrat-ui-kit.workspace = true
 kurbo.workspace = true
 xilem.workspace = true
 rfd.workspace = true

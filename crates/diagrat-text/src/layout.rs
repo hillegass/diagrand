@@ -52,6 +52,38 @@ const MAX_REMEMBERED: usize = 4096;
 const MIN_SIZE: f64 = 0.01;
 const MAX_SIZE: f64 = 10_000.0;
 
+/// Families that have the symbols most fonts lack: arrows, ticks, stars,
+/// boxes, the signs on keys. A symbol that the font asked for cannot draw is
+/// looked for in these, in this order, and those a machine does not have are
+/// passed over. The first few come with macOS, the next with most Linux
+/// desktops, the last with Windows.
+///
+/// Parley's own search is by script, and symbols belong to none, so without
+/// these a tick in Helvetica is drawn as an empty box. They are offered for
+/// symbols only ([`is_symbol`]): several of them cover whole scripts as well,
+/// and must not come before the system's choice of font for a script.
+const LAST_RESORTS: [&str; 19] = [
+    "Lucida Grande",
+    "Apple Symbols",
+    "Zapf Dingbats",
+    "Menlo",
+    "STIX Two Math",
+    "STIXGeneral",
+    "Arial Unicode MS",
+    "Hiragino Sans",
+    "DejaVu Sans",
+    "Noto Sans Symbols",
+    "Noto Sans Symbols 2",
+    "Noto Sans Symbols2",
+    "Noto Sans Math",
+    "FreeSans",
+    "FreeSerif",
+    "Symbola",
+    "Unifont",
+    "Segoe UI Symbol",
+    "Segoe UI",
+];
+
 /// The fonts text can be set in, and the working space for setting it.
 ///
 /// Making one is not cheap, since it looks at every font on the system, and
@@ -73,6 +105,8 @@ pub struct Fonts {
     /// single out, by PostScript name in lower case. `None` where making
     /// one failed.
     alone: HashMap<String, Option<String>>,
+    /// The families of [`LAST_RESORTS`] that are here, in that order.
+    last_resorts: Vec<String>,
 }
 
 /// What a PostScript name came to: a family and the traits that pick a face
@@ -139,6 +173,24 @@ impl Default for LayoutOptions {
     }
 }
 
+/// Where a line is to go, when lines are not all of one width: see
+/// [`Fonts::layout_in`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    /// The top of the line: where it was asked for, or lower.
+    pub top: f64,
+    /// The left end of the room the line has.
+    pub x: f64,
+    /// The width of that room.
+    pub width: f64,
+}
+
+/// The furthest down a line may be moved to find room, in points.
+const MAX_MOVE: f64 = 100_000.0;
+
+/// How many times one line is set again in search of a place it fits.
+const MAX_ATTEMPTS: u32 = 64;
+
 /// Text set in lines. Coordinates are in points from the top left corner of
 /// the box the text was set in, with y downward. That box is `max_width` wide
 /// if one was given, and `width` wide otherwise.
@@ -155,6 +207,12 @@ pub struct Layout {
     pub runs: Vec<GlyphRun>,
     /// The fonts that were asked for and not found, each once.
     pub substitutions: Vec<Substitution>,
+    /// The families of last resort that drew characters the fonts asked for
+    /// lack, each once. See [`Fonts::last_resorts`].
+    pub last_resorts: Vec<String>,
+    /// How many characters no font here could draw. Each is drawn as its
+    /// font draws what it lacks, most often an empty box.
+    pub missing: usize,
 }
 
 /// One line of a layout.
@@ -243,9 +301,15 @@ pub struct Substitution {
 }
 
 /// One style of a paragraph, ready for Parley.
+#[derive(Clone)]
 struct Style {
     /// The family to ask Parley for, or `None` for a generic sans-serif.
     family: Option<String>,
+    /// The family the font that was asked for, or its stand-in, belongs to.
+    named: Option<String>,
+    /// Whether the text is symbols, for which the families of last resort
+    /// are offered.
+    symbols: bool,
     traits: Traits,
     size: f32,
     color: [f32; 4],
@@ -299,8 +363,9 @@ impl Fonts {
         }))
     }
 
-    fn with(collection: Collection) -> Self {
+    fn with(mut collection: Collection) -> Self {
         Self {
+            last_resorts: last_resorts(&mut collection),
             context: FontContext {
                 collection,
                 source_cache: SourceCache::default(),
@@ -323,6 +388,7 @@ impl Fonts {
             .register_fonts(Blob::from(data), None);
         self.resolved.clear();
         self.index = None;
+        self.last_resorts = last_resorts(&mut self.context.collection);
         let mut names = Vec::new();
         for (family, _) in added {
             if let Some(name) = self.context.collection.family_name(family)
@@ -348,8 +414,42 @@ impl Fonts {
         true
     }
 
+    /// The families that are looked in, in order, for a character that the
+    /// font asked for lacks and the system offers no other font for. They
+    /// are the ones of a fixed list that this collection has.
+    pub fn last_resorts(&self) -> &[String] {
+        &self.last_resorts
+    }
+
     /// Sets a text in lines.
     pub fn layout(&mut self, text: &AttributedText, options: &LayoutOptions) -> Layout {
+        self.set_all(text, options, None)
+    }
+
+    /// Sets a text in lines that each have their own room, as text does
+    /// when it follows the outline of a circle.
+    ///
+    /// `room` says where each line is to go. It is given the top a line
+    /// would have, straight after the one before, and how tall the line is,
+    /// and answers with the place it is to have. Paragraphs keep their
+    /// indents, spacing and alignment within the room their lines are given.
+    /// `options.max_width` is not used to break lines, but should still say
+    /// how wide the whole box is.
+    pub fn layout_in(
+        &mut self,
+        text: &AttributedText,
+        options: &LayoutOptions,
+        room: &mut dyn FnMut(f64, f64) -> Place,
+    ) -> Layout {
+        self.set_all(text, options, Some(room))
+    }
+
+    fn set_all(
+        &mut self,
+        text: &AttributedText,
+        options: &LayoutOptions,
+        mut room: Option<&mut (dyn FnMut(f64, f64) -> Place + '_)>,
+    ) -> Layout {
         // A text assembled by hand may not hold together. Its styles cannot
         // then be trusted to say where they apply, so it is set without them.
         let plain;
@@ -375,10 +475,17 @@ impl Fonts {
             let right = finite(attributes.right_indent).max(0.0);
             let leading = finite(attributes.line_spacing).max(0.0);
             let styles = self.styles(text, paragraph, options, &mut layout.substitutions);
-            let share = self.set(text, paragraph, &styles, options, max_width);
-
             // `y` is the top of the next line throughout.
             y += finite(attributes.space_before).max(0.0);
+            let (share, tops) = self.set(
+                text,
+                paragraph,
+                &styles,
+                options,
+                max_width,
+                y,
+                room.as_deref_mut(),
+            );
             let first_line = layout.lines.len();
             let first_run = layout.runs.len();
             let body = paragraph_body(text, paragraph);
@@ -388,6 +495,11 @@ impl Fonts {
             // metrics Parley makes up for want of a font.
             let fontless = styles.first().map_or(16.0, |style| f64::from(style.size));
             for (index, line) in set.lines().enumerate() {
+                // A line that was given a place of its own may have been
+                // moved down to find room.
+                if let Some(top) = tops.get(index) {
+                    y = y.max(*top);
+                }
                 let metrics = line.metrics();
                 let mut natural = f64::from(metrics.block_max_coord - metrics.block_min_coord);
                 let mut ascent = f64::from(metrics.baseline - metrics.block_min_coord);
@@ -442,6 +554,29 @@ impl Fonts {
                         .and_then(|index| styles.get(index));
                     let glyph_run =
                         glyph_run(&run, style, body, left, down, &mut self.families, options);
+                    // A run that draws something visible in a font of last
+                    // resort, or with the glyph a font keeps for what it
+                    // lacks, is worth telling of.
+                    let visible = glyph_run
+                        .text
+                        .chars()
+                        .any(|c| !c.is_whitespace() && !c.is_control());
+                    let family = &glyph_run.family;
+                    let same = |other: &String| other.eq_ignore_ascii_case(family);
+                    if visible
+                        && self.last_resorts.iter().any(same)
+                        && !style.is_some_and(|style| style.named.as_ref().is_some_and(same))
+                        && !layout.last_resorts.iter().any(same)
+                    {
+                        layout.last_resorts.push(family.clone());
+                    }
+                    if visible {
+                        layout.missing += glyph_run
+                            .glyphs
+                            .iter()
+                            .filter(|glyph| glyph.id == 0)
+                            .count();
+                    }
                     layout.runs.push(glyph_run);
                 }
                 y += height + leading;
@@ -505,6 +640,11 @@ impl Fonts {
     /// the result in `self.paragraph`. Returns the share of any spare width
     /// that belongs to the left of its lines: 0 for lines at the left, a half
     /// for centred ones, 1 for lines at the right.
+    ///
+    /// With `room`, each line is broken to the room it is given, starting
+    /// with a line whose top is at `top`, and the tops the lines were given
+    /// are returned as well.
+    #[allow(clippy::too_many_arguments)]
     fn set(
         &mut self,
         text: &AttributedText,
@@ -512,18 +652,28 @@ impl Fonts {
         styles: &[Style],
         options: &LayoutOptions,
         max_width: Option<f64>,
-    ) -> f64 {
+        top: f64,
+        room: Option<&mut (dyn FnMut(f64, f64) -> Place + '_)>,
+    ) -> (f64, Vec<f64>) {
         let attributes = &paragraph.attributes;
         let body = paragraph_body(text, paragraph);
         let mut builder = self
             .scratch
             .style_run_builder(&mut self.context, body, 1.0, false);
+        let last_resorts = &self.last_resorts;
         let family = |style: &Style| {
             let sans = FontFamilyName::Generic(GenericFamily::SansSerif);
-            let families = match &style.family {
+            let mut families = match &style.family {
                 Some(family) => vec![FontFamilyName::Named(Cow::Owned(family.clone())), sans],
                 None => vec![sans],
             };
+            if style.symbols {
+                families.extend(
+                    last_resorts
+                        .iter()
+                        .map(|family| FontFamilyName::Named(Cow::Owned(family.clone()))),
+                );
+            }
             FontFamily::List(Cow::Owned(families))
         };
         // Parley's first style is the root of the others, and its font makes
@@ -580,15 +730,109 @@ impl Fonts {
         }
         let left = finite(attributes.left_indent).max(0.0);
         let right = finite(attributes.right_indent).max(0.0);
-        set.break_all_lines(max_width.map(|width| (width - left - right).max(0.0) as f32));
+        let mut tops = Vec::new();
+        match room {
+            None => {
+                set.break_all_lines(max_width.map(|width| (width - left - right).max(0.0) as f32));
+            }
+            Some(room) => {
+                let leading = finite(attributes.line_spacing).max(0.0);
+                let fontless = styles.first().map_or(16.0, |style| f64::from(style.size));
+                // How tall the next line is taken to be before it is set:
+                // as tall as the one before it.
+                let mut guess = fontless * 1.2;
+                let mut top = top;
+                let mut ask = |top: f64, height: f64| {
+                    let place = room(top, height);
+                    Place {
+                        top: finite(place.top).clamp(top, top + MAX_MOVE),
+                        x: finite(place.x),
+                        width: (finite(place.width) - left - right).max(0.0),
+                    }
+                };
+                let mut breaker = set.break_lines();
+                breaker.state_mut().set_layout_max_advance(f32::INFINITY);
+                let put = |breaker: &mut parley::BreakLines<'_, ()>, place: &Place| {
+                    let state = breaker.state_mut();
+                    state.set_line_x(place.x as f32);
+                    state.set_line_max_advance(place.width as f32);
+                };
+                // How tall a line came out, and how long what is on it is.
+                let measure = |yielded: &parley::YieldData| match yielded {
+                    parley::YieldData::LineBreak(line) => {
+                        let natural = line.line_y_end - line.line_y_start;
+                        let natural = if natural > 0.0 { natural } else { fontless };
+                        let metrics = &line.metrics;
+                        Some((
+                            line_height(attributes.line_height, natural),
+                            f64::from(metrics.advance - metrics.hanging_advance),
+                        ))
+                    }
+                    _ => None,
+                };
+                // No paragraph has more lines than it has bytes, and one.
+                'lines: for _ in 0..=body.len() {
+                    let mut from = top;
+                    let mut asked = guess;
+                    let mut place = ask(from, asked);
+                    put(&mut breaker, &place);
+                    let Some(yielded) = breaker.break_next() else {
+                        break;
+                    };
+                    let Some((mut tall, mut long)) = measure(&yielded) else {
+                        // The text has nothing in it that stops a line for
+                        // any other reason; should it ever, go on.
+                        continue;
+                    };
+                    // A line may have to be set again: in the room a line of
+                    // its true height has, if it is not as tall as it was
+                    // taken to be, or lower down, if it does not fit where
+                    // it is and there is more room below, as there is under
+                    // the top of a circle.
+                    for attempt in 0..MAX_ATTEMPTS {
+                        let better = if (tall - asked).abs() > 0.25 {
+                            asked = tall;
+                            ask(from, tall)
+                        } else if long > place.width + 0.5 {
+                            let step = (tall / 4.0).max(1.0) * (1.0 + f64::from(attempt) / 8.0);
+                            from = place.top + step;
+                            let lower = ask(from, tall);
+                            if lower.width <= place.width {
+                                break;
+                            }
+                            lower
+                        } else {
+                            break;
+                        };
+                        if better == place || !breaker.revert() {
+                            break;
+                        }
+                        put(&mut breaker, &better);
+                        let Some(again) = breaker.break_next() else {
+                            break 'lines;
+                        };
+                        let Some(measured) = measure(&again) else {
+                            break;
+                        };
+                        (tall, long) = measured;
+                        place = better;
+                    }
+                    tops.push(place.top);
+                    guess = tall;
+                    top = place.top + tall + leading;
+                }
+                breaker.finish();
+            }
+        }
 
         let from_the_right = if set.is_rtl() { 1.0 } else { 0.0 };
-        match stated {
+        let share = match stated {
             Alignment::Left => 0.0,
             Alignment::Center => 0.5,
             Alignment::Right => 1.0,
             Alignment::Natural | Alignment::Justified => from_the_right,
-        }
+        };
+        (share, tops)
     }
 
     /// The styles of a paragraph, in the order of its text.
@@ -626,7 +870,23 @@ impl Fonts {
                 break;
             }
             let style = self.style(Some(&run.attributes), range, options, substitutions);
-            styles.push(style);
+            // Symbols are set apart, since they alone are offered the
+            // families of last resort.
+            let body = text.text.get(start..end).unwrap_or("");
+            for (range, symbols) in symbol_stretches(body, style.range.clone()) {
+                if styles.len() == MAX_STYLES {
+                    break;
+                }
+                styles.push(Style {
+                    range,
+                    symbols,
+                    ..style.clone()
+                });
+            }
+            if let Some(last) = styles.last_mut() {
+                // Whatever the limit cut off stays in the last style.
+                last.range.end = style.range.end;
+            }
         }
         styles
     }
@@ -664,6 +924,7 @@ impl Fonts {
         if attributes.italic && traits.style == FontStyle::Normal {
             traits.style = FontStyle::Italic;
         }
+        let named = face.family.clone();
         let family = if traits == face.traits {
             face.alone.or(face.family)
         } else {
@@ -687,6 +948,8 @@ impl Fonts {
         let raised = (finite(attributes.baseline_shift) + script) as f32;
         Style {
             family,
+            named,
+            symbols: false,
             traits,
             size: size as f32,
             color: attributes
@@ -844,6 +1107,66 @@ impl Fonts {
         let registered = collection.family_by_name(&family)?;
         (registered.fonts().len() == 1).then_some(family)
     }
+}
+
+/// Whether a character is a symbol and not writing: an arrow, a sign of
+/// mathematics or of a keyboard, a box, a shape, a dingbat. These belong to
+/// no script.
+fn is_symbol(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        // Daggers, bullets, reference marks and the like, but not the
+        // dashes and quotation marks of ordinary prose, which every font
+        // for prose has, nor the spaces and invisible marks around them.
+        0x2020..=0x2023 | 0x203B..=0x205E
+        // Currency, letterlike signs, number forms.
+        | 0x20A0..=0x20CF | 0x2100..=0x218F
+        // Arrows, mathematics, technical signs, pictures of controls,
+        // enclosed numbers, boxes, blocks, shapes, miscellaneous symbols and
+        // dingbats, and more mathematics and arrows.
+        | 0x2190..=0x27FF | 0x2900..=0x2BFF
+        // The sign that stands for a character that could not be read.
+        | 0xFFFD
+    )
+}
+
+/// Whether a character belongs with the one before it, whatever that is: a
+/// mark that combines with it, or one that chooses how it looks.
+fn joins(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x0300..=0x036F | 0x200D | 0x20D0..=0x20FF | 0xFE00..=0xFE0F
+    )
+}
+
+/// Divides a stretch of a paragraph into stretches of symbols and stretches
+/// of everything else, in order. An empty stretch comes back as it is.
+fn symbol_stretches(body: &str, range: Range<usize>) -> Vec<(Range<usize>, bool)> {
+    let text = body.get(range.clone()).unwrap_or("");
+    let mut stretches: Vec<(Range<usize>, bool)> = Vec::new();
+    for (at, c) in text.char_indices() {
+        let at = range.start + at;
+        let end = at + c.len_utf8();
+        match stretches.last_mut() {
+            Some((last, symbols)) if joins(c) || *symbols == is_symbol(c) => last.end = end,
+            _ => stretches.push((at..end, is_symbol(c))),
+        }
+    }
+    if stretches.is_empty() {
+        stretches.push((range, false));
+    }
+    stretches
+}
+
+/// The families of last resort that a collection has.
+fn last_resorts(collection: &mut Collection) -> Vec<String> {
+    LAST_RESORTS
+        .iter()
+        .filter_map(|name| {
+            let id = collection.family_id(name)?;
+            Some(collection.family_name(id)?.to_owned())
+        })
+        .collect()
 }
 
 /// A face as its font file describes it.

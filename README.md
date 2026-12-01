@@ -16,14 +16,14 @@ nothing lost. The window is a viewer so far, and nothing can be edited yet.
 | Reading `.graffle`, `.gstencil` and `.gtemplate` | Zipped, package and flat documents, with XML, binary or gzip-compressed plists |
 | Writing | Zipped and flat documents, in the form they were read in. Packages are not written yet. |
 | The document model | Canvases, layers, shapes, lines, groups, tables, fill, stroke, shadow, text, connections and labels, for schema versions 4 to 16 |
-| Drawing | Every built-in shape and arrowhead, Bezier and custom shapes, gradients, dashes, shadows, routed lines, labels, styled text and bitmap images, as PNG, SVG or PDF |
+| Drawing | Every built-in shape and arrowhead, Bezier and custom shapes, gradients, dashes, shadows, routed lines, labels, styled text and bitmap and PDF images, as PNG, SVG or PDF |
 | Losing nothing | A document that is opened and saved comes back identical, including everything diagrat does not yet understand |
 | The `diagrat` tool | `info`, `describe`, `graph`, `raw` and `render` |
-| The window | `diagrat-app [FILE]` shows a canvas with its grid; drag or scroll to move it, hold Control or Command and scroll to magnify; open another document or export the canvas as PNG, SVG or PDF |
+| The window | `diagrat-app [FILE]` shows a canvas with its grid and rulers, beside a list of its canvases and layers, each document in its own window; drag or scroll to move it, hold Control or Command and scroll to magnify. Menus and keyboard shortcuts open another document, export the canvas as PNG, SVG or PDF, change the magnification and switch canvases. On a Mac the menus are in the system's menu bar; elsewhere they are in the window. |
 | Undo and redo | The mechanism, with three commands so far |
 
-Not drawn yet: PDF images inside shapes, and the fancier fills and strokes
-(stipple and marker fills, hand-drawn strokes). `render` lists
+Not drawn yet: the fancier fills and strokes (stipple and marker fills,
+hand-drawn strokes), and vector images other than PDF. `render` lists
 whatever it could not draw as the document asks. The shapes and arrowheads
 are diagrat's own drawings of what OmniGraffle names, so the drawn ones
 (cloud, heart, puzzle piece) differ a little in their curves.
@@ -40,6 +40,10 @@ cargo build --release
 The tool is then at `target/release/diagrat`, and the window at
 `target/release/diagrat-app`. The window is built on a pinned commit of
 [Xilem](https://github.com/linebender/xilem), which Cargo fetches.
+
+On Linux the build also needs `pkg-config` and the fontconfig development
+package (`libfontconfig1-dev` on Debian and Ubuntu). The Linux build is
+checked by CI and has not yet been used by a person.
 
 ## Using the tool
 
@@ -116,14 +120,15 @@ crates/
   diagrat-render   a canvas as a display list, and as SVG, PNG and PDF
   diagrat-engine   the connection graph; commands, undo and redo
   diagrat-cli      the diagrat tool
+  diagrat-ui-kit   widgets the toolkit lacks: menus and keyboard shortcuts
   diagrat-app      the window, on Xilem
   diagrat-corpus   finds the test documents (tests only)
 corpus/            test documents that belong to this repository
 Plan/              the plan, and what has been learned along the way
 ```
 
-Everything except `diagrat-app` is headless: no window system, no
-GPU. That lets the command-line tool run anywhere and lets nearly all of the
+Everything except `diagrat-app` and `diagrat-ui-kit` is headless: no window
+system, no GPU. That lets the command-line tool run anywhere and lets nearly all of the
 program be tested without a display.
 
 ## Testing
@@ -146,7 +151,7 @@ its own documents. See `Plan/research/reverse-oracle.md`.
 ## The plan
 
 `Plan/README.md` is the way in. It covers the scope, the architecture, the
-file format, the command-line tool, the Xilem application still to be built,
+file format, the command-line tool, the Xilem application as it grows,
 security, and the roadmap.
 
 ## Licence and names

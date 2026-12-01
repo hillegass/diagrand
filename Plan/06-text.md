@@ -23,10 +23,15 @@ What building it taught:
 - **The classic RTF colour table is in Generic RGB**, not sRGB; the expanded table says which space each colour is in. Colours keep their space and are converted for drawing.
 - Parley's line breaking for Chinese, Japanese and Thai needs its `complex-scripts` feature, which is on.
 
-Not done: tab stops; fallback to another font for a symbol the named font
-lacks (such text shows empty boxes); a table of substitutes for missing
-fonts, which all become a sans-serif; text that follows a shape's outline;
-writing RTF; editing. Nothing has been checked on Linux, where Fontique needs
+Done since: a stretch of symbols the named font lacks (arrows, mathematics,
+technical signs, boxes, shapes, dingbats) is offered a fixed list of families
+after the named font, of which those installed are used; the list covers
+macOS, Linux and Windows, and `render` says which were used and how many
+characters no font had. Ordinary writing is left to the system's own choice
+of fallback. And text that fills a shape follows its outline (below).
+
+Not done: tab stops; a table of substitutes for missing fonts, which all
+become a sans-serif; writing RTF; editing. Nothing has been checked on Linux, where Fontique needs
 fontconfig, and line heights, superscripts and paragraph spacing follow
 guesses at Cocoa's rules that no picture has yet confirmed.
 
@@ -120,7 +125,7 @@ The work on our side is fitting text to shapes:
 | Follows path | See below |
 
 - The text area is the shape's default text rectangle (each built-in shape has one), or an explicit relative rectangle, inset by horizontal and vertical padding.
-- "Fills shape" needs a different width for every line. Parley's lower-level engine exposes shaping without its rectangular line model, which is the route for this.
+- "Fills shape" needs a different width for every line. *Built:* Parley's `break_lines()` breaks one line at a time, and each line is given the widest stretch inside the outline across its height (`Fonts::layout_in`). Narrow tips are skipped, a line that does not fit moves down while there is room below, and the text is set again, up to four times, to sit at the middle or the bottom.
 - Shapes that resize to their text make layout part of editing, not only of drawing: the engine re-lays-out and updates the shape's bounds as part of the command.
 
 ### 4. Fonts

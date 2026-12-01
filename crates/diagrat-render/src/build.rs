@@ -10,14 +10,17 @@
 //!    fill, its stroke and its text.
 
 use diagrat_geom::{Frame, outline, route};
+use std::sync::Arc;
+
 use diagrat_model::{
-    Canvas, CanvasSizing, Cap, Color, Fill, FillKind, Graphic, GraphicKind, Join, Rect, Shadow,
-    Shape,
+    Canvas, CanvasSizing, Cap, Fill, FillKind, Graphic, GraphicKind, ImageSizing, Join, Rect,
+    Shadow, Shape,
 };
 use kurbo::{Affine, Point, Shape as _, Stroke, Vec2};
 
+use crate::color::{Colors, Converter};
 use crate::display::{Brush, DisplayList, Item, Omissions, Rgba, Stop};
-use crate::image::{Images, NoImages};
+use crate::image::{Bitmap, Images, NoImages};
 use crate::text::TextPainter;
 
 /// What to include in a picture of a canvas.
@@ -34,6 +37,10 @@ pub struct Options {
     /// drawing and not part of the drawing, so it is for the screen and not
     /// for export.
     pub grid: bool,
+    /// The colour spaces of the document the canvas is from: see
+    /// [`Colors::of`]. Without them a colour in a profile the document
+    /// carries, such as Display P3, is drawn as if its numbers were sRGB.
+    pub colors: Colors,
 }
 
 impl Default for Options {
@@ -43,6 +50,7 @@ impl Default for Options {
             hidden_layers: false,
             text: true,
             grid: false,
+            colors: Colors::default(),
         }
     }
 }
@@ -71,6 +79,7 @@ pub fn build_with(
         options,
         text,
         images,
+        colors: Converter::new(&options.colors),
         items: Vec::new(),
         omissions: Omissions::default(),
     };
@@ -83,9 +92,11 @@ pub fn build_with(
             .map(|graphic| &graphic.style.fill);
         if fill.is_none_or(|fill| fill.draws) {
             let bounds = diagrat_model::Rect::new(area.x0, area.y0, area.width(), area.height());
-            let brush = match fill {
-                Some(fill) => fill_brush(fill, &bounds),
-                None => Brush::Solid(Color::white().to_rgba8()),
+            let brush = match (fill, canvas.canvas_color()) {
+                (Some(fill), _) => fill_brush(fill, &bounds, &mut builder.colors),
+                // The oldest documents state the colour of the canvas alone.
+                (None, Some(color)) => Brush::Solid(builder.colors.rgba(color)),
+                (None, None) => Brush::Solid([255, 255, 255, 255]),
             };
             builder.items.push(Item::Fill {
                 path: area.to_path(0.1),
@@ -257,6 +268,7 @@ struct Builder<'a> {
     options: &'a Options,
     text: &'a mut dyn TextPainter,
     images: &'a mut dyn Images,
+    colors: Converter<'a>,
     items: Vec<Item>,
     omissions: Omissions,
 }
@@ -302,8 +314,9 @@ impl Builder<'_> {
     fn shadow(&mut self, graphic: &Graphic) {
         let shadow = &graphic.style.shadow;
         let before = self.items.len();
+        let color = self.colors.rgba(&shadow.effective_color());
         self.items.push(Item::PushShadow {
-            color: shadow.effective_color().to_rgba8(),
+            color,
             offset: shadow.offset,
             blur: shadow_deviation(shadow),
         });
@@ -374,18 +387,18 @@ impl Builder<'_> {
         }
 
         if style.fill.draws {
+            let brush = fill_brush(&style.fill, &shape.bounds, &mut self.colors);
             self.items.push(Item::Fill {
                 path: outline.fill.clone(),
-                brush: fill_brush(&style.fill, &shape.bounds),
+                brush,
                 transform,
             });
         }
 
         if let Some(id) = shape.image {
-            match self.images.image(id) {
-                Some(image) => {
-                    // An image fills the frame of its shape and shows through
-                    // the outline.
+            match self.images.image(id).map(|image| placed(image, shape)) {
+                Some((image, rect)) => {
+                    // An image shows through the outline of its shape.
                     let clipped = !outline.fill.elements().is_empty();
                     if clipped {
                         self.items.push(Item::PushClip {
@@ -393,10 +406,15 @@ impl Builder<'_> {
                             transform,
                         });
                     }
+                    let opacity = shape.image_opacity;
                     self.items.push(Item::Image {
                         image,
-                        rect: shape.bounds.into(),
-                        opacity: 1.0,
+                        rect,
+                        opacity: if opacity.is_nan() {
+                            1.0
+                        } else {
+                            opacity.clamp(0.0, 1.0) as f32
+                        },
                         transform,
                     });
                     if clipped {
@@ -409,7 +427,7 @@ impl Builder<'_> {
         }
 
         if style.stroke.draws && style.stroke.width > 0.0 {
-            let brush = Brush::Solid(style.stroke.effective_color().to_rgba8());
+            let brush = Brush::Solid(self.colors.rgba(&style.stroke.effective_color()));
             let mut stroke = stroke_style(&style.stroke);
             let closed = !outline.open && !outline.fill.elements().is_empty();
             if style.stroke.inner && closed {
@@ -450,11 +468,10 @@ impl Builder<'_> {
                     width: stroke.width * ratio.clamp(0.0, 1.0),
                     ..stroke.clone()
                 };
-                let gap_color = style
-                    .stroke
-                    .gap_color
-                    .as_ref()
-                    .map_or([255, 255, 255, 255], Color::to_rgba8);
+                let gap_color = match &style.stroke.gap_color {
+                    Some(color) => self.colors.rgba(color),
+                    None => [255, 255, 255, 255],
+                };
                 self.items.push(Item::Stroke {
                     path: outline.stroke.clone(),
                     stroke,
@@ -478,9 +495,14 @@ impl Builder<'_> {
         }
 
         if self.options.text && !(silhouette && style.fill.draws) {
-            let drawn =
-                self.text
-                    .paint(graphic, shape, &outline.text_area, &frame, &mut self.items);
+            let drawn = self.text.paint(
+                graphic,
+                shape,
+                &outline.text_area,
+                &outline.fill,
+                &frame,
+                &mut self.items,
+            );
             if !drawn && !silhouette && shape.text.rtf.is_some() {
                 self.omissions.texts.push(graphic.id);
             }
@@ -519,7 +541,7 @@ impl Builder<'_> {
         let Some(routed) = route(graphic, self.canvas) else {
             return;
         };
-        let brush = Brush::Solid(stroke.effective_color().to_rgba8());
+        let brush = Brush::Solid(self.colors.rgba(&stroke.effective_color()));
         let style = stroke_style(stroke);
         if !routed.path.elements().is_empty() {
             self.items.push(Item::Stroke {
@@ -555,6 +577,110 @@ impl Builder<'_> {
     }
 }
 
+/// The most pixels in the picture made by tiling an image over a shape.
+const MAX_TILED_PIXELS: f64 = 16_000_000.0;
+
+/// Where the image of a shape is drawn: the picture and the rectangle to
+/// draw it in.
+///
+/// These are the rules OmniGraffle's pictures of its copies of
+/// `corpus/probes/images.graffle` and `image-offsets.graffle` show.
+/// Stretched, the image fills the bounds. At a manual size it is drawn once,
+/// at its own size times its scale, in the middle of the shape unless an
+/// offset moves it. Tiled, copies at that size cover the shape, and one of
+/// them is where the single image would be.
+fn placed(image: Arc<Bitmap>, shape: &diagrat_model::Shape) -> (Arc<Bitmap>, kurbo::Rect) {
+    let whole: kurbo::Rect = shape.bounds.into();
+    match shape.image_sizing {
+        ImageSizing::Stretched => (image, whole),
+        ImageSizing::Manual => {
+            let place = manual_place(shape, image.natural_size());
+            (image, place)
+        }
+        ImageSizing::Tiled => {
+            let place = manual_place(shape, image.natural_size());
+            tiled(&image, &shape.bounds, place).unwrap_or((image, whole))
+        }
+    }
+}
+
+/// Where an image at a manual size goes: its own size times the shape's
+/// scale, in the middle of the shape, moved by the shape's offset. An
+/// offset of one carries the image just out of the shape, to the right or
+/// upward, and no offset counts for more than that.
+fn manual_place(shape: &diagrat_model::Shape, natural: kurbo::Size) -> kurbo::Rect {
+    let whole: kurbo::Rect = shape.bounds.into();
+    let (across, down) = shape.image_scale.unwrap_or((1.0, 1.0));
+    let size = kurbo::Size::new(natural.width * across, natural.height * down);
+    let within = |offset: f64| {
+        if offset.is_nan() {
+            0.0
+        } else {
+            offset.clamp(-1.0, 1.0)
+        }
+    };
+    let offset = shape.image_offset.unwrap_or(Point::new(0.0, 0.0));
+    let moved = kurbo::Vec2::new(
+        within(offset.x) * (whole.width() + size.width) / 2.0,
+        -within(offset.y) * (whole.height() + size.height) / 2.0,
+    );
+    kurbo::Rect::from_center_size(whole.center() + moved, size)
+}
+
+/// Copies of an image laid side by side over the bounds of a shape as one
+/// picture, one of the copies being at `place`. `None` for a shape too
+/// large to tile, or with no size, or an image with none; such an image is
+/// stretched instead.
+fn tiled(image: &Bitmap, bounds: &Rect, place: kurbo::Rect) -> Option<(Arc<Bitmap>, kurbo::Rect)> {
+    let (tile_width, tile_height) = (image.width as usize, image.height as usize);
+    let tile = place.size();
+    if tile_width == 0 || tile_height == 0 || !(tile.width > 0.0 && tile.height > 0.0) {
+        return None;
+    }
+    // The shape, measured in pixels of the image.
+    let across = bounds.width * tile_width as f64 / tile.width;
+    let down = bounds.height * tile_height as f64 / tile.height;
+    let (width, height) = (across.ceil(), down.ceil());
+    if !(width >= 1.0 && height >= 1.0 && width * height <= MAX_TILED_PIXELS) {
+        return None;
+    }
+    // Where in a copy the picture's first pixel falls, each way: as far
+    // into a copy as the shape's corner is from the corner of `place`.
+    let start = |from_place: f64, length: f64, pixels: usize| -> usize {
+        let into = from_place.rem_euclid(length) / length * pixels as f64;
+        if into.is_finite() {
+            into.round() as usize % pixels
+        } else {
+            0
+        }
+    };
+    let start_x = start(bounds.x - place.x0, tile.width, tile_width);
+    let start_y = start(bounds.y - place.y0, tile.height, tile_height);
+    let (width, height) = (width as usize, height as usize);
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        let row = ((y + start_y) % tile_height) * tile_width * 4;
+        let row = &image.rgba[row..row + tile_width * 4];
+        let mut x = 0;
+        let mut from = start_x;
+        while x < width {
+            let count = (tile_width - from).min(width - x);
+            rgba.extend_from_slice(&row[from * 4..(from + count) * 4]);
+            x += count;
+            from = 0;
+        }
+    }
+    let size = kurbo::Size::new(
+        bounds.width * width as f64 / across,
+        bounds.height * height as f64 / down,
+    );
+    let origin = Point::new(bounds.x, bounds.y);
+    Some((
+        Arc::new(Bitmap::new(width as u32, height as u32, rgba)),
+        kurbo::Rect::from_origin_size(origin, size),
+    ))
+}
+
 /// A path that covers everything near an outline except its inside: a large
 /// rectangle with the outline cut out of it. `reach` is how far beyond the
 /// outline it must cover.
@@ -572,12 +698,12 @@ fn everything_but(outline: &kurbo::BezPath, reach: f64) -> kurbo::BezPath {
 }
 
 /// The brush a fill paints with, for a shape with these bounds.
-fn fill_brush(fill: &Fill, bounds: &Rect) -> Brush {
-    let first = fill.effective_color().to_rgba8();
-    let last = fill
-        .gradient_color
-        .as_ref()
-        .map_or([0, 0, 0, 255], Color::to_rgba8);
+fn fill_brush(fill: &Fill, bounds: &Rect, colors: &mut Converter<'_>) -> Brush {
+    let first = colors.rgba(&fill.effective_color());
+    let last = match &fill.gradient_color {
+        Some(color) => colors.rgba(color),
+        None => [0, 0, 0, 255],
+    };
     let stops = || -> Vec<Stop> {
         let mut stops = vec![Stop {
             offset: 0.0,

@@ -8,6 +8,7 @@
 //! Nothing here needs a window or a GPU.
 
 mod build;
+mod color;
 mod display;
 mod image;
 mod lower;
@@ -17,6 +18,7 @@ mod svg;
 mod text;
 
 pub use build::{Options, build, build_with, dash_pattern};
+pub use color::Colors;
 pub use display::{Brush, DisplayList, Glyph, GlyphRun, Item, Omissions, Rgba, Stop};
 pub use image::{Bitmap, DocumentImages, ImageError, Images, MAX_IMAGE_PIXELS, NoImages};
 pub use pdf::{PdfError, to_pdf};

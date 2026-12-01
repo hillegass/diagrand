@@ -18,6 +18,7 @@ diagrat-model = { path = "crates/diagrat-model" }
 diagrat-text = { path = "crates/diagrat-text" }
 diagrat-geom = { path = "crates/diagrat-geom" }
 diagrat-render = { path = "crates/diagrat-render" }
+diagrat-ui-kit = { path = "crates/diagrat-ui-kit" }
 diagrat-engine = { path = "crates/diagrat-engine" }
 diagrat-corpus = { path = "crates/diagrat-corpus" }
 
@@ -37,6 +38,8 @@ png = "0.18.1"
 xilem = { git = "https://github.com/linebender/xilem", rev = "0703de27b13fb82fdcabf43ae9bf88d0c8effc4c" }
 masonry_testing = { git = "https://github.com/linebender/xilem", rev = "0703de27b13fb82fdcabf43ae9bf88d0c8effc4c" }
 rfd = "0.18.0"
+muda = { version = "0.22.0", default-features = false }
 moxcms = "0.9.2"
+hayro = { version = "0.9.0", default-features = false, features = ["embed-fonts"] }
 krilla = { version = "0.8.2", default-features = false, features = ["raster-images"] }
 tiff = { version = "0.11.3", default-features = false, features = ["lzw", "deflate"] }

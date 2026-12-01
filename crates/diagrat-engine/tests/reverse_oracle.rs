@@ -12,7 +12,7 @@ use diagrat_corpus::repository_document;
 use diagrat_engine::graph::{Graph, text_of};
 use diagrat_format::graffle::read_graffle_file;
 use diagrat_format::plist_io::Value;
-use diagrat_model::{Canvas, Color, Document, Graphic, GraphicKind, Routing};
+use diagrat_model::{Canvas, Color, Document, Graphic, GraphicKind, ImageSizing, Routing};
 
 fn open(name: &str) -> (Document, Value) {
     let file = read_graffle_file(repository_document(name)).unwrap();
@@ -394,4 +394,134 @@ fn the_models_defaults_are_omnigraffles() {
         compared += 1;
     }
     assert_eq!(compared, 101);
+}
+
+/// `corpus/probes/images.graffle` gives sixteen shapes the same image and
+/// says in sixteen ways how it should be fitted; `images2.graffle` is
+/// OmniGraffle's copy. The copy is OmniGraffle's own reading, so the model
+/// must read each shape of the two documents alike: what OmniGraffle took a
+/// spelling to mean is what diagrat takes it to mean. The picture that came
+/// with the copy shows how each is drawn (`Plan/research/reverse-oracle.md`).
+#[test]
+fn the_model_reads_image_sizes_as_omnigraffle_did() {
+    use ImageSizing::{Manual, Stretched, Tiled};
+    let (ours, _) = open("probes/images.graffle");
+    let (theirs, _) = open("probes/images2.graffle");
+    // What OmniGraffle made of each shape, by the shape's number.
+    let made = [
+        (1, Stretched, None),
+        (2, Stretched, None),
+        (3, Tiled, None),
+        (4, Tiled, None),
+        // A manual size with no scale and no offset was taken back.
+        (5, Stretched, None),
+        (6, Stretched, None),
+        // `ImageSizing` is not a key.
+        (7, Stretched, None),
+        (8, Stretched, None),
+        (9, Stretched, None),
+        (10, Stretched, None),
+        (11, Manual, Some((2.0, 2.0))),
+        (12, Manual, Some((2.0, 1.0))),
+        // Kept as manual. Its offset carries it out of the shape.
+        (13, Manual, None),
+        (14, Tiled, Some((0.5, 0.5))),
+        (15, Tiled, None),
+        // `Crop` is not a key either.
+        (16, Stretched, None),
+    ];
+    for document in [&ours, &theirs] {
+        let canvas = &document.canvases[0];
+        let shapes = graphics(canvas);
+        assert_eq!(shapes.len(), made.len());
+        for (id, sizing, scale) in made {
+            let shape = shapes
+                .iter()
+                .find(|(graphic, _)| graphic.id == id)
+                .and_then(|(graphic, _)| graphic.as_shape())
+                .unwrap_or_else(|| panic!("shape {id} is missing"));
+            assert_eq!(shape.image, Some(1), "shape {id}");
+            assert_eq!(shape.image_sizing, sizing, "shape {id}");
+            assert_eq!(shape.image_scale, scale, "shape {id}");
+            let opacity = if id == 10 { 0.5 } else { 1.0 };
+            assert_eq!(shape.image_opacity, opacity, "shape {id}");
+        }
+    }
+    // OmniGraffle kept the offset it was given.
+    let moved = graphics(&theirs.canvases[0])
+        .into_iter()
+        .find(|(graphic, _)| graphic.id == 13)
+        .and_then(|(graphic, _)| graphic.as_shape())
+        .and_then(|shape| shape.image_offset);
+    assert_eq!(moved, Some(diagrat_model::Point::new(10.0, 5.0)));
+}
+
+/// `corpus/probes/image-offsets.graffle` gives every image a scale and most
+/// an offset. `image-offsets2.graffle` is OmniGraffle's copy, and
+/// `image-offsets3.graffle` its copy of that copy.
+///
+/// In the first copy it left out each scale of one and kept each manual size
+/// and offset; its picture shows what an offset does. The second copy shows
+/// what leaving out the scale costs: the first shape, a manual size at scale
+/// one with no offset, has nothing left to mark it but `ManualSizeImage`, and
+/// OmniGraffle read it back as stretched. Diagrat reads each generation as
+/// OmniGraffle went on to (`Plan/research/reverse-oracle.md`).
+#[test]
+fn a_manual_size_needs_a_scale_or_an_offset_to_be_read_as_one() {
+    use ImageSizing::{Manual, Stretched, Tiled};
+    let (ours, _) = open("probes/image-offsets.graffle");
+    let (second, _) = open("probes/image-offsets2.graffle");
+    let (third, _) = open("probes/image-offsets3.graffle");
+    let shape_of = |document: &Document, id: i64| {
+        graphics(&document.canvases[0])
+            .into_iter()
+            .find(|(graphic, _)| graphic.id == id)
+            .and_then(|(graphic, _)| graphic.as_shape().cloned())
+            .unwrap_or_else(|| panic!("shape {id} is missing"))
+    };
+    let point = |x, y| Some(diagrat_model::Point::new(x, y));
+    // Each shape after the first: how it is fitted, the scale OmniGraffle
+    // kept, the offset. These came through both copies unchanged.
+    let kept = [
+        (2, Manual, None, point(10.0, 5.0)),
+        (3, Manual, None, point(-20.0, 0.0)),
+        (4, Manual, None, point(0.0, 15.0)),
+        (5, Manual, None, point(0.25, 0.25)),
+        (6, Manual, Some((2.0, 2.0)), point(10.0, 5.0)),
+        (7, Tiled, None, point(10.0, 5.0)),
+        (8, Tiled, Some((0.5, 0.5)), point(10.0, 5.0)),
+    ];
+    for (id, sizing, scale, offset) in kept {
+        for (document, generation) in [(&ours, 1), (&second, 2), (&third, 3)] {
+            let shape = shape_of(document, id);
+            assert_eq!(
+                shape.image_sizing, sizing,
+                "shape {id}, generation {generation}"
+            );
+            assert_eq!(
+                shape.image_offset, offset,
+                "shape {id}, generation {generation}"
+            );
+            // Diagrat stated a scale of one for each manual size;
+            // OmniGraffle did not keep it.
+            let stated = generation == 1 && scale.is_none() && sizing == Manual;
+            let wanted = if stated { Some((1.0, 1.0)) } else { scale };
+            assert_eq!(
+                shape.image_scale, wanted,
+                "shape {id}, generation {generation}"
+            );
+        }
+    }
+
+    // The first shape. As diagrat wrote it, with its scale, it is manual,
+    // and OmniGraffle drew it so.
+    assert_eq!(shape_of(&ours, 1).image_sizing, Manual);
+    assert_eq!(shape_of(&ours, 1).image_scale, Some((1.0, 1.0)));
+    // As OmniGraffle saved it, without the scale, it is one OmniGraffle
+    // reads as stretched: so it is read here, and so the third generation
+    // says outright.
+    let saved = shape_of(&second, 1);
+    assert_eq!(saved.image_sizing, Stretched);
+    assert_eq!((saved.image_scale, saved.image_offset), (None, None));
+    assert_eq!(shape_of(&third, 1).image_sizing, Stretched);
 }
