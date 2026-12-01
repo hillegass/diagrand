@@ -138,6 +138,49 @@ pub struct Glyph {
     pub y: f32,
 }
 
+impl Item {
+    /// A rectangle on the canvas that holds everything the item paints, or
+    /// `None` for a push or a pop, which paints nothing itself. The
+    /// rectangle may be generous; it is for deciding what can be skipped.
+    pub fn bounds(&self) -> Option<Rect> {
+        use kurbo::Shape as _;
+        let bounds = match self {
+            Item::Fill {
+                path, transform, ..
+            } => transform.transform_rect_bbox(path.bounding_box()),
+            Item::Stroke {
+                path,
+                stroke,
+                transform,
+                ..
+            } => {
+                // A mitred corner can reach several widths past its path.
+                let reach = match stroke.join {
+                    kurbo::Join::Miter => stroke.width * stroke.miter_limit.max(1.0) / 2.0,
+                    _ => stroke.width,
+                };
+                transform
+                    .transform_rect_bbox(path.bounding_box())
+                    .inflate(reach, reach)
+            }
+            Item::Image {
+                rect, transform, ..
+            } => transform.transform_rect_bbox(*rect),
+            Item::Glyphs(run) => {
+                let size = f64::from(run.size);
+                run.transform.transform_rect_bbox(Rect::new(
+                    run.origin.x - size,
+                    run.origin.y - size,
+                    run.origin.x + run.advance + size,
+                    run.origin.y + size,
+                ))
+            }
+            Item::PushClip { .. } | Item::PushShadow { .. } | Item::Pop => return None,
+        };
+        (bounds.width().is_finite() && bounds.height().is_finite()).then_some(bounds)
+    }
+}
+
 /// What a fill or stroke paints with.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Brush {

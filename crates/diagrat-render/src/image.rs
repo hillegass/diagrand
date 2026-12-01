@@ -99,6 +99,42 @@ impl Bitmap {
     }
 }
 
+/// The largest colour profile diagrat will read. Real ones are a few
+/// kilobytes, and a few hundred for the largest.
+const MAX_PROFILE: usize = 4 << 20;
+
+impl Bitmap {
+    /// Converts the pixels to sRGB from the colour space a profile embedded
+    /// in the image file describes.
+    ///
+    /// A photograph from a phone is often in a wider space than sRGB, or in
+    /// one made for bright screens; shown as if it were sRGB it looks grey
+    /// and washed out. A profile that cannot be read, or that does not fit
+    /// the pixels, leaves them as they are.
+    fn convert_from_profile(&mut self, profile: &[u8]) {
+        use moxcms::{ColorProfile, Layout, TransformOptions};
+
+        if profile.is_empty() || profile.len() > MAX_PROFILE {
+            return;
+        }
+        let Ok(source) = ColorProfile::new_from_slice(profile) else {
+            return;
+        };
+        let Ok(transform) = source.create_transform_8bit(
+            Layout::Rgba,
+            &ColorProfile::new_srgb(),
+            Layout::Rgba,
+            TransformOptions::default(),
+        ) else {
+            return;
+        };
+        let mut converted = vec![0; self.rgba.len()];
+        if transform.transform(&self.rgba, &mut converted).is_ok() {
+            self.rgba = converted;
+        }
+    }
+}
+
 fn check_size(width: u32, height: u32) -> Result<(), ImageError> {
     let fits = (1..=MAX_SIDE).contains(&width)
         && (1..=MAX_SIDE).contains(&height)
@@ -118,9 +154,13 @@ fn decode_png(bytes: &[u8]) -> Result<Bitmap, ImageError> {
     // Palettes, 16-bit samples and the like all become 8-bit grey or RGB.
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|_| ImageError::Damaged)?;
-    let (width, height) = {
+    let (width, height, profile) = {
         let info = reader.info();
-        (info.width, info.height)
+        (
+            info.width,
+            info.height,
+            info.icc_profile.as_ref().map(|profile| profile.to_vec()),
+        )
     };
     check_size(width, height)?;
     let size = reader.output_buffer_size().ok_or(ImageError::TooLarge)?;
@@ -135,7 +175,11 @@ fn decode_png(bytes: &[u8]) -> Result<Bitmap, ImageError> {
         png::ColorType::Rgba => 4,
         png::ColorType::Indexed => return Err(ImageError::UnsupportedPixels),
     };
-    Bitmap::from_samples(width, height, channels, &samples)
+    let mut bitmap = Bitmap::from_samples(width, height, channels, &samples)?;
+    if let Some(profile) = profile {
+        bitmap.convert_from_profile(&profile);
+    }
+    Ok(bitmap)
 }
 
 fn decode_jpeg(bytes: &[u8]) -> Result<Bitmap, ImageError> {
@@ -150,7 +194,11 @@ fn decode_jpeg(bytes: &[u8]) -> Result<Bitmap, ImageError> {
         jpeg_decoder::PixelFormat::RGB24 => 3,
         _ => return Err(ImageError::UnsupportedPixels),
     };
-    Bitmap::from_samples(width, height, channels, &samples)
+    let mut bitmap = Bitmap::from_samples(width, height, channels, &samples)?;
+    if let Some(profile) = decoder.icc_profile() {
+        bitmap.convert_from_profile(&profile);
+    }
+    Ok(bitmap)
 }
 
 fn decode_tiff(bytes: &[u8]) -> Result<Bitmap, ImageError> {
@@ -172,13 +220,18 @@ fn decode_tiff(bytes: &[u8]) -> Result<Bitmap, ImageError> {
         ColorType::RGBA(8 | 16) => 4,
         _ => return Err(ImageError::UnsupportedPixels),
     };
+    let profile = decoder.get_tag_u8_vec(tiff::tags::Tag::IccProfile).ok();
     let samples = match decoder.read_image().map_err(|_| ImageError::Damaged)? {
         DecodingResult::U8(samples) => samples,
         // The high byte of each 16-bit sample.
         DecodingResult::U16(samples) => samples.iter().map(|&sample| (sample >> 8) as u8).collect(),
         _ => return Err(ImageError::UnsupportedPixels),
     };
-    Bitmap::from_samples(width, height, channels, &samples)
+    let mut bitmap = Bitmap::from_samples(width, height, channels, &samples)?;
+    if let Some(profile) = profile {
+        bitmap.convert_from_profile(&profile);
+    }
+    Ok(bitmap)
 }
 
 /// Where the builder of a picture gets the images that shapes show.
@@ -320,5 +373,67 @@ mod tests {
         assert_eq!(images.image(8), None);
         // Asked again, the answer is remembered.
         assert_eq!(images.image(7).as_deref(), Some(&checker()));
+    }
+
+    /// A PNG of one pixel, saying it is in a colour space.
+    fn png_in(profile: Option<&[u8]>, pixel: [u8; 4]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut info = png::Info::with_size(1, 1);
+        info.color_type = png::ColorType::Rgba;
+        info.bit_depth = png::BitDepth::Eight;
+        info.icc_profile = profile.map(|profile| profile.to_vec().into());
+        let encoder = png::Encoder::with_info(&mut out, info).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixel).unwrap();
+        writer.finish().unwrap();
+        out
+    }
+
+    #[test]
+    fn an_image_in_a_wider_colour_space_is_brought_to_srgb() {
+        // An orange, as a phone's camera would write it: in Display P3.
+        let pixel = [200, 100, 50, 128];
+        let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        let plain = Bitmap::decode(&png_in(None, pixel)).unwrap();
+        assert_eq!(plain.rgba, pixel);
+
+        let converted = Bitmap::decode(&png_in(Some(&p3), pixel)).unwrap();
+        let [r, g, b, a] = converted.rgba[..] else {
+            panic!("not one pixel");
+        };
+        // The same colour needs stronger numbers in the narrower space:
+        // more red, less green. Shown unconverted it would look washed out.
+        assert!(r > 205 && g < 98, "{:?}", converted.rgba);
+        assert!(b < 60);
+        // What is see-through stays as see-through as it was.
+        assert_eq!(a, 128);
+
+        // An image already in sRGB comes through as it was, give or take
+        // rounding.
+        let srgb = moxcms::ColorProfile::new_srgb().encode().unwrap();
+        let same = Bitmap::decode(&png_in(Some(&srgb), pixel)).unwrap();
+        for (now, before) in same.rgba.iter().zip(pixel) {
+            assert!(now.abs_diff(before) <= 1, "{:?}", same.rgba);
+        }
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_read_changes_nothing() {
+        let pixel = [200, 100, 50, 255];
+        for profile in [&b"not a profile"[..], &[0; 200], &[]] {
+            let bitmap = Bitmap::decode(&png_in(Some(profile), pixel)).unwrap();
+            assert_eq!(bitmap.rgba, pixel);
+        }
+        // Every cut of a real profile is read or passed over, never a panic.
+        let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        for length in (0..p3.len()).step_by(7) {
+            let mut bitmap = Bitmap {
+                width: 1,
+                height: 1,
+                rgba: pixel.to_vec(),
+            };
+            bitmap.convert_from_profile(&p3[..length]);
+            assert_eq!(bitmap.rgba.len(), 4);
+        }
     }
 }

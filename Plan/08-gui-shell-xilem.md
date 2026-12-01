@@ -18,6 +18,24 @@ The closest existing application, the Runebender font editor, runs on a pinned
 personal fork of Xilem. That is the realistic model: **pin, and fork when
 needed**.
 
+## What is built
+
+`crates/diagrat-app` is the window, on Xilem's `main` at commit `0703de27`
+(30 November 2026), pinned in the workspace `Cargo.toml`. It is a viewer so
+far:
+
+- `replay.rs` passes a display list to the toolkit's painter. Fills, strokes, gradients, clips, images and glyph runs each map to one call, as hoped.
+- `canvas.rs` is the canvas: one Masonry widget that owns the magnification and the place, and a Xilem view around it. Dragging and the wheel move the picture, the wheel with Control or Command (or a pinch) magnifies about the pointer, and none of that goes through Xilem; only a change of magnification is reported, for the window to show.
+- `main.rs` is the window: canvases and layers down the side; buttons to open a document, export the canvas and change the magnification; the canvas. With no document it offers to open one. Files are chosen through the system's dialogs (`rfd`), for now on the main thread.
+- The canvas takes keys once it has been clicked: arrows move the picture, and with Control or Command `=`, `-`, `0` and `9` magnify, reduce, give the actual size and fit. These belong to the canvas; shortcuts for the whole window wait for the menu bar.
+- Only the items in view are passed to the painter. Each item's extent is worked out once for a picture.
+
+Three things were learned:
+
+- **The toolkit's filter for shadows draws the thing as well as its shadow**, and whether its GPU renderer blurs at all was not something to find out by crashing. So shadows are painted into small bitmaps before the list reaches the screen (`DisplayList::with_shadows_as_images`), the same step PDF export uses.
+- **The canvas can be tested with no window.** Masonry's test harness lays the widget out, sends it pointer events and renders it to pixels on the CPU; the tests drag the picture and check where it went.
+- Xilem uses Parley 0.12 and diagrat's text crate 0.13. Both are built, and the font data type they share is the same, so glyph runs pass straight through.
+
 ## What exists and what does not
 
 | Need | In Xilem/Masonry `main` | Plan |

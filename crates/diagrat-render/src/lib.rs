@@ -10,6 +10,7 @@
 mod build;
 mod display;
 mod image;
+mod lower;
 mod pdf;
 mod raster;
 mod svg;

@@ -7,7 +7,7 @@ understand a diagram without seeing it.
 
 It is early. The headless part exists: every kind of OmniGraffle document
 can be read, inspected and drawn from the command line, and written back with
-nothing lost. There is no window yet, and no editing from the command line.
+nothing lost. The window is a viewer so far, and nothing can be edited yet.
 
 ## What works today
 
@@ -19,6 +19,7 @@ nothing lost. There is no window yet, and no editing from the command line.
 | Drawing | Every built-in shape and arrowhead, Bezier and custom shapes, gradients, dashes, shadows, routed lines, labels, styled text and bitmap images, as PNG, SVG or PDF |
 | Losing nothing | A document that is opened and saved comes back identical, including everything diagrat does not yet understand |
 | The `diagrat` tool | `info`, `describe`, `graph`, `raw` and `render` |
+| The window | `diagrat-app [FILE]` shows a canvas with its grid; drag or scroll to move it, hold Control or Command and scroll to magnify; open another document or export the canvas as PNG, SVG or PDF |
 | Undo and redo | The mechanism, with three commands so far |
 
 Not drawn yet: PDF images inside shapes, and the fancier fills and strokes
@@ -36,7 +37,9 @@ Diagrat needs a recent Rust toolchain (edition 2024), installed with
 cargo build --release
 ```
 
-The tool is then at `target/release/diagrat`.
+The tool is then at `target/release/diagrat`, and the window at
+`target/release/diagrat-app`. The window is built on a pinned commit of
+[Xilem](https://github.com/linebender/xilem), which Cargo fetches.
 
 ## Using the tool
 
@@ -113,12 +116,13 @@ crates/
   diagrat-render   a canvas as a display list, and as SVG, PNG and PDF
   diagrat-engine   the connection graph; commands, undo and redo
   diagrat-cli      the diagrat tool
+  diagrat-app      the window, on Xilem
   diagrat-corpus   finds the test documents (tests only)
 corpus/            test documents that belong to this repository
 Plan/              the plan, and what has been learned along the way
 ```
 
-Everything except the eventual application is headless: no window system, no
+Everything except `diagrat-app` is headless: no window system, no
 GPU. That lets the command-line tool run anywhere and lets nearly all of the
 program be tested without a display.
 

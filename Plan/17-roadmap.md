@@ -54,7 +54,7 @@ The reverse-oracle spike has been run once, by hand: a document written from
 nothing opened in OmniGraffle and came back whole
 ([research/reverse-oracle.md](research/reverse-oracle.md)).
 
-### Tier 1 — the viewer (headless half built)
+### Tier 1 — the viewer (headless half built, window begun)
 
 Tier 1 of [01-scope-and-features.md](01-scope-and-features.md) is opening,
 displaying, navigating and exporting. The command-line tool goes first, as
@@ -72,9 +72,9 @@ everywhere, so the half that needs no window is built and the window is not.
 | The 30 arrowheads, with scaling | Drawn for this project, checked by eye against OmniGraffle's picture, and sized by the rule measured from it. |
 | Line labels | Done: placed along the line where the document has no saved route, to within a hundredth of a point of the ten OmniGraffle has placed for us. |
 | Rich text in shapes; wrap, padding, placement, clipping | Done with Parley and the machine's fonts. Text that follows a shape's outline is set in its text rectangle instead. |
-| Images in shapes | Done for PNG, JPEG and TIFF, stretched to the shape and cut to its outline. PDF and other vector images are left out, and `render` lists them. Image opacity and the tiled and natural-size modes are to do. |
+| Images in shapes | Done for PNG, JPEG and TIFF, stretched to the shape, cut to its outline, and converted to sRGB from the colour profile in the file. PDF and other vector images are left out, and `render` lists them. Image opacity and the tiled and natural-size modes are to do. |
 | Export PNG, SVG, PDF | Done: `diagrat render`. In a PDF text is real text, and each shadow is a small bitmap, since PDF has no blur. |
-| Window, pan, zoom, rulers, grid, layers sidebar | To do: milestone M5. |
+| Window, pan, zoom, grid display, canvas switching | Done as a first window: `diagrat-app [FILE]` shows a canvas, which can be dragged, scrolled and magnified by pointer or keys, with its grid, a list of canvases and layers, and buttons to open a document and export the canvas. It draws only what is in view: 10,000 objects take 19 ms in all and 5 ms for a window's worth, on the CPU. The canvas widget is tested without a window. Rulers, a menu bar, window-wide shortcuts and layer thumbnails are to do. |
 
 ### M1 — Understand (L)
 
@@ -207,7 +207,7 @@ Each item is independent and can be scheduled by demand:
 The next three steps, concretely:
 
 1. **Finish the headless viewer.** Text that fills a shape's outline; the canvas colour of version-4 documents; fallback fonts for symbols a document's font lacks; a way to confirm shadows, which the saved pictures leave out.
-2. **Open a window (M5).** Pin Xilem; a canvas widget that replays the display list; pan, zoom, layers and canvas switching. The display list and everything under it is ready for this.
+2. **Finish the window (M5).** The window opens, shows, moves, magnifies and exports. Still to do: a menu bar and window-wide keyboard shortcuts, which the toolkit does not have and `diagrat-ui-kit` must supply; rulers; layer thumbnails; running slow work (opening, exporting) off the main thread.
 3. **Commands that move things.** The stored end of an attached line is the centre or magnet of its shape, and the router now exists for the rest: `move`, `resize` and their undo, with lines and labels following.
 
 ## Keeping score

@@ -22,7 +22,6 @@ use krilla::text::{Font, GlyphId, KrillaGlyph};
 use kurbo::{Affine, BezPath, PathEl, Rect, Shape as _};
 
 use crate::display::{Brush, DisplayList, GlyphRun, Item, Rgba};
-use crate::raster;
 
 /// How finely a shadow is painted, in pixels to the point. A shadow is
 /// soft, so it needs few.
@@ -53,6 +52,8 @@ pub fn to_pdf(list: &DisplayList) -> Result<Vec<u8>, PdfError> {
         // Points on the canvas to points on the page.
         view: Affine::translate(-area.origin().to_vec2()),
     };
+    // PDF cannot blur, so shadows go in as small bitmaps.
+    let list = list.with_shadows_as_images(SHADOW_SCALE);
     writer.items(&mut surface, &list.items);
     surface.finish();
     page.finish();
@@ -69,7 +70,8 @@ struct Writer {
 
 impl Writer {
     fn items(&mut self, surface: &mut Surface<'_>, items: &[Item]) {
-        let mut open = 0_usize;
+        // For each push still open, whether it pushed anything onto the page.
+        let mut open: Vec<bool> = Vec::new();
         let mut index = 0;
         while index < items.len() {
             match &items[index] {
@@ -154,108 +156,25 @@ impl Writer {
                     // its pop, so an empty one is pushed in its place.
                     let clip = convert(&(self.view * *transform * path.clone()))
                         .or_else(|| convert(&Rect::new(0.0, 0.0, 0.0, 0.0).to_path(0.1)));
-                    if let Some(clip) = clip {
-                        surface.push_clip_path(&clip, &FillRule::NonZero);
-                        open += 1;
+                    if let Some(clip) = &clip {
+                        surface.push_clip_path(clip, &FillRule::NonZero);
                     }
+                    open.push(clip.is_some());
                 }
-                Item::PushShadow { .. } => {
-                    // Everything up to the matching pop casts the shadow.
-                    let mut depth = 1;
-                    let mut end = index + 1;
-                    while end < items.len() && depth > 0 {
-                        match items[end] {
-                            Item::PushClip { .. } | Item::PushShadow { .. } => depth += 1,
-                            Item::Pop => depth -= 1,
-                            _ => {}
-                        }
-                        end += 1;
-                    }
-                    self.shadow(surface, &items[index..end]);
-                    index = end;
-                    continue;
-                }
+                // Shadows were turned into images before the list got here.
+                Item::PushShadow { .. } => open.push(false),
                 Item::Pop => {
-                    if open > 0 {
-                        open -= 1;
+                    if open.pop() == Some(true) {
                         surface.pop();
                     }
                 }
             }
             index += 1;
         }
-        for _ in 0..open {
-            surface.pop();
-        }
-    }
-
-    /// Paints a shadow group into a bitmap and places the bitmap.
-    fn shadow(&mut self, surface: &mut Surface<'_>, group: &[Item]) {
-        let Some(Item::PushShadow { offset, blur, .. }) = group.first() else {
-            return;
-        };
-        let mut extent: Option<Rect> = None;
-        for item in group {
-            let bounds = match item {
-                Item::Fill {
-                    path, transform, ..
-                } => (*transform * path.clone()).bounding_box(),
-                Item::Stroke {
-                    path,
-                    stroke,
-                    transform,
-                    ..
-                } => (*transform * path.clone())
-                    .bounding_box()
-                    .inflate(stroke.width, stroke.width),
-                Item::Image {
-                    rect, transform, ..
-                } => transform.transform_rect_bbox(*rect),
-                Item::Glyphs(run) => {
-                    let size = f64::from(run.size);
-                    run.transform.transform_rect_bbox(Rect::new(
-                        run.origin.x,
-                        run.origin.y - size,
-                        run.origin.x + run.advance,
-                        run.origin.y + size,
-                    ))
-                }
-                _ => continue,
-            };
-            if bounds.width().is_finite() && bounds.height().is_finite() {
-                extent = Some(extent.map_or(bounds, |extent| extent.union(bounds)));
+        for pushed in open.into_iter().rev() {
+            if pushed {
+                surface.pop();
             }
-        }
-        let Some(extent) = extent else {
-            return;
-        };
-        let spread = blur * 3.0 + 1.0;
-        let region = (extent.inflate(spread, spread) + *offset).expand();
-        let list = DisplayList {
-            area: region,
-            items: group.to_vec(),
-            omissions: Default::default(),
-        };
-        // A shadow too large to paint is left out; the page is still good.
-        let Ok(picture) = raster::paint(&list, SHADOW_SCALE) else {
-            return;
-        };
-        let (width, height) = (picture.width(), picture.height());
-        let mut rgba = picture.premultiplied_rgba().to_vec();
-        for pixel in rgba.as_chunks_mut::<4>().0 {
-            let alpha = u32::from(pixel[3]);
-            if alpha > 0 && alpha < 255 {
-                for channel in &mut pixel[..3] {
-                    *channel = (u32::from(*channel) * 255 / alpha).min(255) as u8;
-                }
-            }
-        }
-        let size = Size::from_wh(region.width() as f32, region.height() as f32);
-        if let Some(size) = size {
-            let place = self.view * Affine::translate(region.origin().to_vec2());
-            surface.push_transform(&matrix(&place));
-            surface.draw_image(Image::from_rgba8(rgba, width, height), size);
-            surface.pop();
         }
     }
 

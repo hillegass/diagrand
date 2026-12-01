@@ -517,3 +517,66 @@ fn a_pdf_holds_everything_a_picture_can() {
     });
     assert!(to_pdf(&broken).unwrap().starts_with(b"%PDF-"));
 }
+
+#[test]
+fn the_grid_is_drawn_only_when_asked_for_and_shown() {
+    let mut gridded = canvas(
+        Some((100.0, 60.0)),
+        vec![(
+            "only",
+            vec![filled(
+                1,
+                Rect::new(10.0, 10.0, 20.0, 20.0),
+                [1.0, 0.0, 0.0],
+            )],
+        )],
+    );
+    gridded.grid.spacing = Some(10.0);
+    gridded.grid.major_every = Some(5);
+    gridded.grid.visible = true;
+    let with_grid = Options {
+        grid: true,
+        ..Options::default()
+    };
+    let strokes = |canvas: &Canvas, options: &Options| -> Vec<usize> {
+        build(canvas, options, &mut NoText)
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Stroke { path, .. } => Some(path.segments().count()),
+                _ => None,
+            })
+            .collect()
+    };
+    // Export leaves the grid out.
+    assert!(strokes(&gridded, &Options::default()).is_empty());
+    // Eleven lines down and seven across every 10 points; three and two
+    // every 50.
+    assert_eq!(strokes(&gridded, &with_grid), [18, 5]);
+    // Behind the graphics unless the canvas says in front.
+    let order = |canvas: &Canvas| -> String {
+        build(canvas, &with_grid, &mut NoText)
+            .items
+            .iter()
+            .map(|item| {
+                if matches!(item, Item::Stroke { .. }) {
+                    'g'
+                } else {
+                    'f'
+                }
+            })
+            .collect()
+    };
+    assert_eq!(order(&gridded), "fggf");
+    gridded.grid.in_front = true;
+    assert_eq!(order(&gridded), "ffgg");
+    gridded.grid.draws_major = false;
+    assert_eq!(strokes(&gridded, &with_grid), [18]);
+    gridded.grid.visible = false;
+    assert!(strokes(&gridded, &with_grid).is_empty());
+
+    // A grid far too fine for its canvas is thinned, not drawn line by line.
+    gridded.grid.visible = true;
+    gridded.grid.spacing = Some(0.001);
+    assert!(strokes(&gridded, &with_grid)[0] < 200);
+}

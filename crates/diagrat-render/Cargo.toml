@@ -15,6 +15,7 @@ png.workspace = true
 jpeg-decoder.workspace = true
 tiff.workspace = true
 krilla.workspace = true
+moxcms.workspace = true
 
 [dev-dependencies]
 diagrat-corpus.workspace = true

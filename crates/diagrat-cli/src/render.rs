@@ -78,6 +78,7 @@ pub(crate) fn run(request: &Request<'_>, out: &mut String) -> Result<(), Failure
         background: !request.transparent,
         hidden_layers: request.hidden_layers,
         text: true,
+        grid: false,
     };
     let mut painter = ShapeText::with_system_fonts();
     let mut images = DocumentImages::new(&file.resources);

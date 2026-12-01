@@ -19,7 +19,7 @@ Decided on 2026-11-30.
 Diagrat is MIT-licensed. What follows from that:
 
 - Dependencies must be under permissive licences. Xilem and Masonry are Apache-2.0 only, which an MIT project may depend on; binaries must then carry the Apache notices. Most other crates in the plan are dual MIT and Apache-2.0.
-- The dependencies in use today are MIT or Apache-2.0, with a few under other permissive licences that the allow-list must name: Unicode-3.0 (the ICU4X crates, which Parley needs), Zlib, ISC, BSD-2-Clause and BSD-3-Clause.
+- The dependencies in use today are MIT or Apache-2.0, with a few under other permissive licences that the allow-list must name: Unicode-3.0 (the ICU4X crates, which Parley needs), Zlib, ISC, BSL-1.0, BSD-2-Clause and BSD-3-Clause.
 - Copyleft crates are excluded. `cargo deny` enforces an allow-list in CI. One force-directed layout crate found during research is AGPL and is not used.
 - Graphviz is under the Eclipse licence. Diagrat only runs it as a separate program when the user has it installed, and never links or bundles it.
 - Bundled fonts must be under licences that allow redistribution, such as the Open Font License.

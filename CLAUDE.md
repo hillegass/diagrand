@@ -27,9 +27,10 @@ These are the owner's decisions. Do not reopen them.
 | `crates/diagrat-model` | The typed document. `raw.rs` is the heart: read it before touching the model. |
 | `crates/diagrat-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), and layout with Parley into positioned glyphs (`layout`). |
 | `crates/diagrat-geom` | Geometry: `shapes` (every built-in outline, drawn by us), `arrows`, `lines` (aim, route, cut, arrowheads, labels), `frame` (rotation, flips, magnets), `path`. |
-| `crates/diagrat-render` | `build` (canvas to display list), `svg`, `raster` (PNG through `vello_cpu`), `pdf` (through `krilla`), `text` (the `TextPainter` hook and `ShapeText`), `image` (decoding PNG, JPEG and TIFF from a document, with size caps). |
+| `crates/diagrat-render` | `build` (canvas to display list), `svg`, `raster` (PNG through `vello_cpu`), `pdf` (through `krilla`), `text` (the `TextPainter` hook and `ShapeText`), `image` (decoding PNG, JPEG and TIFF from a document, with size caps, and converting from the file's colour profile to sRGB). |
 | `crates/diagrat-engine` | `graph` (connections as a graph) and `session` (commands, snapshot undo and redo). |
 | `crates/diagrat-cli` | The `diagrat` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`), `render` (PNG, SVG, PDF). `run()` in `lib.rs` is the whole program and returns the exit status. |
+| `crates/diagrat-app` | The window, on Xilem `main` at a pinned commit: `replay` (display list to the toolkit's painter), `canvas` (the Masonry widget that owns pan and zoom, and its Xilem view), `main` (the window: open, export, canvas list). The only crate that may depend on Xilem, Masonry, winit or wgpu. |
 | `crates/diagrat-corpus` | Test-only: finds the test documents. |
 | `corpus/` | Our own test documents. See `corpus/README.md`. |
 | `Plan/` | The plan, kept in step with the code. Update it when the code departs from it. |
@@ -41,7 +42,8 @@ system, a GPU, or Xilem.
 ## Commands
 
 ```
-cargo test --workspace                 # everything; about 15 s
+cargo test --workspace                 # everything; about 15 s once built
+cargo run -p diagrat-app -- FILE       # the window
 cargo clippy --workspace --all-targets # kept at zero warnings
 cargo fmt --all
 DIAGRAT_BLESS=1 cargo test -p diagrat-cli   # rewrite the CLI snapshots, then review the diff
@@ -105,6 +107,14 @@ Full account in `Plan/research/reverse-oracle.md`. The essentials:
 - `render`'s text depends on the machine's fonts, so no test compares text pixels or SVG text positions. Everything else about a picture is tested with `NoText`.
 - A flat document saved by OmniGraffle holds a JPEG of its first canvas under `!Preview`, cropped to the objects, about 2.8 pixels to the point. That is the picture oracle: extract it to the scratch folder and compare with `diagrat render`. Few of OmniGraffle's bundled documents carry one.
 
+## The window
+
+- Xilem is pinned by commit in the workspace `Cargo.toml` (`xilem` and `masonry_testing`, same `rev`). Its API has no stable release to go by: read the source of the pinned commit under `~/.cargo/git/checkouts/xilem-*/` before guessing, and its `imaging` painter under `~/.cargo/git/checkouts/imaging-*/`.
+- Test the canvas widget with `masonry_testing::TestHarness` (see the tests in `canvas.rs`): it lays the widget out, sends pointer events and renders to pixels with no window. `DIAGRAT_APP_DUMP=/some/dir cargo test -p diagrat-app` writes what it rendered.
+- Do not capture the owner's screen to see the window. Start `diagrat-app` only briefly, to check that it comes up, and ask the owner to look.
+- `cargo tree -p diagrat-cli | grep -E 'xilem|masonry|winit|wgpu'` must print nothing.
+- The screen never gets a `PushShadow`: lists are lowered with `with_shadows_as_images` first.
+
 ## Learning more from OmniGraffle
 
 The owner runs OmniGraffle by hand: I write a document, they open it and save
@@ -143,6 +153,6 @@ co-author line the session gives.
 
 ## What comes next
 
-`Plan/17-roadmap.md`, "What to do next". In short: the window (M5), which
-is all of tier 1 that remains apart from small gaps in the headless viewer;
+`Plan/17-roadmap.md`, "What to do next". In short: the rest of the window
+(a menu bar and window-wide shortcuts, which need `diagrat-ui-kit`; rulers);
 then commands that move things.

@@ -30,6 +30,10 @@ pub struct Options {
     pub hidden_layers: bool,
     /// Draw text.
     pub text: bool,
+    /// Draw the canvas's grid, if the canvas shows one. A grid is an aid to
+    /// drawing and not part of the drawing, so it is for the screen and not
+    /// for export.
+    pub grid: bool,
 }
 
 impl Default for Options {
@@ -38,6 +42,7 @@ impl Default for Options {
             background: true,
             hidden_layers: false,
             text: true,
+            grid: false,
         }
     }
 }
@@ -90,6 +95,15 @@ pub fn build_with(
         }
     }
 
+    let grid = if options.grid && canvas.grid.visible {
+        grid_lines(canvas, area)
+    } else {
+        Vec::new()
+    };
+    if !canvas.grid.in_front {
+        builder.items.extend(grid.iter().cloned());
+    }
+
     // The model keeps layers front to back, as the sidebar lists them.
     for layer in canvas.layers.iter().rev() {
         if !layer.visible && !options.hidden_layers {
@@ -103,11 +117,64 @@ pub fn build_with(
         }
     }
 
+    if canvas.grid.in_front {
+        builder.items.extend(grid);
+    }
+
     DisplayList {
         area,
         items: builder.items,
         omissions: builder.omissions,
     }
+}
+
+/// The fewest points apart grid lines are drawn. A finer grid than this is
+/// drawn at every second, fourth or eighth line, so that a canvas of any
+/// size has a bounded number of them.
+const FINEST_GRID: f64 = 2.0;
+
+/// The lines of a canvas's grid over a region: the minor lines as one item
+/// and the major lines as another.
+fn grid_lines(canvas: &Canvas, area: kurbo::Rect) -> Vec<Item> {
+    let Some(mut spacing) = canvas.grid.spacing.filter(|spacing| *spacing > 0.0) else {
+        return Vec::new();
+    };
+    let major_every = canvas
+        .grid
+        .major_every
+        .filter(|every| *every > 0)
+        .unwrap_or(0) as f64;
+    let major = spacing * major_every;
+    while spacing < FINEST_GRID || area.width().max(area.height()) / spacing > 2000.0 {
+        spacing *= 2.0;
+    }
+    let lines = |step: f64| -> kurbo::BezPath {
+        let mut path = kurbo::BezPath::new();
+        let mut x = (area.x0 / step).ceil() * step;
+        while x <= area.x1 {
+            path.move_to((x, area.y0));
+            path.line_to((x, area.y1));
+            x += step;
+        }
+        let mut y = (area.y0 / step).ceil() * step;
+        while y <= area.y1 {
+            path.move_to((area.x0, y));
+            path.line_to((area.x1, y));
+            y += step;
+        }
+        path
+    };
+    let item = |path: kurbo::BezPath, width: f64, alpha: u8| Item::Stroke {
+        path,
+        stroke: Stroke::new(width).with_caps(kurbo::Cap::Butt),
+        brush: Brush::Solid([40, 80, 160, alpha]),
+        transform: Affine::IDENTITY,
+    };
+    let mut items = vec![item(lines(spacing), 0.25, 60)];
+    if canvas.grid.draws_major && major > spacing {
+        items.push(item(lines(major), 0.5, 90));
+    }
+    items
 }
 
 /// The region of a canvas a picture of it shows: the canvas itself when its

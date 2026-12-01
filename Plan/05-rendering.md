@@ -137,6 +137,13 @@ convert it to outlines for exact appearance.
 
 ## Colour
 
+Built so far: an image inside a document is converted to sRGB from the
+colour profile embedded in its file (`moxcms`), when it is decoded. Without
+that, a photograph from a phone, which is in a wide or HDR colour space,
+looks grey and washed out. The colours of fills, strokes and text are still
+taken as sRGB whatever space the document names.
+
+
 Colours are converted to sRGB for display, using the document's ICC profiles
 where a colour refers to one (`moxcms`). Vello renders in sRGB, and no
 colour-managed output path exists in the stack, so:

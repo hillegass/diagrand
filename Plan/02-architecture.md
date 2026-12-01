@@ -58,8 +58,8 @@ enforce that no crate below the front ends depends on `xilem`, `masonry`,
 Built so far: `diagrat-format`; `diagrat-model`; `diagrat-text` (reading RTF
 with its styles, and layout with Parley); `diagrat-geom` (outlines, magnets,
 line routes, arrowheads, labels); `diagrat-render` (the display list, SVG and
-PNG); `diagrat-engine` (the graph and the session); and `diagrat-cli` (five
-commands). A further crate, `diagrat-corpus`, exists only for tests: it finds
+PNG and PDF); `diagrat-engine` (the graph and the session); `diagrat-cli` (five
+commands); and `diagrat-app` (a window that shows a canvas). A further crate, `diagrat-corpus`, exists only for tests: it finds
 the test documents ([16-testing-and-oracle.md](16-testing-and-oracle.md)).
 
 One departure from the table above: `diagrat-render` asks for text through a
