@@ -1,0 +1,386 @@
+//! Setting properties by name.
+//!
+//! The document is `corpus/features/flow.graffle`; `tests/arrange.rs` says
+//! what is on its first canvas.
+
+use diagrand_corpus::repository_document;
+use diagrand_engine::properties::{PROPERTIES, Value, find};
+use diagrand_engine::save::file_for;
+use diagrand_engine::session::{ChangeReport, Command, CommandError, Session};
+use diagrand_format::graffle::{GraffleFile, read_graffle_file};
+use diagrand_model::{Document, Graphic, Point, Rect};
+use diagrand_text::rtf::read_attributed;
+
+fn open(name: &str) -> (Document, GraffleFile) {
+    let file = read_graffle_file(repository_document(name)).unwrap();
+    let loaded = Document::from_plist(&file.data).unwrap();
+    (loaded.document, file)
+}
+
+fn session() -> Session {
+    Session::new(open("features/flow.graffle").0)
+}
+
+/// Sets a property from text, as the command line does.
+fn set(session: &mut Session, graphics: &[i64], name: &str, text: &str) -> ChangeReport {
+    try_set(session, graphics, name, text).unwrap()
+}
+
+fn try_set(
+    session: &mut Session,
+    graphics: &[i64],
+    name: &str,
+    text: &str,
+) -> Result<ChangeReport, CommandError> {
+    let value = find(name).unwrap().parse(text).unwrap();
+    session.apply(&Command::Set {
+        canvas: 0,
+        graphics: graphics.to_vec(),
+        property: name.to_owned(),
+        value,
+    })
+}
+
+fn graphic(session: &Session, id: i64) -> &Graphic {
+    session.document().canvases[0].find(id).unwrap()
+}
+
+fn read(session: &Session, id: i64, name: &str) -> Option<String> {
+    find(name).unwrap().read(graphic(session, id))
+}
+
+/// What a report says: each graphic, the property, and the change.
+fn said(report: &ChangeReport) -> Vec<(i64, &'static str, String, String)> {
+    report
+        .changes
+        .iter()
+        .map(|change| {
+            (
+                change.graphic.unwrap(),
+                change.property,
+                change.before.clone().unwrap(),
+                change.after.clone().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_property_is_set_reported_and_undone() {
+    let (document, file) = open("features/flow.graffle");
+    let original = document.clone();
+    let mut session = Session::new(document);
+    let report = set(&mut session, &[1], "fill.color", "#E1D5E7");
+    assert_eq!(
+        said(&report),
+        [(1, "fill.color", "#D5E8D4".into(), "#E1D5E7".into())]
+    );
+    assert_eq!(read(&session, 1, "fill.color").as_deref(), Some("#E1D5E7"));
+    // Set to what it already is, nothing changes and there is no new step
+    // to undo.
+    assert!(
+        set(&mut session, &[1], "fill.color", "#e1d5e7")
+            .changes
+            .is_empty()
+    );
+
+    // In the file, the colour is what changed and nothing else in the
+    // shape did.
+    let written = file_for(&file, session.document());
+    let shape_in = |file: &GraffleFile| {
+        let sheets = file.data.as_dictionary().unwrap()["Sheets"]
+            .as_array()
+            .unwrap();
+        let graphics = sheets[0].as_dictionary().unwrap()["GraphicsList"]
+            .as_array()
+            .unwrap();
+        graphics
+            .iter()
+            .filter_map(|graphic| graphic.as_dictionary())
+            .find(|graphic| graphic["ID"].as_signed_integer() == Some(1))
+            .unwrap()
+            .clone()
+    };
+    let (mut before, mut after) = (shape_in(&file), shape_in(&written));
+    assert_ne!(before["Style"], after["Style"]);
+    before.remove("Style");
+    after.remove("Style");
+    assert_eq!(before, after);
+
+    assert!(session.undo());
+    assert!(!session.undo());
+    assert_eq!(**session.document(), original);
+    assert_eq!(file_for(&file, session.document()), file);
+}
+
+#[test]
+fn style_set_on_a_group_reaches_what_is_in_it_and_a_name_stays_on_the_group() {
+    let mut session = session();
+    let report = set(&mut session, &[12], "stroke.width", "3");
+    assert_eq!(
+        said(&report)
+            .iter()
+            .map(|(id, property, ..)| (*id, *property))
+            .collect::<Vec<_>>(),
+        // The two shapes in the group; then the line that stops at the
+        // edge of a stroke now wider, aimed afresh, and its label.
+        [
+            (4, "stroke.width"),
+            (13, "stroke.width"),
+            (7, "route"),
+            (10, "label")
+        ]
+    );
+    assert_eq!(read(&session, 12, "stroke.width"), None);
+
+    let report = set(&mut session, &[12], "name", "failure");
+    assert_eq!(
+        said(&report),
+        [(12, "name", "fail".into(), "failure".into())]
+    );
+    assert_eq!(graphic(&session, 4).name, None);
+    // An empty name is no name.
+    set(&mut session, &[12], "name", "");
+    assert_eq!(graphic(&session, 12).name, None);
+}
+
+#[test]
+fn text_is_replaced_in_the_style_it_had() {
+    let mut session = session();
+    let styled = |session: &Session, id: i64| {
+        let rtf = graphic(session, id)
+            .as_shape()
+            .unwrap()
+            .text
+            .rtf
+            .clone()
+            .unwrap();
+        let rich = read_attributed(&rtf).attributed;
+        let attributes = rich.runs[0].attributes.clone();
+        (rich.text, attributes.font, attributes.size)
+    };
+    let (text, font, size) = styled(&session, 3);
+    assert_eq!(text, "Save record");
+
+    let report = set(&mut session, &[3], "text", "Store it \u{2713}\nthen go on");
+    assert_eq!(report.changes.len(), 1);
+    assert_eq!(report.changes[0].before.as_deref(), Some("Save record"));
+    let (new_text, new_font, new_size) = styled(&session, 3);
+    assert_eq!(new_text, "Store it \u{2713}\nthen go on");
+    assert_eq!((new_font, new_size), (font, size));
+
+    set(&mut session, &[3], "font.size", "20");
+    set(&mut session, &[3], "font", "Georgia");
+    set(&mut session, &[3], "text.color", "#336699");
+    set(&mut session, &[3], "text.align", "right");
+    let (text, font, size) = styled(&session, 3);
+    assert_eq!(text, "Store it \u{2713}\nthen go on");
+    assert_eq!((font.as_deref(), size), (Some("Georgia"), Some(20.0)));
+    assert_eq!(read(&session, 3, "text.color").as_deref(), Some("#336699"));
+    assert_eq!(read(&session, 3, "text.align").as_deref(), Some("right"));
+
+    // No text is no text at all, and text can be given to a shape that had
+    // none: it gets OmniGraffle's own defaults.
+    set(&mut session, &[3], "text", "");
+    assert_eq!(graphic(&session, 3).as_shape().unwrap().text.rtf, None);
+    assert_eq!(read(&session, 3, "text").as_deref(), Some(""));
+    set(&mut session, &[3], "text", "Again");
+    assert_eq!(read(&session, 3, "font").as_deref(), Some("HelveticaNeue"));
+    assert_eq!(read(&session, 3, "font.size").as_deref(), Some("16"));
+}
+
+#[test]
+fn what_changes_a_shape_or_a_line_takes_lines_and_labels_with_it() {
+    let mut session = session();
+    let bounds = |session: &Session, id: i64| graphic(session, id).bounds().unwrap();
+    let ends = |session: &Session, id: i64| {
+        let line = graphic(session, id).as_line().unwrap();
+        (line.points[0], *line.points.last().unwrap())
+    };
+
+    // The edges of a shape are properties, and lines follow as for a move.
+    let report = set(&mut session, &[2], "x", "20");
+    assert_eq!(bounds(&session, 2), Rect::new(20.0, 180.0, 120.0, 80.0));
+    assert_eq!(said(&report)[0].1, "position");
+    assert_eq!(ends(&session, 5).1, Point::new(80.0, 220.0));
+    set(&mut session, &[2], "width", "100");
+    assert_eq!(bounds(&session, 2), Rect::new(20.0, 180.0, 100.0, 80.0));
+    assert_eq!(ends(&session, 5).1, Point::new(70.0, 220.0));
+    // A line joined at both ends is where its shapes put it: setting its
+    // place changes nothing. And a line has no size to set.
+    let before = bounds(&session, 5);
+    assert!(set(&mut session, &[5], "y", "100").changes.is_empty());
+    assert_eq!(bounds(&session, 5), before);
+    assert_eq!(
+        try_set(&mut session, &[5], "width", "50"),
+        Err(CommandError::NotSizable {
+            canvas: 0,
+            graphic: 5
+        })
+    );
+
+    // A line that turns straight keeps the ends it stored, the magnet and
+    // the middle of the diamond, since those are what any line stores. Its
+    // route changes, and its label goes with it. (The
+    // diamond is first moved down, so that the orthogonal line has a bend
+    // to lose.)
+    set(&mut session, &[2], "y", "300");
+    let label = bounds(&session, 10);
+    let report = set(&mut session, &[7], "line.type", "straight");
+    let properties: Vec<&str> = said(&report).iter().map(|change| change.1).collect();
+    assert_eq!(properties, ["line.type", "label"]);
+    assert_eq!(ends(&session, 7).0, bounds(&session, 2).center());
+    assert_ne!(bounds(&session, 10), label);
+
+    // A label moved along its line says where it went.
+    let report = set(&mut session, &[10], "label.position", "0.9");
+    let properties: Vec<&str> = said(&report).iter().map(|change| change.1).collect();
+    assert_eq!(properties, ["label.position", "label"]);
+    let report = set(&mut session, &[10], "label.offset", "12");
+    assert_eq!(said(&report).len(), 2);
+}
+
+#[test]
+fn what_cannot_be_set_is_refused_and_says_why() {
+    let (document, _) = open("features/flow.graffle");
+    let original = document.clone();
+    let mut session = Session::new(document);
+
+    // A line has no fill, and a shape no arrowhead.
+    assert_eq!(
+        try_set(&mut session, &[5], "fill.color", "#FF0000"),
+        Err(CommandError::DoesNotApply {
+            canvas: 0,
+            graphic: 5,
+            property: "fill.color",
+            applies: "shapes"
+        })
+    );
+    assert!(matches!(
+        try_set(&mut session, &[1], "head", "Arrow"),
+        Err(CommandError::DoesNotApply { .. })
+    ));
+    // One that does not apply stops the whole command: the shape named
+    // with it is not changed either.
+    assert!(try_set(&mut session, &[1, 5], "fill.color", "#FF0000").is_err());
+    assert!(matches!(
+        try_set(&mut session, &[1], "label.position", "0.5"),
+        Err(CommandError::DoesNotApply { .. })
+    ));
+    assert!(matches!(
+        try_set(&mut session, &[99], "fill.color", "#FF0000"),
+        Err(CommandError::NoSuchGraphic { .. })
+    ));
+
+    let command = |property: &str, value: Value| Command::Set {
+        canvas: 0,
+        graphics: vec![1],
+        property: property.to_owned(),
+        value,
+    };
+    let error = session
+        .apply(&command("fill.colour", Value::Flag(true)))
+        .unwrap_err();
+    assert_eq!(
+        error,
+        CommandError::NoSuchProperty {
+            property: "fill.colour".into(),
+            near: vec!["fill", "fill.color", "fill.color2", "fill.angle"],
+        }
+    );
+    // A value of the wrong kind, or out of range, or naming nothing.
+    for (property, value) in [
+        ("fill.color", Value::Number(3.0)),
+        ("stroke.width", Value::Number(-1.0)),
+        ("stroke.width", Value::Number(f64::NAN)),
+        ("fill", Value::Choice("plaid".into())),
+        ("shape", Value::Choice("Blob".into())),
+        ("head", Value::Choice("Pointy".into())),
+        ("fill.color", Value::Color([0.0, f64::NAN, 0.0, 1.0])),
+    ] {
+        let error = session
+            .apply(&command(property, value.clone()))
+            .unwrap_err();
+        assert!(
+            matches!(error, CommandError::BadValue(_)),
+            "{property} {value:?}"
+        );
+    }
+    assert!(!session.can_undo());
+    assert_eq!(**session.document(), original);
+}
+
+#[test]
+fn a_locked_object_can_only_be_unlocked() {
+    let mut session = session();
+    set(&mut session, &[1], "locked", "yes");
+    assert_eq!(
+        try_set(&mut session, &[1], "fill.color", "#FF0000"),
+        Err(CommandError::Locked {
+            canvas: 0,
+            graphic: 1,
+            layer: false
+        })
+    );
+    assert!(try_set(&mut session, &[1], "x", "5").is_err());
+    set(&mut session, &[1], "locked", "no");
+    set(&mut session, &[1], "fill.color", "#FF0000");
+    assert_eq!(read(&session, 1, "fill.color").as_deref(), Some("#FF0000"));
+}
+
+#[test]
+fn every_property_takes_back_what_it_gives() {
+    // What a property reads from a graphic, set on that graphic, changes
+    // nothing: reading and setting agree on how each value is written.
+    for name in [
+        "features/flow.graffle",
+        "features/flow2.graffle",
+        "probes/strokes2.graffle",
+        "probes/arrows2.graffle",
+    ] {
+        let (document, _) = open(name);
+        for (index, canvas) in document.canvases.iter().enumerate() {
+            let mut graphics = Vec::new();
+            canvas.walk(|graphic, _| graphics.push(graphic.clone()));
+            let locked_layer = canvas.layers.iter().any(|layer| layer.locked);
+            for graphic in graphics.iter().filter(|graphic| !graphic.locked) {
+                for property in PROPERTIES {
+                    let Some(text) = property.read(graphic) else {
+                        continue;
+                    };
+                    // A value the table has no name for cannot be given
+                    // back, and need not be.
+                    if text == "other" || text == "stipple" || text == "marker" {
+                        continue;
+                    }
+                    let value = property.parse(&text).unwrap_or_else(|error| {
+                        panic!("{name} #{} {}: {error}", graphic.id, property.name)
+                    });
+                    let mut session = Session::new(document.clone());
+                    let result = session.apply(&Command::Set {
+                        canvas: index,
+                        graphics: vec![graphic.id],
+                        property: property.name.to_owned(),
+                        value,
+                    });
+                    match result {
+                        Ok(report) => assert!(
+                            report.changes.is_empty(),
+                            "{name} #{} {} = {text:?} changed something: {:?}",
+                            graphic.id,
+                            property.name,
+                            report.changes
+                        ),
+                        Err(CommandError::Locked { .. }) if locked_layer => {}
+                        // A group has edges but its members may not take a
+                        // style; a custom shape is known only to its canvas.
+                        Err(error) => panic!(
+                            "{name} #{} {} = {text:?}: {error}",
+                            graphic.id, property.name
+                        ),
+                    }
+                }
+            }
+        }
+    }
+}

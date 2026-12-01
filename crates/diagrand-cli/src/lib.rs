@@ -1,0 +1,675 @@
+//! The `diagrand` command-line tool.
+//!
+//! The tool is a thin front end over the headless core. Its output is written
+//! for a reader who cannot see the diagram, whether a person at a terminal or
+//! a language model:
+//!
+//! - text first, compact, and the same every time for the same document;
+//! - every object shown with the `#ID` and `@name` the next command needs;
+//! - text taken from a document always inside quotes, as data.
+//!
+//! [`run`] is the whole program, so tests can call it without a process.
+
+mod describe;
+mod discover;
+mod edit;
+mod graph;
+mod info;
+mod raw;
+mod render;
+pub mod text;
+
+use std::ffi::OsString;
+use std::fmt;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use clap::{Parser, Subcommand};
+use diagrand_format::graffle::{GraffleFile, read_graffle_file};
+use diagrand_model::{Canvas, Document, Loaded};
+
+/// Read, inspect, draw and change OmniGraffle documents.
+#[derive(Parser)]
+#[command(name = "diagrand", version, about, max_term_width = 100)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Summarise a document on one screen: format, canvases, object counts, fonts, problems.
+    Info {
+        /// A .graffle, .gstencil or .gtemplate file or package.
+        file: PathBuf,
+    },
+    /// List the canvases, layers and objects of a document, with geometry, style and text.
+    ///
+    /// Objects are listed back to front, so a later line is drawn on top of an earlier one.
+    /// Each line starts with the object's #ID and, if it has one, its @name.
+    Describe {
+        file: PathBuf,
+        /// Describe one canvas, chosen by position (1 is the first) or by title.
+        #[arg(long, value_name = "CANVAS")]
+        canvas: Option<String>,
+        /// List every object, however many there are.
+        #[arg(long)]
+        all: bool,
+        /// Show at most this many characters of each text. 0 shows all of it.
+        #[arg(long, value_name = "CHARS", default_value_t = text::DEFAULT_TEXT_LIMIT)]
+        text_limit: usize,
+    },
+    /// Show a canvas as a graph: the shapes that lines connect, and the lines.
+    ///
+    /// A line runs from its tail (the source) to its head (the destination).
+    Graph {
+        file: PathBuf,
+        /// The canvas, by position (1 is the first) or by title. The first if not given.
+        #[arg(long, value_name = "CANVAS")]
+        canvas: Option<String>,
+        /// Write Graphviz DOT instead of text.
+        #[arg(long)]
+        dot: bool,
+    },
+    /// Show the property list underneath a document, or part of it.
+    ///
+    /// KEYPATH is keys and list positions joined by dots, such as
+    /// Sheets.0.GraphicsList.2.Bounds. List positions count from 0.
+    Raw {
+        file: PathBuf,
+        /// Where to start. The root if not given.
+        keypath: Option<String>,
+        /// How many levels to show below the starting point.
+        #[arg(long, value_name = "LEVELS", default_value_t = 2)]
+        depth: usize,
+        /// Write the whole subtree as JSON.
+        #[arg(long, conflicts_with = "depth")]
+        json: bool,
+    },
+    /// Draw a canvas as a picture: PNG, SVG or PDF.
+    ///
+    /// A canvas of fixed size is drawn whole. Any other is drawn as far as its objects reach.
+    /// The command says what it could not draw as the document asks.
+    Render {
+        file: PathBuf,
+        /// Where to write the picture. A name ending in .png, .svg or .pdf also chooses the format.
+        #[arg(short, long, value_name = "OUT")]
+        output: PathBuf,
+        /// The canvas, by position (1 is the first) or by title. The first if not given.
+        #[arg(long, value_name = "CANVAS")]
+        canvas: Option<String>,
+        /// The kind of picture, when the name of OUT does not say.
+        #[arg(long, value_enum)]
+        format: Option<render::Format>,
+        /// Pixels to the point, for PNG. 2 is twice as sharp.
+        #[arg(long, value_name = "FACTOR", default_value_t = 1.0)]
+        scale: f64,
+        /// Leave the canvas's background out, so the picture is see-through where nothing is drawn.
+        #[arg(long)]
+        transparent: bool,
+        /// Draw layers that are switched off as well.
+        #[arg(long)]
+        hidden_layers: bool,
+    },
+    /// Move objects. Lines attached to them follow, and so do the labels on those lines.
+    ///
+    /// OBJECTS are named as #ID or @name, such as '#3' or @start; several can be given, or
+    /// joined with commas ('#3,#4'). A group moves with everything in it. The document is
+    /// written back in place unless -o names another file.
+    Move {
+        file: PathBuf,
+        /// The objects to move: '#ID' or @name. Quote # in a shell.
+        #[arg(required = true, value_name = "OBJECTS")]
+        objects: Vec<String>,
+        /// How far to move, as DX,DY in points. X grows to the right and Y downward.
+        #[arg(
+            long,
+            value_name = "DX,DY",
+            allow_hyphen_values = true,
+            conflicts_with = "to"
+        )]
+        by: Option<String>,
+        /// Where to move to, as X,Y: the top left corner of the box around the objects goes there.
+        #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
+        to: Option<String>,
+        #[command(flatten)]
+        write: WriteOptions,
+    },
+    /// Give shapes, groups or tables a new width, height or both.
+    ///
+    /// The top left corner stays where it is unless --centered is given. What is inside a
+    /// group is scaled with it. Lines attached to what is resized follow.
+    Resize {
+        file: PathBuf,
+        /// The objects to resize: '#ID' or @name. Quote # in a shell.
+        #[arg(required = true, value_name = "OBJECTS")]
+        objects: Vec<String>,
+        /// The new width, in points.
+        #[arg(long, value_name = "POINTS")]
+        width: Option<f64>,
+        /// The new height, in points.
+        #[arg(long, value_name = "POINTS")]
+        height: Option<f64>,
+        /// Keep the middle where it is, instead of the top left corner.
+        #[arg(long)]
+        centered: bool,
+        #[command(flatten)]
+        write: WriteOptions,
+    },
+    /// Set properties of objects: fill, stroke, text and the rest, each as name=value.
+    ///
+    /// diagrand properties lists the properties. A matter of style set on a group is set on
+    /// everything in it. Text is replaced whole, in the style of its first character.
+    Set {
+        file: PathBuf,
+        /// The objects ('#ID' or @name) and the properties (name=value), in any order.
+        #[arg(required = true, value_name = "OBJECTS and NAME=VALUE")]
+        arguments: Vec<String>,
+        #[command(flatten)]
+        write: WriteOptions,
+    },
+    /// Add a shape, at a place or beside another object.
+    ///
+    /// The shape goes on the canvas's active layer, in front. Beside another object it is
+    /// centred on that object and, unless --width or --height says otherwise, the same size.
+    ///
+    /// Example: diagrand add FILE shape Diamond --text "Valid?" --below @start --name check
+    Add(Box<AddArgs>),
+    /// Draw a line from one object to another, attached at both ends.
+    ///
+    /// The line has an arrowhead at TO. It follows the objects when they move. Properties
+    /// of the line can be set in the same breath, as name=value: line.type=orthogonal.
+    Connect {
+        file: PathBuf,
+        /// The object the line starts from: '#ID' or @name.
+        from: String,
+        /// The object it points to.
+        to: String,
+        /// Properties to set on the line, as name=value.
+        #[arg(value_name = "NAME=VALUE")]
+        settings: Vec<String>,
+        /// Text for a label at the middle of the line.
+        #[arg(long)]
+        label: Option<String>,
+        #[command(flatten)]
+        write: WriteOptions,
+    },
+    /// Delete objects. The labels of deleted lines go with them.
+    ///
+    /// A line that was attached to a deleted object stays, let go at that end.
+    Delete {
+        file: PathBuf,
+        /// The objects to delete: '#ID' or @name. Quote # in a shell.
+        #[arg(required = true, value_name = "OBJECTS")]
+        objects: Vec<String>,
+        #[command(flatten)]
+        write: WriteOptions,
+    },
+    /// Run a script of editing commands on a document, as one change and one write.
+    ///
+    /// Each line of SCRIPT is a command without its file: add, connect, delete, move, resize
+    /// or set, as on the command line. Blank lines and lines beginning with # are skipped.
+    /// Words are split as a shell splits them; inside double quotes \n is a new line.
+    /// If any line cannot be carried out, nothing is written.
+    Apply {
+        file: PathBuf,
+        /// The script: a file, or - to read it from standard input.
+        script: PathBuf,
+        #[command(flatten)]
+        write: WriteOptions,
+    },
+    /// List the properties that set takes, or say more about one.
+    Properties {
+        /// One property, such as fill.color.
+        name: Option<String>,
+    },
+    /// List the names of the built-in shapes.
+    Shapes,
+    /// List the names of the arrowheads.
+    Arrows,
+}
+
+/// What `add` is told.
+#[derive(clap::Args)]
+struct AddArgs {
+    file: PathBuf,
+    /// What to add. So far: shape.
+    #[arg(value_enum)]
+    kind: AddKind,
+    /// The outline, such as Rectangle or Diamond (Rectangle if not given), and any
+    /// properties to set on the new shape, as name=value.
+    #[arg(value_name = "SHAPE and NAME=VALUE")]
+    rest: Vec<String>,
+    /// A name to find the shape by afterwards, as @NAME.
+    #[arg(long)]
+    name: Option<String>,
+    /// The text in the shape.
+    #[arg(long)]
+    text: Option<String>,
+    /// Where its top left corner goes, as X,Y.
+    #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
+    at: Option<String>,
+    /// Put it to the right of this object.
+    #[arg(long, value_name = "OBJECT")]
+    right_of: Option<String>,
+    /// Put it to the left of this object.
+    #[arg(long, value_name = "OBJECT")]
+    left_of: Option<String>,
+    /// Put it below this object.
+    #[arg(long, value_name = "OBJECT")]
+    below: Option<String>,
+    /// Put it above this object.
+    #[arg(long, value_name = "OBJECT")]
+    above: Option<String>,
+    /// How far from that object, in points.
+    #[arg(long, value_name = "POINTS", default_value_t = 40.0)]
+    gap: f64,
+    /// Its width, in points. 120, or that of the object it is beside.
+    #[arg(long, value_name = "POINTS")]
+    width: Option<f64>,
+    /// Its height, in points. 60, or that of the object it is beside.
+    #[arg(long, value_name = "POINTS")]
+    height: Option<f64>,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// The kinds of thing `add` makes.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum AddKind {
+    Shape,
+}
+
+/// What every command that changes a document accepts.
+#[derive(clap::Args)]
+struct WriteOptions {
+    /// The canvas, by position (1 is the first) or by title. The first if not given.
+    #[arg(long, value_name = "CANVAS")]
+    canvas: Option<String>,
+    /// Write the changed document here, and leave FILE as it is.
+    #[arg(short, long, value_name = "OUT")]
+    output: Option<PathBuf>,
+    /// Say what would change, and write nothing.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+impl WriteOptions {
+    fn target<'a>(&'a self, file: &'a Path) -> edit::Target<'a> {
+        edit::Target {
+            file,
+            canvas: self.canvas.as_deref(),
+            output: self.output.as_deref(),
+            dry_run: self.dry_run,
+        }
+    }
+}
+
+/// The document an editing command works on, and where its result goes.
+fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
+    match command {
+        Command::Move { file, write, .. }
+        | Command::Resize { file, write, .. }
+        | Command::Set { file, write, .. }
+        | Command::Connect { file, write, .. }
+        | Command::Delete { file, write, .. } => Some((file, write)),
+        Command::Add(add) => Some((&add.file, &add.write)),
+        _ => None,
+    }
+}
+
+/// Carries out one editing command on a document that is already open, and
+/// returns a few words on what it did. The command's own file and write
+/// options are not looked at: the caller has dealt with those.
+fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure> {
+    match command {
+        Command::Move {
+            objects, by, to, ..
+        } => edit::step_move(edit, objects, by.as_deref(), to.as_deref()),
+        Command::Resize {
+            objects,
+            width,
+            height,
+            centered,
+            ..
+        } => edit::step_resize(edit, objects, *width, *height, *centered),
+        Command::Set { arguments, .. } => edit::step_set(edit, arguments),
+        Command::Add(add) => {
+            let AddArgs {
+                kind: AddKind::Shape,
+                rest,
+                name,
+                text,
+                at,
+                right_of,
+                left_of,
+                below,
+                above,
+                gap,
+                width,
+                height,
+                ..
+            } = &**add;
+            // The first word that is not a setting is the outline.
+            let (settings, names): (Vec<String>, Vec<String>) =
+                rest.iter().cloned().partition(|word| word.contains('='));
+            match names.as_slice() {
+                [] | [_] => edit::step_add_shape(
+                    edit,
+                    names.first().map_or("Rectangle", String::as_str),
+                    name.as_deref(),
+                    text.as_deref(),
+                    &edit::Placement {
+                        at: at.as_deref(),
+                        right_of: right_of.as_deref(),
+                        left_of: left_of.as_deref(),
+                        below: below.as_deref(),
+                        above: above.as_deref(),
+                        gap: *gap,
+                        width: *width,
+                        height: *height,
+                    },
+                    &settings,
+                ),
+                [_, extra, ..] => Err(Failure::new(format!(
+                    "{} is one word too many: a shape has one outline",
+                    text::quote(extra)
+                ))
+                .hint("diagrand add FILE shape Diamond --at 100,200 fill.color=#FFF2CC")),
+            }
+        }
+        Command::Connect {
+            from,
+            to,
+            settings,
+            label,
+            ..
+        } => edit::step_connect(edit, from, to, label.as_deref(), settings),
+        Command::Delete { objects, .. } => edit::step_delete(edit, objects),
+        _ => Err(Failure::new("that command does not change a document")
+            .hint("a script may use: add, connect, delete, move, resize, set")),
+    }
+}
+
+/// `apply`: the commands of a script, one to a line, on one document, as
+/// one change and one write. If any line fails, nothing is written.
+fn apply(
+    file: &Path,
+    script: &Path,
+    write: &WriteOptions,
+    out: &mut String,
+) -> Result<(), Failure> {
+    let source = if script == Path::new("-") {
+        io::read_to_string(io::stdin())
+            .map_err(|error| Failure::new(format!("cannot read the script: {error}")))?
+    } else {
+        std::fs::read_to_string(script).map_err(|error| {
+            Failure::new(format!("cannot read {}: {error}", script.display()))
+                .hint("give the script as a file, or as - to read it from standard input")
+        })?
+    };
+    let target = write.target(file);
+    let mut edit = edit::Edit::open(&target)?;
+    let mut done = 0;
+    for (index, line) in source.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at_line = |failure: Failure| Failure {
+            message: format!("line {}: {}", index + 1, failure.message),
+            hint: failure.hint,
+        };
+        let words = edit::words(line).map_err(|why| at_line(Failure::new(why)))?;
+        let Some((verb, rest)) = words.split_first() else {
+            continue;
+        };
+        // A line is a command without its file: `move @a --by 10,0`.
+        let arguments = [OsString::from("diagrand"), OsString::from(verb)]
+            .into_iter()
+            .chain(std::iter::once(file.as_os_str().to_owned()))
+            .chain(rest.iter().map(OsString::from));
+        let parsed = Cli::try_parse_from(arguments).map_err(|error| {
+            let rendered = error.render().to_string();
+            let first = rendered.lines().next().unwrap_or_default();
+            at_line(
+                Failure::new(first.trim_start_matches("error: ").to_owned())
+                    .hint("a line is a command without its file: add, connect, delete, move, resize or set, as on the command line"),
+            )
+        })?;
+        match destination(&parsed.command) {
+            Some((_, own)) if own.canvas.is_none() && own.output.is_none() && !own.dry_run => {}
+            Some(_) => {
+                return Err(at_line(
+                    Failure::new("--canvas, -o and --dry-run belong to apply, not to a line")
+                        .hint("diagrand apply FILE SCRIPT --canvas 2 --dry-run"),
+                ));
+            }
+            None => {}
+        }
+        step(&parsed.command, &mut edit).map_err(at_line)?;
+        done += 1;
+    }
+    let summary = format!("applied {}", text::count(done, "command", "commands"));
+    edit.finish(&summary, out)
+}
+
+/// Why a command stopped, with advice on what to do instead.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    message: String,
+    hint: Option<String>,
+}
+
+impl Failure {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            hint: None,
+        }
+    }
+
+    pub(crate) fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Self::new(format!("could not write the output: {error}"))
+    }
+}
+
+impl From<fmt::Error> for Failure {
+    fn from(error: fmt::Error) -> Self {
+        Self::new(format!("could not format the output: {error}"))
+    }
+}
+
+/// Runs the tool. `arguments` starts with the program's own name.
+///
+/// Returns the exit status: 0 on success, 1 when the command could not be
+/// carried out, and 2 when the command line itself was wrong.
+pub fn run(
+    arguments: impl IntoIterator<Item = OsString>,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> u8 {
+    let cli = match Cli::try_parse_from(arguments) {
+        Ok(cli) => cli,
+        Err(error) => {
+            // Help and version requests arrive as errors that are not errors.
+            let rendered = error.render().to_string();
+            return if error.use_stderr() {
+                let _ = write!(errors, "{rendered}");
+                2
+            } else {
+                let _ = write!(output, "{rendered}");
+                0
+            };
+        }
+    };
+
+    let mut listing = String::new();
+    let result = match &cli.command {
+        Command::Info { file } => info::run(file, &mut listing),
+        Command::Describe {
+            file,
+            canvas,
+            all,
+            text_limit,
+        } => describe::run(file, canvas.as_deref(), *all, *text_limit, &mut listing),
+        Command::Graph { file, canvas, dot } => {
+            graph::run(file, canvas.as_deref(), *dot, &mut listing)
+        }
+        Command::Raw {
+            file,
+            keypath,
+            depth,
+            json,
+        } => raw::run(file, keypath.as_deref(), *depth, *json, &mut listing),
+        Command::Render {
+            file,
+            output,
+            canvas,
+            format,
+            scale,
+            transparent,
+            hidden_layers,
+        } => render::run(
+            &render::Request {
+                file,
+                output,
+                canvas: canvas.as_deref(),
+                format: *format,
+                scale: *scale,
+                transparent: *transparent,
+                hidden_layers: *hidden_layers,
+            },
+            &mut listing,
+        ),
+        Command::Apply {
+            file,
+            script,
+            write,
+        } => apply(file, script, write, &mut listing),
+        editing @ (Command::Move { .. }
+        | Command::Resize { .. }
+        | Command::Set { .. }
+        | Command::Add(_)
+        | Command::Connect { .. }
+        | Command::Delete { .. }) => match destination(editing) {
+            Some((file, write)) => edit::run(&write.target(file), &mut listing, |edit| {
+                step(editing, edit)
+            }),
+            None => Ok(()),
+        },
+        Command::Properties { name } => discover::run_properties(name.as_deref(), &mut listing),
+        Command::Shapes => discover::run_shapes(&mut listing),
+        Command::Arrows => discover::run_arrows(&mut listing),
+    };
+
+    let result = result.and_then(|()| Ok(output.write_all(listing.as_bytes())?));
+    match result {
+        Ok(()) => 0,
+        Err(failure) => {
+            let _ = writeln!(errors, "error: {}", failure.message);
+            if let Some(hint) = failure.hint {
+                let _ = writeln!(errors, "hint: {hint}");
+            }
+            1
+        }
+    }
+}
+
+/// The name a listing gives a file: its last component.
+pub(crate) fn display_name(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    // A file name is document text too, as far as a reader of the output goes.
+    let quoted = text::quote(&name);
+    if quoted.len() == name.len() + 2 {
+        name
+    } else {
+        quoted
+    }
+}
+
+/// Reads a file as a container, without interpreting the document in it.
+pub(crate) fn open_file(path: &Path) -> Result<GraffleFile, Failure> {
+    read_graffle_file(path).map_err(|error| {
+        let failure = Failure::new(format!("cannot open {}: {error}", path.display()));
+        if path.exists() {
+            failure.hint("Diagrand reads .graffle, .gstencil and .gtemplate documents")
+        } else {
+            failure.hint("check the path; a name with spaces needs quotes")
+        }
+    })
+}
+
+/// Reads a file as a document.
+pub(crate) fn open_document(path: &Path) -> Result<(GraffleFile, Loaded), Failure> {
+    let file = open_file(path)?;
+    let loaded = Document::from_plist(&file.data)
+        .map_err(|error| Failure::new(format!("cannot read {}: {error}", path.display())))?;
+    Ok((file, loaded))
+}
+
+/// Finds the canvas a `--canvas` option names: a position counting from 1,
+/// or a title. Returns its position counting from 0.
+pub(crate) fn choose_canvas(document: &Document, choice: Option<&str>) -> Result<usize, Failure> {
+    let listing = || {
+        let titles: Vec<String> = document
+            .canvases
+            .iter()
+            .enumerate()
+            .map(|(index, canvas)| format!("{} {}", index + 1, text::quote(&canvas.name)))
+            .collect();
+        format!("the canvases are: {}", titles.join(", "))
+    };
+    if document.canvases.is_empty() {
+        return Err(Failure::new("the document has no canvases"));
+    }
+    let Some(choice) = choice else {
+        return Ok(0);
+    };
+
+    let by_title: Vec<usize> = document
+        .canvases
+        .iter()
+        .enumerate()
+        .filter(|(_, canvas)| canvas.name == choice)
+        .map(|(index, _)| index)
+        .collect();
+    match by_title.as_slice() {
+        [index] => return Ok(*index),
+        [] => {}
+        _ => {
+            return Err(Failure::new(format!(
+                "{} canvases are titled {}",
+                by_title.len(),
+                text::quote(choice)
+            ))
+            .hint(format!("choose by position instead; {}", listing())));
+        }
+    }
+    match choice.parse::<usize>() {
+        Ok(position) if (1..=document.canvases.len()).contains(&position) => Ok(position - 1),
+        Ok(position) => Err(Failure::new(format!(
+            "there is no canvas {position}; the document has {}",
+            document.canvases.len()
+        ))
+        .hint(listing())),
+        Err(_) => Err(
+            Failure::new(format!("no canvas is titled {}", text::quote(choice))).hint(listing()),
+        ),
+    }
+}
+
+/// How a canvas is introduced in a listing: `canvas 2 "Network"`.
+pub(crate) fn canvas_heading(index: usize, canvas: &Canvas) -> String {
+    format!("canvas {} {}", index + 1, text::quote(&canvas.name))
+}

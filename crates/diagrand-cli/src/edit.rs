@@ -1,0 +1,817 @@
+//! Commands that change a document: `move`, `resize`, `set`, `add`,
+//! `connect` and `delete`.
+//!
+//! Each one opens the document, works out which objects are meant, applies
+//! commands to a session, says exactly what changed, and writes the
+//! document back: in place unless `-o` names another file, and not at all
+//! with `--dry-run`. Nothing is written if nothing changed or anything
+//! failed.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use diagrand_engine::properties;
+use diagrand_engine::save::file_for;
+use diagrand_engine::session::{ChangeReport, Command, Session};
+use diagrand_format::graffle::{Container, GraffleFile, write_graffle_file};
+use diagrand_model::{Canvas, Graphic, Rect, Vec2};
+
+use crate::describe::{one_line, reference};
+use crate::text::{count, handle, number, quote_limited};
+use crate::{Failure, canvas_heading, choose_canvas, display_name, open_document};
+
+/// What every editing command is told: which document and canvas, and
+/// where the result goes.
+pub(crate) struct Target<'a> {
+    pub file: &'a Path,
+    pub canvas: Option<&'a str>,
+    pub output: Option<&'a Path>,
+    pub dry_run: bool,
+}
+
+/// A document open for editing.
+pub(crate) struct Edit<'a> {
+    target: &'a Target<'a>,
+    original: GraffleFile,
+    session: Session,
+    /// The document as it was opened, to describe what is taken away.
+    before: std::sync::Arc<diagrand_model::Document>,
+    /// The canvas being edited, counting from 0.
+    canvas: usize,
+    report: ChangeReport,
+    /// What to suggest when the engine refuses a value, which depends on
+    /// what the command was doing.
+    on_bad_value: &'static str,
+}
+
+impl<'a> Edit<'a> {
+    pub(crate) fn open(target: &'a Target<'a>) -> Result<Self, Failure> {
+        let (original, loaded) = open_document(target.file)?;
+        let canvas = choose_canvas(&loaded.document, target.canvas)?;
+        let session = Session::new(loaded.document);
+        Ok(Self {
+            target,
+            original,
+            before: session.document().clone(),
+            session,
+            canvas,
+            report: ChangeReport::default(),
+            on_bad_value: "give plain numbers, in points",
+        })
+    }
+
+    fn canvas(&self) -> &Canvas {
+        &self.session.document().canvases[self.canvas]
+    }
+
+    fn apply(&mut self, command: &Command) -> Result<(), Failure> {
+        let report = self.session.apply(command).map_err(|error| {
+            let hint = match &error {
+                diagrand_engine::session::CommandError::BadValue(_) => self.on_bad_value.to_owned(),
+                other => advice(other),
+            };
+            Failure::new(error.to_string()).hint(hint)
+        })?;
+        self.report.changes.extend(report.changes);
+        Ok(())
+    }
+
+    /// Says what changed and writes the document, unless there is nothing
+    /// to write or the command asked for a dry run.
+    pub(crate) fn finish(self, summary: &str, out: &mut String) -> Result<(), Failure> {
+        let canvas = self.canvas();
+        writeln!(
+            out,
+            "{} — {}",
+            display_name(self.target.file),
+            canvas_heading(self.canvas, canvas)
+        )?;
+        if self.report.changes.is_empty() {
+            writeln!(out, "nothing to change; nothing written")?;
+            return Ok(());
+        }
+        let followed = |property: &str| {
+            self.report
+                .changes
+                .iter()
+                .filter(|change| change.property == property)
+                .count()
+        };
+        write!(out, "{summary}")?;
+        let (lines, labels) = (followed("route"), followed("label"));
+        if lines + labels > 0 {
+            let mut parts = Vec::new();
+            if lines > 0 {
+                parts.push(count(lines, "line", "lines"));
+            }
+            if labels > 0 {
+                parts.push(count(labels, "label", "labels"));
+            }
+            write!(out, "; {} followed", parts.join(" and "))?;
+        }
+        writeln!(out)?;
+        for change in &self.report.changes {
+            // What was made is described as a listing would describe it,
+            // and what was taken away as it was.
+            if let (Some(id), "created" | "removed") = (change.graphic, change.property) {
+                let (mark, from) = if change.property == "created" {
+                    ("+", canvas)
+                } else {
+                    ("-", &*self.before.canvases[self.canvas])
+                };
+                let line = from.find(id).map_or_else(|| format!("#{id}"), one_line);
+                writeln!(out, "  {mark} {line}")?;
+                continue;
+            }
+            if change.property == "attachment" {
+                let name = change
+                    .graphic
+                    .and_then(|id| canvas.find(id))
+                    .map_or_else(String::new, one_line);
+                writeln!(out, "  ~ {name}  (let go of what was deleted)")?;
+                continue;
+            }
+            let name = change
+                .graphic
+                .and_then(|id| canvas.find(id))
+                .map_or_else(|| "the canvas".to_owned(), reference);
+            let what = match change.property {
+                "route" => "line now runs",
+                "label" => "label at",
+                other => other,
+            };
+            // What a property holds may be text from the document, or text
+            // just given: either way it is shown as data, in quotes.
+            let is_text = properties::find(change.property).is_some_and(|property| {
+                matches!(
+                    property.kind,
+                    properties::Kind::Text | properties::Kind::ShapeName
+                )
+            });
+            let show = |value: Option<&str>| match value {
+                None => "nothing".to_owned(),
+                Some(value) if is_text => quote_limited(value, crate::text::DEFAULT_TEXT_LIMIT).0,
+                Some(value) => value.to_owned(),
+            };
+            let before = show(change.before.as_deref());
+            let after = show(change.after.as_deref());
+            if change.property == "route" {
+                writeln!(out, "  ~ {name}  {what} {after}  (was {before})")?;
+            } else {
+                writeln!(out, "  ~ {name}  {what} {before} → {after}")?;
+            }
+        }
+
+        if self.target.dry_run {
+            writeln!(out, "dry run: nothing written")?;
+            return Ok(());
+        }
+        let mut file = file_for(&self.original, self.session.document());
+        let to = self.target.output.unwrap_or(self.target.file);
+        let mut note = String::new();
+        if file.form.container == Container::Package {
+            if self.target.output.is_none() {
+                return Err(Failure::new(format!(
+                    "{} is a package, and Diagrand cannot write packages yet",
+                    self.target.file.display()
+                ))
+                .hint("write a zipped copy instead with -o NAME.graffle, or see the effect with --dry-run"));
+            }
+            file.form.container = Container::Zip;
+            note.push_str(", as a zipped document");
+        }
+        write_graffle_file(&file, to)
+            .map_err(|error| Failure::new(format!("cannot write {}: {error}", to.display())))?;
+        match self.target.output {
+            Some(_) => writeln!(
+                out,
+                "wrote {}{note}; {} is unchanged",
+                display_name(to),
+                display_name(self.target.file)
+            )?,
+            None => writeln!(out, "wrote {}{note}", display_name(to))?,
+        }
+        Ok(())
+    }
+}
+
+/// What to do about a command the engine refused.
+fn advice(error: &diagrand_engine::session::CommandError) -> String {
+    use diagrand_engine::session::CommandError as E;
+    match error {
+        E::NoSuchCanvas { .. } => "diagrand info FILE lists the canvases".into(),
+        E::NoSuchGraphic { .. } => {
+            "diagrand describe FILE lists the objects with their #IDs".into()
+        }
+        E::Locked { layer: true, .. } => {
+            "objects on a locked layer cannot be changed; choose objects on another layer".into()
+        }
+        E::Locked { .. } => "a locked object cannot be changed; leave it out".into(),
+        E::IsLabel { line, .. } => {
+            format!("move line #{line}, or the shapes it joins, and the label follows")
+        }
+        E::NotSizable { .. } => {
+            "a line runs between its ends; move or resize the shapes it joins".into()
+        }
+        E::UnknownKind { .. } => "leave it out; Diagrand keeps it as it is".into(),
+        E::LayerLocked { .. } => {
+            "new objects go on the canvas's active layer; diagrand describe FILE shows the layers"
+                .into()
+        }
+        E::DoesNotApply { property, .. } => {
+            format!("diagrand properties {property} says what it applies to")
+        }
+        E::NoSuchProperty { near, .. } => {
+            let shown: Vec<&str> = near.iter().take(12).copied().collect();
+            let more = near.len().saturating_sub(shown.len());
+            let tail = if more > 0 {
+                format!(" and {more} more; diagrand properties lists them all")
+            } else {
+                String::new()
+            };
+            format!("did you mean one of: {}{tail}", shown.join(", "))
+        }
+        E::BadValue(_) => "give plain numbers, in points".into(),
+    }
+}
+
+/// Finds the objects named on a command line. Each argument is `#ID` or
+/// `@name`, or several of those separated by commas. Returns their IDs in
+/// the order given, each once.
+pub(crate) fn resolve(canvas: &Canvas, objects: &[String]) -> Result<Vec<i64>, Failure> {
+    let mut named: Vec<(&Graphic, &str)> = Vec::new();
+    let mut all: Vec<&Graphic> = Vec::new();
+    canvas.walk(|graphic, _| {
+        all.push(graphic);
+        if let Some(name) = graphic.name.as_deref() {
+            named.push((graphic, name));
+        }
+    });
+    let how = "name objects as #ID or @name, such as '#3' or @start; several can be joined \
+               with commas ('#3,#4'). In a shell, quote # so that it is not read as a comment";
+    let by_name = |name: &str| -> Result<i64, Failure> {
+        let matches: Vec<&Graphic> = named
+            .iter()
+            .filter(|(_, candidate)| *candidate == name)
+            .map(|(graphic, _)| *graphic)
+            .collect();
+        match matches.as_slice() {
+            [one] => Ok(one.id),
+            [] => {
+                let mut names: Vec<String> = named.iter().map(|(_, name)| handle(name)).collect();
+                names.sort();
+                names.dedup();
+                let known = if names.is_empty() {
+                    "no object on this canvas has a name; use #IDs".to_owned()
+                } else {
+                    let shown: Vec<&str> = names.iter().take(12).map(String::as_str).collect();
+                    let more = names.len().saturating_sub(shown.len());
+                    let tail = if more > 0 {
+                        format!(" and {more} more")
+                    } else {
+                        String::new()
+                    };
+                    format!("the names on this canvas are: {}{tail}", shown.join(" "))
+                };
+                Err(Failure::new(format!("no object is named {}", handle(name))).hint(known))
+            }
+            several => {
+                let ids: Vec<String> = several.iter().map(|g| format!("#{}", g.id)).collect();
+                Err(Failure::new(format!(
+                    "{} objects are named {}",
+                    several.len(),
+                    handle(name)
+                ))
+                .hint(format!("choose by ID instead: {}", ids.join(" "))))
+            }
+        }
+    };
+
+    let mut ids = Vec::new();
+    let mut add = |id: i64| {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    };
+    for argument in objects {
+        let argument = argument.trim();
+        // A name may itself hold commas or spaces: try the whole argument
+        // as one name first.
+        if let Some(name) = argument.strip_prefix('@')
+            && named.iter().any(|(_, candidate)| *candidate == name)
+        {
+            add(by_name(name)?);
+            continue;
+        }
+        for token in argument.split(',').map(str::trim) {
+            if let Some(digits) = token.strip_prefix('#') {
+                let id: i64 = digits.parse().map_err(|_| {
+                    Failure::new(format!(
+                        "{} is not an object's ID",
+                        crate::text::quote(token)
+                    ))
+                    .hint(how)
+                })?;
+                if !all.iter().any(|graphic| graphic.id == id) {
+                    return Err(
+                        Failure::new(format!("there is no object #{id} on this canvas"))
+                            .hint("diagrand describe FILE lists the objects with their #IDs"),
+                    );
+                }
+                add(id);
+            } else if let Some(name) = token.strip_prefix('@') {
+                add(by_name(name)?);
+            } else {
+                return Err(Failure::new(format!(
+                    "{} does not name an object",
+                    crate::text::quote(token)
+                ))
+                .hint(how));
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// Reads two numbers written `X,Y`.
+fn pair(text: &str, what: &str) -> Result<(f64, f64), Failure> {
+    let wrong = || {
+        Failure::new(format!("{} is not {what}", crate::text::quote(text)))
+            .hint("write two numbers with a comma between, such as 40,0 or -12.5,30")
+    };
+    let (x, y) = text.split_once(',').ok_or_else(wrong)?;
+    let x: f64 = x.trim().parse().map_err(|_| wrong())?;
+    let y: f64 = y.trim().parse().map_err(|_| wrong())?;
+    if x.is_finite() && y.is_finite() {
+        Ok((x, y))
+    } else {
+        Err(wrong())
+    }
+}
+
+/// The box around some graphics.
+fn extent(canvas: &Canvas, ids: &[i64]) -> Option<Rect> {
+    ids.iter()
+        .filter_map(|&id| canvas.find(id).and_then(Graphic::bounds))
+        .reduce(|all, bounds| all.union(&bounds))
+}
+
+/// `move`: by a distance, or so that the corner of the box around the
+/// objects comes to a place.
+pub(crate) fn step_move(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    by: Option<&str>,
+    to: Option<&str>,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    let by = match (by, to) {
+        (Some(by), None) => {
+            let (x, y) = pair(by, "a distance")?;
+            Vec2::new(x, y)
+        }
+        (None, Some(to)) => {
+            let (x, y) = pair(to, "a place")?;
+            let from = extent(edit.canvas(), &ids)
+                .ok_or_else(|| Failure::new("those objects have no place to move from"))?;
+            Vec2::new(x - from.x, y - from.y)
+        }
+        _ => {
+            return Err(Failure::new("give either --by or --to").hint(
+                "--by 40,0 moves 40 points right; --to 100,200 puts the top left corner there",
+            ));
+        }
+    };
+    edit.apply(&Command::Move {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        by,
+    })?;
+    let summary = format!(
+        "moved {} by ({},{})",
+        count(ids.len(), "object", "objects"),
+        number(by.x),
+        number(by.y)
+    );
+    Ok(summary)
+}
+
+/// `resize`: to a width, a height or both, keeping the top left corner
+/// where it is, or the middle.
+pub(crate) fn step_resize(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    width: Option<f64>,
+    height: Option<f64>,
+    centered: bool,
+) -> Result<String, Failure> {
+    if width.is_none() && height.is_none() {
+        return Err(Failure::new("give --width, --height or both")
+            .hint("diagrand resize FILE '#3' --width 200 --height 80"));
+    }
+    let ids = resolve(edit.canvas(), objects)?;
+    for &id in &ids {
+        let Some(old) = edit.canvas().find(id).and_then(Graphic::bounds) else {
+            return Err(Failure::new(format!("object #{id} has no size to change")));
+        };
+        let (new_width, new_height) = (width.unwrap_or(old.width), height.unwrap_or(old.height));
+        let bounds = if centered {
+            let center = old.center();
+            Rect::new(
+                center.x - new_width / 2.0,
+                center.y - new_height / 2.0,
+                new_width,
+                new_height,
+            )
+        } else {
+            Rect::new(old.x, old.y, new_width, new_height)
+        };
+        edit.apply(&Command::SetBounds {
+            canvas: edit.canvas,
+            graphic: id,
+            bounds,
+        })?;
+    }
+    let size = match (width, height) {
+        (Some(width), Some(height)) => format!("{}×{}", number(width), number(height)),
+        (Some(width), None) => format!("{} wide", number(width)),
+        (None, Some(height)) => format!("{} high", number(height)),
+        (None, None) => String::new(),
+    };
+    let summary = format!(
+        "resized {} to {size}{}",
+        count(ids.len(), "object", "objects"),
+        if centered { ", about the middle" } else { "" }
+    );
+    Ok(summary)
+}
+
+/// `set`: one or more properties, each as `name=value`, on some objects.
+/// The arguments are taken apart here: one that reads `name=value` and does
+/// not begin with `#` or `@` is a property, and the rest name objects.
+pub(crate) fn step_set(edit: &mut Edit<'_>, arguments: &[String]) -> Result<String, Failure> {
+    let example = "diagrand set FILE '#3' fill.color=#DAE8FC stroke.width=2";
+    let mut objects = Vec::new();
+    let mut assignments = Vec::new();
+    for argument in arguments {
+        let names_object = argument.starts_with('#') || argument.starts_with('@');
+        match argument.split_once('=') {
+            Some((name, value)) if !names_object => assignments.push((name.trim(), value)),
+            _ => objects.push(argument.clone()),
+        }
+    }
+    if objects.is_empty() {
+        return Err(Failure::new("no objects were named").hint(example));
+    }
+    if assignments.is_empty() {
+        return Err(Failure::new("nothing was given to set")
+            .hint(format!("give properties as name=value: {example}")));
+    }
+
+    let ids = resolve(edit.canvas(), &objects)?;
+    let mut names = Vec::new();
+    for (name, text) in assignments {
+        let Some(property) = properties::find(name) else {
+            let error = diagrand_engine::session::CommandError::NoSuchProperty {
+                property: name.to_owned(),
+                near: properties::suggestions(name),
+            };
+            return Err(Failure::new(format!(
+                "there is no property called {}",
+                crate::text::quote(name)
+            ))
+            .hint(advice(&error)));
+        };
+        let value = property.parse(text).map_err(|why| {
+            Failure::new(why).hint(format!("diagrand properties {name} says more"))
+        })?;
+        edit.on_bad_value = "diagrand properties lists what each property takes";
+        edit.apply(&Command::Set {
+            canvas: edit.canvas,
+            graphics: ids.clone(),
+            property: property.name.to_owned(),
+            value,
+        })?;
+        if !names.contains(&property.name) {
+            names.push(property.name);
+        }
+    }
+    let summary = format!(
+        "set {} on {}",
+        names.join(", "),
+        count(ids.len(), "object", "objects")
+    );
+    Ok(summary)
+}
+
+/// Where a new shape goes: at a place, or beside another object.
+pub(crate) struct Placement<'a> {
+    pub at: Option<&'a str>,
+    pub right_of: Option<&'a str>,
+    pub left_of: Option<&'a str>,
+    pub below: Option<&'a str>,
+    pub above: Option<&'a str>,
+    pub gap: f64,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+}
+
+/// The size a new shape has when nothing says otherwise.
+const DEFAULT_SIZE: (f64, f64) = (120.0, 60.0);
+
+impl Placement<'_> {
+    /// The bounds of the new shape. Beside another object it is centred on
+    /// that object's middle and, unless a size is given, as large.
+    fn bounds(&self, canvas: &Canvas) -> Result<Rect, Failure> {
+        let example = "--at 100,200, or --right-of @start, --left-of, --below, --above '#3'";
+        let beside = [
+            (self.right_of, (1.0, 0.0)),
+            (self.left_of, (-1.0, 0.0)),
+            (self.below, (0.0, 1.0)),
+            (self.above, (0.0, -1.0)),
+        ];
+        let mut given = beside
+            .iter()
+            .filter_map(|(object, way)| object.map(|o| (o, *way)));
+        let relative = given.next();
+        if given.next().is_some() || (relative.is_some() && self.at.is_some()) {
+            return Err(Failure::new("say where the shape goes in one way only").hint(example));
+        }
+        if !(self.gap.is_finite() && self.gap >= 0.0) {
+            return Err(Failure::new("--gap must be a distance of nought or more"));
+        }
+        match (relative, self.at) {
+            (Some((object, (across, down))), _) => {
+                let ids = resolve(canvas, &[object.to_owned()])?;
+                let near = extent(canvas, &ids)
+                    .ok_or_else(|| Failure::new("that object has no place to be beside"))?;
+                let width = self.width.unwrap_or(near.width);
+                let height = self.height.unwrap_or(near.height);
+                let center = near.center();
+                // Half of each, and the gap, along the way; centred across it.
+                let x = center.x + across * (near.width / 2.0 + self.gap + width / 2.0);
+                let y = center.y + down * (near.height / 2.0 + self.gap + height / 2.0);
+                Ok(Rect::new(x - width / 2.0, y - height / 2.0, width, height))
+            }
+            (None, Some(at)) => {
+                let (x, y) = pair(at, "a place")?;
+                Ok(Rect::new(
+                    x,
+                    y,
+                    self.width.unwrap_or(DEFAULT_SIZE.0),
+                    self.height.unwrap_or(DEFAULT_SIZE.1),
+                ))
+            }
+            (None, None) => Err(Failure::new("say where the shape goes").hint(example)),
+        }
+    }
+}
+
+/// Applies `name=value` settings to graphics just made.
+fn apply_settings(edit: &mut Edit<'_>, ids: &[i64], settings: &[String]) -> Result<(), Failure> {
+    for setting in settings {
+        let Some((name, text)) = setting.split_once('=') else {
+            return Err(
+                Failure::new(format!("{} is not a setting", crate::text::quote(setting)))
+                    .hint("give properties as name=value, such as fill.color=#DAE8FC"),
+            );
+        };
+        let name = name.trim();
+        let Some(property) = properties::find(name) else {
+            let near = properties::suggestions(name);
+            let shown: Vec<&str> = near.iter().take(12).copied().collect();
+            return Err(Failure::new(format!(
+                "there is no property called {}",
+                crate::text::quote(name)
+            ))
+            .hint(format!("did you mean one of: {}", shown.join(", "))));
+        };
+        let value = property.parse(text).map_err(|why| {
+            Failure::new(why).hint(format!("diagrand properties {name} says more"))
+        })?;
+        edit.on_bad_value = "diagrand properties lists what each property takes";
+        edit.apply(&Command::Set {
+            canvas: edit.canvas,
+            graphics: ids.to_vec(),
+            property: property.name.to_owned(),
+            value,
+        })?;
+    }
+    Ok(())
+}
+
+/// The IDs a report says were created, in order.
+fn created(report: &ChangeReport) -> Vec<i64> {
+    report
+        .changes
+        .iter()
+        .filter(|change| change.property == "created")
+        .filter_map(|change| change.graphic)
+        .collect()
+}
+
+/// What `finish` should say of things just made: only that they were made.
+/// How each came to look as it does is not news.
+fn only_what_was_made(report: &mut ChangeReport, made: &[i64]) {
+    report.changes.retain(|change| {
+        change.property == "created" || !change.graphic.is_some_and(|id| made.contains(&id))
+    });
+}
+
+/// `add shape`: one shape, at a place or beside another object.
+pub(crate) fn step_add_shape(
+    edit: &mut Edit<'_>,
+    shape: &str,
+    name: Option<&str>,
+    text: Option<&str>,
+    placement: &Placement<'_>,
+    settings: &[String],
+) -> Result<String, Failure> {
+    edit.on_bad_value = "diagrand shapes lists the shapes; a size is a number greater than nought";
+    let bounds = placement.bounds(edit.canvas())?;
+    let mut taken = false;
+    if let Some(name) = name {
+        edit.canvas().walk(|graphic, _| {
+            taken |= graphic.name.as_deref() == Some(name);
+        });
+    }
+    if let Some(name) = name.filter(|_| taken) {
+        return Err(
+            Failure::new(format!("an object is already named {}", handle(name)))
+                .hint("names are how objects are found again; choose another"),
+        );
+    }
+    edit.apply(&Command::AddShape {
+        canvas: edit.canvas,
+        shape: shape.to_owned(),
+        bounds,
+        name: name.map(str::to_owned),
+        text: text.map(str::to_owned),
+    })?;
+    let made = created(&edit.report);
+    apply_settings(edit, &made, settings)?;
+    only_what_was_made(&mut edit.report, &made);
+    Ok("added 1 shape".to_owned())
+}
+
+/// `connect`: a line from one object to another, attached at both ends.
+pub(crate) fn step_connect(
+    edit: &mut Edit<'_>,
+    from: &str,
+    to: &str,
+    label: Option<&str>,
+    settings: &[String],
+) -> Result<String, Failure> {
+    let one = |object: &str, edit: &Edit<'_>| -> Result<i64, Failure> {
+        match resolve(edit.canvas(), &[object.to_owned()])?.as_slice() {
+            [id] => Ok(*id),
+            _ => Err(Failure::new(format!(
+                "{} names more than one object",
+                crate::text::quote(object)
+            ))
+            .hint("a line joins one object to one other: diagrand connect FILE @start '#3'")),
+        }
+    };
+    let (tail, head) = (one(from, edit)?, one(to, edit)?);
+    edit.on_bad_value = "a line joins two different shapes, groups or tables";
+    edit.apply(&Command::Connect {
+        canvas: edit.canvas,
+        tail,
+        head,
+        label: label.map(str::to_owned),
+    })?;
+    let made = created(&edit.report);
+    // Settings are for the line; its label keeps its own look.
+    apply_settings(edit, &made[..1.min(made.len())], settings)?;
+    only_what_was_made(&mut edit.report, &made);
+    let summary = if made.len() > 1 {
+        "added 1 line and its label"
+    } else {
+        "added 1 line"
+    };
+    Ok(summary.to_owned())
+}
+
+/// `delete`: objects, with the labels of any lines among them.
+pub(crate) fn step_delete(edit: &mut Edit<'_>, objects: &[String]) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.apply(&Command::Delete {
+        canvas: edit.canvas,
+        graphics: ids,
+    })?;
+    let removed = edit
+        .report
+        .changes
+        .iter()
+        .filter(|change| change.property == "removed")
+        .count();
+    let summary = format!("deleted {}", count(removed, "object", "objects"));
+    Ok(summary)
+}
+
+/// Opens a document, carries out one step on it, says what changed and
+/// writes it.
+pub(crate) fn run(
+    target: &Target<'_>,
+    out: &mut String,
+    step: impl FnOnce(&mut Edit<'_>) -> Result<String, Failure>,
+) -> Result<(), Failure> {
+    let mut edit = Edit::open(target)?;
+    let summary = step(&mut edit)?;
+    edit.finish(&summary, out)
+}
+
+/// Splits a line of a script into words, as a shell would: at spaces, but
+/// not inside quotes. Inside double quotes a backslash makes the next
+/// character plain, and `\n` and `\t` are a new line and a tab, so that
+/// text of several lines can be written on one.
+pub(crate) fn words(line: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut started = false;
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '\'' => {
+                started = true;
+                loop {
+                    match characters.next() {
+                        Some('\'') => break,
+                        Some(inside) => word.push(inside),
+                        None => return Err("a ' is not closed".to_owned()),
+                    }
+                }
+            }
+            '"' => {
+                started = true;
+                loop {
+                    match characters.next() {
+                        Some('"') => break,
+                        Some('\\') => match characters.next() {
+                            Some('n') => word.push('\n'),
+                            Some('t') => word.push('\t'),
+                            Some(escaped) => word.push(escaped),
+                            None => return Err("a \" is not closed".to_owned()),
+                        },
+                        Some(inside) => word.push(inside),
+                        None => return Err("a \" is not closed".to_owned()),
+                    }
+                }
+            }
+            '\\' => {
+                started = true;
+                match characters.next() {
+                    Some(escaped) => word.push(escaped),
+                    None => return Err("a \\ at the end of the line escapes nothing".to_owned()),
+                }
+            }
+            space if space.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            other => {
+                started = true;
+                word.push(other);
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    Ok(words)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words;
+
+    #[test]
+    fn a_line_is_split_as_a_shell_would_split_it() {
+        let split = |line: &str| words(line).unwrap();
+        assert_eq!(split("move @a --by 10,0"), ["move", "@a", "--by", "10,0"]);
+        assert_eq!(
+            split("  set   '#3'  text=\"Two words\"  "),
+            ["set", "#3", "text=Two words"]
+        );
+        assert_eq!(
+            split(r#"add shape --text "Line one\nLine \"two\"" --name 'it''s'"#),
+            [
+                "add",
+                "shape",
+                "--text",
+                "Line one\nLine \"two\"",
+                "--name",
+                "its"
+            ]
+        );
+        assert_eq!(split(r"set @a name=a\ b"), ["set", "@a", "name=a b"]);
+        assert_eq!(split("set @a text=''"), ["set", "@a", "text="]);
+        assert_eq!(split(""), Vec::<String>::new());
+        assert_eq!(split("   "), Vec::<String>::new());
+        assert!(words("set @a text='open").is_err());
+        assert!(words("set @a text=\"open").is_err());
+        assert!(words("set @a text=\\").is_err());
+    }
+}

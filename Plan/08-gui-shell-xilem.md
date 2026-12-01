@@ -20,7 +20,7 @@ needed**.
 
 ## What is built
 
-`crates/diagrat-app` is the window, on Xilem's `main` at commit `0703de27`
+`crates/diagrand-app` is the window, on Xilem's `main` at commit `0703de27`
 (30 November 2026), pinned in the workspace `Cargo.toml`. It is a viewer:
 
 - `replay.rs` passes a display list to the toolkit's painter. Fills, strokes, gradients, clips, images and glyph runs each map to one call, as hoped.
@@ -29,20 +29,20 @@ needed**.
 - `work.rs` is everything slow: reading a document, drawing a canvas, writing a picture, and waiting on a file dialog. The window sends a request and hears back with a reply; meanwhile it stays free to move and repaint. Fonts are found there too, the first time text is set. A drawing carries a number, so that one that comes back for a document since closed or a setting since changed is dropped.
 - Only the items in view are passed to the painter. Each item's extent is worked out once for a picture.
 
-`crates/diagrat-ui-kit` has begun, with what the viewer needed:
+`crates/diagrand-ui-kit` has begun, with what the viewer needed:
 
 - **Commands as data** (`command.rs`, no toolkit types): a `Menu` of `Entry`s, each with a label, a `Shortcut`, whether it can be run now and whether it is checked. One description feeds the menu bar in the window, the system's menu bar and the table of shortcuts. A shortcut names a "primary" modifier, which is Command on a Mac and Control elsewhere.
 - **`shortcuts`**: a widget at the root of the window. The toolkit sends a key to the focused widget and then outward to the root, and to the root alone when nothing has the focus; so the root sees exactly the keys nothing inside wanted. A shortcut whose command is switched off is still swallowed.
 - **`menu_bar`**: a menu bar drawn in the window, for Linux. A title opens its menu in the toolkit's subwindow layer; a click or a press dragged to a row runs it; moving along the bar changes menu; arrows, Return and Escape work while a menu is open. Check marks, separators and dimmed rows are drawn. Submenus are to do.
-- **`NativeMenus`** (macOS): the same menus built as the system's through `muda`, between an application menu and a Window menu. The system's menu bar belongs to no window, so it shows the menus of the window in front and what is chosen there is run in that window; the root widget of each window reports when its window comes to the front (`Shortcuts::on_focus`). Every window listens for the menu bar's choices, one at a time, so that closing a window leaves the menus heard. The system runs their shortcuts, so on a Mac the root widget is given only the keys that are in no menu (the arrows). `DIAGRAT_MENUS=window` shows the in-window bar on a Mac instead, to look at it there.
+- **`NativeMenus`** (macOS): the same menus built as the system's through `muda`, between an application menu and a Window menu. The system's menu bar belongs to no window, so it shows the menus of the window in front and what is chosen there is run in that window; the root widget of each window reports when its window comes to the front (`Shortcuts::on_focus`). Every window listens for the menu bar's choices, one at a time, so that closing a window leaves the menus heard. The system runs their shortcuts, so on a Mac the root widget is given only the keys that are in no menu (the arrows). `DIAGRAND_MENUS=window` shows the in-window bar on a Mac instead, to look at it there.
 
 Five things were learned:
 
 - **The toolkit's filter for shadows draws the thing as well as its shadow**, and whether its GPU renderer blurs at all was not something to find out by crashing. So shadows are painted into small bitmaps before the list reaches the screen (`DisplayList::with_shadows_as_images`), the same step PDF export uses.
 - **Widgets can be tested with no window.** Masonry's test harness lays a widget out, sends it pointer and key events and renders it to pixels on the CPU, subwindows included; the tests drag the picture, open menus and choose from them.
-- **So can the whole window.** A Xilem view can be built into its widget with a `ViewCtx` made by hand and given to the same harness. `the_whole_window_is_laid_out` does this, and with `DIAGRAT_APP_DUMP` set it writes the pictures: the way to see the window without looking at anyone's screen.
+- **So can the whole window.** A Xilem view can be built into its widget with a `ViewCtx` made by hand and given to the same harness. `the_whole_window_is_laid_out` does this, and with `DIAGRAND_APP_DUMP` set it writes the pictures: the way to see the window without looking at anyone's screen.
 - **When the toolkit replaces one attached subwindow with another of the same type it forgets the new one.** A menu that gives way to another is removed first, by hand.
-- Xilem uses Parley 0.12 and diagrat's text crate 0.13. Both are built, and the font data type they share is the same, so glyph runs pass straight through.
+- Xilem uses Parley 0.12 and Diagrand's text crate 0.13. Both are built, and the font data type they share is the same, so glyph runs pass straight through.
 
 ## What exists and what does not
 
@@ -58,7 +58,7 @@ Five things were learned:
 | Text input methods (IME), HiDPI | Yes | Use. Test with fcitx5 and ibus. |
 | Accessibility tree (AccessKit, AT-SPI on Linux) | Yes for built-in widgets | Our widgets and the canvas must add their own nodes. |
 | Number field with stepper, dropdown, tooltip | Masonry widget only, no Xilem view | Write the Xilem views. |
-| **Menu bar, context menus, pop-up menus** | No | Built in `diagrat-ui-kit` on Masonry's subwindow layer: the menu bar. Context and pop-up menus to do. |
+| **Menu bar, context menus, pop-up menus** | No | Built in `diagrand-ui-kit` on Masonry's subwindow layer: the menu bar. Context and pop-up menus to do. |
 | **Keyboard accelerators** | No | Built: a root widget that matches key events against the command table. |
 | **Modal dialogs and sheets** | No | In-window overlay with a scrim. Native file dialogs through `rfd`. |
 | **Tabs** | No | Build: tab bar plus `IndexedStack`. |
@@ -70,7 +70,7 @@ Five things were learned:
 | **Custom cursor images** | Named system cursors only | Draw tool cursors in the canvas and hide the system cursor. |
 | **Light and dark themes** | One default theme | Two property sets of our own, chosen from the desktop's colour-scheme setting. |
 
-## `diagrat-ui-kit`
+## `diagrand-ui-kit`
 
 The missing widgets go in their own crate, with no knowledge of diagrams. That
 keeps them testable alone with Masonry's headless harness, and makes it
@@ -139,7 +139,7 @@ component so that it can be done later.
 ## Working with upstream
 
 1. Pin one commit of `xilem` in the workspace `Cargo.toml`.
-2. Confine toolkit types to `diagrat-ui-kit` and `diagrat-app`.
+2. Confine toolkit types to `diagrand-ui-kit` and `diagrand-app`.
 3. Rebase at upstream milestones, starting with the winit 0.31 switch.
 4. Offer general-purpose widgets upstream. Menus and dialogs already have open tracking issues there.
 5. If the toolkit stalls, the fallback is to keep Masonry and drop the reactive layer, or to move the shell to another toolkit that renders with Vello. Because the core is headless and the canvas draws from a display list, either move replaces the shell and not the product.

@@ -1,11 +1,23 @@
-# Diagrat: working notes
+# Diagrand: working notes
 
-Diagrat is a clone of OmniGraffle 7 in Rust, built on the Linebender libraries
+Diagrand is a clone of OmniGraffle 7 in Rust, built on the Linebender libraries
 (Xilem), for Linux and macOS, with a command-line tool designed so that Claude
 can read and build diagrams. The plan is in `Plan/` (start at
 `Plan/README.md`); what OmniGraffle itself has taught us is in
 `Plan/research/reverse-oracle.md`. This file is the short version of how to
 work here.
+
+## The name
+
+The project was called diagrat until 1 December 2026, when the owner renamed
+it. Write **Diagrand** where it is a name people read (prose, menus, window
+titles) and **`diagrand`** where it is typed or is an identifier (the command,
+crates, paths, the stem of environment variables).
+
+Two things still carry the old name, on purpose:
+
+- The test documents in `corpus/` say `Creator: diagrat`, and so does `corpus/make_fixtures.py`, so that the documents stay byte for byte as they are and the copies OmniGraffle saved of them still match. Leave them.
+- The GitHub repository is still `diagrat` until the owner renames it. The remote's URL changes then; nothing else does.
 
 ## Decisions that are settled
 
@@ -14,7 +26,7 @@ These are the owner's decisions. Do not reopen them.
 - Build the GUI on Xilem's `main` branch, at a pinned commit.
 - OmniGraffle's shape and arrowhead outlines are **not** reused, and its bundled documents (stencils, templates, samples) are **never** copied into the repository, nor is anything derived from them (listings, pictures). Tests read them in place from `/Applications/OmniGraffle.app` and skip where it is not installed.
 - MIT licence. The repository is private.
-- Diagrat may be better than OmniGraffle where the two could differ, provided documents still pass between them unchanged in appearance.
+- Diagrand may be better than OmniGraffle where the two could differ, provided documents still pass between them unchanged in appearance.
 - Text layout need not match OmniGraffle's exactly.
 - Pictures need to be close to OmniGraffle's, not identical. Get the kind of thing, its place and its size right; do not chase the last pixel or the exact curve.
 - A document is data. Nothing in one is ever executed (`Plan/19-security.md`).
@@ -23,16 +35,16 @@ These are the owner's decisions. Do not reopen them.
 
 | Path | What it is |
 |---|---|
-| `crates/diagrat-format` | Plists and containers: zip, package, flat; XML, binary, gzip. Writes all but packages. Atomic saves. Size caps. |
-| `crates/diagrat-model` | The typed document. `raw.rs` is the heart: read it before touching the model. |
-| `crates/diagrat-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), text in one style back to RTF (`rtf_write`), and layout with Parley into positioned glyphs (`layout`): in a rectangle, or line by line in whatever room a shape's outline leaves (`layout_in`). Symbols the named font lacks get a font that has them. |
-| `crates/diagrat-geom` | Geometry: `shapes` (every built-in outline, drawn by us), `arrows`, `lines` (aim, route, cut, arrowheads, labels), `frame` (rotation, flips, magnets), `path`. |
-| `crates/diagrat-render` | `build` (canvas to display list), `svg`, `raster` (PNG through `vello_cpu`), `pdf` (through `krilla`), `text` (the `TextPainter` hook and `ShapeText`), `image` (decoding PNG, JPEG and TIFF from a document and painting the first page of a PDF through `hayro`, with size caps, and converting from the file's colour profile to sRGB), `color` (fill, stroke and shadow colours from whatever space they name to sRGB). |
-| `crates/diagrat-engine` | `graph` (connections as a graph), `session` (commands, snapshot undo and redo), `arrange` (moving and resizing, and settling the lines and labels that depend on what moved), `create` (making shapes and connections, deleting), `properties` (the table of what can be set by name), `save` (an edited document back into its file). |
-| `crates/diagrat-cli` | The `diagrat` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`), `render` (PNG, SVG, PDF), in `edit.rs` the commands that change a document (`move`, `resize`, `set`, `add`, `connect`, `delete`, and `apply`, which runs a script of them), and in `discover.rs` those that say what the tool knows (`properties`, `shapes`, `arrows`). `run()` in `lib.rs` is the whole program and returns the exit status. |
-| `crates/diagrat-ui-kit` | Widgets the toolkit lacks, knowing nothing of diagrams: `command` (menus and shortcuts as data, no toolkit types), `shortcuts` (the root widget that turns unwanted keys into commands), `menu_bar` (a menu bar in the window, for Linux), `native` (the same menus in the system's menu bar on macOS, through `muda`). |
-| `crates/diagrat-app` | The window, on Xilem `main` at a pinned commit: `replay` (display list to the toolkit's painter), `canvas` (the Masonry widget that owns pan and zoom and paints the rulers, and its Xilem view), `ruler` (where a ruler's marks fall), `work` (reading, drawing, exporting and waiting on file dialogs, away from the window), `main` (the window: commands, menus, canvas and layer lists). With `diagrat-ui-kit`, the only crates that may depend on Xilem, Masonry, winit or wgpu. |
-| `crates/diagrat-corpus` | Test-only: finds the test documents. |
+| `crates/diagrand-format` | Plists and containers: zip, package, flat; XML, binary, gzip. Writes all but packages. Atomic saves. Size caps. |
+| `crates/diagrand-model` | The typed document. `raw.rs` is the heart: read it before touching the model. |
+| `crates/diagrand-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), text in one style back to RTF (`rtf_write`), and layout with Parley into positioned glyphs (`layout`): in a rectangle, or line by line in whatever room a shape's outline leaves (`layout_in`). Symbols the named font lacks get a font that has them. |
+| `crates/diagrand-geom` | Geometry: `shapes` (every built-in outline, drawn by us), `arrows`, `lines` (aim, route, cut, arrowheads, labels), `frame` (rotation, flips, magnets), `path`. |
+| `crates/diagrand-render` | `build` (canvas to display list), `svg`, `raster` (PNG through `vello_cpu`), `pdf` (through `krilla`), `text` (the `TextPainter` hook and `ShapeText`), `image` (decoding PNG, JPEG and TIFF from a document and painting the first page of a PDF through `hayro`, with size caps, and converting from the file's colour profile to sRGB), `color` (fill, stroke and shadow colours from whatever space they name to sRGB). |
+| `crates/diagrand-engine` | `graph` (connections as a graph), `session` (commands, snapshot undo and redo), `arrange` (moving and resizing, and settling the lines and labels that depend on what moved), `create` (making shapes and connections, deleting), `properties` (the table of what can be set by name), `save` (an edited document back into its file). |
+| `crates/diagrand-cli` | The `diagrand` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`), `render` (PNG, SVG, PDF), in `edit.rs` the commands that change a document (`move`, `resize`, `set`, `add`, `connect`, `delete`, and `apply`, which runs a script of them), and in `discover.rs` those that say what the tool knows (`properties`, `shapes`, `arrows`). `run()` in `lib.rs` is the whole program and returns the exit status. |
+| `crates/diagrand-ui-kit` | Widgets the toolkit lacks, knowing nothing of diagrams: `command` (menus and shortcuts as data, no toolkit types), `shortcuts` (the root widget that turns unwanted keys into commands), `menu_bar` (a menu bar in the window, for Linux), `native` (the same menus in the system's menu bar on macOS, through `muda`). |
+| `crates/diagrand-app` | The window, on Xilem `main` at a pinned commit: `replay` (display list to the toolkit's painter), `canvas` (the Masonry widget that owns pan and zoom and paints the rulers, and its Xilem view), `ruler` (where a ruler's marks fall), `work` (reading, drawing, exporting and waiting on file dialogs, away from the window), `main` (the window: commands, menus, canvas and layer lists). With `diagrand-ui-kit`, the only crates that may depend on Xilem, Masonry, winit or wgpu. |
+| `crates/diagrand-corpus` | Test-only: finds the test documents. |
 | `corpus/` | Our own test documents. See `corpus/README.md`. |
 | `Plan/` | The plan, kept in step with the code. Update it when the code departs from it. |
 
@@ -44,25 +56,25 @@ system, a GPU, or Xilem.
 
 ```
 cargo test --workspace                 # everything; about 15 s once built
-cargo run -p diagrat-app -- FILE       # the window
+cargo run -p diagrand-app -- FILE       # the window
 cargo clippy --workspace --all-targets # kept at zero warnings
 cargo fmt --all
-DIAGRAT_BLESS=1 cargo test -p diagrat-cli   # rewrite the CLI snapshots, then review the diff
+DIAGRAND_BLESS=1 cargo test -p diagrand-cli   # rewrite the CLI snapshots, then review the diff
 python3 corpus/make_fixtures.py             # rewrite the documents OmniGraffle did not write
-cargo test -p diagrat-model --test corpus -- --ignored --nocapture
+cargo test -p diagrand-model --test corpus -- --ignored --nocapture
                                             # report: canonical form against what OmniGraffle wrote
-cargo test -p diagrat-geom --test routes -- --nocapture
+cargo test -p diagrand-geom --test routes -- --nocapture
                                             # scores: our routes against the routes OmniGraffle saved
-cargo test -p diagrat-render --test fidelity -- --nocapture
+cargo test -p diagrand-render --test fidelity -- --nocapture
                                             # scores: our pictures of the probes against OmniGraffle's
-FIDELITY_DUMP=/some/dir cargo test -p diagrat-render --test fidelity
+FIDELITY_DUMP=/some/dir cargo test -p diagrand-render --test fidelity
                                             # also writes our pictures on OmniGraffle's pixel grid, to look at
-ROUTE_DEBUG=orthogonal cargo test -p diagrat-geom --test routes -- --nocapture
+ROUTE_DEBUG=orthogonal cargo test -p diagrand-geom --test routes -- --nocapture
                                             # the first few routes of a kind that disagree
-target/debug/diagrat render FILE -o /path/out.png --scale 2   # then look at the PNG
-DIAGRAT_APP_DUMP=/some/dir cargo test -p diagrat-app -p diagrat-ui-kit
+target/debug/diagrand render FILE -o /path/out.png --scale 2   # then look at the PNG
+DIAGRAND_APP_DUMP=/some/dir cargo test -p diagrand-app -p diagrand-ui-kit
                                             # writes pictures of the whole window, the rulers and an open menu
-DIAGRAT_MENUS=window cargo run -p diagrat-app -- FILE
+DIAGRAND_MENUS=window cargo run -p diagrand-app -- FILE
                                             # on a Mac, the menu bar Linux will have
 ```
 
@@ -82,7 +94,7 @@ Rules that follow, each learned the hard way or nearly:
 - **Reading a node's own fields must not depend on its children.** The old canonical form is computed from the source with the children stripped. (This is why layers are stored front to back, in file order: `ActiveLayerIndex` stays a plain index.)
 - **Reading never fails.** A missing or malformed key leaves the field at its default and stays in the source. Only "not a document at all" and the old single-canvas layout are errors.
 - **A child key is taken from the source only if its value has the expected type.** A `Style` that is a string stays where it is.
-- **Three kinds of source:** `New` (made by diagrat; written canonically in full), `Absent` (the file had no such dictionary; written only if it changes), `Read`.
+- **Three kinds of source:** `New` (made by Diagrand; written canonically in full), `Absent` (the file had no such dictionary; written only if it changes), `Read`.
 - **Caches are dropped when stale, and a line's route is regenerated:** changed text loses `RTFD`; a changed colour loses `archive`. A line's `LogicalPath` follows `Line::route`: `AsRead` writes the file's own back unless the line changed, when it is left out; `Forgotten` (`Line::forget_route`) leaves it out; `Computed` (`Line::set_route`) writes the route the line now holds. `arrange::settle` forgets and then sets, so anything that goes through it is right. A picture of the document in the file (`!Preview`, `preview.jpeg`) is left out once the document differs (`engine::save::file_for`).
 - Dictionary equality in the `plist` crate ignores key order. `Source` sorts its list of taken keys for the same reason.
 - Our own `Rect` is origin and size, not Kurbo's two corners, so a width survives a move.
@@ -93,7 +105,7 @@ Full account in `Plan/research/reverse-oracle.md`. The essentials:
 
 - It opens a document with very few keys and supplies the rest. `LogicalPath`, label bounds and the stored end points of attached lines are all recomputed on opening.
 - **The stored end of an attached line is where it is aimed:** the centre of the shape, or the magnet, whatever the kind of line. (An orthogonal line's *route* begins on the outline; its stored end does not. These notes once said otherwise, without evidence, and `moved2.graffle` showed it wrong.)
-- **OmniGraffle keeps what `diagrat move` and `resize` write:** every shape, line and straight-line label of `corpus/probes/moved2.graffle` is where diagrat put it. But given a line with no `LogicalPath`, OmniGraffle makes a rough route on opening, places the line's labels along it, and routes the line properly only when it draws it, so an orthogonal line's label ends up off the line. Given the route, it believes it and the label stays (`moved-routed2.graffle`). So **every line diagrat aims again is written with its route**.
+- **OmniGraffle keeps what `diagrand move` and `resize` write:** every shape, line and straight-line label of `corpus/probes/moved2.graffle` is where Diagrand put it. But given a line with no `LogicalPath`, OmniGraffle makes a rough route on opening, places the line's labels along it, and routes the line properly only when it draws it, so an orthogonal line's label ends up off the line. Given the route, it believes it and the label stays (`moved-routed2.graffle`). So **every line Diagrand aims again is written with its route**.
 - `LogicalPath` is the path *before* trimming at outlines and arrowheads.
 - It never writes a value equal to the default. The defaults, all confirmed: fill white; stroke black, width 1, cap 1, join 1; shadow draws, black at alpha 0.5, offset {0, 2}, blur 3; text padding 5 each way, centred, middle; font Helvetica Neue at 16; a label with no `Position` sits at the tail (0).
 - A default is recognised only in one spelling (black as sRGB, not as a grey).
@@ -108,26 +120,26 @@ Full account in `Plan/research/reverse-oracle.md`. The essentials:
 - What OmniGraffle's saved routes and pictures have taught: curved lines use handles of 0.283305 of the span between neighbours; a line attached to a shape with magnets takes the nearest magnet even if it names none (an orthogonal line takes that magnet's side instead); the bar of an orthogonal line is half way between its ends; arrowheads are filled and stroked with a mitred stroke as wide as the line, sit back from its end, and grow by (4 + width) / 5; dashes scale with stroke width; a line stops at the outer edge of a stroke wider than one point; a label's position is measured along what is left, positive offset to the left of travel; wedge and arc angles are bearings.
 - The routes in the documents installed with OmniGraffle were saved by several builds. Orthogonal ones from older builds put the bar off centre; do not tune the router to them. `corpus/probes/arrows2.graffle` is the current build's answer.
 - The pictures OmniGraffle saves leave shadows out, so shadows are unconfirmed.
-- A picture of OmniGraffle's own shapes or arrowheads is not committed. When the owner saves a probe that shows them, move the copy to `corpus/local/` (ignored by git) and commit it with `!Preview` removed, as was done for `shapes2` and `arrows2`. Tests that need the picture use `diagrat_corpus::local_document` and pass without it.
+- A picture of OmniGraffle's own shapes or arrowheads is not committed. When the owner saves a probe that shows them, move the copy to `corpus/local/` (ignored by git) and commit it with `!Preview` removed, as was done for `shapes2` and `arrows2`. Tests that need the picture use `diagrand_corpus::local_document` and pass without it.
 - Colours are converted to sRGB as the list is built. A colour that names no space is taken as Generic RGB (gamma 1.8): unconfirmed, though OmniGraffle does keep such a colour unchanged when it saves.
 - An image is stretched, or tiled (`TiledImage`), or at a manual size (`ManualSizeImage` with a `Scale` or an `Offset` beside it; without either OmniGraffle stretches it, even where it wrote the key itself, so always write the scale): at its own size times `Scale` (one if absent), in the middle of the shape unless an `Offset` moves it. An offset of 1 puts the image just outside the shape, to the right or upward, and counts for no more than 1. Tiles are laid from where the single image would be. These are OmniGraffle's rules, measured from `corpus/probes/images2.graffle` and `image-offsets2` and `3`.
 - A PDF image is painted by `hayro` inside caps on its size, but not on its time.
 - The display list says what it could not draw (`Omissions`), and `render` prints it. Keep that honest when adding a feature half way.
 - `render`'s text depends on the machine's fonts, so no test compares text pixels or SVG text positions. A test of text layout should also hold for whatever font the machine has: try several fonts and sizes, as `a_line_that_does_not_fit_moves_down_to_where_it_does` does. A fault there was hidden on the Mac by the default font and found by Linux. Everything else about a picture is tested with `NoText`.
-- A flat document saved by OmniGraffle holds a JPEG of its first canvas under `!Preview`, cropped to the objects, about 2.8 pixels to the point. That is the picture oracle: extract it to the scratch folder and compare with `diagrat render`. A zipped document's `preview.jpeg` may instead show only what was in OmniGraffle's window, magnified more: find the scale and the place from a shape's own outline in the picture, not from the canvas, and measure with a script (Pillow is installed) and not by eye. Few of OmniGraffle's bundled documents carry one.
+- A flat document saved by OmniGraffle holds a JPEG of its first canvas under `!Preview`, cropped to the objects, about 2.8 pixels to the point. That is the picture oracle: extract it to the scratch folder and compare with `diagrand render`. A zipped document's `preview.jpeg` may instead show only what was in OmniGraffle's window, magnified more: find the scale and the place from a shape's own outline in the picture, not from the canvas, and measure with a script (Pillow is installed) and not by eye. Few of OmniGraffle's bundled documents carry one.
 
 ## The window
 
 - Xilem is pinned by commit in the workspace `Cargo.toml` (`xilem` and `masonry_testing`, same `rev`). Its API has no stable release to go by: read the source of the pinned commit under `~/.cargo/git/checkouts/xilem-*/` before guessing, and its `imaging` painter under `~/.cargo/git/checkouts/imaging-*/`.
 - **Each document has its own window** (`Win` in `main.rs`; `App` holds them). A view's callbacks take `&mut App` and carry the window's id (`app.run(id, command)`, `app.win(id)`), because a window may be gone by the time a message for it arrives; such a message is dropped. The system's menu bar on macOS speaks for `App::front`.
-- **Everything that can be done is a `Command`** (`main.rs`). Menus, shortcuts and buttons run commands through `App::run`; a new thing to do is a new command, an entry in `Win::menus`, and nothing else. The menus are data (`diagrat_ui_kit::Menu`) and feed the system's menu bar on macOS and the in-window bar elsewhere.
+- **Everything that can be done is a `Command`** (`main.rs`). Menus, shortcuts and buttons run commands through `App::run`; a new thing to do is a new command, an entry in `Win::menus`, and nothing else. The menus are data (`diagrand_ui_kit::Menu`) and feed the system's menu bar on macOS and the in-window bar elsewhere.
 - **Nothing slow runs in the window.** `Win::send` a `Request`, and take the `Reply` in `Win::heard`; each window has a worker, and all share one set of fonts. A drawing carries the number `Win::drawing`, which goes up whenever what is drawn changes, so a late reply is dropped. Tests drive this with no threads: `Bench` in `main.rs` carries out the requests by hand.
 - Test widgets with `masonry_testing::TestHarness` (the tests in `canvas.rs` and `menu_bar.rs`): it lays the widget out, sends pointer and key events and renders to pixels with no window, subwindows included. A widget at the root is given the whole window whatever it measures.
 - The whole window can be painted with no screen: `painted` in `main.rs` builds the Xilem view into its widget with a `ViewCtx` made by hand. Look at the pictures it writes before asking the owner to look at the window.
-- Do not capture the owner's screen to see the window, and do not script its menus or dialogs. Start `diagrat-app` only briefly, to check that it comes up.
+- Do not capture the owner's screen to see the window, and do not script its menus or dialogs. Start `diagrand-app` only briefly, to check that it comes up.
 - On macOS the system runs the shortcuts of commands that are in menus, so the `shortcuts` widget is given only the keys that are in no menu. Do not give it both, or a key runs its command twice.
 - When the toolkit replaces one attached subwindow with another of the same type, it forgets the new one. Remove the old one first (`MenuBarWidget::show`).
-- `cargo tree -p diagrat-cli | grep -E 'xilem|masonry|winit|wgpu'` must print nothing.
+- `cargo tree -p diagrand-cli | grep -E 'xilem|masonry|winit|wgpu'` must print nothing.
 - The screen never gets a `PushShadow`: lists are lowered with `with_shadows_as_images` first.
 - Linux cannot be built here (no container or virtual machine), only type-checked: `cargo check --workspace --target x86_64-unknown-linux-gnu`, with `PKG_CONFIG` pointing at a stand-in script that prints `-lfontconfig` and `PKG_CONFIG_ALLOW_CROSS=1`, and without `--all-targets` (the test harness needs a C compiler for Linux). The real build and test run is CI's (`.github/workflows/ci.yml`).
 
@@ -141,7 +153,7 @@ The method that worked: because defaults are never written, a *probe*
 document states candidate values, one per named shape, and whatever is missing
 from the saved copy was a default. Probes go in `corpus/probes/` with their
 saved copies, written by `corpus/make_fixtures.py`. Keep each pair and make it
-a test (`crates/diagrat-engine/tests/reverse_oracle.rs`).
+a test (`crates/diagrand-engine/tests/reverse_oracle.rs`).
 
 `flow2.graffle` is OmniGraffle's save of `flow.graffle`. If the function that
 writes `flow.graffle` changes, the pair must be made again by hand; a test
@@ -149,13 +161,13 @@ fails until it is.
 
 ## Changing documents
 
-- An edit is a `Command` applied to a `Session` (`crates/diagrat-engine/src/session.rs`). It returns a `ChangeReport`, and is one undo step if it changed anything. Undo is a snapshot, so no command needs an inverse.
+- An edit is a `Command` applied to a `Session` (`crates/diagrand-engine/src/session.rs`). It returns a `ChangeReport`, and is one undo step if it changed anything. Undo is a snapshot, so no command needs an inverse.
 - **A command that changes geometry must settle the canvas afterwards** (`arrange::settle`, given the IDs of every graphic whose geometry changed): lines attached to them are aimed again, their saved routes dropped, and their labels moved to where the line now carries them. `Command::Move` and `Command::SetBounds` show the pattern; a new geometric command follows it.
-- What a line stores for an attached end is the middle of the shape or the magnet it names (`arrange::aim_of` for an orthogonal line; for the others the start or end of `diagrat_geom::logical_path`, which is the same thing or the nearest magnet).
+- What a line stores for an attached end is the middle of the shape or the magnet it names (`arrange::aim_of` for an orthogonal line; for the others the start or end of `diagrand_geom::logical_path`, which is the same thing or the nearest magnet).
 - **A new settable property is one entry in `PROPERTIES`** (`properties.rs`): its name, kind, what it applies to, a getter and a setter. The setter returns whether lines must be settled. `set`, `properties` and the error messages follow from the entry; `every_property_takes_back_what_it_gives` checks it against real documents. Text properties rewrite the whole text in one style (`retext`).
 - A new graphic goes on the canvas's active layer with the next ID after the largest on the canvas (`create.rs`). A report says `created` or `removed` for a graphic, and the CLI describes it with `describe::one_line`: what was removed, from the document as it was opened.
 - A line's attached ends stay with their shapes when the line is moved; only free ends and middle points move.
-- `crates/diagrat-engine/tests/arrange.rs` holds the invariant worth keeping: moving everything on a canvas moves every route and label by the same distance.
+- `crates/diagrand-engine/tests/arrange.rs` holds the invariant worth keeping: moving everything on a canvas moves every route and label by the same distance.
 - In the CLI, an editing command is a `step_*` function on an open `Edit` (`edit.rs`): it resolves objects with `resolve`, applies commands and returns a few words on what it did. `edit::run` opens the document, runs one step and calls `finish`, which prints the report and writes the file; `apply` runs many steps between one open and one finish, parsing each script line with the same clap definitions as the command line. A new editing command is a clap variant, an arm in `step` and `destination` (`lib.rs`), and a `step_*` function. Nothing is written on an error, on `--dry-run`, or when nothing changed.
 
 ## The command-line tool
@@ -175,6 +187,7 @@ fails until it is.
 - `sips --cropOffset 0 0` crops from the centre, not the corner; use `1 1`. `sips -s format png file.pdf` rasterises a PDF, which is how PDF output was looked at.
 - To see OmniGraffle's picture of a flat document: the `!Preview` dictionary's `data` is a JPEG. For a zipped one it is the entry `preview.jpeg`. Write such pictures to the scratch folder, never into the repository.
 - Clippy's `large_unopt_stack_frames` fires on the CLI's `Subcommand` derive when a variant grows many options: put them in an `Args` struct and box it, as `Add(Box<AddArgs>)`.
+- After the project's folder is moved or renamed, tests that open `corpus/` fail with missing files: the path is baked into the test crates and cargo does not notice. `cargo clean -p` each `diagrand-*` crate and build again.
 - In clap, `allow_hyphen_values` on a positional that takes several values swallows the options after it (`--dry-run` became an object's name). Use it only on options.
 - `env!("CARGO_TARGET_TMPDIR")` exists only in integration tests (`tests/*.rs`), not in unit tests inside a binary crate.
 
@@ -195,7 +208,7 @@ and home path, and for a picture of OmniGraffle's own shapes (see "Drawing").
 
 ## Where things stand
 
-Tier 0 and tier 1 are built, and tier 2 has begun: `diagrat add`, `connect`,
+Tier 0 and tier 1 are built, and tier 2 has begun: `diagrand add`, `connect`,
 `delete`, `move`, `resize`, `set` and `apply`, on commands that settle lines
 and labels, with a table of 38 properties. As of 1 December 2026, on the Mac:
 407 tests pass, clippy and rustfmt are clean, and the

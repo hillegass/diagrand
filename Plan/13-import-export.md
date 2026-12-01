@@ -2,7 +2,7 @@
 
 Export shares the renderer ([05-rendering.md](05-rendering.md)). Import
 produces ordinary model objects through ordinary commands. Both are headless,
-live in `diagrat-io` and `diagrat-render`, and are reachable from the CLI
+live in `diagrand-io` and `diagrand-render`, and are reachable from the CLI
 before the GUI has a panel for them.
 
 ## Export
@@ -71,9 +71,9 @@ function.
 ### From the command line
 
 ```
-diagrat render flow.graffle -o flow.png --scale 2
-diagrat export flow.graffle --format pdf --area document -o flow.pdf
-diagrat export icons.graffle --format png --area artboards --sizes 1x,2x,3x -o out/
+diagrand render flow.graffle -o flow.png --scale 2
+diagrand export flow.graffle --format pdf --area document -o flow.pdf
+diagrand export icons.graffle --format png --area artboards --sizes 1x,2x,3x -o out/
 ```
 
 ## Import
@@ -93,8 +93,8 @@ file.
 
 ### Graphviz DOT (tier 2)
 
-OmniGraffle imports a subset of DOT, and so does diagrat. It matters doubly
-here because DOT is the first input format of `diagrat build`, the quickest way
+OmniGraffle imports a subset of DOT, and so does Diagrand. It matters doubly
+here because DOT is the first input format of `diagrand build`, the quickest way
 for Claude to create a diagram ([14-cli-for-claude.md](14-cli-for-claude.md)).
 
 | DOT | Becomes |
@@ -111,7 +111,7 @@ for Claude to create a diagram ([14-cli-for-claude.md](14-cli-for-claude.md)).
 | `URL` | A URL action |
 
 The manual lists these 22 attributes without saying which shape and style
-values are honoured. Diagrat defines its own mapping table from Graphviz's
+values are honoured. Diagrand defines its own mapping table from Graphviz's
 shape names to built-in shapes and documents it. After the structure is
 created, automatic layout places it ([12-automatic-layout.md](12-automatic-layout.md))
 and a diagram style may be applied
@@ -122,7 +122,7 @@ natural additions.
 
 ### Mermaid (tier 3, for `build` only)
 
-A flowchart subset of Mermaid, as a second input for `diagrat build`. It maps
+A flowchart subset of Mermaid, as a second input for `diagrand build`. It maps
 to the same intermediate graph as DOT: nodes with a shape and label, edges with
 a label and arrow.
 
@@ -150,7 +150,7 @@ effects are rasterised.
 ## Structure
 
 ```
-diagrat-io
+diagrand-io
 ├── dot/        parser, graph → model, model → DOT
 ├── mermaid/    flowchart subset → the same graph
 ├── outline/    OPML and indented text, both directions

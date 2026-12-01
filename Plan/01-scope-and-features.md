@@ -2,17 +2,17 @@
 
 ## What is being built
 
-Diagrat is a diagramming application that reads and writes OmniGraffle 7
+Diagrand is a diagramming application that reads and writes OmniGraffle 7
 documents, runs on Linux (and macOS), and can be driven from a command line by
 a person or by Claude.
 
 "Clone" here means three things, in order of importance:
 
-1. **File compatibility.** A `.graffle`, `.gstencil` or `.gtemplate` file opens in diagrat, looks the same, can be edited, and opens again in OmniGraffle with nothing lost.
+1. **File compatibility.** A `.graffle`, `.gstencil` or `.gtemplate` file opens in Diagrand, looks the same, can be edited, and opens again in OmniGraffle with nothing lost.
 2. **Behavioural compatibility.** The model works the way OmniGraffle's does: canvases, layers, shapes, lines with magnets, groups, the outline derived from connections, automatic layout, stencils, templates.
 3. **Familiar interaction.** The same tools, inspectors and sidebar, with the same names and, where practical, the same keys.
 
-Compatibility is the floor, not the ceiling. Where diagrat can do something
+Compatibility is the floor, not the ceiling. Where Diagrand can do something
 better than OmniGraffle it may, provided documents still pass between the two
 programs unchanged in appearance; the rules are in
 [18-risks-and-open-questions.md](18-risks-and-open-questions.md).
@@ -35,7 +35,7 @@ been checked line by line.
 
 ## No editions
 
-OmniGraffle splits its features into Standard and Pro. Diagrat has one edition.
+OmniGraffle splits its features into Standard and Pro. Diagrand has one edition.
 The split is still useful as a rough guide to order: Standard features are the
 core of the product and come first.
 

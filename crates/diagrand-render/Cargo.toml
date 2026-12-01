@@ -1,0 +1,23 @@
+[package]
+name = "diagrand-render"
+description = "Turns a canvas into a display list, and a display list into SVG and PNG"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+diagrand-model.workspace = true
+diagrand-geom.workspace = true
+diagrand-text.workspace = true
+kurbo.workspace = true
+vello_cpu.workspace = true
+png.workspace = true
+jpeg-decoder.workspace = true
+tiff.workspace = true
+krilla.workspace = true
+moxcms.workspace = true
+hayro.workspace = true
+
+[dev-dependencies]
+diagrand-corpus.workspace = true
+diagrand-format.workspace = true

@@ -1,14 +1,14 @@
 # 19 — Security
 
 A diagram file can come from anywhere: a colleague, a download, a stencil
-collection, the clipboard. Diagrat must be safe to point at any of them, in the
+collection, the clipboard. Diagrand must be safe to point at any of them, in the
 GUI and from the command line, including when Claude is the one reading the
 output.
 
 ## The principle
 
 **A document is data. Nothing in a document is ever executed, and opening a
-document never causes an action outside diagrat.**
+document never causes an action outside Diagrand.**
 
 Everything below is that principle applied to a particular surface.
 
@@ -16,7 +16,7 @@ Everything below is that principle applied to a particular surface.
 
 Stencils and templates are ordinary documents, so this applies to all of them.
 
-| Content | In the format? | What diagrat does |
+| Content | In the format? | What Diagrand does |
 |---|---|---|
 | AppleScript action on an object | Yes, per the manual. No sample has one. | Never run. Preserved on save. Reported. |
 | Omni Automation (JavaScript) action | Yes, as a reference to a plug-in | Never run. Preserved on save. Reported. |
@@ -35,10 +35,10 @@ contain none. That says nothing about files from elsewhere.
 
 ### 1. No execution
 
-- Diagrat has no script engine and no plug-in loader. There is nothing for a document to invoke.
+- Diagrand has no script engine and no plug-in loader. There is nothing for a document to invoke.
 - Script actions are kept in the file so that it still works in OmniGraffle, and are never interpreted.
-- A document that contains script actions is flagged: a notice in the GUI when it is opened, and a finding in `diagrat check`.
-- `diagrat strip-actions` (and the same command in the GUI) removes script actions, so a file can be cleaned before it is passed on.
+- A document that contains script actions is flagged: a notice in the GUI when it is opened, and a finding in `diagrand check`.
+- `diagrand strip-actions` (and the same command in the GUI) removes script actions, so a file can be cleaned before it is passed on.
 
 ### 2. Parsing untrusted input
 
@@ -51,7 +51,7 @@ Every byte of a document is treated as hostile.
 | The model | Limits on group nesting depth, points per path and graphics per canvas. Dangling references are repaired and reported ([04-document-model.md](04-document-model.md)). |
 | RTF | A hand-written parser for a narrow dialect, with limits on nesting and length. Unknown groups are skipped. No object embedding, no fields, no links followed. |
 | Images | Pure-Rust decoders. A cap on decoded pixel count, checked from the header before decoding. |
-| PDF images | Painted by `hayro`, pure Rust with no unsafe code, which runs no scripts or actions: a PDF's page description has no loops. Caps of 32 MiB of input and 16 million pixels of output, and a panic while painting is caught. **Not bounded:** the time and memory the painter takes inside those caps. In the window the painting is off the main thread; in `diagrat render` a hostile PDF could make the command slow. |
+| PDF images | Painted by `hayro`, pure Rust with no unsafe code, which runs no scripts or actions: a PDF's page description has no loops. Caps of 32 MiB of input and 16 million pixels of output, and a panic while painting is caught. **Not bounded:** the time and memory the painter takes inside those caps. In the window the painting is off the main thread; in `diagrand render` a hostile PDF could make the command slow. |
 | ICC profiles | Parsed by a pure-Rust library; a profile that fails to parse falls back to sRGB. |
 | SVG import | External references in the SVG are not loaded. |
 | Rendering | A cap on output dimensions and on blur radius, so a document cannot demand an enormous bitmap. |
@@ -62,7 +62,7 @@ Every byte of a document is treated as hostile.
 
 ### 3. Files and paths
 
-- **Archive entry names** are used only as keys. Diagrat never writes an entry to a path derived from its name, so `../` in a name has no effect.
+- **Archive entry names** are used only as keys. Diagrand never writes an entry to a path derived from its name, so `../` in a name has no effect.
 - **Package directories** are read without following symbolic links out of the package.
 - **Linked images** name a file on the reader's machine. A link that points inside the document's own folder is loaded. Any other link is not loaded until the user allows it (a prompt in the GUI, a flag in the CLI). This stops a document from pulling a private image off the disk and into an export.
 - **Embedding linked images** on save follows the same rule: nothing is embedded that the user has not allowed to load.
@@ -79,10 +79,10 @@ Every byte of a document is treated as hostile.
 
 ### 5. External programs
 
-Graphviz is the only program diagrat runs ([12-automatic-layout.md](12-automatic-layout.md)).
+Graphviz is the only program Diagrand runs ([12-automatic-layout.md](12-automatic-layout.md)).
 
 - It is started directly, with an argument list, never through a shell.
-- Its input is a DOT file that diagrat generates itself from node sizes and connections. Text from the document is not passed to it.
+- Its input is a DOT file that Diagrand generates itself from node sizes and connections. Text from the document is not passed to it.
 - It runs with a time limit and an output size limit, and its output is parsed as untrusted input.
 
 ### 6. Clipboard and drag and drop

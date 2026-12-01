@@ -2,7 +2,7 @@
 
 Automatic layout positions the shapes of a diagram from its connections. It
 serves three users: the Diagram Layout inspector, the outline-driven workflow
-(type an outline, get a diagram), and `diagrat build` and `diagrat layout`,
+(type an outline, get a diagram), and `diagrand build` and `diagrand layout`,
 which let Claude describe a graph and receive a tidy picture
 ([14-cli-for-claude.md](14-cli-for-claude.md)).
 
@@ -78,7 +78,7 @@ with JSON output, and reads back the node positions.
 
 - It gives mature results immediately, and may match OmniGraffle closely.
 - It is an external dependency, so it is never required. The built-in engines are the default; Graphviz is used when present and selected.
-- The CLI exposes the choice: `diagrat layout --engine hierarchical --backend graphviz`.
+- The CLI exposes the choice: `diagrand layout --engine hierarchical --backend graphviz`.
 
 Having both also gives a quality yardstick: the built-in hierarchical layout is
 compared with Graphviz's on the same graphs for crossings, area and edge
@@ -110,8 +110,8 @@ Layout is what makes it practical to build a diagram without computing
 coordinates:
 
 ```
-diagrat build flow.dot -o flow.graffle --layout hierarchical --direction down
-diagrat apply flow.graffle - <<'EOF'
+diagrand build flow.dot -o flow.graffle --layout hierarchical --direction down
+diagrand apply flow.graffle - <<'EOF'
 add shape Rectangle --name audit --text "Audit log"
 connect @save @audit
 layout
@@ -119,7 +119,7 @@ EOF
 ```
 
 The change report after `layout` lists how many shapes moved, the resulting
-bounds, and any remaining line crossings, which `diagrat check` also counts.
+bounds, and any remaining line crossings, which `diagrand check` also counts.
 
 ## Tests
 

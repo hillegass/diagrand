@@ -1,0 +1,19 @@
+[package]
+name = "diagrand-app"
+description = "The Diagrand application: a window on a document"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+diagrand-format.workspace = true
+diagrand-model.workspace = true
+diagrand-render.workspace = true
+diagrand-ui-kit.workspace = true
+kurbo.workspace = true
+xilem.workspace = true
+rfd.workspace = true
+
+[dev-dependencies]
+masonry_testing.workspace = true
+diagrand-corpus.workspace = true

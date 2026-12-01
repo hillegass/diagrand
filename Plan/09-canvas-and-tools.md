@@ -113,7 +113,7 @@ Several tools need the same help, so it lives outside them:
 ## In-place text editing
 
 Editing happens inside the canvas widget, at the text's true position, rotation
-and zoom, using the editing engine in `diagrat-text` ([06-text.md](06-text.md)).
+and zoom, using the editing engine in `diagrand-text` ([06-text.md](06-text.md)).
 
 - The widget takes keyboard focus and declares that it accepts text input, which enables input methods.
 - It reports the caret rectangle so that the input-method window appears in the right place.
@@ -131,7 +131,7 @@ The canvas reports itself as a canvas and adds one accessibility node per
 visible object: its role, its text or name, its bounds, and for lines what they
 connect. Keyboard navigation moves the selection through objects in reading
 order and along connections. The same reading-order and relation functions
-serve `diagrat describe` ([14-cli-for-claude.md](14-cli-for-claude.md)).
+serve `diagrand describe` ([14-cli-for-claude.md](14-cli-for-claude.md)).
 
 ## Testing
 

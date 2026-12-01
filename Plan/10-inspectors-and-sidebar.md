@@ -23,7 +23,7 @@ Rules that apply to all of them:
 - An inspector that does not apply to the selection is hidden or disabled, by preference.
 
 The view models are plain functions of the selection and live in
-`diagrat-engine`, so they are tested without a GUI. The CLI's `show` and
+`diagrand-engine`, so they are tested without a GUI. The CLI's `show` and
 `properties` commands use the same property table.
 
 ## The property table
@@ -40,7 +40,7 @@ One table drives the inspectors, the CLI and the style comparisons.
 | Inspector and label | Stroke, "Thickness" |
 
 Adding a property to the model means adding a row; the inspector field, the
-`diagrat set` key, the `properties` listing and validation follow from it.
+`diagrand set` key, the `properties` listing and validation follow from it.
 
 ## Object inspectors
 
@@ -94,7 +94,7 @@ text position. Dragging a swatch onto an object applies that facet.
 This is why style is modelled as seven facets
 ([04-document-model.md](04-document-model.md)). The same facets serve the style
 brush's "which styles to carry" menu, the Selection tab's grouping, and
-`diagrat styles`.
+`diagrand styles`.
 
 ## The left sidebar
 
@@ -140,7 +140,7 @@ CLI. With auto layout on, the canvas re-flows after each one.
 Lists the distinct styles in use on the canvas, each with a preview and a
 count. Clicking one selects every object with that style. Toggle buttons choose
 which facets count as "the same style". It is a grouping of objects by facet
-values, shared with `diagrat styles`.
+values, shared with `diagrand styles`.
 
 ## Arrange commands
 

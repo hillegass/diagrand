@@ -5,11 +5,11 @@ shapes stays joined when they move, and the set of connections defines the
 diagram's structure: the outline, the automatic layout and the graph that the
 CLI reports are all derived from it.
 
-All of this is geometry with no user interface, so it lives in `diagrat-geom`
+All of this is geometry with no user interface, so it lives in `diagrand-geom`
 and is tested headlessly.
 
 Built: aiming, routing of all four kinds, cutting at outlines, arrowheads and
-label placement (`crates/diagrat-geom/src/lines.rs`). Not built: line hops,
+label placement (`crates/diagrand-geom/src/lines.rs`). Not built: line hops,
 connections to a group's members by the group's setting, and `settle`. The
 router is held to the routes OmniGraffle saved; the scores and what was
 learned from them are in
@@ -54,7 +54,7 @@ The first reverse-oracle run
 ([research/reverse-oracle.md](research/reverse-oracle.md)) corrected two
 things this file had assumed:
 
-- **The stored end of an attached line is where it is aimed**, not where it is seen to stop: the centre of the shape, or the magnet. That is so for orthogonal lines too, though their routes begin on the outline. A line that diagrat has aimed again is written with its route (`LogicalPath`): without one, OmniGraffle places the line's labels along a rough route of its own. OmniGraffle recomputes these on opening.
+- **The stored end of an attached line is where it is aimed**, not where it is seen to stop: the centre of the shape, or the magnet. That is so for orthogonal lines too, though their routes begin on the outline. A line that Diagrand has aimed again is written with its route (`LogicalPath`): without one, OmniGraffle places the line's labels along a rough route of its own. OmniGraffle recomputes these on opening.
 - **`LogicalPath` is the path before trimming.** For a straight line between two shapes it runs centre to centre. It is recomputed on opening and is not required. As a reference for routing it is exact for orthogonal and curved lines; the cut at the outline and the arrowhead has to be checked against pictures instead.
 
 ### 1. Resolving ends
@@ -102,12 +102,12 @@ without a manual bar), and our router is written to reproduce them. OmniGraffle
 does not route around obstacles automatically; the user moves the bar. That
 keeps the compatibility problem bounded.
 
-**Routing around obstacles** is an improvement diagrat may add. It is a
+**Routing around obstacles** is an improvement Diagrand may add. It is a
 separate, optional step: a command (and a per-line setting in the interface)
 that finds a path avoiding other shapes and stores it as explicit midpoints on
 the line. Because the result is ordinary stored points, OmniGraffle draws the
 same route, and the basic router above stays an exact match for lines that do
-not use the option. `diagrat check` already reports lines that pass through
+not use the option. `diagrand check` already reports lines that pass through
 shapes, and this is the fix it can offer.
 
 ### 3. Arrowheads and trimming
@@ -173,7 +173,7 @@ connected lines follow the shape live.
 
 ## The diagram as a graph
 
-`diagrat-geom` exposes the connections of a canvas as a graph:
+`diagrand-geom` exposes the connections of a canvas as a graph:
 
 - nodes are shapes, groups and tables that have connections, or optionally all of them;
 - edges are lines with both ends attached, with direction from tail to head;
@@ -188,7 +188,7 @@ Everything structural is built on this one view:
 | Automatic layout | Nodes, edges and rank constraints ([12-automatic-layout.md](12-automatic-layout.md)) |
 | Select connected, ancestors, descendants | Traversals |
 | Diagram tool and outlining commands | Add child, sibling, parent |
-| `diagrat graph`, `describe`, `check` | Components, roots, leaves, cycles, unconnected nodes |
+| `diagrand graph`, `describe`, `check` | Components, roots, leaves, cycles, unconnected nodes |
 | DOT and outline export | Nodes and edges |
 
 OmniGraffle says only that its outline "tries its best" on graphs that are not

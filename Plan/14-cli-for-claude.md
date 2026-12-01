@@ -2,7 +2,7 @@
 
 Claude cannot look at a window. To build or repair a diagram it needs to read
 the document as text, change it with precise commands, and confirm that the
-result looks right. This file specifies the `diagrat` command-line tool that
+result looks right. This file specifies the `diagrand` command-line tool that
 makes that loop possible.
 
 The tool is not a side project bolted onto the GUI. Both are thin front ends
@@ -12,17 +12,17 @@ Anything the GUI can do, the CLI can do, by construction.
 
 ## What exists
 
-`diagrat info`, `describe`, `graph` (text and `--dot`), `raw` (text and
-`--json`) and `render` (PNG, SVG and PDF) are built, in `crates/diagrat-cli`. They
+`diagrand info`, `describe`, `graph` (text and `--dot`), `raw` (text and
+`--json`) and `render` (PNG, SVG and PDF) are built, in `crates/diagrand-cli`. They
 cover steps 1 and 4 of the loop below. Their real output for this repository's
-own documents is kept under `crates/diagrat-cli/tests/snapshots/`, which is
+own documents is kept under `crates/diagrand-cli/tests/snapshots/`, which is
 the best place to see what the tool prints today. `--json` for the other
 commands, selectors, and everything that checks are still to come.
 
 Editing has begun, with `move`, `resize`, `set`, `add`, `connect`, `delete` and `apply`:
 
 ```
-$ diagrat move flow.graffle '#2' --by 40,0
+$ diagrand move flow.graffle '#2' --by 40,0
 flow.graffle — canvas 1 "Flow"
 moved 1 object by (40,0); 3 lines and 2 labels followed
   ~ #2 @check  position (80,180) → (120,180)
@@ -37,7 +37,7 @@ wrote flow.graffle
 - Objects are named `#ID` or `@name`, several at once or joined with commas. Selectors are still to come.
 - `move` takes `--by DX,DY` or `--to X,Y` (the top left corner of the box around the objects); `resize` takes `--width`, `--height` and `--centered`.
 - Every editing command takes `--canvas`, `-o OUT` and `--dry-run`. The document is written in place, atomically, unless `-o` names another file; nothing is written if nothing changed or anything was refused. A package cannot be written yet: with `-o` it is written as a zipped document.
-- `set` takes any number of `name=value` pairs, on any number of objects, in any order: `diagrat set FILE '#3' fill.color=#DAE8FC stroke.width=2 text="Done"`. The properties come from one table in the engine (`properties.rs`): 38 so far, covering name, lock, position and size, rotation, shape, fill, stroke, line type and arrowheads, shadow, text and its font, size, colour, alignment and padding, and a label's place on its line. A matter of style set on a group is set on everything in it. Text is replaced whole, in the style of its first character; rich text is to come.
+- `set` takes any number of `name=value` pairs, on any number of objects, in any order: `diagrand set FILE '#3' fill.color=#DAE8FC stroke.width=2 text="Done"`. The properties come from one table in the engine (`properties.rs`): 38 so far, covering name, lock, position and size, rotation, shape, fill, stroke, line type and arrowheads, shadow, text and its font, size, colour, alignment and padding, and a label's place on its line. A matter of style set on a group is set on everything in it. Text is replaced whole, in the style of its first character; rich text is to come.
 - `add FILE shape [OUTLINE]` makes a shape `--at X,Y` or beside another object (`--right-of`, `--left-of`, `--below`, `--above`, with `--gap`, 40 by default): centred on that object and, unless `--width` or `--height` says otherwise, the same size. `--name` and `--text` name and fill it, and any `name=value` settings are applied to it as it is made. It goes on the canvas's active layer, in front, and casts no shadow.
 - `connect FILE FROM TO` draws a line attached at both ends, with an arrowhead at TO, `--label TEXT` at its middle, and any settings for the line (`line.type=orthogonal`). Relative placement means no coordinates need be worked out: `add … --right-of @fail` then `connect @fail @retry`.
 - `delete FILE OBJECTS` takes objects away, and the labels of deleted lines with them. A line that stays but was attached to something deleted is let go at that end, where it was seen to end, as OmniGraffle does.
@@ -46,7 +46,7 @@ wrote flow.graffle
 - `properties` lists them, and `properties NAME` says what one takes and applies to. `shapes` and `arrows` list the names those two properties take. An unknown property suggests its neighbours, and a bad value says what would be right.
 - The report lists what was asked for first and then what followed: each line that was aimed again, and each label that moved with its line.
 - A label, a locked object and an object on a locked layer are refused, with the reason and what to do instead.
-- Every line that was aimed again is written with its new route, which OmniGraffle needs in order to leave the line's labels where diagrat put them ([research/reverse-oracle.md](research/reverse-oracle.md), sixth run).
+- Every line that was aimed again is written with its new route, which OmniGraffle needs in order to leave the line's labels where Diagrand put them ([research/reverse-oracle.md](research/reverse-oracle.md), sixth run).
 - A picture of the document that came with the file (OmniGraffle's preview) is left out once the document has changed, since it would show something else. Writing a fresh one is to do. The modification date in the file is not touched, so the same edit always writes the same bytes.
 
 Three things were settled in building them:
@@ -182,7 +182,7 @@ The listings below are designs, not output from a working tool.
 `describe` gives one line per object, in drawing order within each layer:
 
 ```
-$ diagrat describe flow.graffle
+$ diagrand describe flow.graffle
 flow.graffle — OmniGraffle document v16, zipped — 1 canvas, 1 layer, 7 objects
 units: pt · origin top-left · y grows downward
 
@@ -197,13 +197,13 @@ canvas 1 "Canvas 1"   800×600 fixed   background #FFFFFF   grid 10 (snap on)
     #7         line orthogonal  #2 → #4    label "no"             arrow none→filled
 
 graph: 4 nodes · 3 edges · 1 component · acyclic · roots #1 · leaves #3 #4
-check: 1 warning (run: diagrat check flow.graffle)
+check: 1 warning (run: diagrand check flow.graffle)
 ```
 
 `relations` answers "where is this, relative to everything else?":
 
 ```
-$ diagrat relations flow.graffle '#2'
+$ diagrand relations flow.graffle '#2'
 #2 @check "Valid?"  Diamond (80,180) 120×80  centre (140,220)
   above      #1 "Start"         gap 60    centres aligned on x=140
   below      #3 "Save record"   gap 70    centres aligned on x=140
@@ -215,20 +215,20 @@ $ diagrat relations flow.graffle '#2'
 `check` reports each problem with a command that fixes it:
 
 ```
-$ diagrat check flow.graffle
+$ diagrand check flow.graffle
 warning text-overflow  #3 "Save record"
     text needs 172 wide; the shape allows 150 after padding; the last word is clipped
-    fix: diagrat set flow.graffle '#3' size=190x60
+    fix: diagrand set flow.graffle '#3' size=190x60
 warning near-miss      #3 and #2
     centres differ by 3 on x (143 and 140); they were probably meant to align
-    fix: diagrat align flow.graffle '#2,#3' --centers-x
+    fix: diagrand align flow.graffle '#2,#3' --centers-x
 2 warnings
 ```
 
 An edit says exactly what it did:
 
 ```
-$ diagrat apply flow.graffle <<'EOF'
+$ diagrand apply flow.graffle <<'EOF'
 add shape Rectangle --name retry --text "Retry" --right-of @fail --gap 40
 connect @fail @retry --label "again"
 set @retry fill.color=#E1D5E7
@@ -244,7 +244,7 @@ check: 1 warning (unchanged)
 see the arrangement without paying for an image.
 
 ```
-$ diagrat sketch flow.graffle --cols 56
+$ diagrand sketch flow.graffle --cols 56
         ┌──#1───┐
         │ Start │
         └───┬───┘
@@ -278,7 +278,7 @@ makes warnings set a non-zero exit status.
 
 ## Working on a document that is open in the GUI
 
-`diagrat --live …` sends the same commands to a running application over a Unix
+`diagrand --live …` sends the same commands to a running application over a Unix
 socket in `$XDG_RUNTIME_DIR`, instead of editing a file.
 
 - The user watches Claude's edits appear, and each `apply` is one undo step.
@@ -304,7 +304,7 @@ wrapper, because commands and results are already typed and serialisable.
 ## Shipping it to Claude
 
 - **A Claude Code skill** (`SKILL.md`) ships with the tool. It teaches the describe → edit → check → render loop, the selector syntax and the common recipes.
-- **`diagrat help agent`** prints the same guidance for any agent without the skill.
+- **`diagrand help agent`** prints the same guidance for any agent without the skill.
 - **An evaluation suite** drives the design: a set of tasks ("draw this flow", "fix the overlaps in this file", "add a step between A and B") that Claude attempts using only the CLI, scored by `check`, by graph comparison and by image comparison. A change to the CLI is judged by whether the scores improve.
 
 ## Build order

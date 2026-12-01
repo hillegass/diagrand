@@ -13,14 +13,14 @@ license = "MIT"
 opt-level = 2
 
 [workspace.dependencies]
-diagrat-format = { path = "crates/diagrat-format" }
-diagrat-model = { path = "crates/diagrat-model" }
-diagrat-text = { path = "crates/diagrat-text" }
-diagrat-geom = { path = "crates/diagrat-geom" }
-diagrat-render = { path = "crates/diagrat-render" }
-diagrat-ui-kit = { path = "crates/diagrat-ui-kit" }
-diagrat-engine = { path = "crates/diagrat-engine" }
-diagrat-corpus = { path = "crates/diagrat-corpus" }
+diagrand-format = { path = "crates/diagrand-format" }
+diagrand-model = { path = "crates/diagrand-model" }
+diagrand-text = { path = "crates/diagrand-text" }
+diagrand-geom = { path = "crates/diagrand-geom" }
+diagrand-render = { path = "crates/diagrand-render" }
+diagrand-ui-kit = { path = "crates/diagrand-ui-kit" }
+diagrand-engine = { path = "crates/diagrand-engine" }
+diagrand-corpus = { path = "crates/diagrand-corpus" }
 
 plist = { version = "1.10.5", default-features = false }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
@@ -34,7 +34,7 @@ vello_cpu = "0.4.0"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 png = "0.18.1"
 # The window is built on Xilem's main branch, at one commit, moved deliberately
-# (Plan/08-gui-shell-xilem.md). Only diagrat-app may depend on it.
+# (Plan/08-gui-shell-xilem.md). Only diagrand-app may depend on it.
 xilem = { git = "https://github.com/linebender/xilem", rev = "0703de27b13fb82fdcabf43ae9bf88d0c8effc4c" }
 masonry_testing = { git = "https://github.com/linebender/xilem", rev = "0703de27b13fb82fdcabf43ae9bf88d0c8effc4c" }
 rfd = "0.18.0"

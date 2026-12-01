@@ -1,0 +1,349 @@
+//! Making graphics and taking them away.
+//!
+//! A new graphic goes on the canvas's active layer, in front of what is
+//! there, with the next ID after the largest on the canvas. Shapes and lines
+//! are made as OmniGraffle's own tools make them, but for one thing: a new
+//! shape casts no shadow, since a diagram built by command is better
+//! without one on every box.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use diagrand_geom::{is_known_shape, route};
+use diagrand_model::{
+    Canvas, Connection, Graphic, GraphicKind, LabelAttachment, Line, Point, Rect, Shape, TextFit,
+};
+use diagrand_text::attributed::Alignment;
+use diagrand_text::rtf_write::{PlainStyle, write_plain};
+
+use crate::arrange::{self, Effect};
+use crate::session::CommandError;
+
+/// The size of the text of a label.
+const LABEL_TEXT_SIZE: f64 = 12.0;
+
+/// The arrowhead a new connection has at its head.
+const DEFAULT_HEAD: &str = "FilledArrow";
+
+/// The next ID to give out: one more than the largest on the canvas, the
+/// background included.
+fn next_id(canvas: &Canvas) -> i64 {
+    let mut largest = canvas.background.as_ref().map_or(0, |graphic| graphic.id);
+    canvas.walk(|graphic, _| largest = largest.max(graphic.id));
+    largest.max(0).saturating_add(1)
+}
+
+/// The layer new graphics go on, if it may be drawn on.
+fn active_layer(canvas: &Canvas, index: usize) -> Result<usize, CommandError> {
+    let layer = canvas
+        .active_layer
+        .min(canvas.layers.len().saturating_sub(1));
+    match canvas.layers.get(layer) {
+        Some(found) if found.locked => Err(CommandError::LayerLocked {
+            canvas: index,
+            layer: found.name.clone(),
+        }),
+        Some(_) => Ok(layer),
+        None => Err(CommandError::BadValue("the canvas has no layers".into())),
+    }
+}
+
+fn put(canvas: &mut Canvas, layer: usize, graphic: Graphic) {
+    Arc::make_mut(&mut canvas.layers[layer])
+        .graphics
+        .push(Arc::new(graphic));
+}
+
+fn rtf(text: &str, size: f64) -> String {
+    write_plain(
+        text,
+        &PlainStyle {
+            size,
+            alignment: Alignment::Center,
+            ..PlainStyle::default()
+        },
+    )
+}
+
+/// Makes a shape. Returns its ID.
+pub(crate) fn add_shape(
+    canvas: &mut Canvas,
+    index: usize,
+    shape: &str,
+    bounds: Rect,
+    name: Option<&str>,
+    text: Option<&str>,
+) -> Result<i64, CommandError> {
+    if !(is_known_shape(shape) || canvas.custom_shape(shape).is_some()) {
+        return Err(CommandError::BadValue(format!(
+            "{shape:?} is not a shape; the shapes are: {}",
+            diagrand_geom::builtin_names().join(", ")
+        )));
+    }
+    let finite = [bounds.x, bounds.y, bounds.width, bounds.height]
+        .iter()
+        .all(|value| value.is_finite());
+    if !finite || bounds.width <= 0.0 || bounds.height <= 0.0 {
+        return Err(CommandError::BadValue(
+            "a shape needs a place and a size greater than nought".into(),
+        ));
+    }
+    let layer = active_layer(canvas, index)?;
+    let id = next_id(canvas);
+    let mut made = Shape {
+        bounds,
+        shape: shape.to_owned(),
+        ..Shape::default()
+    };
+    if let Some(text) = text.filter(|text| !text.is_empty()) {
+        made.text.rtf = Some(rtf(text, PlainStyle::default().size));
+    }
+    let mut graphic = Graphic::new(id, GraphicKind::Shape(made));
+    graphic.name = name.filter(|name| !name.is_empty()).map(str::to_owned);
+    graphic.style.shadow.draws = false;
+    put(canvas, layer, graphic);
+    Ok(id)
+}
+
+/// How wide and tall a label is taken to be for its text. Fonts are not
+/// consulted: the size must be the same on every machine, and whatever
+/// draws the label fits it to its text again.
+fn label_size(text: &str) -> (f64, f64) {
+    let longest = text
+        .lines()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let lines = text.lines().count().max(1);
+    (
+        (longest as f64 * LABEL_TEXT_SIZE * 0.55).ceil() + 6.0,
+        (lines as f64 * LABEL_TEXT_SIZE * 1.2).ceil(),
+    )
+}
+
+/// Draws a line from one graphic to another, attached at both ends, with an
+/// arrowhead at its head and, if asked, a label at its middle. Returns the
+/// IDs made, the line first, and what followed (nothing, as yet).
+pub(crate) fn connect(
+    canvas: &mut Canvas,
+    index: usize,
+    tail: i64,
+    head: i64,
+    label: Option<&str>,
+) -> Result<(Vec<i64>, Vec<Effect>), CommandError> {
+    let mut centers = Vec::new();
+    for id in [tail, head] {
+        let graphic = canvas.find(id).ok_or(CommandError::NoSuchGraphic {
+            canvas: index,
+            graphic: id,
+        })?;
+        let is_label = graphic
+            .as_shape()
+            .is_some_and(|shape| shape.label_of.is_some());
+        let joinable = !is_label
+            && matches!(
+                graphic.kind,
+                GraphicKind::Shape(_) | GraphicKind::Group(_) | GraphicKind::Table(_)
+            );
+        let bounds = graphic.bounds().filter(|_| joinable).ok_or_else(|| {
+            CommandError::BadValue(format!(
+                "graphic #{id} is not something a line can join: lines join shapes, groups \
+                 and tables"
+            ))
+        })?;
+        centers.push(bounds.center());
+    }
+    if tail == head {
+        return Err(CommandError::BadValue(format!(
+            "a line cannot join graphic #{tail} to itself"
+        )));
+    }
+    let layer = active_layer(canvas, index)?;
+
+    let id = next_id(canvas);
+    let mut graphic = Graphic::new(
+        id,
+        GraphicKind::Line(Line {
+            points: centers.clone(),
+            tail: Some(Connection::to(tail)),
+            head: Some(Connection::to(head)),
+            ..Line::default()
+        }),
+    );
+    graphic.style.fill.draws = false;
+    graphic.style.shadow.draws = false;
+    graphic.style.stroke.head_arrow = Some(DEFAULT_HEAD.to_owned());
+    put(canvas, layer, graphic);
+    let mut made = vec![id];
+
+    if let Some(text) = label.filter(|text| !text.is_empty()) {
+        let label_id = id.saturating_add(1);
+        let (width, height) = label_size(text);
+        let mut shape = Shape {
+            bounds: Rect::new(0.0, 0.0, width, height),
+            text_fit: TextFit::ResizeBoth,
+            wraps: false,
+            label_of: Some(LabelAttachment::on(id)),
+            ..Shape::default()
+        };
+        shape.text.rtf = Some(rtf(text, LABEL_TEXT_SIZE));
+        let mut graphic = Graphic::new(label_id, GraphicKind::Shape(shape));
+        graphic.style.fill.draws = false;
+        graphic.style.stroke.draws = false;
+        graphic.style.shadow.draws = false;
+        put(canvas, layer, graphic);
+        made.push(label_id);
+    }
+
+    // Aim the ends as the line's kind asks, and put the label on the line.
+    let changed = BTreeSet::from([id]);
+    arrange::settle(canvas, &changed);
+    if let Some(&label) = made.get(1) {
+        arrange::place_label(canvas, label);
+    }
+    Ok((made, Vec::new()))
+}
+
+/// Takes graphics away. The labels of a line go with it. A line that was
+/// attached to something taken away stays, let go at that end, which is
+/// left where it was seen to be. Returns the IDs removed, in the order
+/// found, and the lines that were let go.
+pub(crate) fn delete(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+) -> Result<(Vec<i64>, Vec<Effect>), CommandError> {
+    let mut doomed: BTreeSet<i64> = BTreeSet::new();
+    for &id in ids {
+        let graphic = arrange::editable(canvas, index, id)?;
+        graphic.walk(0, &mut |inner: &Graphic, _| {
+            doomed.insert(inner.id);
+        });
+    }
+    // The labels of lines that are going go too, wherever they are.
+    let mut labels = Vec::new();
+    canvas.walk(|graphic, _| {
+        if let Some(label) = graphic.as_shape().and_then(|shape| shape.label_of.as_ref())
+            && doomed.contains(&label.line)
+        {
+            labels.push(graphic.id);
+        }
+    });
+    doomed.extend(labels);
+
+    // Lines that stay but were attached to something that is going: where
+    // each such end is seen now is where it is left.
+    let mut let_go: Vec<(i64, Option<Point>, Option<Point>)> = Vec::new();
+    canvas.walk(|graphic, _| {
+        let Some(line) = graphic.as_line() else {
+            return;
+        };
+        if doomed.contains(&graphic.id) {
+            return;
+        }
+        let going = |connection: &Option<Connection>| {
+            connection
+                .as_ref()
+                .is_some_and(|connection| doomed.contains(&connection.target))
+        };
+        let (tail, head) = (going(&line.tail), going(&line.head));
+        if !(tail || head) {
+            return;
+        }
+        let seen = route(graphic, canvas).map(|routed| routed.between);
+        let ends = seen.as_ref().and_then(|path| {
+            use kurbo::ParamCurve as _;
+            let first = path.segments().next()?.start();
+            let last = path.segments().last()?.end();
+            Some((first, last))
+        });
+        let_go.push((
+            graphic.id,
+            tail.then(|| ends.map_or(line.points[0], |ends| ends.0)),
+            head.then(|| ends.map_or(*line.points.last().unwrap_or(&Point::ZERO), |ends| ends.1)),
+        ));
+    });
+
+    let mut removed = Vec::new();
+    canvas.walk(|graphic, _| {
+        if doomed.contains(&graphic.id) {
+            removed.push(graphic.id);
+        }
+    });
+    for layer in &mut canvas.layers {
+        if layer.graphics.iter().any(|top| holds_any(top, &doomed)) {
+            let layer = Arc::make_mut(layer);
+            layer.graphics.retain(|top| !doomed.contains(&top.id));
+            for top in &mut layer.graphics {
+                if holds_any(top, &doomed) {
+                    prune(Arc::make_mut(top), &doomed);
+                }
+            }
+        }
+    }
+
+    let mut effects = Vec::new();
+    let mut changed = BTreeSet::new();
+    for (id, tail, head) in let_go {
+        canvas.modify(id, |graphic| {
+            if let GraphicKind::Line(line) = &mut graphic.kind {
+                let last = line.points.len().saturating_sub(1);
+                if let Some(point) = tail {
+                    line.tail = None;
+                    line.points[0] = point;
+                }
+                if let Some(point) = head {
+                    line.head = None;
+                    line.points[last] = point;
+                }
+                line.forget_route();
+            }
+        });
+        changed.insert(id);
+        effects.push(Effect {
+            graphic: id,
+            property: "attachment",
+            before: "attached".to_owned(),
+            after: "let go".to_owned(),
+        });
+    }
+    // What settling says of the lines just let go is already said; what it
+    // says of their labels is news.
+    let followed = arrange::settle(canvas, &changed);
+    effects.extend(
+        followed
+            .into_iter()
+            .filter(|effect| !changed.contains(&effect.graphic)),
+    );
+    Ok((removed, effects))
+}
+
+/// Whether a graphic is, or has in it, one of some IDs.
+fn holds_any(graphic: &Graphic, ids: &BTreeSet<i64>) -> bool {
+    ids.iter().any(|&id| graphic.contains(id))
+}
+
+/// Takes out of a group, at any depth, the members with some IDs.
+fn prune(graphic: &mut Graphic, ids: &BTreeSet<i64>) {
+    if let GraphicKind::Group(group) | GraphicKind::Table(group) = &mut graphic.kind {
+        group.members.retain(|member| !ids.contains(&member.id));
+        for member in &mut group.members {
+            if holds_any(member, ids) {
+                prune(Arc::make_mut(member), ids);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_label_is_sized_for_its_text_the_same_everywhere() {
+        assert_eq!(label_size("yes"), (26.0, 15.0));
+        assert_eq!(label_size(""), (13.0, 15.0));
+        assert_eq!(label_size("one\nlonger line"), (79.0, 29.0));
+    }
+}

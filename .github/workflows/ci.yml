@@ -64,7 +64,7 @@ jobs:
 
       - name: The command-line tool stays free of the window toolkit
         run: |
-          if cargo tree -p diagrat-cli | grep -E 'xilem|masonry|winit|wgpu'; then
-            echo "diagrat-cli depends on the window toolkit" >&2
+          if cargo tree -p diagrand-cli | grep -E 'xilem|masonry|winit|wgpu'; then
+            echo "diagrand-cli depends on the window toolkit" >&2
             exit 1
           fi

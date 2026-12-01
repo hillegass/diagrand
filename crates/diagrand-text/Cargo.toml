@@ -1,0 +1,16 @@
+[package]
+name = "diagrand-text"
+description = "Text in diagrams: reading RTF, attributed text, and layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+encoding_rs.workspace = true
+parley.workspace = true
+skrifa.workspace = true
+
+[dev-dependencies]
+diagrand-format.workspace = true
+diagrand-model.workspace = true
+diagrand-corpus.workspace = true

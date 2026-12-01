@@ -19,7 +19,7 @@ Sources:
 | `strings` on `GraffleShapes`, `LegacyGraffleShapes`, `OmniAppKit`, `Helpers/graffle-file` | Complete-looking list of plist key names, including ones not in any sample |
 | `Helpers/graffle-file` usage text | Container conversions the app supports |
 
-Analysis scripts and intermediate output are in `/private/tmp/claude-501/-Users-aaron-Code-diagrat/bde3a6f5-d01e-4171-a05f-f7d84b021578/scratchpad/schema/scripts/` and `/private/tmp/claude-501/-Users-aaron-Code-diagrat/bde3a6f5-d01e-4171-a05f-f7d84b021578/scratchpad/schema/out/`.
+Analysis scripts and intermediate output are in `/private/tmp/claude-501/-Users-aaron-Code-diagrand/bde3a6f5-d01e-4171-a05f-f7d84b021578/scratchpad/schema/scripts/` and `/private/tmp/claude-501/-Users-aaron-Code-diagrand/bde3a6f5-d01e-4171-a05f-f7d84b021578/scratchpad/schema/out/`.
 
 ---
 

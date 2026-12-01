@@ -6,14 +6,14 @@ and does not set text along a path. Those are ours.
 
 ## What is built
 
-`crates/diagrat-text` has three parts, each usable alone:
+`crates/diagrand-text` has three parts, each usable alone:
 
 - `rtf` reads Cocoa's RTF, for its plain text and font names or for its styles as well. It has no recursion, bounds nesting and output, and skips destinations it does not know.
 - `attributed` is the styled text: runs of character attributes and one entry for each paragraph.
 - `layout` sets an attributed text with Parley and returns positioned glyphs with their font data, which a renderer draws without knowing Parley.
 
 All 3,516 texts in the corpus read with their styles and are set, wrapped and
-unwrapped. `diagrat-render` places the result in a shape: text area, padding,
+unwrapped. `diagrand-render` places the result in a shape: text area, padding,
 vertical placement, wrapping and clipping.
 
 What building it taught:
@@ -32,7 +32,7 @@ of fallback. And text that fills a shape follows its outline (below).
 
 Text in one style is written back as RTF (`rtf_write.rs`): one font, size,
 colour and alignment, everything outside ASCII as UTF-16 escapes, and nothing
-in a font's name able to break the document. `diagrat set` uses it for `text`,
+in a font's name able to break the document. `diagrand set` uses it for `text`,
 `font`, `font.size`, `text.color` and `text.align`, each of which rewrites
 the whole text in the style of its first character.
 
@@ -93,7 +93,7 @@ an attribute over a range, and query attributes at a position.
 #### Why the model is ours, and how Parley is given it
 
 Parley has no attributed string. (Checked against Parley 0.13, the version
-diagrat builds with.) An application keeps its text and styles in whatever
+Diagrand builds with.) An application keeps its text and styles in whatever
 form it likes and hands them to Parley each time a layout is built. Parley
 offers three ways to hand them over, and each suggests a way of keeping them:
 
@@ -110,9 +110,9 @@ offsets into UTF-8.
 What applications built on Parley do with this:
 
 - A simple text widget keeps a string and one set of styles for all of it. Masonry's label does, and so does Parley's own `PlainEditor`, which is why editing with it is editing in a single style.
-- An application with rich text defines its own type, text and ranges, and replays it into a builder at every layout. There is no type that everyone shares. (Parley's repository is believed to hold newer, experimental crates for a reusable attributed text; they are not in the releases diagrat uses, and their state has not been checked.)
+- An application with rich text defines its own type, text and ranges, and replays it into a builder at every layout. There is no type that everyone shares. (Parley's repository is believed to hold newer, experimental crates for a reusable attributed text; they are not in the releases Diagrand uses, and their state has not been checked.)
 
-Diagrat is of the second kind, for two reasons beyond there being nothing to
+Diagrand is of the second kind, for two reasons beyond there being nothing to
 borrow. Its text comes from RTF and must go back to RTF, so the model has to
 hold what RTF says (fonts by PostScript name, colours in their own colour
 spaces, Cocoa's paragraph settings) and not only what Parley can draw. And
@@ -177,7 +177,7 @@ The work on our side is fitting text to shapes:
 
 - Fonts are found through Fontique, which uses Fontconfig on Linux and Core Text on macOS. It knows families and traits, not PostScript names, so the lookup by PostScript name is ours (see "What is built").
 - Missing fonts go through the substitution table ([15-platforms.md](15-platforms.md)). The document keeps the original name.
-- A font list for the GUI and for `diagrat fonts` comes from the same source.
+- A font list for the GUI and for `diagrand fonts` comes from the same source.
 - A small set of bundled free fonts makes tests and new documents identical on every machine.
 
 ### 5. The editing engine
@@ -207,7 +207,7 @@ Editing arrives in two stages:
 
 Until stage 2, a text with several styles that the user edits keeps its styles
 where the edit does not touch them. That is the aim; it is not yet so on the
-command line, where `diagrat set text=…` (and `font`, `font.size`,
+command line, where `diagrand set text=…` (and `font`, `font.size`,
 `text.color`, `text.align`) rewrites the whole text in the style of its first
 character, because only text in one style can be written back as RTF so far.
 Writing `AttributedText` back as RTF with all its runs is what lifts that.
@@ -245,5 +245,5 @@ arc-length and derivative functions. Shapes carry a glyph-anchor setting
 
 ## Risks
 
-- Line breaks will not match OmniGraffle exactly: the shaping and breaking engines differ, and sometimes the fonts do. This is accepted ([18-risks-and-open-questions.md](18-risks-and-open-questions.md)). Shapes sized to their text keep their stored size on open and are re-fitted only when edited, so the difference never rearranges a document. Font substitution is reported, and `diagrat check` flags text that no longer fits.
-- Parley's API changes in most releases. Only `diagrat-text` depends on it.
+- Line breaks will not match OmniGraffle exactly: the shaping and breaking engines differ, and sometimes the fonts do. This is accepted ([18-risks-and-open-questions.md](18-risks-and-open-questions.md)). Shapes sized to their text keep their stored size on open and are re-fitted only when edited, so the difference never rearranges a document. Font substitution is reported, and `diagrand check` flags text that no longer fits.
+- Parley's API changes in most releases. Only `diagrand-text` depends on it.

@@ -7,8 +7,8 @@ states what the plan does with it.
 
 ## Where the code stands
 
-`crates/diagrat-format` reads every container form below and writes all but
-the package. `crates/diagrat-model` is the typed model above the plist, for
+`crates/diagrand-format` reads every container form below and writes all but
+the package. `crates/diagrand-model` is the typed model above the plist, for
 schema versions 13 to 16. All 80 documents shipped inside OmniGraffle, 12,216
 graphics, pass through both and come out unchanged.
 
@@ -28,7 +28,7 @@ plist bytes ──▶ starts 1f 8b?  ── yes ──▶ gunzip
 
 | Form | Read | Write | Notes |
 |---|---|---|---|
-| Zip: `data.plist`, `preview.jpeg`, `imageN.ext` | Done | Done | OmniGraffle's default since 7.16. Diagrat's default too. |
+| Zip: `data.plist`, `preview.jpeg`, `imageN.ext` | Done | Done | OmniGraffle's default since 7.16. Diagrand's default too. |
 | Flat plist, XML or binary | Done | Done | |
 | Flat plist, gzip-compressed | Done | Done | |
 | Package directory | Done | Later | All the bundled stencils and templates use it. Symbolic links inside one are not followed. Writing waits on a safe way to turn resource names into paths ([19-security.md](19-security.md)). |
@@ -43,7 +43,7 @@ Rules for writing:
 - Save in the form the document was opened in, unless the user chooses another.
 - `data.plist` inside a zip is a binary plist, as the current OmniGraffle writes.
 - Always write `preview.jpeg`. It is rendered by our own renderer. (Until there is a renderer, the preview that was read is written back.)
-- A flat document has nowhere to put a file, so OmniGraffle keeps its preview inside the plist, under the root key `!Preview` (`type` and `data`). Diagrat carries that key through; once it edits documents it must replace or remove it, as for `preview.jpeg`.
+- A flat document has nowhere to put a file, so OmniGraffle keeps its preview inside the plist, under the root key `!Preview` (`type` and `data`). Diagrand carries that key through; once it edits documents it must replace or remove it, as for `preview.jpeg`.
 - Images are entries named `imageN.ext`, where `N` is the `ImageID` that graphics refer to.
 
 ## The schema in one page
@@ -93,13 +93,13 @@ Facts that shape the model:
 
 ## Round-tripping without loss
 
-The rule: **a file that passes through diagrat loses nothing, including things
-diagrat does not understand.**
+The rule: **a file that passes through Diagrand loses nothing, including things
+Diagrand does not understand.**
 
 Each struct that maps a plist dictionary keeps the dictionary it was read
 from, less the parts that became child structs. This is stronger than keeping
 only the keys the struct does not understand, and it is how the code works
-(`crates/diagrat-model/src/raw.rs`).
+(`crates/diagrand-model/src/raw.rs`).
 
 ```rust
 pub struct Fill {
@@ -131,17 +131,17 @@ XML document and its re-saved copy shows only real changes.
 
 OmniGraffle omits default values, and other tools may depend on that. The
 canonical form does the same, so it needs the default for each key. It matters
-only for objects diagrat creates and for fields it edits: everything else is
+only for objects Diagrand creates and for fields it edits: everything else is
 written back as read.
 
-A report in the tests (`canonical_form_report` in `diagrat-model`) writes every
+A report in the tests (`canonical_form_report` in `diagrand-model`) writes every
 corpus document canonically and compares the result with what OmniGraffle
 wrote. On 2026-11-30 they agreed in all but 592 of 200,319 places. The
 differences are of two kinds:
 
 | Difference | Count | Matters? |
 |---|---|---|
-| Gradient colours: OmniGraffle writes their components as strings, diagrat as reals | 587 | No. OmniGraffle itself writes both forms, by key. |
+| Gradient colours: OmniGraffle writes their components as strings, Diagrand as reals | 587 | No. OmniGraffle itself writes both forms, by key. |
 | `CanvasSizingMode` written for canvases of versions 13 and earlier, which lack it | 5 | No. |
 
 The agreement also confirms two inferences from the research: numbers in
@@ -193,7 +193,7 @@ them still round-trip, because their keys are carried as extras.
 | read → write → read gives an equal model | Every commit. In place. |
 | read → write gives a plist equal to the original | Every commit. In place. |
 | read → save → open gives an equal file | Every commit. In place, for zipped and flat documents. |
-| Files written by diagrat open in OmniGraffle and re-save to an equivalent document | On the Mac, before each milestone. Done once by hand; the result is kept as `corpus/features/flow2.graffle` and compared in a test. |
+| Files written by Diagrand open in OmniGraffle and re-save to an equivalent document | On the Mac, before each milestone. Done once by hand; the result is kept as `corpus/features/flow2.graffle` and compared in a test. |
 | Malformed input is rejected cleanly | Unit tests today; fuzzing, scheduled ([19-security.md](19-security.md)) |
 
 The last-but-one check is the important one. It is the only way to find out

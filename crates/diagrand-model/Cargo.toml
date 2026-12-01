@@ -1,0 +1,13 @@
+[package]
+name = "diagrand-model"
+description = "The typed OmniGraffle document: canvases, layers, graphics and styles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+diagrand-format.workspace = true
+kurbo.workspace = true
+
+[dev-dependencies]
+diagrand-corpus.workspace = true

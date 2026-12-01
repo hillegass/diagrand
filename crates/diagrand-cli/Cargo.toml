@@ -1,0 +1,22 @@
+[package]
+name = "diagrand-cli"
+description = "The diagrand command-line tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+diagrand-format.workspace = true
+diagrand-model.workspace = true
+diagrand-text.workspace = true
+diagrand-engine.workspace = true
+diagrand-geom.workspace = true
+diagrand-render.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+diagrand-corpus.workspace = true
+
+[[bin]]
+name = "diagrand"
+path = "src/main.rs"

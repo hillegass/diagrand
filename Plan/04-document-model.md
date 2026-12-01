@@ -1,13 +1,13 @@
 # 04 — The document model
 
-`diagrat-model` is the typed, in-memory form of a document. It is what
+`diagrand-model` is the typed, in-memory form of a document. It is what
 commands change, what the renderer draws, and what the CLI describes. It mirrors
 OmniGraffle's concepts, not the plist's layout: the plist's quirks are absorbed
 at the boundary ([03-file-format.md](03-file-format.md)).
 
 ## What is built
 
-The first version of the model exists in `crates/diagrat-model`. It reads the
+The first version of the model exists in `crates/diagrand-model`. It reads the
 parts of a document needed to describe it and to follow its connections:
 canvases, layers, the four kinds of graphic, fill, stroke and shadow, text (as
 RTF, not yet as attributed text), connections, labels, magnets and the grid.
@@ -148,7 +148,7 @@ points, the routing kind and the current position of the connected shapes
 
 Style is split into the facets OmniGraffle lets the user copy independently:
 fill, stroke, shadow, shape, image, font and text position. The style tray, the
-style brush, selection-by-style and `diagrat styles` all compare and apply
+style brush, selection-by-style and `diagrand styles` all compare and apply
 whole facets, so each facet is one value type with equality and hashing.
 
 ```rust
@@ -170,7 +170,7 @@ only in the file, and is handled by the reader and writer.
 A `Color` keeps what the file said: the components, the colour model (RGB,
 grey, CMYK) and the colour space (sRGB, generic grey, an ICC profile, or
 unspecified). Converting to display colour happens at render time. Editing a
-colour in diagrat produces an sRGB colour. This avoids silently changing
+colour in Diagrand produces an sRGB colour. This avoids silently changing
 Display P3 or CMYK colours in documents that merely pass through.
 
 ## Identity and references
@@ -217,7 +217,7 @@ them:
 - a shape whose size depends on its text has the size its text requires.
 
 Documents that violate them on load (a dangling connection, say) are repaired
-and the repair is reported, by the GUI and by `diagrat check`.
+and the repair is reported, by the GUI and by `diagrand check`.
 
 ## What is not in the document
 

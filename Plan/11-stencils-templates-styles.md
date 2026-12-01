@@ -15,7 +15,7 @@ schema, so reading them needs no new format work
 `Library` is application state: an index of the stencils and templates
 available on this machine.
 
-- It scans a folder tree under the XDG data directory, such as `~/.local/share/diagrat/Stencils/` and `…/Templates/`, plus read-only system directories for content installed with the application.
+- It scans a folder tree under the XDG data directory, such as `~/.local/share/diagrand/Stencils/` and `…/Templates/`, plus read-only system directories for content installed with the application.
 - Each subfolder is a category. Files loose at the top level appear under "Miscellaneous", as in OmniGraffle.
 - Users organise the library with their file manager. A file watcher keeps the index current.
 - The index holds names, searchable text and thumbnails, cached on disk and keyed by file modification time. Stencil files are opened in full only when used.
@@ -54,9 +54,9 @@ implements paste and duplicate.
 ### From the command line
 
 ```
-diagrat stencil list
-diagrat stencil search "router"
-diagrat stencil place net.graffle "Network/Router" --at 200,120 --name core
+diagrand stencil list
+diagrand stencil search "router"
+diagrand stencil place net.graffle "Network/Router" --at 200,120 --name core
 ```
 
 This lets Claude build diagrams from the same vocabulary of pieces a person
@@ -71,11 +71,11 @@ would use ([14-cli-for-claude.md](14-cli-for-claude.md)).
 ### Content
 
 OmniGraffle's bundled stencils are its publisher's work and are not
-redistributed with diagrat
-([18-risks-and-open-questions.md](18-risks-and-open-questions.md)). Diagrat
+redistributed with Diagrand
+([18-risks-and-open-questions.md](18-risks-and-open-questions.md)). Diagrand
 ships its own starter set, drawn for the project: basic shapes, connections,
 flowchart, UML, entity-relationship, network and wireframe pieces. Because a
-stencil is only a document, the set is made with diagrat itself.
+stencil is only a document, the set is made with Diagrand itself.
 
 ## Templates
 
@@ -83,7 +83,7 @@ stencil is only a document, the set is made with diagrat itself.
 - A new document is a copy of the template with fresh creation metadata.
 - One template is the default, used for "new document" without the chooser.
 - A template carries everything a document does: canvas size and units, grid, layers, content, and print settings.
-- Diagrat ships a small set drawn for the project: blank, the three canvas modes, and one per automatic layout type.
+- Diagrand ships a small set drawn for the project: blank, the three canvas modes, and one per automatic layout type.
 - Editing a template opens it as a document. "Save as template" writes the current document into the library.
 
 ## Diagram styles
@@ -116,7 +116,7 @@ Whether the canvas background is part of a style is unclear in the manual and
 is settled with the oracle.
 
 "Apply style" is one command, so it is one undo step and is available as
-`diagrat style apply`. Importing an outline or a DOT file uses it too: the
+`diagrand style apply`. Importing an outline or a DOT file uses it too: the
 structure is created, then styled and laid out
 ([13-import-export.md](13-import-export.md)).
 

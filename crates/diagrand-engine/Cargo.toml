@@ -1,0 +1,16 @@
+[package]
+name = "diagrand-engine"
+description = "Queries and edits on a document: the API the front ends call"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+diagrand-format.workspace = true
+diagrand-model.workspace = true
+diagrand-text.workspace = true
+diagrand-geom.workspace = true
+kurbo.workspace = true
+
+[dev-dependencies]
+diagrand-corpus.workspace = true

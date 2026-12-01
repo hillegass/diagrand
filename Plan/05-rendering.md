@@ -6,8 +6,8 @@ All four come from one traversal that produces one display list
 
 ## What is built
 
-`crates/diagrat-render` builds the display list and writes SVG, PNG and PDF;
-`diagrat render` is its front end. Images in shapes are drawn: PNG, JPEG and
+`crates/diagrand-render` builds the display list and writes SVG, PNG and PDF;
+`diagrand render` is its front end. Images in shapes are drawn: PNG, JPEG and
 TIFF decoded, and the first page of a PDF painted through `hayro` at 144
 pixels to the inch. An image's opacity is honoured. An image is stretched to the shape,
 or drawn once at its own size times a scale, in the middle of the shape or
@@ -15,7 +15,7 @@ moved from it by an offset, or tiled at that size with one copy where the
 single image would be. The spellings and the placement are OmniGraffle's,
 measured from its copies of two probes
 ([research/reverse-oracle.md](research/reverse-oracle.md)).
-The screen adapter is in `diagrat-app`. The caches and the fills of tier 4
+The screen adapter is in `diagrand-app`. The caches and the fills of tier 4
 are not built. Two
 things differ from the design below:
 
@@ -87,7 +87,7 @@ a data file inside the application, and that file is not reused
 - Drawn shapes (cloud, heart, speech bubble, puzzle piece and the like) are drawn afresh: recognisably the same thing, with the same proportions and a similar text area, and not traced.
 
 A document made in OmniGraffle therefore shows the right kind of shape in the
-right place in diagrat, with small differences in the curves of the drawn
+right place in Diagrand, with small differences in the curves of the drawn
 shapes.
 
 ## Fills
@@ -134,7 +134,7 @@ receives the finished path and the arrowhead outlines.
 
 ## Text
 
-`diagrat-text` lays out a shape's text into positioned glyph runs
+`diagrand-text` lays out a shape's text into positioned glyph runs
 ([06-text.md](06-text.md)). The renderer places them in the shape's text area,
 applies vertical alignment, the shape's rotation and any separate text
 rotation, and clips when the fit mode says so.

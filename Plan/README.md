@@ -1,6 +1,6 @@
-# Diagrat: the plan
+# Diagrand: the plan
 
-Diagrat is a diagramming application, written in Rust on the Linebender
+Diagrand is a diagramming application, written in Rust on the Linebender
 libraries, that reads and writes OmniGraffle 7 documents. It targets Linux,
 also runs on macOS, and comes with a command-line tool designed so that Claude
 can build and inspect diagrams without seeing a screen.
@@ -11,8 +11,8 @@ in [01](01-scope-and-features.md)) is built; the table under
 
 ## The plan in six points
 
-1. **A headless core, two front ends.** Everything that makes the program a diagram editor (file format, model, geometry, text, layout, rendering, commands, undo) is a set of libraries with no window system and no GPU. The Xilem application and the `diagrat` command-line tool are both thin layers over it.
-2. **Files first.** Compatibility is measured, not assumed: every document must load, round-trip without losing anything (including data diagrat does not understand), and open again in OmniGraffle.
+1. **A headless core, two front ends.** Everything that makes the program a diagram editor (file format, model, geometry, text, layout, rendering, commands, undo) is a set of libraries with no window system and no GPU. The Xilem application and the `diagrand` command-line tool are both thin layers over it.
+2. **Files first.** Compatibility is measured, not assumed: every document must load, round-trip without losing anything (including data Diagrand does not understand), and open again in OmniGraffle.
 3. **OmniGraffle is the test oracle.** The installed application is scripted to export reference pictures and geometry, and to open the files we write. Where the manual is silent, the application answers, and the answer becomes a test.
 4. **One renderer, many outputs.** A canvas becomes one display list, which is drawn to the screen, PNG, SVG and PDF. What Claude renders is what the user sees.
 5. **The command line leads.** Each capability is built and tested headlessly, exposed through the CLI, and only then given an interface. The product is useful, to Claude especially, long before the GUI is finished.
@@ -55,7 +55,7 @@ to them for the rest.
 | [research/manual-3-export-menus.md](research/manual-3-export-menus.md) | Templates, export, variables, import, every menu item, a command list |
 | [research/file-format.md](research/file-format.md) | The document schema, key by key, from 60 sample documents |
 | [research/linebender.md](research/linebender.md) | Xilem, Masonry, Vello, Kurbo, Parley and related crates as of 2026-11-30 |
-| [research/reverse-oracle.md](research/reverse-oracle.md) | What OmniGraffle did with a document diagrat wrote: the first reverse-oracle run |
+| [research/reverse-oracle.md](research/reverse-oracle.md) | What OmniGraffle did with a document Diagrand wrote: the first reverse-oracle run |
 
 ## Where to start reading
 
@@ -79,7 +79,7 @@ to them for the rest.
 | Files store each line's routed path as a cache | About 970 reference routes are available for testing our router ([07](07-lines-and-connections.md)) |
 | Automatic layout uses Graphviz's engine names and parameters | Built-in engines plus an optional Graphviz adapter ([12](12-automatic-layout.md)) |
 | Xilem's last release is 13 months old, and `main` has replaced its layout and paint APIs | Pin a commit; isolate the toolkit ([08](08-gui-shell-xilem.md)) |
-| Masonry has no menus, dialogs, tabs, trees, colour picker, rich clipboard or drag and drop | A `diagrat-ui-kit` crate, budgeted explicitly ([08](08-gui-shell-xilem.md)) |
+| Masonry has no menus, dialogs, tabs, trees, colour picker, rich clipboard or drag and drop | A `diagrand-ui-kit` crate, budgeted explicitly ([08](08-gui-shell-xilem.md)) |
 | `vello_cpu` renders to PNG with no GPU or display | The CLI can render anywhere ([05](05-rendering.md), [14](14-cli-for-claude.md)) |
 | Nothing in the stack edits rich text, sets text on a path, or does boolean path operations | Built here, or taken from a third-party crate, late in the roadmap ([06](06-text.md), [05](05-rendering.md)) |
 
@@ -87,13 +87,13 @@ to them for the rest.
 
 | Item | State |
 |---|---|
-| Plists, and every container form: zip, package, flat; XML, binary, gzip | Done (`crates/diagrat-format`). Packages are read but not yet written. |
-| The typed model, with nothing lost on the way through | Done for schema versions 13 to 16 (`crates/diagrat-model`). Every document shipped with OmniGraffle passes through unchanged. |
-| Reading text out of RTF | Done (`crates/diagrat-text`) |
-| The connection graph; sessions with undo and redo | Done, with three commands so far (`crates/diagrat-engine`) |
-| `diagrat info`, `describe`, `graph`, `raw` | Done (`crates/diagrat-cli`) |
-| A corpus of our own documents, and tests over OmniGraffle's | Done (`corpus/`, `crates/diagrat-corpus`) |
-| Opening a file diagrat wrote in OmniGraffle itself | Done twice, by hand. The first document opened and kept everything; the second taught us OmniGraffle's defaults, which are now the model's ([research/reverse-oracle.md](research/reverse-oracle.md)). |
+| Plists, and every container form: zip, package, flat; XML, binary, gzip | Done (`crates/diagrand-format`). Packages are read but not yet written. |
+| The typed model, with nothing lost on the way through | Done for schema versions 13 to 16 (`crates/diagrand-model`). Every document shipped with OmniGraffle passes through unchanged. |
+| Reading text out of RTF | Done (`crates/diagrand-text`) |
+| The connection graph; sessions with undo and redo | Done, with three commands so far (`crates/diagrand-engine`) |
+| `diagrand info`, `describe`, `graph`, `raw` | Done (`crates/diagrand-cli`) |
+| A corpus of our own documents, and tests over OmniGraffle's | Done (`corpus/`, `crates/diagrand-corpus`) |
+| Opening a file Diagrand wrote in OmniGraffle itself | Done twice, by hand. The first document opened and kept everything; the second taught us OmniGraffle's defaults, which are now the model's ([research/reverse-oracle.md](research/reverse-oracle.md)). |
 | Everything else in this plan | Not started |
 | Decisions made | Xilem `main`; no reuse of OmniGraffle's outlines or bundled documents; MIT licence; private repository; improvements on OmniGraffle allowed ([18](18-risks-and-open-questions.md)) |
 | Decisions still open | Three, listed in [18](18-risks-and-open-questions.md) |

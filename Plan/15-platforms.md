@@ -9,7 +9,7 @@ but nothing in the design rules it out.
 
 | Layer | Linux | macOS |
 |---|---|---|
-| Headless core and `diagrat` CLI | Yes | Yes. Plain Rust with no platform code. |
+| Headless core and `diagrand` CLI | Yes | Yes. Plain Rust with no platform code. |
 | Windowing (winit) | Wayland and X11 from one binary | Yes |
 | GPU rendering (wgpu) | Vulkan, or OpenGL ES on older hardware | Metal |
 | Fonts (Fontique) | Fontconfig | Core Text |
@@ -42,7 +42,7 @@ Linux desktop.
 What was done on the Mac beforehand:
 
 - The whole workspace type-checks for `x86_64-unknown-linux-gnu` (`cargo check --workspace --target x86_64-unknown-linux-gnu`), which exercises the code that exists only off the Mac: the in-window menu bar in place of the system's, Control as the primary modifier.
-- The in-window menu bar, which is what Linux will show, is tested on the Mac in the headless harness, and `DIAGRAT_MENUS=window` shows it in a real window there.
+- The in-window menu bar, which is what Linux will show, is tested on the Mac in the headless harness, and `DIAGRAND_MENUS=window` shows it in a real window there.
 - A CI workflow (`.github/workflows/ci.yml`) builds, lints and tests on Ubuntu and macOS at every push to `master`. It passes on both.
 
 To build on Linux: `pkg-config` and the fontconfig development package are needed at build time (Fontique links fontconfig); the Wayland, X11 and xkbcommon libraries are loaded at run time. Checking from a Mac needs a stand-in `pkg-config` that answers `-lfontconfig`, since nothing is linked; tests cannot be type-checked that way, because the test harness pulls in a C library that wants a Linux C compiler.
@@ -71,7 +71,7 @@ A copy offers several formats at once:
 
 | Format | Purpose |
 |---|---|
-| `application/x-diagrat-graphics` | The copied objects as a binary plist in the document schema. Used for paste within and between diagrat windows. |
+| `application/x-diagrand-graphics` | The copied objects as a binary plist in the document schema. Used for paste within and between Diagrand windows. |
 | `image/svg+xml` | Paste into vector tools and browsers. |
 | `image/png` | Paste into anything else. |
 | `text/plain` | The text of the copied objects. |
@@ -99,13 +99,13 @@ present on Linux.
 
 - A substitution table maps common macOS fonts to metric-compatible free fonts where they exist, and to a sensible default where they do not.
 - A substitution never changes the document. The original font name is kept and written back.
-- The user is told which fonts were substituted, and `diagrat check` reports it, because substituted text can wrap differently.
+- The user is told which fonts were substituted, and `diagrand check` reports it, because substituted text can wrap differently.
 - The application bundles a small set of free fonts so that new documents look the same everywhere.
 
 ### Desktop integration
 
 - XDG portals, through `ashpd`: file chooser, printing, opening URLs, and the light or dark colour-scheme setting.
-- A `.desktop` file and MIME types for `.graffle`, `.gstencil` and `.gtemplate`, plus a thumbnailer that calls `diagrat render`.
+- A `.desktop` file and MIME types for `.graffle`, `.gstencil` and `.gtemplate`, plus a thumbnailer that calls `diagrand render`.
 - Configuration, data and cache under the XDG base directories. Stencils and templates live in the data directory as a folder tree, as they do in OmniGraffle.
 - A search provider is a later option; OmniGraffle exposes document text and metadata to Spotlight.
 
@@ -116,7 +116,7 @@ present on Linux.
 | Flatpak | Primary. Portals fit its sandbox, and it brings its own graphics runtime. |
 | AppImage | For users who want one file. |
 | `.deb` and `.rpm` | Later, built with `cargo-deb` and `cargo-generate-rpm`. |
-| Static CLI binary | `diagrat` alone, built against musl, for servers and containers. |
+| Static CLI binary | `diagrand` alone, built against musl, for servers and containers. |
 
 The toolchain is installed with rustup. Xilem's `main` branch needs a Rust
 newer than most distributions package.

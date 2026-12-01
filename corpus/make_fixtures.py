@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the hand-made documents in this directory.
 
-These documents are diagrat's own. They are written out by this script, not
+These documents are Diagrand's own. They are written out by this script, not
 by OmniGraffle, in the same schema OmniGraffle 7 uses, so that the tests have
 something to read on any machine. Run it again after changing it:
 
@@ -148,6 +148,9 @@ def sheet(id, title, size, layers, graphics, **extra):
 def document(sheets, **extra):
     d = {
         "GraphDocumentVersion": 16,
+        # The project's name when these documents were first written. It is
+        # kept, so that the documents stay as they are and the copies that
+        # OmniGraffle saved of them still match.
         "Creator": "diagrat",
         "Modifier": "diagrat",
         "CreationDate": "2026-11-30 12:00:00 +0000",
@@ -428,10 +431,10 @@ ARROWHEADS = [
 def shapes_probe():
     """Asks OmniGraffle what each built-in shape looks like.
 
-    Every outline diagrat draws is its own drawing of a shape OmniGraffle
+    Every outline Diagrand draws is its own drawing of a shape OmniGraffle
     names. Open this in OmniGraffle and save it under another name: the copy
     carries a picture of the canvas, which shows each shape as OmniGraffle
-    draws it, in the same place diagrat draws it. The shapes are in the order
+    draws it, in the same place Diagrand draws it. The shapes are in the order
     of `BUILT_IN_SHAPES`, eight to a row, and each is named.
     """
     graphics = []

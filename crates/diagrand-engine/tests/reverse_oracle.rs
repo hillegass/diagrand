@@ -1,0 +1,755 @@
+//! What OmniGraffle made of a document that it did not write.
+//!
+//! `corpus/features/flow.graffle` is written by `corpus/make_fixtures.py`,
+//! with only the keys a diagram needs. `flow2.graffle` is that document after
+//! OmniGraffle 7.26.1 opened it and saved it again. Comparing the two shows
+//! what OmniGraffle accepts, what it keeps, and what it works out for itself.
+//!
+//! If `flow.graffle` is ever changed, `flow2.graffle` must be made again by
+//! hand, and this test will say so.
+
+use diagrand_corpus::repository_document;
+use diagrand_engine::graph::{Graph, text_of};
+use diagrand_format::graffle::read_graffle_file;
+use diagrand_format::plist_io::Value;
+use diagrand_model::{Canvas, Color, Document, Graphic, GraphicKind, ImageSizing};
+
+fn open(name: &str) -> (Document, Value) {
+    let file = read_graffle_file(repository_document(name)).unwrap();
+    let loaded = Document::from_plist(&file.data).unwrap();
+    assert!(loaded.issues.is_empty(), "{name}: {:?}", loaded.issues);
+    (loaded.document, file.data)
+}
+
+/// Every graphic of a canvas with its depth, back to front.
+fn graphics(canvas: &Canvas) -> Vec<(&Graphic, usize)> {
+    let mut all = Vec::new();
+    canvas.walk(|graphic, depth| all.push((graphic, depth)));
+    all
+}
+
+fn hex(color: &Option<Color>) -> Option<String> {
+    color.as_ref().map(Color::hex)
+}
+
+#[test]
+fn omnigraffle_keeps_what_diagrand_wrote() {
+    let (ours, _) = open("features/flow.graffle");
+    let (theirs, _) = open("features/flow2.graffle");
+    assert_eq!(ours.version, theirs.version);
+    assert_eq!(ours.canvases.len(), theirs.canvases.len());
+
+    for (ours, theirs) in ours.canvases.iter().zip(&theirs.canvases) {
+        let canvas = &ours.name;
+        assert_eq!(ours.id, theirs.id);
+        assert_eq!(ours.name, theirs.name);
+        assert_eq!(ours.size, theirs.size, "{canvas}");
+        assert_eq!(ours.sizing, theirs.sizing, "{canvas}");
+        assert_eq!(ours.grid.spacing, theirs.grid.spacing, "{canvas}");
+        assert_eq!(ours.grid.snaps, theirs.grid.snaps, "{canvas}");
+
+        assert_eq!(ours.layers.len(), theirs.layers.len(), "{canvas}");
+        for (ours, theirs) in ours.layers.iter().zip(&theirs.layers) {
+            assert_eq!(ours.name, theirs.name);
+            assert_eq!(
+                (ours.visible, ours.prints, ours.locked),
+                (theirs.visible, theirs.prints, theirs.locked),
+                "{canvas} / {}",
+                ours.name
+            );
+            let ids = |layer: &diagrand_model::Layer| -> Vec<i64> {
+                layer.graphics.iter().map(|graphic| graphic.id).collect()
+            };
+            assert_eq!(ids(ours), ids(theirs), "IDs and stacking order are kept");
+        }
+
+        let (ours_all, theirs_all) = (graphics(ours), graphics(theirs));
+        assert_eq!(ours_all.len(), theirs_all.len(), "{canvas}");
+        for ((ours, depth), (theirs, their_depth)) in ours_all.into_iter().zip(theirs_all) {
+            let place = format!("{canvas} #{}", ours.id);
+            assert_eq!((ours.id, depth), (theirs.id, their_depth), "{place}");
+            assert_eq!(ours.name, theirs.name, "{place}");
+            assert_eq!(ours.rotation, theirs.rotation, "{place}");
+            assert_eq!(
+                (ours.flipped_horizontally, ours.flipped_vertically),
+                (theirs.flipped_horizontally, theirs.flipped_vertically),
+                "{place}"
+            );
+            assert_eq!(ours.magnets, theirs.magnets, "{place}");
+            assert_eq!(text_of(ours), text_of(theirs), "{place}");
+
+            // Style comes back meaning the same, though not always spelled
+            // the same: a white fill and an arrowhead of "0" are defaults,
+            // and OmniGraffle does not write defaults.
+            let (style, their_style) = (&ours.style, &theirs.style);
+            let is_group = matches!(ours.kind, GraphicKind::Group(_) | GraphicKind::Table(_));
+            // A group draws nothing of its own. We left the table without a
+            // style; OmniGraffle gave it one that says so.
+            if !is_group {
+                assert_eq!(style.fill.draws, their_style.fill.draws, "{place}");
+                assert_eq!(style.stroke.draws, their_style.stroke.draws, "{place}");
+                assert_eq!(style.shadow.draws, their_style.shadow.draws, "{place}");
+            }
+            assert_eq!(style.fill.kind, their_style.fill.kind, "{place}");
+            assert_eq!(
+                style.fill.effective_color().hex(),
+                their_style.fill.effective_color().hex(),
+                "{place}"
+            );
+            assert_eq!(
+                hex(&style.fill.gradient_color),
+                hex(&their_style.fill.gradient_color),
+                "{place}"
+            );
+            assert_eq!(
+                hex(&style.stroke.color),
+                hex(&their_style.stroke.color),
+                "{place}"
+            );
+            assert_eq!(style.stroke.width, their_style.stroke.width, "{place}");
+            assert_eq!(style.stroke.pattern, their_style.stroke.pattern, "{place}");
+            assert_eq!(
+                style.stroke.corner_radius, their_style.stroke.corner_radius,
+                "{place}"
+            );
+            assert_eq!(style.stroke.routing, their_style.stroke.routing, "{place}");
+            assert_eq!(
+                style.stroke.head_arrow, their_style.stroke.head_arrow,
+                "{place}"
+            );
+            assert_eq!(
+                style.stroke.tail_arrow, their_style.stroke.tail_arrow,
+                "{place}"
+            );
+
+            match (&ours.kind, &theirs.kind) {
+                (GraphicKind::Shape(ours), GraphicKind::Shape(theirs)) => {
+                    // `Star` is an old name that OmniGraffle replaces.
+                    let renamed =
+                        (ours.shape.as_str(), theirs.shape.as_str()) == ("Star", "AdjustableStar");
+                    assert!(ours.shape == theirs.shape || renamed, "{place}");
+                    assert_eq!(ours.text_fit, theirs.text_fit, "{place}");
+                    assert_eq!(ours.wraps, theirs.wraps, "{place}");
+                    assert_eq!(ours.image, theirs.image, "{place}");
+                    match (&ours.label_of, &theirs.label_of) {
+                        (None, None) => assert_eq!(ours.bounds, theirs.bounds, "{place}"),
+                        (Some(ours), Some(theirs)) => {
+                            // A label's bounds are worked out from its line,
+                            // so OmniGraffle moved ours; and it keeps the
+                            // position in single precision.
+                            assert_eq!(ours.line, theirs.line, "{place}");
+                            assert_eq!(ours.offset, theirs.offset, "{place}");
+                            assert_eq!(ours.orientation, theirs.orientation, "{place}");
+                            assert_eq!(ours.position as f32, theirs.position as f32, "{place}");
+                        }
+                        _ => panic!("{place}: a label is no longer one"),
+                    }
+                }
+                (GraphicKind::Line(ours), GraphicKind::Line(theirs)) => {
+                    assert_eq!(ours.points.len(), theirs.points.len(), "{place}");
+                    for (ours, theirs) in [(&ours.tail, &theirs.tail), (&ours.head, &theirs.head)] {
+                        let end = |end: &Option<diagrand_model::Connection>| {
+                            end.as_ref().map(|end| (end.target, end.magnet))
+                        };
+                        assert_eq!(end(ours), end(theirs), "{place}");
+                    }
+                    if ours.tail.is_none() && ours.head.is_none() {
+                        assert_eq!(ours.points, theirs.points, "{place}");
+                    }
+                }
+                (GraphicKind::Group(ours), GraphicKind::Group(theirs))
+                | (GraphicKind::Table(ours), GraphicKind::Table(theirs)) => {
+                    assert_eq!(ours.connects_as_one, theirs.connects_as_one, "{place}");
+                }
+                _ => panic!("{place}: the kind of graphic changed"),
+            }
+        }
+
+        assert_eq!(
+            Graph::of(ours),
+            Graph::of(theirs),
+            "{canvas}: the same graph"
+        );
+    }
+}
+
+/// OmniGraffle recomputes the stored points of attached ends when it opens a
+/// document. What it stores is where the end is *aimed*, not where the line
+/// is seen to stop: the centre of the target, or the magnet.
+#[test]
+fn omnigraffle_aims_attached_ends_at_centres_and_magnets() {
+    let (theirs, _) = open("features/flow2.graffle");
+    let canvas = &theirs.canvases[0];
+    let mut checked = 0;
+    canvas.walk(|graphic, _| {
+        let Some(line) = graphic.as_line() else {
+            return;
+        };
+        let ends = [
+            (&line.tail, line.points.first().unwrap()),
+            (&line.head, line.points.last().unwrap()),
+        ];
+        for (connection, point) in ends {
+            let connection = connection.as_ref().unwrap();
+            let target = canvas.find(connection.target).unwrap();
+            let bounds = target.bounds().unwrap();
+            let expected = match connection.magnet {
+                // A magnet is given in a square from -1 to 1 across the bounds.
+                Some(magnet) => {
+                    let magnet = target.magnets[magnet as usize - 1];
+                    let centre = bounds.center();
+                    diagrand_model::Point::new(
+                        centre.x + magnet.x * bounds.width / 2.0,
+                        centre.y + magnet.y * bounds.height / 2.0,
+                    )
+                }
+                None => bounds.center(),
+            };
+            // Whatever the line's kind: an orthogonal line's route begins on
+            // the outline, but its stored end is the middle like any other.
+            assert_eq!(*point, expected, "#{}", graphic.id);
+            checked += 1;
+        }
+    });
+    assert_eq!(checked, 6);
+}
+
+/// What OmniGraffle adds for itself: a routed path for every line, a preview,
+/// and the settings it keeps in every document.
+#[test]
+fn omnigraffle_adds_what_it_derives() {
+    let (_, ours) = open("features/flow.graffle");
+    let (_, theirs) = open("features/flow2.graffle");
+    let (ours, theirs) = (
+        ours.as_dictionary().unwrap(),
+        theirs.as_dictionary().unwrap(),
+    );
+
+    // None of these were in the document it opened, so none are required.
+    for key in [
+        "ApplicationVersion",
+        "PrintInfo",
+        "WindowInfo",
+        "MasterSheets",
+        "!Preview",
+    ] {
+        assert!(!ours.contains_key(key), "{key}");
+        assert!(theirs.contains_key(key), "{key}");
+    }
+    // A flat document carries its preview inside the plist.
+    let preview = theirs["!Preview"].as_dictionary().unwrap();
+    assert_eq!(preview["type"].as_string(), Some("public.jpeg"));
+    assert!(
+        preview["data"]
+            .as_data()
+            .unwrap()
+            .starts_with(&[0xFF, 0xD8])
+    );
+
+    fn lines(value: &Value, found: &mut Vec<bool>) {
+        match value {
+            Value::Dictionary(dict) => {
+                if dict.get("Class").and_then(Value::as_string) == Some("LineGraphic") {
+                    found.push(dict.contains_key("LogicalPath"));
+                }
+                dict.values().for_each(|value| lines(value, found));
+            }
+            Value::Array(array) => array.iter().for_each(|value| lines(value, found)),
+            _ => {}
+        }
+    }
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    lines(&Value::Dictionary(ours.clone()), &mut before);
+    lines(&Value::Dictionary(theirs.clone()), &mut after);
+    assert_eq!(before, [false; 4], "we wrote no routed paths");
+    assert_eq!(after, [true; 4], "OmniGraffle routed every line itself");
+}
+
+/// OmniGraffle does not write a value that equals its default. So
+/// `corpus/probes/defaults.graffle` states candidate values, one to a shape,
+/// and `defaults2.graffle` is that document as OmniGraffle saved it: where a
+/// key has gone, the value it held was the default.
+///
+/// That makes the pair a test of the defaults in the model. If the model has
+/// a default right, a shape reads the same whether the value is stated or
+/// left out, and so the two documents read the same throughout.
+#[test]
+fn the_models_defaults_are_omnigraffles() {
+    let (stated, _) = open("probes/defaults.graffle");
+    let (saved, _) = open("probes/defaults2.graffle");
+    let (stated, saved) = (graphics(&stated.canvases[0]), graphics(&saved.canvases[0]));
+    assert_eq!(stated.len(), saved.len());
+
+    let mut compared = 0;
+    for ((stated, _), (saved, _)) in stated.into_iter().zip(saved) {
+        assert_eq!(stated.id, saved.id);
+        let place = format!("#{} {:?}", stated.id, stated.name.as_deref().unwrap_or(""));
+
+        assert_eq!(stated.rotation, saved.rotation, "{place}");
+        assert_eq!(
+            stated.flipped_horizontally, saved.flipped_horizontally,
+            "{place}"
+        );
+        assert_eq!(
+            stated.flipped_vertically, saved.flipped_vertically,
+            "{place}"
+        );
+        assert_eq!(stated.locked, saved.locked, "{place}");
+        assert_eq!(
+            stated.allows_connections, saved.allows_connections,
+            "{place}"
+        );
+        assert_eq!(
+            stated.font.effective_font(),
+            saved.font.effective_font(),
+            "{place}"
+        );
+        assert_eq!(
+            stated.font.effective_size(),
+            saved.font.effective_size(),
+            "{place}"
+        );
+
+        // OmniGraffle gives every group a style in which nothing draws, and
+        // every line a fill that does not draw; neither has anything to show.
+        let (style, saved_style) = (&stated.style, &saved.style);
+        let is_group = matches!(stated.kind, GraphicKind::Group(_));
+        let is_line = matches!(stated.kind, GraphicKind::Line(_));
+        if !is_group {
+            if !is_line {
+                assert_eq!(style.fill.draws, saved_style.fill.draws, "{place}");
+            }
+            assert_eq!(style.stroke.draws, saved_style.stroke.draws, "{place}");
+            assert_eq!(style.shadow.draws, saved_style.shadow.draws, "{place}");
+        }
+        assert_eq!(style.fill.kind, saved_style.fill.kind, "{place}");
+        assert_eq!(
+            style.fill.effective_color().to_rgba8(),
+            saved_style.fill.effective_color().to_rgba8(),
+            "{place}"
+        );
+
+        let (stroke, saved_stroke) = (&style.stroke, &saved_style.stroke);
+        assert_eq!(
+            stroke.effective_color().to_rgba8(),
+            saved_stroke.effective_color().to_rgba8(),
+            "{place}"
+        );
+        assert_eq!(stroke.width, saved_stroke.width, "{place}");
+        assert_eq!(stroke.cap, saved_stroke.cap, "{place}");
+        assert_eq!(stroke.join, saved_stroke.join, "{place}");
+        assert_eq!(stroke.pattern, saved_stroke.pattern, "{place}");
+        assert_eq!(stroke.corner_radius, saved_stroke.corner_radius, "{place}");
+        assert_eq!(stroke.routing, saved_stroke.routing, "{place}");
+        assert_eq!(stroke.head_arrow, saved_stroke.head_arrow, "{place}");
+        assert_eq!(stroke.tail_arrow, saved_stroke.tail_arrow, "{place}");
+        assert_eq!(stroke.head_scale, saved_stroke.head_scale, "{place}");
+        assert_eq!(stroke.tail_scale, saved_stroke.tail_scale, "{place}");
+
+        let (shadow, saved_shadow) = (&style.shadow, &saved_style.shadow);
+        assert_eq!(shadow.offset, saved_shadow.offset, "{place}");
+        assert_eq!(shadow.blur, saved_shadow.blur, "{place}");
+        assert_eq!(shadow.beneath, saved_shadow.beneath, "{place}");
+        assert_eq!(
+            shadow.effective_color().to_rgba8(),
+            saved_shadow.effective_color().to_rgba8(),
+            "{place}"
+        );
+
+        match (&stated.kind, &saved.kind) {
+            (GraphicKind::Shape(stated), GraphicKind::Shape(saved)) => {
+                assert_eq!(stated.shape, saved.shape, "{place}");
+                assert_eq!(stated.text.alignment, saved.text.alignment, "{place}");
+                assert_eq!(stated.text.side_padding, saved.text.side_padding, "{place}");
+                assert_eq!(
+                    stated.text.vertical_padding, saved.text.vertical_padding,
+                    "{place}"
+                );
+                assert_eq!(stated.text_placement, saved.text_placement, "{place}");
+                assert_eq!(stated.text_fit, saved.text_fit, "{place}");
+                assert_eq!(stated.wraps, saved.wraps, "{place}");
+                let position = |shape: &diagrand_model::Shape| {
+                    shape
+                        .label_of
+                        .as_ref()
+                        .map(|label| (label.position as f32, label.offset))
+                };
+                assert_eq!(position(stated), position(saved), "{place}");
+            }
+            (GraphicKind::Line(stated), GraphicKind::Line(saved)) => {
+                let end = |end: &Option<diagrand_model::Connection>| {
+                    end.as_ref().map(|end| (end.target, end.magnet))
+                };
+                assert_eq!(end(&stated.tail), end(&saved.tail), "{place}");
+                assert_eq!(end(&stated.head), end(&saved.head), "{place}");
+            }
+            (GraphicKind::Group(stated), GraphicKind::Group(saved)) => {
+                assert_eq!(stated.connects_as_one, saved.connects_as_one, "{place}");
+            }
+            _ => panic!("{place}: the kind of graphic changed"),
+        }
+        compared += 1;
+    }
+    assert_eq!(compared, 101);
+}
+
+/// `corpus/probes/images.graffle` gives sixteen shapes the same image and
+/// says in sixteen ways how it should be fitted; `images2.graffle` is
+/// OmniGraffle's copy. The copy is OmniGraffle's own reading, so the model
+/// must read each shape of the two documents alike: what OmniGraffle took a
+/// spelling to mean is what Diagrand takes it to mean. The picture that came
+/// with the copy shows how each is drawn (`Plan/research/reverse-oracle.md`).
+#[test]
+fn the_model_reads_image_sizes_as_omnigraffle_did() {
+    use ImageSizing::{Manual, Stretched, Tiled};
+    let (ours, _) = open("probes/images.graffle");
+    let (theirs, _) = open("probes/images2.graffle");
+    // What OmniGraffle made of each shape, by the shape's number.
+    let made = [
+        (1, Stretched, None),
+        (2, Stretched, None),
+        (3, Tiled, None),
+        (4, Tiled, None),
+        // A manual size with no scale and no offset was taken back.
+        (5, Stretched, None),
+        (6, Stretched, None),
+        // `ImageSizing` is not a key.
+        (7, Stretched, None),
+        (8, Stretched, None),
+        (9, Stretched, None),
+        (10, Stretched, None),
+        (11, Manual, Some((2.0, 2.0))),
+        (12, Manual, Some((2.0, 1.0))),
+        // Kept as manual. Its offset carries it out of the shape.
+        (13, Manual, None),
+        (14, Tiled, Some((0.5, 0.5))),
+        (15, Tiled, None),
+        // `Crop` is not a key either.
+        (16, Stretched, None),
+    ];
+    for document in [&ours, &theirs] {
+        let canvas = &document.canvases[0];
+        let shapes = graphics(canvas);
+        assert_eq!(shapes.len(), made.len());
+        for (id, sizing, scale) in made {
+            let shape = shapes
+                .iter()
+                .find(|(graphic, _)| graphic.id == id)
+                .and_then(|(graphic, _)| graphic.as_shape())
+                .unwrap_or_else(|| panic!("shape {id} is missing"));
+            assert_eq!(shape.image, Some(1), "shape {id}");
+            assert_eq!(shape.image_sizing, sizing, "shape {id}");
+            assert_eq!(shape.image_scale, scale, "shape {id}");
+            let opacity = if id == 10 { 0.5 } else { 1.0 };
+            assert_eq!(shape.image_opacity, opacity, "shape {id}");
+        }
+    }
+    // OmniGraffle kept the offset it was given.
+    let moved = graphics(&theirs.canvases[0])
+        .into_iter()
+        .find(|(graphic, _)| graphic.id == 13)
+        .and_then(|(graphic, _)| graphic.as_shape())
+        .and_then(|shape| shape.image_offset);
+    assert_eq!(moved, Some(diagrand_model::Point::new(10.0, 5.0)));
+}
+
+/// `corpus/probes/image-offsets.graffle` gives every image a scale and most
+/// an offset. `image-offsets2.graffle` is OmniGraffle's copy, and
+/// `image-offsets3.graffle` its copy of that copy.
+///
+/// In the first copy it left out each scale of one and kept each manual size
+/// and offset; its picture shows what an offset does. The second copy shows
+/// what leaving out the scale costs: the first shape, a manual size at scale
+/// one with no offset, has nothing left to mark it but `ManualSizeImage`, and
+/// OmniGraffle read it back as stretched. Diagrand reads each generation as
+/// OmniGraffle went on to (`Plan/research/reverse-oracle.md`).
+#[test]
+fn a_manual_size_needs_a_scale_or_an_offset_to_be_read_as_one() {
+    use ImageSizing::{Manual, Stretched, Tiled};
+    let (ours, _) = open("probes/image-offsets.graffle");
+    let (second, _) = open("probes/image-offsets2.graffle");
+    let (third, _) = open("probes/image-offsets3.graffle");
+    let shape_of = |document: &Document, id: i64| {
+        graphics(&document.canvases[0])
+            .into_iter()
+            .find(|(graphic, _)| graphic.id == id)
+            .and_then(|(graphic, _)| graphic.as_shape().cloned())
+            .unwrap_or_else(|| panic!("shape {id} is missing"))
+    };
+    let point = |x, y| Some(diagrand_model::Point::new(x, y));
+    // Each shape after the first: how it is fitted, the scale OmniGraffle
+    // kept, the offset. These came through both copies unchanged.
+    let kept = [
+        (2, Manual, None, point(10.0, 5.0)),
+        (3, Manual, None, point(-20.0, 0.0)),
+        (4, Manual, None, point(0.0, 15.0)),
+        (5, Manual, None, point(0.25, 0.25)),
+        (6, Manual, Some((2.0, 2.0)), point(10.0, 5.0)),
+        (7, Tiled, None, point(10.0, 5.0)),
+        (8, Tiled, Some((0.5, 0.5)), point(10.0, 5.0)),
+    ];
+    for (id, sizing, scale, offset) in kept {
+        for (document, generation) in [(&ours, 1), (&second, 2), (&third, 3)] {
+            let shape = shape_of(document, id);
+            assert_eq!(
+                shape.image_sizing, sizing,
+                "shape {id}, generation {generation}"
+            );
+            assert_eq!(
+                shape.image_offset, offset,
+                "shape {id}, generation {generation}"
+            );
+            // Diagrand stated a scale of one for each manual size;
+            // OmniGraffle did not keep it.
+            let stated = generation == 1 && scale.is_none() && sizing == Manual;
+            let wanted = if stated { Some((1.0, 1.0)) } else { scale };
+            assert_eq!(
+                shape.image_scale, wanted,
+                "shape {id}, generation {generation}"
+            );
+        }
+    }
+
+    // The first shape. As Diagrand wrote it, with its scale, it is manual,
+    // and OmniGraffle drew it so.
+    assert_eq!(shape_of(&ours, 1).image_sizing, Manual);
+    assert_eq!(shape_of(&ours, 1).image_scale, Some((1.0, 1.0)));
+    // As OmniGraffle saved it, without the scale, it is one OmniGraffle
+    // reads as stretched: so it is read here, and so the third generation
+    // says outright.
+    let saved = shape_of(&second, 1);
+    assert_eq!(saved.image_sizing, Stretched);
+    assert_eq!((saved.image_scale, saved.image_offset), (None, None));
+    assert_eq!(shape_of(&third, 1).image_sizing, Stretched);
+}
+
+/// What OmniGraffle made of a document Diagrand had edited.
+///
+/// `corpus/probes/moved.graffle` was `flow.graffle` after four edits by
+/// `diagrand move` and `resize`; `moved2.graffle` is OmniGraffle's copy. The
+/// same four edits are made here, and what they leave is held to what
+/// OmniGraffle kept: every shape where Diagrand put it, every line stored
+/// as Diagrand stores it, and the label of the straight line exactly where
+/// Diagrand placed it.
+///
+/// Two things were learned from the copy. OmniGraffle stores the end of an
+/// orthogonal line at the middle of its shape, where Diagrand had stored the
+/// point on the outline; Diagrand now does as OmniGraffle does. And
+/// OmniGraffle drew the label of the orthogonal line away from that line,
+/// though the route it saved for the line is the one Diagrand works out: see
+/// `Plan/research/reverse-oracle.md`.
+#[test]
+fn omnigraffle_keeps_what_diagrand_moved() {
+    use diagrand_engine::session::{Command, Session};
+    use diagrand_model::{Point, Rect, Vec2};
+
+    let (flow, _) = open("features/flow.graffle");
+    let (theirs, _) = open("probes/moved2.graffle");
+    let mut session = Session::new(flow);
+    let by = |graphics: &[i64], x: f64, y: f64| Command::Move {
+        canvas: 0,
+        graphics: graphics.to_vec(),
+        by: Vec2::new(x, y),
+    };
+    for command in [
+        by(&[2], 60.0, -20.0),
+        by(&[12], 40.0, 90.0),
+        // 200 by 70 about its middle.
+        Command::SetBounds {
+            canvas: 0,
+            graphic: 3,
+            bounds: Rect::new(40.0, 325.0, 200.0, 70.0),
+        },
+        // To 400,60.
+        by(&[1], 300.0, 20.0),
+    ] {
+        session.apply(&command).unwrap();
+    }
+    let ours = &session.document().canvases[0];
+    let theirs = &theirs.canvases[0];
+
+    let mut compared = 0;
+    for (graphic, _) in graphics(theirs) {
+        let mine = ours
+            .find(graphic.id)
+            .unwrap_or_else(|| panic!("#{} is missing", graphic.id));
+        match (&graphic.kind, &mine.kind) {
+            (GraphicKind::Line(their_line), GraphicKind::Line(my_line)) => {
+                assert_eq!(my_line.points, their_line.points, "line #{}", graphic.id);
+                compared += 1;
+            }
+            (GraphicKind::Shape(their_shape), GraphicKind::Shape(my_shape)) => {
+                if their_shape.label_of.is_some() && graphic.id == 10 {
+                    // The label of the orthogonal line, below.
+                    continue;
+                }
+                let (a, b) = (my_shape.bounds, their_shape.bounds);
+                let close =
+                    (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6 && a.size() == b.size();
+                assert!(close, "#{}: {a:?} against {b:?}", graphic.id);
+                compared += 1;
+            }
+            _ => {}
+        }
+    }
+    // Six shapes, three lines and one label.
+    assert_eq!(compared, 10);
+
+    // The route OmniGraffle saved for the orthogonal line is the one
+    // Diagrand works out for it: out of the diamond's right corner, down,
+    // and into the magnet on the rectangle's left.
+    let saved = theirs
+        .find(7)
+        .unwrap()
+        .as_line()
+        .unwrap()
+        .stored_path
+        .clone()
+        .unwrap();
+    let worked_out = diagrand_geom::logical_path(ours.find(7).unwrap(), ours);
+    let corners = |path: &diagrand_model::BezPath| -> Vec<Point> {
+        let mut corners: Vec<Point> = Vec::new();
+        for segment in path.segments() {
+            use kurbo::ParamCurve as _;
+            for point in [segment.start(), segment.end()] {
+                if corners
+                    .last()
+                    .is_none_or(|last| (*last - point).hypot() > 1e-6)
+                {
+                    corners.push(point);
+                }
+            }
+        }
+        // Points along a straight run are not corners.
+        let mut turns: Vec<Point> = Vec::new();
+        for (index, point) in corners.iter().enumerate() {
+            let straight = index > 0
+                && index + 1 < corners.len()
+                && ((corners[index - 1].x == point.x && point.x == corners[index + 1].x)
+                    || (corners[index - 1].y == point.y && point.y == corners[index + 1].y));
+            if !straight {
+                turns.push(*point);
+            }
+        }
+        turns
+    };
+    let expected = [
+        Point::new(260.0, 200.0),
+        Point::new(300.0, 200.0),
+        Point::new(300.0, 310.0),
+        Point::new(340.0, 310.0),
+    ];
+    assert_eq!(corners(&saved), expected);
+    assert_eq!(corners(&worked_out), expected);
+
+    // Diagrand puts that line's label on the line: two fifths of the way
+    // along what shows of it, eight points to the right of its travel.
+    let mine = ours.find(10).unwrap().bounds().unwrap();
+    assert!(
+        (mine.center() - Point::new(292.0, 236.0)).hypot() < 1e-6,
+        "{mine:?}"
+    );
+    // OmniGraffle drew it as if the line left the bottom of the diamond
+    // and ran down and then across: at 214,318, off the line it belongs to.
+    let other = theirs.find(10).unwrap().bounds().unwrap();
+    assert!(
+        (other.center() - Point::new(214.0, 318.0)).hypot() < 1e-3,
+        "{other:?}"
+    );
+}
+
+/// Whether a route saved with a line keeps its label on the line.
+///
+/// `corpus/probes/moved-routed.graffle` has the moved flow on two canvases.
+/// On the first the orthogonal line carries its route; on the second it
+/// does not. `moved-routed2.graffle` is OmniGraffle's copy. With the route,
+/// OmniGraffle left the label where Diagrand had put it, on the line.
+/// Without, it moved the label off the line, as it had in `moved2`. So
+/// Diagrand writes the route of every line it aims again, and this holds
+/// that it does.
+#[test]
+fn a_saved_route_keeps_omnigraffle_from_moving_a_label_off_its_line() {
+    use diagrand_engine::save::file_for;
+    use diagrand_engine::session::{Command, Session};
+    use diagrand_model::{Point, Vec2};
+
+    let (theirs, _) = open("probes/moved-routed2.graffle");
+    let label = |canvas: usize| {
+        theirs.canvases[canvas]
+            .find(10)
+            .and_then(|graphic| graphic.bounds())
+            .unwrap()
+            .center()
+    };
+    // On the line: two fifths along, eight points to its right.
+    assert!(
+        (label(0) - Point::new(292.0, 236.0)).hypot() < 1e-3,
+        "{:?}",
+        label(0)
+    );
+    // Off it.
+    assert!(
+        (label(1) - Point::new(214.0, 318.0)).hypot() < 1e-3,
+        "{:?}",
+        label(1)
+    );
+    // The route OmniGraffle was given on the first canvas it kept as given.
+    let kept = theirs.canvases[0]
+        .find(7)
+        .and_then(|graphic| graphic.as_line())
+        .and_then(|line| line.stored_path.clone())
+        .unwrap();
+    let ends: Vec<Point> = kept
+        .segments()
+        .map(|segment| kurbo::ParamCurve::end(&segment))
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            Point::new(300.0, 200.0),
+            Point::new(300.0, 310.0),
+            Point::new(340.0, 310.0)
+        ]
+    );
+
+    // What Diagrand writes after moving the diamond has that route in it,
+    // for the orthogonal line and for the straight ones alike.
+    let file =
+        diagrand_format::graffle::read_graffle_file(repository_document("features/flow.graffle"))
+            .unwrap();
+    let flow = Document::from_plist(&file.data).unwrap().document;
+    let mut session = Session::new(flow);
+    session
+        .apply(&Command::Move {
+            canvas: 0,
+            graphics: vec![2],
+            by: Vec2::new(60.0, -20.0),
+        })
+        .unwrap();
+    session
+        .apply(&Command::Move {
+            canvas: 0,
+            graphics: vec![12],
+            by: Vec2::new(40.0, 90.0),
+        })
+        .unwrap();
+    let written = file_for(&file, session.document());
+    let reread = Document::from_plist(&written.data).unwrap().document;
+    for id in [5, 6, 7] {
+        let line = reread.canvases[0].find(id).unwrap();
+        let route = line
+            .as_line()
+            .and_then(|line| line.stored_path.clone())
+            .unwrap_or_else(|| panic!("line #{id} was written without its route"));
+        if id == 7 {
+            assert_eq!(route, kept);
+        }
+        // Read back, the route is taken as the file's own, and writing the
+        // document again changes nothing.
+        assert_eq!(
+            line.as_line().unwrap().route,
+            diagrand_model::RouteState::AsRead
+        );
+    }
+    assert_eq!(reread.to_plist(), written.data);
+}

@@ -8,32 +8,32 @@ Decided on 2026-11-30.
 |---|---|
 | **Build on Xilem's `main` branch**, at a pinned commit | The project depends on a git revision, not a crates.io release, and rebases deliberately ([08-gui-shell-xilem.md](08-gui-shell-xilem.md)). |
 | **OmniGraffle's shape and arrowhead outlines are not reused** | Every outline is drawn for this project. Shapes keep OmniGraffle's names, because the file format refers to shapes by name, and are made recognisably the same shape; they are not traced point for point ([05-rendering.md](05-rendering.md)). |
-| **OmniGraffle's bundled documents are not reused** | They are not committed, and nothing derived from them (pictures, text listings) is committed either. Tests that use them read them from an installed copy of the application, on a machine that has one. Diagrat ships its own stencils and templates ([11-stencils-templates-styles.md](11-stencils-templates-styles.md), [16-testing-and-oracle.md](16-testing-and-oracle.md)). |
+| **OmniGraffle's bundled documents are not reused** | They are not committed, and nothing derived from them (pictures, text listings) is committed either. Tests that use them read them from an installed copy of the application, on a machine that has one. Diagrand ships its own stencils and templates ([11-stencils-templates-styles.md](11-stencils-templates-styles.md), [16-testing-and-oracle.md](16-testing-and-oracle.md)). |
 | **The licence is MIT** | See "Licence" below. |
-| **Diagrat may be better than OmniGraffle** where the two could differ | See "Where diagrat may differ" below. |
+| **Diagrand may be better than OmniGraffle** where the two could differ | See "Where Diagrand may differ" below. |
 | **Text layout need not match OmniGraffle's exactly** | Line breaks and glyph positions may differ; see risk 2. Tests compare text by content and style, not by position. |
 | **The repository stays private** | Research notes that describe OmniGraffle's files and behaviour can live in the repository. Widgets intended for upstream would be published separately, by a deliberate step. If the repository is ever opened, the notes under `research/` are reviewed first. |
 
 ### Licence
 
-Diagrat is MIT-licensed. What follows from that:
+Diagrand is MIT-licensed. What follows from that:
 
 - Dependencies must be under permissive licences. Xilem and Masonry are Apache-2.0 only, which an MIT project may depend on; binaries must then carry the Apache notices. Most other crates in the plan are dual MIT and Apache-2.0.
 - The dependencies in use today are MIT or Apache-2.0, with a few under other permissive licences that the allow-list must name: Unicode-3.0 (the ICU4X crates, which Parley needs), Zlib, ISC, BSL-1.0, BSD-2-Clause and BSD-3-Clause.
 - Copyleft crates are excluded. `cargo deny` enforces an allow-list in CI. One force-directed layout crate found during research is AGPL and is not used.
-- Graphviz is under the Eclipse licence. Diagrat only runs it as a separate program when the user has it installed, and never links or bundles it.
+- Graphviz is under the Eclipse licence. Diagrand only runs it as a separate program when the user has it installed, and never links or bundles it.
 - Bundled fonts must be under licences that allow redistribution, such as the Open Font License.
 - Widgets offered upstream to Xilem are contributed under that project's Apache-2.0 terms, which the author of the code is free to do.
 
-### Where diagrat may differ
+### Where Diagrand may differ
 
 Agreement with OmniGraffle is no longer the goal in itself. File compatibility
 still is, and that sets the limits on an improvement.
 
 | Rule | Example |
 |---|---|
-| A document OmniGraffle wrote must still open in diagrat looking as it did in OmniGraffle. | Opening a file never re-routes its lines or re-flows its layout. Improvements apply to what the user does next. |
-| A document diagrat writes must still open in OmniGraffle, and look the same there. | A line routed around an obstacle is saved with explicit midpoints, which OmniGraffle draws as given. |
+| A document OmniGraffle wrote must still open in Diagrand looking as it did in OmniGraffle. | Opening a file never re-routes its lines or re-flows its layout. Improvements apply to what the user does next. |
+| A document Diagrand writes must still open in OmniGraffle, and look the same there. | A line routed around an obstacle is saved with explicit midpoints, which OmniGraffle draws as given. |
 | An improvement that the file format cannot express is not saved as geometry OmniGraffle would redraw differently. | It is offered as a command that produces ordinary, saveable results, or it is not built. |
 | Each deliberate difference is written down. | A list of intended differences sits beside the tests, so the oracle comparison reports only unintended ones ([16-testing-and-oracle.md](16-testing-and-oracle.md)). |
 
@@ -53,7 +53,7 @@ cheaply now and expensively later.
 | # | Question | The plan assumes | Why it matters |
 |---|---|---|---|
 | 1 | How far to go in inspecting the application itself (class dumps, strings in the binaries)? | Strings in resources and the scripting dictionary only | OmniGraffle's licence terms have not been read. Files it writes, its manual and its documented scripting interface are the safe sources. |
-| 2 | Is "diagrat" the product name? | Yes | The interface must not use Omni's names, icons or artwork. Feature names such as "stencil" and "magnet" are ordinary words. |
+| 2 | Is "diagrand" the product name? | Yes | The interface must not use Omni's names, icons or artwork. Feature names such as "stencil" and "magnet" are ordinary words. |
 | 3 | Is Graphviz acceptable as an optional run-time dependency? | Yes, optional | It gives good automatic layout early. The built-in engines remain the default. |
 
 One loose end from the decisions above: the research note on the file format
@@ -75,18 +75,18 @@ Ordered by how much they could change the plan.
 |---|---|
 | **What** | Xilem and Masonry have had no release for 13 months. Their `main` branch changes often, has no changelog, and depends on an experimental paint crate by git revision. Menus, dialogs, tabs, trees, a colour picker, a real clipboard, drag and drop and custom cursors are all missing. Toolkit development slowed sharply in mid-2026. |
 | **Effect** | A large share of the GUI effort is building general-purpose widgets, and each rebase can break them. |
-| **Response** | Keep everything except the shell headless. Draw from our own display list. Put the widgets in `diagrat-ui-kit`. Pin and rebase deliberately. Run the canvas and shell spikes first ([17-roadmap.md](17-roadmap.md)). |
+| **Response** | Keep everything except the shell headless. Draw from our own display list. Put the widgets in `diagrand-ui-kit`. Pin and rebase deliberately. Run the canvas and shell spikes first ([17-roadmap.md](17-roadmap.md)). |
 | **Fallback** | Drop the reactive layer and use Masonry directly, or move the shell to another Vello-based toolkit. The headless core, the display list and the tools survive either move. |
 
 ### 2. Text layout differs from OmniGraffle's (accepted)
 
 | | |
 |---|---|
-| **What** | OmniGraffle lays text out with Core Text. Diagrat uses Parley, often with substituted fonts on Linux. Lines will sometimes break differently. |
+| **What** | OmniGraffle lays text out with Core Text. Diagrand uses Parley, often with substituted fonts on Linux. Lines will sometimes break differently. |
 | **Decision** | Text does not need to match exactly. This is an accepted difference, not a defect to chase. |
-| **What is still required** | The same words, fonts (or their stated substitutes), sizes, colours, alignment and fit mode. Text that fitted its shape in OmniGraffle should not be clipped or spill badly in diagrat. |
+| **What is still required** | The same words, fonts (or their stated substitutes), sizes, colours, alignment and fit mode. Text that fitted its shape in OmniGraffle should not be clipped or spill badly in Diagrand. |
 | **Rule** | A shape sized to its text keeps its stored size when a document is opened, and is re-fitted only when its text is edited. Opening a file therefore never moves or resizes anything. |
-| **Residue** | Font substitutions are reported. `diagrat check` flags text that no longer fits. Bundled free fonts keep new documents identical across machines. |
+| **Residue** | Font substitutions are reported. `diagrand check` flags text that no longer fits. Bundled free fonts keep new documents identical across machines. |
 
 ### 3. Rich-text editing is a project of its own
 
@@ -106,7 +106,7 @@ Ordered by how much they could change the plan.
 
 | | |
 |---|---|
-| **What** | OmniGraffle might refuse a document diagrat writes, or change it. |
+| **What** | OmniGraffle might refuse a document Diagrand writes, or change it. |
 | **State** | Tried once, on 2026-11-30, with a document of two canvases written from nothing: it opened, kept everything, and recomputed the caches we had left out ([research/reverse-oracle.md](research/reverse-oracle.md)). That is one document and one version of OmniGraffle, compared by file and not by picture. |
 | **Response** | The check is repeated before every milestone, with pictures once there is a renderer. |
 

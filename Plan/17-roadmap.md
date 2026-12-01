@@ -75,14 +75,14 @@ only OmniGraffle can answer.
 | Line labels | Done: placed along the line where the document has no saved route, to within a hundredth of a point of the ten OmniGraffle has placed for us. |
 | Rich text in shapes; wrap, padding, placement, clipping | Done with Parley and the machine's fonts. Text that fills a shape follows its outline. Symbols the named font lacks are drawn in another that has them, and `render` says which. |
 | Images in shapes | Done for PNG, JPEG and TIFF, and for the first page of a PDF; stretched to the shape, cut to its outline, converted to sRGB from the colour profile in the file, and at the opacity the shape gives. Tiled images and images at a manual size, with their scale and offset, are drawn as OmniGraffle draws them. Other vector kinds are left out and listed. |
-| Export PNG, SVG, PDF | Done: `diagrat render`. In a PDF text is real text, and each shadow is a small bitmap, since PDF has no blur. |
-| Window, pan, zoom, rulers, grid display, canvas switching | Done: `diagrat-app [FILE]` shows a canvas with its grid and rulers, each document in a window of its own, which can be dragged, scrolled and magnified by pointer or keys, beside a list of canvases and of layers with a small picture of each. Menus (the system's on a Mac, in the window elsewhere) and window-wide shortcuts open a document, export the canvas and move about; all of them run one table of commands, the start of `diagrat-ui-kit`. Opening, drawing and exporting happen away from the window. It draws only what is in view: 10,000 objects take 19 ms in all and 5 ms for a window's worth, on the CPU. Widgets and the whole window are tested with no screen. |
+| Export PNG, SVG, PDF | Done: `diagrand render`. In a PDF text is real text, and each shadow is a small bitmap, since PDF has no blur. |
+| Window, pan, zoom, rulers, grid display, canvas switching | Done: `diagrand-app [FILE]` shows a canvas with its grid and rulers, each document in a window of its own, which can be dragged, scrolled and magnified by pointer or keys, beside a list of canvases and of layers with a small picture of each. Menus (the system's on a Mac, in the window elsewhere) and window-wide shortcuts open a document, export the canvas and move about; all of them run one table of commands, the start of `diagrand-ui-kit`. Opening, drawing and exporting happen away from the window. It draws only what is in view: 10,000 objects take 19 ms in all and 5 ms for a window's worth, on the CPU. Widgets and the whole window are tested with no screen. |
 
 ### M1 — Understand (L)
 
 *Open any OmniGraffle document and say what is in it.*
 
-- Convert the repository to a workspace; move the existing code into `diagrat-format`. *Done.*
+- Convert the repository to a workspace; move the existing code into `diagrand-format`. *Done.*
 - Read package directories and gzip-compressed plists. *Done.*
 - The typed model with unknown-key preservation. *Done.* Reading old schema versions. *Done*; converting them to the current layout on saving is *to do*.
 - Geometry strings, colours, the boolean and number quirks. *Done.*
@@ -105,7 +105,7 @@ reviewed `describe` snapshot.
 - Images. *Done* for bitmaps and PDF.
 - The display list and three back ends: PNG, SVG and PDF. *Done.*
 - CLI: `render` (*done*); `sketch`, `export` (*to do*).
-- The fidelity scorecard. *Started*: routes are scored against the routes OmniGraffle saved, and pictures of the three probes against the pictures it saved (`crates/diagrat-render/tests/fidelity.rs`). The owner's rule is that pictures be close, not identical, so the scores are floors against regressions and not targets.
+- The fidelity scorecard. *Started*: routes are scored against the routes OmniGraffle saved, and pictures of the three probes against the pictures it saved (`crates/diagrand-render/tests/fidelity.rs`). The owner's rule is that pictures be close, not identical, so the scores are floors against regressions and not targets.
 
 **Done when** routed line paths match the paths saved in the corpus within a
 tolerance, and at least 80% of corpus canvases pass the picture comparison,
@@ -115,14 +115,14 @@ with every failure explained.
 
 *Edit documents safely, without a GUI.*
 
-- `Command`, `Session`, snapshot undo, change reports, and `settle` (re-route, re-label, resize canvas). *Done* for moving and resizing: `Command::Move` and `Command::SetBounds`, after which every line attached to what changed is aimed again, the route OmniGraffle saved with it is dropped, and its labels follow (`crates/diagrat-engine/src/arrange.rs`). The route of each such line is written with it. Growing a flexible canvas to fit is to do.
-- The writer: sparse defaults, regenerated caches, previews; the RTF writer. *The RTF writer is done for text in one style* (`diagrat-text/src/rtf_write.rs`); text of several styles, regenerated caches and previews are to do.
-- The property table. *Done*, with 38 properties (`crates/diagrat-engine/src/properties.rs`): each has a name, the kind of value it takes, what it applies to, and how it is read and set. `set`, `properties` and, later, the inspectors are driven by it. A test holds that every property takes back what it gives, on every graphic of four documents.
+- `Command`, `Session`, snapshot undo, change reports, and `settle` (re-route, re-label, resize canvas). *Done* for moving and resizing: `Command::Move` and `Command::SetBounds`, after which every line attached to what changed is aimed again, the route OmniGraffle saved with it is dropped, and its labels follow (`crates/diagrand-engine/src/arrange.rs`). The route of each such line is written with it. Growing a flexible canvas to fit is to do.
+- The writer: sparse defaults, regenerated caches, previews; the RTF writer. *The RTF writer is done for text in one style* (`diagrand-text/src/rtf_write.rs`); text of several styles, regenerated caches and previews are to do.
+- The property table. *Done*, with 38 properties (`crates/diagrand-engine/src/properties.rs`): each has a name, the kind of value it takes, what it applies to, and how it is read and set. `set`, `properties` and, later, the inspectors are driven by it. A test holds that every property takes back what it gives, on every graphic of four documents.
 - CLI: `new`, `add`, `connect`, `set`, `move`, `resize`, `align`, `distribute`, `order`, `group`, `delete`, `duplicate`, `apply`, with relative placement and selectors. *`move`, `resize`, `set`, `add` (shapes), `connect`, `delete` and `apply` are done*, with `#ID` and `@name` addressing, relative placement, `-o` and `--dry-run`; the rest is to do.
 - CLI: `check`, `relations`, `diff`, `styles`, `show`, `properties`.
 - The Claude Code skill and the first agent evaluation tasks.
 
-**Done when** documents written by diagrat open correctly in OmniGraffle, every
+**Done when** documents written by Diagrand open correctly in OmniGraffle, every
 command undoes exactly, and Claude can complete the basic evaluation tasks
 using only the CLI.
 
@@ -131,12 +131,12 @@ using only the CLI.
 *Go from a description to a finished diagram.*
 
 - Automatic layout: the four built-in engines and the optional Graphviz adapter.
-- DOT import and export; `diagrat build`; the Mermaid subset.
+- DOT import and export; `diagrand build`; the Mermaid subset.
 - The stencil and template library; `stencil` commands; diagram styles.
 - Data variables.
 - A first set of original stencils and templates.
 
-**Done when** `diagrat build` turns a DOT file into a styled diagram that
+**Done when** `diagrand build` turns a DOT file into a styled diagram that
 passes `check` with no warnings.
 
 ## GUI track
@@ -145,7 +145,7 @@ passes `check` with no warnings.
 
 *A viewer.*
 
-- Pin Xilem (*done*); set up `diagrat-ui-kit` with menus and shortcuts (*done*), tabs and a tree (*to do, with editing*).
+- Pin Xilem (*done*); set up `diagrand-ui-kit` with menus and shortcuts (*done*), tabs and a tree (*to do, with editing*).
 - The window: toolbar, sidebar, canvas area, rulers, zoom controls. *Done*, with one sidebar.
 - The canvas widget: display, pan, zoom (*done*); selection highlight, hit testing (*to do, with editing*).
 - Layers list with thumbnails; canvas switching. *Done.*
@@ -182,11 +182,11 @@ in OmniGraffle looking the same.
 - Pen tool and point editor; adjustable shapes.
 - Remaining standard inspectors; data variables; find and replace.
 - Preferences, shortcut sets, light and dark themes.
-- `diagrat --live`.
+- `diagrand --live`.
 - Flatpak and AppImage packaging.
 
 **Done when** the tutorial in the OmniGraffle manual's "Diagramming Basics"
-chapter can be followed step by step in diagrat.
+chapter can be followed step by step in Diagrand.
 
 ### M8 — Advanced (open-ended)
 
@@ -210,13 +210,13 @@ Tier 1 is built, and tier 2 has begun with the commands that move things.
 
 Three things about tier 1 still need a person:
 
-1. **Look at the window.** The owner has used the menus and opened documents. Still unseen: several documents open at once, each in its own window, with the system's menu bar following the one in front; and exporting. They are tested as far as can be without a screen ([08-gui-shell-xilem.md](08-gui-shell-xilem.md)). `DIAGRAT_MENUS=window diagrat-app FILE` shows the menu bar Linux will have.
+1. **Look at the window.** The owner has used the menus and opened documents. Still unseen: several documents open at once, each in its own window, with the system's menu bar following the one in front; and exporting. They are tested as far as can be without a screen ([08-gui-shell-xilem.md](08-gui-shell-xilem.md)). `DIAGRAND_MENUS=window diagrand-app FILE` shows the menu bar Linux will have.
 2. **Run on Linux.** The CI workflow builds and tests there at every push ([15-platforms.md](15-platforms.md)). After its first run passes, someone should open the window on a Linux desktop.
 3. **Questions for OmniGraffle.** Export a picture of a canvas with shadows (the saved previews leave them out), to compare with ours; a colour with no named space could be checked the same way.
 
 Tier 2, in the order planned ([14-cli-for-claude.md](14-cli-for-claude.md), "Build order"):
 
-1. **OmniGraffle has checked an edited document**, and kept what diagrat wrote ([research/reverse-oracle.md](research/reverse-oracle.md), sixth run). A second probe showed that a line must be written with its route, or OmniGraffle moves its label off it; diagrat now writes the route of every line it aims again.
+1. **OmniGraffle has checked an edited document**, and kept what Diagrand wrote ([research/reverse-oracle.md](research/reverse-oracle.md), sixth run). A second probe showed that a line must be written with its route, or OmniGraffle moves its label off it; Diagrand now writes the route of every line it aims again.
 2. **`set`** is done: fill, stroke, text and the other properties, from one property table that the inspectors will also use.
 3. **`add`, `connect` and `delete`** are done, with relative placement (`--right-of`, `--below`). To do: free lines, text boxes, layers and canvases through `add`; `duplicate`, `group`, `order`.
 4. **`apply`** is done: many commands, one write.

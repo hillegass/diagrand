@@ -1,6 +1,6 @@
-# Diagrat
+# Diagrand
 
-Diagrat is a diagramming application in Rust that reads and writes
+Diagrand is a diagramming application in Rust that reads and writes
 OmniGraffle 7 documents. It is being built for Linux, also runs on macOS, and
 comes with a command-line tool designed so that a person or an AI agent can
 understand a diagram without seeing it.
@@ -17,28 +17,28 @@ nothing lost. The window is a viewer so far; editing has begun on the command li
 | Writing | Zipped and flat documents, in the form they were read in. Packages are not written yet. |
 | The document model | Canvases, layers, shapes, lines, groups, tables, fill, stroke, shadow, text, connections and labels, for schema versions 4 to 16 |
 | Drawing | Every built-in shape and arrowhead, Bezier and custom shapes, gradients, dashes, shadows, routed lines, labels, styled text and bitmap and PDF images, as PNG, SVG or PDF |
-| Losing nothing | A document that is opened and saved comes back identical, including everything diagrat does not yet understand |
-| The `diagrat` tool | `info`, `describe`, `graph`, `raw` and `render` |
-| The window | `diagrat-app [FILE]` shows a canvas with its grid and rulers, beside a list of its canvases and layers, each document in its own window; drag or scroll to move it, hold Control or Command and scroll to magnify. Menus and keyboard shortcuts open another document, export the canvas as PNG, SVG or PDF, change the magnification and switch canvases. On a Mac the menus are in the system's menu bar; elsewhere they are in the window. |
-| Changing documents | `diagrat add`, `connect`, `delete`, `move`, `resize` and `set`: new shapes placed beside others, lines that stay attached, positions, sizes, fills, strokes, arrowheads, text and more. Attached lines and their labels follow, and the document is written back with everything else as it was. Every change can be undone exactly. |
+| Losing nothing | A document that is opened and saved comes back identical, including everything Diagrand does not yet understand |
+| The `diagrand` tool | `info`, `describe`, `graph`, `raw` and `render` |
+| The window | `diagrand-app [FILE]` shows a canvas with its grid and rulers, beside a list of its canvases and layers, each document in its own window; drag or scroll to move it, hold Control or Command and scroll to magnify. Menus and keyboard shortcuts open another document, export the canvas as PNG, SVG or PDF, change the magnification and switch canvases. On a Mac the menus are in the system's menu bar; elsewhere they are in the window. |
+| Changing documents | `diagrand add`, `connect`, `delete`, `move`, `resize` and `set`: new shapes placed beside others, lines that stay attached, positions, sizes, fills, strokes, arrowheads, text and more. Attached lines and their labels follow, and the document is written back with everything else as it was. Every change can be undone exactly. |
 
 Not drawn yet: the fancier fills and strokes (stipple and marker fills,
 hand-drawn strokes), and vector images other than PDF. `render` lists
 whatever it could not draw as the document asks. The shapes and arrowheads
-are diagrat's own drawings of what OmniGraffle names, so the drawn ones
+are Diagrand's own drawings of what OmniGraffle names, so the drawn ones
 (cloud, heart, puzzle piece) differ a little in their curves.
 
 ## Building
 
-Diagrat needs a recent Rust toolchain (edition 2024), installed with
+Diagrand needs a recent Rust toolchain (edition 2024), installed with
 [rustup](https://rustup.rs).
 
 ```
 cargo build --release
 ```
 
-The tool is then at `target/release/diagrat`, and the window at
-`target/release/diagrat-app`. The window is built on a pinned commit of
+The tool is then at `target/release/diagrand`, and the window at
+`target/release/diagrand-app`. The window is built on a pinned commit of
 [Xilem](https://github.com/linebender/xilem), which Cargo fetches.
 
 On Linux the build also needs `pkg-config` and the fontconfig development
@@ -49,19 +49,19 @@ Linux.
 ## Using the tool
 
 ```
-diagrat info FILE                       one screen: format, canvases, counts, fonts, problems
-diagrat describe FILE [--canvas NAME]   every canvas, layer and object
-diagrat graph FILE [--canvas N] [--dot] the shapes that lines connect, and the lines
-diagrat raw FILE [KEYPATH] [--json]     the property list underneath
-diagrat render FILE -o OUT.png|.svg|.pdf  a picture of a canvas
-diagrat move FILE '#3' @start --by 40,0   move objects; lines and labels follow
-diagrat resize FILE '#3' --width 200      give shapes or groups a new size
-diagrat set FILE '#3' fill.color=#DAE8FC text="Done"   set properties
-diagrat add FILE shape Diamond --text "Sure?" --below @save --name sure
-diagrat connect FILE @save @sure --label yes   a line that stays attached
-diagrat delete FILE '#7'                  delete objects
-diagrat apply FILE SCRIPT                 many of those at once: one change, one write
-diagrat properties                        what set takes; also: shapes, arrows
+diagrand info FILE                       one screen: format, canvases, counts, fonts, problems
+diagrand describe FILE [--canvas NAME]   every canvas, layer and object
+diagrand graph FILE [--canvas N] [--dot] the shapes that lines connect, and the lines
+diagrand raw FILE [KEYPATH] [--json]     the property list underneath
+diagrand render FILE -o OUT.png|.svg|.pdf  a picture of a canvas
+diagrand move FILE '#3' @start --by 40,0   move objects; lines and labels follow
+diagrand resize FILE '#3' --width 200      give shapes or groups a new size
+diagrand set FILE '#3' fill.color=#DAE8FC text="Done"   set properties
+diagrand add FILE shape Diamond --text "Sure?" --below @save --name sure
+diagrand connect FILE @save @sure --label yes   a line that stays attached
+diagrand delete FILE '#7'                  delete objects
+diagrand apply FILE SCRIPT                 many of those at once: one change, one write
+diagrand properties                        what set takes; also: shapes, arrows
 ```
 
 Every command from `move` to `delete` changes FILE in place; `-o OUT` writes elsewhere and `--dry-run`
@@ -71,7 +71,7 @@ only says what would change.
 to refer to it:
 
 ```
-$ diagrat describe corpus/features/flow.graffle --canvas Flow
+$ diagrand describe corpus/features/flow.graffle --canvas Flow
 flow.graffle — OmniGraffle document v16, flat, XML plist — 2 canvases, 3 layers, 17 objects
 units: pt · origin top-left · y grows downward · listed back to front (a later line is drawn on top)
 
@@ -88,7 +88,7 @@ canvas 1 "Flow"  800×600 fixed  background #FFFFFF  grid 10 snap
 is one because its lines are attached to its shapes.
 
 ```
-$ diagrat graph corpus/features/flow.graffle
+$ diagrand graph corpus/features/flow.graffle
 flow.graffle — canvas 1 "Flow" — 5 nodes · 3 edges · 1 component · acyclic
 a line runs from its tail (the source) to its head (the destination)
 
@@ -112,7 +112,7 @@ unconnected: #11
 `render` draws a canvas and says what it wrote and what it left out:
 
 ```
-$ diagrat render corpus/features/flow.graffle -o flow.png --scale 2
+$ diagrand render corpus/features/flow.graffle -o flow.png --scale 2
 flow.graffle — canvas 1 "Flow" → flow.png  PNG 1600×1200 px (800×600 pt at 2×)
 ```
 
@@ -125,21 +125,21 @@ for instructions.
 
 ```
 crates/
-  diagrat-format   plists, and the ways a document is packed on disk
-  diagrat-model    the typed document, and reading and writing it without loss
-  diagrat-text     text: reading RTF, and setting it in lines
-  diagrat-geom     shape outlines, line routes, arrowheads
-  diagrat-render   a canvas as a display list, and as SVG, PNG and PDF
-  diagrat-engine   the connection graph; commands, undo and redo
-  diagrat-cli      the diagrat tool
-  diagrat-ui-kit   widgets the toolkit lacks: menus and keyboard shortcuts
-  diagrat-app      the window, on Xilem
-  diagrat-corpus   finds the test documents (tests only)
+  diagrand-format   plists, and the ways a document is packed on disk
+  diagrand-model    the typed document, and reading and writing it without loss
+  diagrand-text     text: reading RTF, and setting it in lines
+  diagrand-geom     shape outlines, line routes, arrowheads
+  diagrand-render   a canvas as a display list, and as SVG, PNG and PDF
+  diagrand-engine   the connection graph; commands, undo and redo
+  diagrand-cli      the diagrand tool
+  diagrand-ui-kit   widgets the toolkit lacks: menus and keyboard shortcuts
+  diagrand-app      the window, on Xilem
+  diagrand-corpus   finds the test documents (tests only)
 corpus/            test documents that belong to this repository
 Plan/              the plan, and what has been learned along the way
 ```
 
-Everything except `diagrat-app` and `diagrat-ui-kit` is headless: no window
+Everything except `diagrand-app` and `diagrand-ui-kit` is headless: no window
 system, no GPU. That lets the command-line tool run anywhere and lets nearly all of the
 program be tested without a display.
 
@@ -150,14 +150,14 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
-The tests use two sets of documents. Those under `corpus/` are diagrat's own
+The tests use two sets of documents. Those under `corpus/` are Diagrand's own
 and are tested everywhere. Where OmniGraffle is installed, the documents
-shipped inside it are also read in place: every one must pass through diagrat
+shipped inside it are also read in place: every one must pass through Diagrand
 and come out unchanged. Those documents are never copied into this repository.
 
-OmniGraffle is also the reference for behaviour. Documents written by diagrat
+OmniGraffle is also the reference for behaviour. Documents written by Diagrand
 have been opened and re-saved in it, and the results are kept as tests; the
-routes diagrat works out for lines are held to the routes OmniGraffle saved in
+routes Diagrand works out for lines are held to the routes OmniGraffle saved in
 its own documents. See `Plan/research/reverse-oracle.md`.
 
 ## The plan
@@ -168,9 +168,9 @@ security, and the roadmap.
 
 ## Licence and names
 
-Diagrat is released under the MIT licence; see `LICENSE`.
+Diagrand is released under the MIT licence; see `LICENSE`.
 
-OmniGraffle is a trademark of The Omni Group. Diagrat is an independent
+OmniGraffle is a trademark of The Omni Group. Diagrand is an independent
 project and is not affiliated with or endorsed by The Omni Group. It reads and
 writes OmniGraffle's file format; it contains none of OmniGraffle's code,
 artwork, shapes or documents.

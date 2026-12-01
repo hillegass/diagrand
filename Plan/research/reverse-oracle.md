@@ -1,7 +1,7 @@
-# Reverse oracle: what OmniGraffle made of documents diagrat wrote
+# Reverse oracle: what OmniGraffle made of documents Diagrand wrote
 
 Two documents have been through OmniGraffle so far. The first run asked
-whether it would open what diagrat writes; the second asked what its defaults
+whether it would open what Diagrand writes; the second asked what its defaults
 are.
 
 ## First run: a flowchart
@@ -15,13 +15,13 @@ four lines (straight, orthogonal, curved), two line labels.
 Everything below was read off the difference between the two files. Where a
 finding was also checked against the documents shipped with OmniGraffle, that
 is said. The comparison is kept as a test:
-`crates/diagrat-engine/tests/reverse_oracle.rs`.
+`crates/diagrand-engine/tests/reverse_oracle.rs`.
 
 ### It opened, and kept everything
 
 - The document opened without complaint and came back with the same canvases, layers, graphics, IDs, names, stacking order, layer assignments, geometry, styles, text, magnets and connections.
 - IDs were not renumbered.
-- Read through diagrat, the two files give the same graph and the same listing, apart from the differences described below.
+- Read through Diagrand, the two files give the same graph and the same listing, apart from the differences described below.
 
 ### Very little is required
 
@@ -159,7 +159,7 @@ Other things the copy shows:
 
 The model now uses these defaults, and the two files are a test of them
 (`the_models_defaults_are_omnigraffles` in
-`crates/diagrat-engine/tests/reverse_oracle.rs`): a shape must read the same
+`crates/diagrand-engine/tests/reverse_oracle.rs`): a shape must read the same
 whether a default is stated or left out. Each default was changed in turn to
 check that the test fails when one is wrong.
 
@@ -169,22 +169,22 @@ Tier 1 needed to know what things look like, and both earlier copies already
 held the answer. A flat document saved by OmniGraffle carries a picture of its
 first canvas under the root key `!Preview`: a JPEG about 2,000 pixels wide,
 cropped to the objects with a small margin. For `flow2.graffle` that is
-OmniGraffle's own drawing of a document diagrat wrote, at 2.8 pixels to the
+OmniGraffle's own drawing of a document Diagrand wrote, at 2.8 pixels to the
 point. Beside it, every line saved by OmniGraffle carries its route
 (`LogicalPath`), and the documents installed with the application hold about
 3,000 of those.
 
-From the picture of `flow2.graffle`, measured against diagrat's first render:
+From the picture of `flow2.graffle`, measured against Diagrand's first render:
 
 - **An arrowhead is stroked as well as filled.** `FilledArrow` on a one-point line measured 9.9 by 7.4 points: a triangle 8 long and 6 wide, outlined by a one-point stroke with mitred corners. The arrowhead of a thicker line is outlined by a thicker stroke.
 - **The tip sits back from the end of the line**, so that the mitred point just reaches the stroke of the shape it arrives at. For `FilledArrow` on a one-point line the tip of the triangle is 1.9 points from the outline.
 - **Dashes grow with the line.** Pattern 1 on a two-point stroke repeats every 16 points, not every 8. A pattern's lengths are for a line one point wide.
 - **Pattern 1 is four on, four off**, as the name in the scripting interface says, which supports reading the pattern numbers as positions in that list.
 - **A linear gradient at 90 degrees runs from `Color` at the top to `GradientColor` at the bottom.**
-- `RoundRect` at 160 by 60 has ends that are close to half ellipses about 22 points deep. One proportion cannot say whether the outline stretches with the shape; diagrat's does for now.
-- Text in Helvetica Neue 12 sits where diagrat puts it: centred in the shape's text area.
+- `RoundRect` at 160 by 60 has ends that are close to half ellipses about 22 points deep. One proportion cannot say whether the outline stretches with the shape; Diagrand's does for now.
+- Text in Helvetica Neue 12 sits where Diagrand puts it: centred in the shape's text area.
 
-From the saved routes (`crates/diagrat-geom/tests/routes.rs` holds the router
+From the saved routes (`crates/diagrand-geom/tests/routes.rs` holds the router
 to these):
 
 - **A curved line is a chain of cubic curves through its points.** At each interior point the two handles are 0.283305 of the vector from the point before to the point after; the first and last points have handles of no length. Two points make a straight line. All 98 free curved routes in the installed documents follow this exactly.
@@ -192,7 +192,7 @@ to these):
 - **An orthogonal line names no magnet but leaves from the middle of a side**: the side its nearest magnet is on, or the side that faces the other end. Between two shapes it runs out, across a bar and in.
 - **In these documents the bar is not half way between the ends.** An arrowhead pushes it away: by 2.45 points for `FilledArrow` on a one-point line, 6.95 on a four-point line. The fourth run below shows that this is how older builds routed, and that the current build puts the bar half way.
 - **A saved route already has its bends rounded** where the line has a corner radius, and the radius is cut down to fit the stubs at each end.
-- OmniGraffle's orthogonal routes begin and end with a stub of about 10 points, and a route between two shapes almost in line has a slightly slanted middle segment. Diagrat does neither.
+- OmniGraffle's orthogonal routes begin and end with a stub of about 10 points, and a route between two shapes almost in line has a slightly slanted middle segment. Diagrand does neither.
 
 Agreement with the saved routes, counting a route as the same if it stays
 within half a point of the other all along (the orthogonal ones are mostly
@@ -223,7 +223,7 @@ label bounds of its other two.
 
 ### Shapes
 
-Most of diagrat's first drawings were the right kind of thing. Nine were not,
+Most of Diagrand's first drawings were the right kind of thing. Nine were not,
 and were redrawn (still as our own drawings, from what the picture shows the
 shape to be):
 
@@ -263,14 +263,14 @@ a distance that grows with the width.
 The second canvas has 69 orthogonal lines between two boxes, with every
 arrowhead at two widths. **The middle bar is exactly half way between the
 ends, whatever the arrowhead.** The documents installed with OmniGraffle show
-it off centre because older builds saved them; diagrat follows the current
+it off centre because older builds saved them; Diagrand follows the current
 build, and all 69 routes agree.
 
 The routes also show a stub at each end before the first bend, the same at
 both ends: 6 points plus the width of the line, and longer with an arrowhead
 (for `FilledArrow`, 1.9 + 3 × width longer at scale 1). In these routes the
 stubs lie along the line and change nothing. They would matter where the
-ends are too close for both; diagrat does not model them.
+ends are too close for both; Diagrand does not model them.
 
 ### Labels
 
@@ -295,7 +295,7 @@ have not been tried.
 
 ### The pictures, measured
 
-`crates/diagrat-render/tests/fidelity.rs` lays diagrat's picture of each probe
+`crates/diagrand-render/tests/fidelity.rs` lays Diagrand's picture of each probe
 over OmniGraffle's and scores every named graphic by the ink the two share
 (the area both paint over the area either paints). The pictures line up to
 the pixel once shadows are left out of ours.
@@ -331,7 +331,7 @@ picture, and `image-offsets3` is its copy of `image-offsets2`.
 - `TiledImage` is taken as a boolean or as "YES", and written as "YES".
 - A scale of one is left out, like every other default.
 - **`ManualSizeImage` "YES" holds only with a `Scale` or an `Offset` beside it.** Alone, as the first probe wrote it, it was taken back: the shape was drawn stretched and saved as "NO".
-- **So OmniGraffle does not read back its own manual size at scale one with no offset.** It wrote that shape as `ManualSizeImage` "YES" with `StretchImage` true and no scale; opened again (`image-offsets3`), the shape was drawn stretched and saved as "NO". `StretchImage` true decides nothing. Diagrat reads such a shape as stretched, since that is what OmniGraffle shows for it; and when diagrat comes to write a manual size it should always write the scale, so that the image survives.
+- **So OmniGraffle does not read back its own manual size at scale one with no offset.** It wrote that shape as `ManualSizeImage` "YES" with `StretchImage` true and no scale; opened again (`image-offsets3`), the shape was drawn stretched and saved as "NO". `StretchImage` true decides nothing. Diagrand reads such a shape as stretched, since that is what OmniGraffle shows for it; and when Diagrand comes to write a manual size it should always write the scale, so that the image survives.
 - `ImageSizing`, `DisableImageTiling` and `Crop` are not keys: each was dropped and its shape drawn as if it were not there.
 - `Opacity` is kept and drawn.
 
@@ -342,7 +342,7 @@ picture, and `image-offsets3` is its copy of `image-offsets2`.
 - **No offset counts for more than one.** {10, 5} left nothing of a manually sized image in view, and moved tiles exactly as {1, 1} would.
 - Tiled, copies at the image's own size times the scale cover the shape, and **one copy is where the single image would be**: in the middle with no offset (in a shape 130 wide the copies begin 5 points in, not at the edge), and moved with an offset.
 
-All twenty-four shapes are drawn by diagrat as OmniGraffle drew them, to
+All twenty-four shapes are drawn by Diagrand as OmniGraffle drew them, to
 within what can be measured from its pictures (a tenth of a point). None of
 the documents installed with OmniGraffle uses a scale, an offset or a manual
 size, so these probes are all that is known of them.
@@ -352,44 +352,44 @@ the canvas that was in its window (432 of 640 points), so the two shapes on
 the right of each row were not seen. They use the same rules as the six that
 were.
 
-## Sixth run: a document diagrat had edited
+## Sixth run: a document Diagrand had edited
 
 `corpus/probes/moved.graffle` was `features/flow.graffle` after four edits
-with `diagrat move` and `resize`: the diamond moved, the group moved, the
+with `diagrand move` and `resize`: the diamond moved, the group moved, the
 rounded rectangle resized about its middle, the circle moved to a place.
 `moved2.graffle` is OmniGraffle's copy.
 
-**OmniGraffle kept all of it.** Every shape is where diagrat put it. The two
-straight lines have the points diagrat stored and the routes diagrat works
-out, and the label on one of them is where diagrat placed it, to the last
+**OmniGraffle kept all of it.** Every shape is where Diagrand put it. The two
+straight lines have the points Diagrand stored and the routes Diagrand works
+out, and the label on one of them is where Diagrand placed it, to the last
 digit of both coordinates. The route OmniGraffle saved for the orthogonal
-line is the one diagrat draws: out of the diamond's right corner, down, and
+line is the one Diagrand draws: out of the diamond's right corner, down, and
 into the magnet on the rectangle's left. Its picture of the canvas and
-diagrat's agree in every shape and line.
+Diagrand's agree in every shape and line.
 
-**One thing diagrat had wrong.** It stored the orthogonal line's free end on
+**One thing Diagrand had wrong.** It stored the orthogonal line's free end on
 the outline of the diamond, at (260, 200). OmniGraffle wrote the middle of
-the diamond, (200, 200), as it does for every kind of line. Diagrat now
+the diamond, (200, 200), as it does for every kind of line. Diagrand now
 stores the middle (or the magnet) for an orthogonal line too.
 
-**One thing OmniGraffle did that diagrat does not.** It drew the label of the
+**One thing OmniGraffle did that Diagrand does not.** It drew the label of the
 orthogonal line at (214, 318), away from the line and on the edge of another
 shape. That is exactly where the label would be if the line left the bottom
 of the diamond and ran down and then across: two fifths of the way along that
 route, eight points to its right. But the route OmniGraffle saved, and drew,
 leaves the diamond's right corner. So on opening a document whose line has no
 saved route, OmniGraffle seems to place labels along a first, rougher route
-and then to route the line properly without moving them. Diagrat keeps the
+and then to route the line properly without moving them. Diagrand keeps the
 label on the line.
 
-`corpus/probes/moved-routed.graffle` asked whether diagrat can prevent that.
+`corpus/probes/moved-routed.graffle` asked whether Diagrand can prevent that.
 Its first canvas gives the orthogonal line its route, and both canvases
 store the end at the middle of the diamond. `moved-routed2.graffle` is the
 answer:
 
 | Canvas | The line in the file | Where OmniGraffle left the label |
 |---|---|---|
-| With route | Has `LogicalPath` | On the line, exactly where diagrat put it |
+| With route | Has `LogicalPath` | On the line, exactly where Diagrand put it |
 | Middle only | No `LogicalPath` | Off the line, at (214, 318), as before |
 
 OmniGraffle kept the route it was given as given, corner for corner. On the
@@ -400,9 +400,9 @@ no route, OmniGraffle makes a rough one on opening, places labels along it,
 and routes the line properly only when it draws it, leaving the labels
 behind. Given a route, it believes it.**
 
-Diagrat therefore writes the route of every line it aims again
+Diagrand therefore writes the route of every line it aims again
 (`Line::set_route`), where it used only to drop the stale one. This also
-means OmniGraffle shows the route diagrat worked out until something makes
+means OmniGraffle shows the route Diagrand worked out until something makes
 it route the line again, which is one more reason for the router to agree
 with OmniGraffle's.
 
