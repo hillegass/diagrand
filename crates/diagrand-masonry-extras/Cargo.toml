@@ -1,0 +1,12 @@
+[package]
+name = "diagrand-masonry-extras"
+description = "Widgets for Masonry that Masonry does not have yet: a menu bar, and keyboard shortcuts for a window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+masonry.workspace = true
+
+[dev-dependencies]
+masonry_testing.workspace = true

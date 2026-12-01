@@ -8,7 +8,7 @@
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{CheckMenuItem, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
-use crate::command::{KeyName, Menu, Row, RowMenu, Shortcut, number};
+use diagrand_masonry_extras::command::{KeyName, Menu, Row, RowMenu, Shortcut, number};
 
 /// The menus in the system's menu bar. It must be made and used on the main
 /// thread, after the application has started.

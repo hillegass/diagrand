@@ -22,6 +22,9 @@ const COLUMNS: (usize, usize) = (20, 400);
 /// narrower.
 const ROWS: usize = 200;
 
+/// The fewest points a column stands for.
+const FINEST: f64 = 5.0;
+
 /// How much taller a character cell is than it is wide.
 const CELL: f64 = 2.0;
 
@@ -526,7 +529,9 @@ pub(crate) fn run(
     // As wide as asked, unless that would make it too tall.
     let width = extent.width.max(1.0);
     let height = extent.height.max(1.0);
-    let mut across = (columns - 1) as f64 / width;
+    // And no bigger than it need be: a small diagram is not blown up to
+    // fill the width.
+    let mut across = ((columns - 1) as f64 / width).min(1.0 / FINEST);
     let most_rows = (ROWS - 1) as f64;
     if height * across / CELL > most_rows {
         across = most_rows * CELL / height;

@@ -1,0 +1,13 @@
+# What made scratch.graffle, from nothing:
+#   diagrand new probes/scratch.graffle --title "From nothing"
+#   diagrand apply probes/scratch.graffle probes/scratch.script.txt
+# The text with no box is as big as the fonts of the machine that ran this
+# made it, so running it again elsewhere may not give the same bytes.
+add shape Circle --text "Start" --at 100,40 --width 80 --height 80 --name start fill.color=#D5E8D4
+add shape Diamond --text "Valid?" --below @start --width 120 --height 80 --name check fill.color=#FFF2CC
+add shape RoundRect --text "Save record" --below @check --width 160 --height 60 --name save
+add shape Rectangle --text "Show error" --right-of @check --gap 100 --width 160 --height 60 --name fail fill.color=#F8CECC
+connect @start @check
+connect @check @save --label yes
+connect @check @fail --label no line.type=orthogonal
+add text --text "Made from nothing" --at 400,40 --name title

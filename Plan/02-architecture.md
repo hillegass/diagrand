@@ -9,7 +9,9 @@ command-line tool.
 ```
         diagrand-app (Xilem GUI)            diagrand-cli (for people and for Claude)
                  │                                      │
-      diagrand-ui-kit (widgets)                          │
+      diagrand-ui-kit (Xilem views)                      │
+                 │                                      │
+      diagrand-masonry-extras (widgets)                  │
                  │                                      │
                  └───────────────┬──────────────────────┘
                                  ▼
@@ -48,7 +50,8 @@ reasons:
 | `diagrand-io` | Import and export of other formats: DOT, SVG, outlines, images. | `usvg` |
 | `diagrand-engine` | The `Command` type, undo history, selection, selectors, spatial relations, the diagram checks. The API both front ends call. | the crates above |
 | `diagrand-cli` | The `diagrand` binary. | `diagrand-engine` |
-| `diagrand-ui-kit` | Widgets Masonry lacks: menus, tabs, tree, colour picker and so on. | `masonry`; `muda` on macOS |
+| `diagrand-masonry-extras` | Widgets Masonry lacks: menus, tabs, tree, colour picker and so on. Kept fit to be given to the Masonry project: nothing of Diagrand's, nothing of Xilem's. | `masonry` and nothing else |
+| `diagrand-ui-kit` | Those widgets as Xilem views, and what is not a widget at all: the system's menu bar on macOS. | `xilem`, `diagrand-masonry-extras`; `muda` on macOS |
 | `diagrand-app` | The `diagrand-app` binary: windows, canvas widget, tools, inspectors. | `xilem`, `diagrand-ui-kit` |
 
 The dependency arrows only point downward. `cargo deny` and a workspace test
@@ -59,7 +62,8 @@ Built so far: `diagrand-format`; `diagrand-model`; `diagrand-text` (reading RTF
 with its styles, and layout with Parley); `diagrand-geom` (outlines, magnets,
 line routes, arrowheads, labels); `diagrand-render` (the display list, SVG and
 PNG and PDF); `diagrand-engine` (the graph and the session); `diagrand-cli` (five
-commands); `diagrand-ui-kit` (commands as data, a menu bar, keyboard shortcuts,
+commands); `diagrand-masonry-extras` (commands as data, a menu bar, keyboard
+shortcuts, as Masonry widgets); `diagrand-ui-kit` (the same as Xilem views, and
 the system's menus on macOS); and `diagrand-app` (the viewer: a window that shows
 a canvas, with slow work done away from it). A further crate, `diagrand-corpus`, exists only for tests: it finds
 the test documents ([16-testing-and-oracle.md](16-testing-and-oracle.md)).

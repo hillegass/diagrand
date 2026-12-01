@@ -16,6 +16,7 @@ mod discover;
 mod edit;
 mod graph;
 mod info;
+mod new;
 mod raw;
 mod relations;
 mod render;
@@ -39,11 +40,16 @@ struct Cli {
     command: Command,
 }
 
-// The parser this derives handles every command in one function, whose
-// frame grows with each command added. It runs once, at the start.
 #[derive(Subcommand)]
-#[allow(clippy::large_unopt_stack_frames)]
 enum Command {
+    /// Make a new, empty document with one canvas.
+    ///
+    /// The canvas grows to hold what is put on it unless --size gives it one. The document
+    /// is a plain XML property list, which can be read and compared as text, unless --zipped
+    /// asks for the packed form OmniGraffle itself writes. A file that exists is left alone.
+    ///
+    /// Example: diagrand new flow.graffle --title "Sign-up flow"
+    New(Box<NewArgs>),
     /// Summarise a document on one screen: format, canvases, object counts, fonts, problems.
     Info {
         /// A .graffle, .gstencil or .gtemplate file or package.
@@ -271,6 +277,25 @@ enum Command {
     Shapes,
     /// List the names of the arrowheads.
     Arrows,
+}
+
+/// What `new` is told.
+#[derive(clap::Args)]
+struct NewArgs {
+    /// Where to write the document. Its name should end in .graffle.
+    file: PathBuf,
+    /// The title of its canvas.
+    #[arg(long, value_name = "TITLE", default_value = "Canvas 1")]
+    title: String,
+    /// A fixed size for the canvas, as WIDTHxHEIGHT in points, such as 800x600.
+    #[arg(long, value_name = "WxH")]
+    size: Option<String>,
+    /// Write a zip archive around a binary property list, as OmniGraffle does.
+    #[arg(long)]
+    zipped: bool,
+    /// Write over a file that is already there.
+    #[arg(long)]
+    force: bool,
 }
 
 /// What `render` is told.
@@ -824,6 +849,14 @@ pub fn run(
     // Set by a command that did its work and still has bad news.
     let mut failed = false;
     let result = match &cli.command {
+        Command::New(told) => new::run(
+            &told.file,
+            &told.title,
+            told.size.as_deref(),
+            told.zipped,
+            told.force,
+            &mut listing,
+        ),
         Command::Info { file } => info::run(file, &mut listing),
         Command::Describe {
             file,

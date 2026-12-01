@@ -399,6 +399,7 @@ fn the_command_line_is_checked() {
 
     let help = listing(&["--help"]);
     for command in [
+        "new",
         "info",
         "describe",
         "graph",
@@ -1253,7 +1254,7 @@ fn a_diagram_is_built_up_by_adding_and_connecting() {
         "flow.graffle — canvas 1 \"Flow\"\n\
          added 1 line and its label\n\
          \x20 + #15  line straight  #12 → #14  stroke #000000 1  arrow none→FilledArrow\n\
-         \x20 + #16  label on #15  (474.5,212.5) 39×15  \"again\"\n\
+         \x20 + #16  label on #15  (472.5,207.5) 43×25  \"again\"\n\
          wrote flow.graffle\n"
     );
     // Below, with a size and an outline of its own; and a line with its
@@ -1461,7 +1462,7 @@ fn apply_runs_a_script_as_one_change_and_one_write() {
          applied 4 commands; 1 line and 1 label followed\n\
          \x20 + #14 @retry  shape Rectangle  (514,190) 174×60  fill #E1D5E7  stroke #000000 1  \"Try\\nagain\"\n\
          \x20 + #15  line straight  #12 → #14  stroke #000000 1  arrow none→FilledArrow\n\
-         \x20 + #16  label on #15  (474.5,212.5) 39×15  \"again\"\n\
+         \x20 + #16  label on #15  (472.5,207.5) 43×25  \"again\"\n\
          \x20 ~ #14 @retry  fill.color #FFFFFF → #E1D5E7\n\
          \x20 ~ #3 @save  position (60,330) → (60,370)\n\
          \x20 ~ #6  line now runs (140,220) to (140,400)  (was (140,260) to (140,330))\n\
@@ -1597,13 +1598,18 @@ fn shell_words(line: &str) -> Vec<String> {
     let mut word = String::new();
     let mut quoted = false;
     let mut any = false;
+    let mut double = false;
     for c in line.chars() {
         match c {
-            '\'' => {
+            '\'' if !double => {
                 quoted = !quoted;
                 any = true;
             }
-            ' ' if !quoted => {
+            '"' if !quoted => {
+                double = !double;
+                any = true;
+            }
+            ' ' if !quoted && !double => {
                 if any {
                     words.push(std::mem::take(&mut word));
                     any = false;
@@ -2337,5 +2343,249 @@ fn a_script_may_arrange_as_well_as_make() {
         "#17  line straight  (600,400) → (700,400)  stroke #00FF00 1\n",
     ] {
         assert!(described.contains(line), "{line}{described}");
+    }
+}
+
+#[test]
+fn a_document_is_made_from_nothing_and_built_up() {
+    let directory = scratch("new");
+    let file = directory.join("made.graffle");
+    let path = file.to_str().unwrap();
+    let report = listing(&["new", path, "--title", "Sign-up"]);
+    assert_eq!(
+        report,
+        "wrote made.graffle — a new document, flat, XML plist: one canvas, \"Sign-up\", which \
+         grows to hold what is put on it\n\
+         next: diagrand add made.graffle shape --text \"…\" --at 100,100 --name first\n"
+    );
+    // It reads back with nothing wrong, and is text.
+    let info = listing(&["info", path]);
+    assert!(
+        info.contains("(flat, XML plist)") && info.contains("issues      none"),
+        "{info}"
+    );
+    assert!(info.contains("1 \"Sign-up\"  flexible"), "{info}");
+    let bytes = fs::read(&file).unwrap();
+    assert!(bytes.starts_with(b"<?xml"));
+    // The same command always writes the same bytes: no dates.
+    let again = directory.join("again.graffle");
+    listing(&["new", again.to_str().unwrap(), "--title", "Sign-up"]);
+    assert_eq!(fs::read(&again).unwrap(), bytes);
+
+    // A diagram is built in it with the commands for any other document.
+    listing(&[
+        "add", path, "shape", "Circle", "--text", "Start", "--at", "100,40", "--name", "start",
+    ]);
+    listing(&[
+        "add", path, "shape", "Diamond", "--text", "Valid?", "--below", "@start", "--name", "check",
+    ]);
+    listing(&["connect", path, "@start", "@check", "--label", "go"]);
+    let described = listing(&["describe", path]);
+    assert!(
+        described.contains("1 canvas, 1 layer, 4 objects"),
+        "{described}"
+    );
+    assert!(
+        described.contains("#3  line straight  #1 → #2"),
+        "{described}"
+    );
+    assert!(described.ends_with("issues: none\n"), "{described}");
+    let checked = listing(&["check", path, "--disable", "font-missing"]);
+    assert!(checked.contains("nothing found"), "{checked}");
+
+    // A file that is there is left alone unless told otherwise.
+    let before = fs::read(&file).unwrap();
+    let outcome = run(&["new", path]);
+    assert_eq!(outcome.status, 1);
+    assert!(outcome.errors.contains("is already there") && outcome.errors.contains("--force"));
+    assert_eq!(fs::read(&file).unwrap(), before);
+    let report = listing(&["new", path, "--force", "--size", "800x600", "--zipped"]);
+    assert!(
+        report.contains("zipped, binary plist: one canvas, \"Canvas 1\", 800×600\n"),
+        "{report}"
+    );
+    let info = listing(&["info", path]);
+    assert!(info.contains("1 \"Canvas 1\"  800×600 fixed"), "{info}");
+    assert!(fs::read(&file).unwrap().starts_with(b"PK"));
+
+    for size in ["800", "0x600", "wide x tall", "800x-1"] {
+        let outcome = run(&["new", path, "--force", "--size", size]);
+        assert_eq!(outcome.status, 1, "{size}");
+        assert!(
+            outcome.errors.contains("is not a size"),
+            "{}",
+            outcome.errors
+        );
+    }
+}
+
+#[test]
+fn a_shape_given_no_size_is_made_big_enough_for_its_text() {
+    let directory = scratch("grow");
+    let file = directory.join("grow.graffle");
+    let path = file.to_str().unwrap();
+    listing(&["new", path]);
+    let long = "A sentence that is far too long to be held by a box of the usual size, \
+                whatever font this machine sets it in, and so the box must grow";
+    let overflowing = |path: &str| listing(&["check", path]).contains("text-overflow");
+
+    // Short text leaves the shape at the usual size.
+    let report = listing(&[
+        "add", path, "shape", "--text", "Fits", "--at", "40,40", "--name", "a",
+    ]);
+    assert!(
+        report.contains("added 1 shape\n  + #1 @a  shape Rectangle  (40,40) 120×60  "),
+        "{report}"
+    );
+
+    // Long text makes it bigger, in tens, and then the text fits.
+    let report = listing(&[
+        "add", path, "shape", "--text", long, "--below", "@a", "--name", "b",
+    ]);
+    assert!(report.contains("added 1 shape, made "), "{report}");
+    assert!(report.contains(" to hold its text\n"), "{report}");
+    assert!(!report.contains("check:"), "{report}");
+    assert!(!overflowing(path));
+    let line = report.lines().find(|line| line.contains("@b")).unwrap();
+    let size = line.split_whitespace().nth(6).unwrap();
+    let (width, height) = size.split_once('×').unwrap();
+    let (width, height): (f64, f64) = (width.parse().unwrap(), height.parse().unwrap());
+    assert!(width > 120.0 && height > 60.0, "{line}");
+    assert_eq!((width % 10.0, height % 10.0), (0.0, 0.0), "{line}");
+    // It is still where it was asked to be: centred under the first.
+    let relations = listing(&["relations", path, "@b"]);
+    assert!(
+        relations.contains("above        #1 @a \"Fits\"  gap 40  middles lined up at x=100"),
+        "{relations}"
+    );
+
+    // A side that is given is kept, and the other grows.
+    let report = listing(&[
+        "add",
+        path,
+        "shape",
+        "--text",
+        long,
+        "--right-of",
+        "@a",
+        "--width",
+        "150",
+        "--name",
+        "c",
+    ]);
+    let line = report.lines().find(|line| line.contains("@c")).unwrap();
+    assert!(
+        line.split_whitespace().nth(6).unwrap().starts_with("150×"),
+        "{line}"
+    );
+    assert!(report.contains(", made 150×"), "{report}");
+    assert!(!overflowing(path));
+
+    // Both sides given, the shape is as asked, and the report says the
+    // text does not fit.
+    let report = listing(&[
+        "add", path, "shape", "--text", long, "--at", "600,40", "--width", "80", "--height", "30",
+    ]);
+    assert!(report.contains("added 1 shape\n"), "{report}");
+    assert!(
+        report.contains("check: 1 new warning\n  warning text-overflow  #4\n"),
+        "{report}"
+    );
+}
+
+#[test]
+fn every_command_in_the_skill_runs() {
+    // The skill that teaches the tool is only worth having if what it
+    // says works. Every `diagrand` line in its blocks marked `sh session`
+    // is run here, in order, in an empty folder, and the script it shows
+    // is the one `apply` is given.
+    let skill = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/diagrand/SKILL.md");
+    let skill = fs::read_to_string(skill).unwrap();
+    let directory = scratch("skill");
+
+    // The fenced blocks, each with the word after its opening fence.
+    let mut blocks: Vec<(String, String)> = Vec::new();
+    let mut open: Option<(String, String)> = None;
+    for line in skill.lines() {
+        match (&mut open, line.strip_prefix("```")) {
+            (None, Some(kind)) => open = Some((kind.trim().to_owned(), String::new())),
+            (Some(_), Some(_)) => blocks.extend(open.take()),
+            (Some((_, body)), None) => {
+                body.push_str(line);
+                body.push('\n');
+            }
+            (None, None) => {}
+        }
+    }
+    // The script is the block after the one that runs `apply`.
+    let script = blocks
+        .iter()
+        .position(|(_, body)| body.contains("diagrand apply"))
+        .and_then(|place| blocks.get(place + 1))
+        .map(|(_, body)| body.clone())
+        .expect("the skill shows a script");
+    fs::write(directory.join("steps.txt"), script).unwrap();
+
+    let mut ran = 0;
+    for (kind, body) in &blocks {
+        if kind != "sh session" {
+            continue;
+        }
+        for line in body.lines().filter(|line| line.starts_with("diagrand ")) {
+            // File names in the skill are bare; here they are in the
+            // scratch folder.
+            let words: Vec<String> = shell_words(line)
+                .into_iter()
+                .skip(1)
+                .map(|word| {
+                    if word.ends_with(".graffle") || word.ends_with(".png") || word == "steps.txt" {
+                        directory.join(&word).to_str().unwrap().to_owned()
+                    } else {
+                        word
+                    }
+                })
+                .collect();
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let outcome = run(&words);
+            assert_eq!(outcome.status, 0, "{line}\n{}", outcome.errors);
+            assert_eq!(outcome.errors, "", "{line}");
+            ran += 1;
+        }
+    }
+    assert!(ran >= 13, "only {ran} commands were found in the skill");
+
+    // What it builds has nothing wrong with it that does not depend on
+    // the machine's fonts, and is the diagram it says it is.
+    let file = directory.join("flow.graffle");
+    let path = file.to_str().unwrap();
+    let checked = listing(&[
+        "check",
+        path,
+        "--disable",
+        "font-missing",
+        "--disable",
+        "text-overflow",
+    ]);
+    assert!(checked.contains("0 warnings"), "{checked}");
+    let graph = listing(&["graph", path]);
+    assert!(graph.contains("5 nodes · 4 edges · 1 component"), "{graph}");
+    assert!(directory.join("flow.png").exists());
+
+    // Every command the tool has is in the skill, and the skill names none
+    // that the tool lacks.
+    let help = listing(&["--help"]);
+    for command in help
+        .lines()
+        .skip_while(|line| !line.starts_with("Commands:"))
+        .skip(1)
+        .take_while(|line| line.starts_with("  "))
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|command| !matches!(*command, "help" | "raw" | "arrows"))
+    {
+        assert!(
+            skill.contains(&format!("`{command} "))
+                || skill.contains(&format!("diagrand {command}")),
+            "the skill does not mention {command}"
+        );
     }
 }

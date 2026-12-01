@@ -447,7 +447,7 @@ fn text_and_lines_that_stand_alone_are_made() {
             name: None,
         })
         .unwrap();
-    assert_eq!(bounds(&session, 15), Rect::new(400.0, 450.0, 59.0, 20.0));
+    assert_eq!(bounds(&session, 15), Rect::new(400.0, 450.0, 63.0, 30.0));
 
     let report = session
         .apply(&Command::AddLine {

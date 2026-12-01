@@ -70,11 +70,24 @@ Five things were learned:
 | **Custom cursor images** | Named system cursors only | Draw tool cursors in the canvas and hide the system cursor. |
 | **Light and dark themes** | One default theme | Two property sets of our own, chosen from the desktop's colour-scheme setting. |
 
-## `diagrand-ui-kit`
+## `diagrand-masonry-extras` and `diagrand-ui-kit`
 
-The missing widgets go in their own crate, with no knowledge of diagrams. That
-keeps them testable alone with Masonry's headless harness, and makes it
-possible to offer them upstream or swap them for upstream versions later.
+The missing widgets go in a crate of their own, `diagrand-masonry-extras`,
+which is kept fit to be given to the Masonry project: it depends on Masonry
+and nothing else, knows nothing of diagrams or of Xilem, and tests each widget
+with Masonry's headless harness. Its `README.md` says what belongs in it and
+what would have to be settled before anything is offered (the licence, the
+pinned commit, Masonry's own plans). CI checks that it depends on neither
+Xilem nor any other crate of Diagrand's.
+
+`diagrand-ui-kit` wraps those widgets as Xilem views, and holds what is not a
+Masonry widget at all: the system's menu bar on macOS, through `muda`. It
+exports everything the other crate does, so the application looks in one
+place.
+
+A widget that is about diagrams (the canvas, with its rulers) stays in
+`diagrand-app`. If part of one turns out to be general, such as a ruler, that
+part moves down.
 
 | Widget | Used for | Notes |
 |---|---|---|

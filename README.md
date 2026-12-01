@@ -49,6 +49,7 @@ Linux.
 ## Using the tool
 
 ```
+diagrand new FILE [--title NAME]         a new, empty document
 diagrand info FILE                       one screen: format, canvases, counts, fonts, problems
 diagrand describe FILE [--canvas NAME]   every canvas, layer and object
 diagrand graph FILE [--canvas N] [--dot] the shapes that lines connect, and the lines
@@ -77,6 +78,9 @@ diagrand properties                        what set takes; also: shapes, arrows
 Every command from `move` to `apply` changes FILE in place; `-o OUT` writes elsewhere and `--dry-run`
 only says what would change. Each says what it did, and what that did to what `check` finds:
 a shape put over another, or text too long for its box, is reported as it happens.
+
+`skills/diagrand/SKILL.md` teaches Claude Code to use the tool: copy the
+`skills/diagrand` folder into `~/.claude/skills/`.
 
 `describe` lists objects back to front, each with the `#ID` and `@name` used
 to refer to it:
@@ -143,14 +147,15 @@ crates/
   diagrand-render   a canvas as a display list, and as SVG, PNG and PDF
   diagrand-engine   the connection graph; commands, undo and redo
   diagrand-cli      the diagrand tool
-  diagrand-ui-kit   widgets the toolkit lacks: menus and keyboard shortcuts
+  diagrand-masonry-extras  widgets Masonry lacks, kept fit to be given to it: a menu bar, shortcuts
+  diagrand-ui-kit   those widgets as Xilem views, and the system menu bar on macOS
   diagrand-app      the window, on Xilem
   diagrand-corpus   finds the test documents (tests only)
 corpus/            test documents that belong to this repository
 Plan/              the plan, and what has been learned along the way
 ```
 
-Everything except `diagrand-app` and `diagrand-ui-kit` is headless: no window
+Everything except `diagrand-app`, `diagrand-ui-kit` and `diagrand-masonry-extras` is headless: no window
 system, no GPU. That lets the command-line tool run anywhere and lets nearly all of the
 program be tested without a display.
 

@@ -955,8 +955,81 @@ pub(crate) fn step_add_shape(
     })?;
     let made = created(&edit.report, before);
     apply_settings(edit, &made, settings)?;
+    // A shape given no size of its own is made big enough for its text.
+    let mut summary = "added 1 shape".to_owned();
+    if let Some(&id) = made.first()
+        && text.is_some_and(|text| !text.trim().is_empty())
+        && (placement.width.is_none() || placement.height.is_none())
+        && let Some(size) = grown_for_text(edit, id, placement)?
+    {
+        write!(
+            summary,
+            ", made {}×{} to hold its text",
+            number(size.0),
+            number(size.1)
+        )?;
+    }
     only_what_was_made(&mut edit.report, &made);
-    Ok("added 1 shape".to_owned())
+    Ok(summary)
+}
+
+/// How many times a new shape is made bigger for its text. Each time it
+/// grows in its own proportions, which is not enough at once when one of
+/// its sides was given and stays as it is.
+const GROWTHS: usize = 4;
+
+/// Sizes are rounded up to this many points, so that a shape made to fit
+/// its text still has a size someone might have chosen.
+const ROUND_TO: f64 = 10.0;
+
+/// Makes a new shape big enough for its text, as this machine's fonts set
+/// it, keeping any side the command gave and placing the shape as the
+/// command asked. Returns the size it came to, if it grew.
+fn grown_for_text(
+    edit: &mut Edit<'_>,
+    id: i64,
+    placement: &Placement<'_>,
+) -> Result<Option<(f64, f64)>, Failure> {
+    let mut fonts = Fonts::system();
+    let mut grown = None;
+    for _ in 0..GROWTHS {
+        let found = diagrand_engine::check::check(edit.canvas(), Some(&mut fonts));
+        let Some(fix) = found
+            .iter()
+            .find(|finding| finding.check == "text-overflow" && finding.graphics == [id])
+            .and_then(|finding| finding.fix.as_ref())
+        else {
+            break;
+        };
+        let side = |name: &str| {
+            fix.iter()
+                .filter_map(|word| word.strip_prefix(name)?.strip_prefix('='))
+                .find_map(|value| value.parse::<f64>().ok())
+                .map(|value| (value / ROUND_TO).ceil() * ROUND_TO)
+        };
+        let Some(now) = edit.canvas().find(id).and_then(Graphic::bounds) else {
+            break;
+        };
+        let width = placement.width.or(side("width")).unwrap_or(now.width);
+        let height = placement.height.or(side("height")).unwrap_or(now.height);
+        if (width, height) == (now.width, now.height) {
+            // Both sides were given, or nothing would change.
+            break;
+        }
+        let bounds = Placement {
+            width: Some(width),
+            height: Some(height),
+            ..*placement
+        }
+        .bounds(edit.canvas())?;
+        edit.apply(&Command::SetBounds {
+            canvas: edit.canvas,
+            graphic: id,
+            bounds,
+        })?;
+        grown = Some((width, height));
+    }
+    Ok(grown)
 }
 
 /// `connect`: a line from one object to another, attached at both ends.

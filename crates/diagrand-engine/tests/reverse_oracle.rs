@@ -761,6 +761,90 @@ fn omnigraffle_keeps_what_diagrand_arranged() {
     assert_eq!(members, 5);
 }
 
+/// `corpus/probes/scratch.graffle` was made from nothing by `diagrand new`
+/// and the script beside it: four keys at its root and six on its canvas,
+/// no dates, no background, no canvas size. `scratch2.graffle` is
+/// OmniGraffle's copy. It opened the document, supplied what was missing,
+/// and kept every graphic as Diagrand made it: the same ten, in the same
+/// order, each shape and label with the same bounds and each line with the
+/// same points and the same route.
+///
+/// Its picture showed one thing the file does not: the words of the two
+/// labels sat five points low. Diagrand had made each label only as tall
+/// as its words, and OmniGraffle sets a label's text inside its padding.
+/// New labels are now made with room for it (`create::text_size`).
+///
+/// `scratch3.graffle` is the same document saved again with another choice
+/// in OmniGraffle's save panel. It is the same kind of file, a zip archive
+/// round a binary property list, and reads the same.
+#[test]
+fn omnigraffle_opens_what_diagrand_made_from_nothing() {
+    let (ours, ours_raw) = open("probes/scratch.graffle");
+    let (theirs, theirs_raw) = open("probes/scratch2.graffle");
+    let (again, _) = open("probes/scratch3.graffle");
+    // What Diagrand wrote was very little, and OmniGraffle wanted no more.
+    let root = ours_raw.as_dictionary().unwrap();
+    let mut keys: Vec<&str> = root.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["Creator", "GraphDocumentVersion", "Modifier", "Sheets"]
+    );
+    assert!(theirs_raw.as_dictionary().unwrap().len() > 40);
+
+    assert_eq!((ours.canvases.len(), theirs.canvases.len()), (1, 1));
+    let (mine, saved) = (&ours.canvases[0], &theirs.canvases[0]);
+    assert_eq!(saved.name, "From nothing");
+    assert_eq!(saved.sizing, diagrand_model::CanvasSizing::Flexible);
+    assert_eq!(saved.layers.len(), 1);
+    // It gave the canvas a background, which Diagrand had not.
+    assert!(mine.background.is_none() && saved.background.is_some());
+
+    let (mine, saved) = (graphics(mine), graphics(saved));
+    assert_eq!(mine.len(), 10);
+    assert_eq!(mine.len(), saved.len());
+    for ((a, a_depth), (b, b_depth)) in mine.iter().zip(&saved) {
+        assert_eq!((a.id, a_depth, &a.name), (b.id, b_depth, &b.name));
+        assert_eq!(a.bounds(), b.bounds(), "#{}", a.id);
+        match (&a.kind, &b.kind) {
+            (GraphicKind::Line(a_line), GraphicKind::Line(b_line)) => {
+                assert_eq!(a_line.points, b_line.points, "#{}", a.id);
+                assert_eq!(a_line.stored_path, b_line.stored_path, "#{}", a.id);
+                assert_eq!(
+                    (
+                        a_line.tail.as_ref().map(|end| end.target),
+                        a_line.head.as_ref().map(|end| end.target)
+                    ),
+                    (
+                        b_line.tail.as_ref().map(|end| end.target),
+                        b_line.head.as_ref().map(|end| end.target)
+                    )
+                );
+            }
+            (GraphicKind::Shape(a_shape), GraphicKind::Shape(b_shape)) => {
+                assert_eq!(a_shape.shape, b_shape.shape, "#{}", a.id);
+                assert_eq!(text_of(a), text_of(b));
+            }
+            _ => panic!("#{} changed its kind", a.id),
+        }
+    }
+    // The graph is the one that was built.
+    let graph = Graph::of(&theirs.canvases[0]);
+    assert_eq!((graph.nodes.len(), graph.edges.len()), (5, 3));
+
+    // The second copy holds the same canvas.
+    assert_eq!(
+        graphics(&again.canvases[0]).len(),
+        graphics(&theirs.canvases[0]).len()
+    );
+    for ((a, _), (b, _)) in graphics(&again.canvases[0])
+        .iter()
+        .zip(graphics(&theirs.canvases[0]))
+    {
+        assert_eq!((a.id, a.bounds()), (b.id, b.bounds()));
+    }
+}
+
 /// `corpus/probes/moved-routed.graffle` has the moved flow on two canvases.
 /// On the first the orthogonal line carries its route; on the second it
 /// does not. `moved-routed2.graffle` is OmniGraffle's copy. With the route,

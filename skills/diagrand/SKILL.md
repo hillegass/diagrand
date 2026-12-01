@@ -1,0 +1,140 @@
+---
+name: diagrand
+description: Read, check, build and edit OmniGraffle diagrams (.graffle files) from the command line with the diagrand tool. Use when asked to draw or change a flowchart, architecture diagram, org chart or any other diagram that should open in OmniGraffle or Diagrand, or to say what an existing .graffle file shows.
+---
+
+# Working on diagrams with `diagrand`
+
+`diagrand` reads and changes OmniGraffle documents without a screen. You
+cannot see the diagram, so work in this loop:
+
+1. **Read**: `diagrand describe FILE` lists every object with its place, size, style and text.
+2. **Change**: one command at a time, or many in one `diagrand apply` script.
+3. **Read the report**: every change says what it did, and ends with `check:` lines if it made something look wrong (or put something right).
+4. **Look**, when it matters: `diagrand sketch FILE` is a drawing in characters, cheap; `diagrand render FILE -o out.png` is the real picture.
+
+Coordinates are in points. X grows to the right and **Y grows downward**. A
+position is the top left corner of an object.
+
+## Naming objects
+
+- `'#3'` is the object with ID 3. **Quote `#`**, or the shell reads it as a comment.
+- `@save` is the object named `save`. Give every shape you add a `--name`, and use names from then on.
+- Several objects: `'#3,#4'`, or `@a @b @c`.
+- IDs and names are in `describe`'s listing and in every report.
+
+## A session
+
+```sh session
+diagrand new flow.graffle --title "Sign-up"
+diagrand add flow.graffle shape Circle --text "Start" --at 100,40 --width 80 --height 80 --name start
+diagrand add flow.graffle shape Diamond --text "Valid?" --below @start --width 140 --height 80 --name check fill.color=#FFF2CC
+diagrand add flow.graffle shape --text "Save the record" --below @check --name save
+diagrand add flow.graffle shape --text "Show an error" --right-of @check --gap 80 --name fail fill.color=#F8CECC
+diagrand connect flow.graffle @start @check
+diagrand connect flow.graffle @check @save --label yes
+diagrand connect flow.graffle @check @fail --label no
+diagrand describe flow.graffle
+diagrand check flow.graffle
+diagrand sketch flow.graffle
+diagrand render flow.graffle -o flow.png --scale 2
+```
+
+Things to notice:
+
+- `--below @start` (also `--above`, `--left-of`, `--right-of`, with `--gap`, 40 by default) places a shape beside another, centred on it. You rarely need to work out coordinates.
+- A shape given no `--width` and `--height` is 120 by 60, or the size of the object it is beside, **and grows to hold its text**. Give both to fix the size.
+- `connect FROM TO` draws a line that stays attached when either end moves. The arrowhead is at TO.
+- `name=value` words set properties as the object is made.
+
+## Many changes at once
+
+A script is the same commands without `diagrand` and without the file, one to
+a line. All of it is applied as one change and written once; if any line
+fails, nothing is written and the error names the line.
+
+```sh session
+diagrand apply flow.graffle steps.txt
+```
+
+where `steps.txt` holds, for example:
+
+```
+# lines beginning with # are skipped
+add shape --text "Send email" --below @save --name mail
+connect @save @mail
+set @mail fill.color=#DAE8FC
+align @start @check @save @mail --center
+distribute @start @check @save @mail --down --gap 40
+```
+
+`diagrand apply FILE -` reads the script from standard input. Add `--dry-run`
+to any changing command to see the report without writing.
+
+## The commands
+
+Reading, which changes nothing:
+
+| Command | Gives |
+|---|---|
+| `describe FILE` | every canvas, layer and object |
+| `graph FILE` | the diagram as a graph: nodes, edges, roots, leaves (`--dot` for Graphviz) |
+| `relations FILE @name` | what is above, below, left and right of an object, the gaps, whether they line up, its lines |
+| `check FILE` | what would look like a mistake, with the command that fixes each (`check --list` explains the checks) |
+| `sketch FILE` | a rough drawing in characters, with canvas coordinates round the edge |
+| `render FILE -o OUT.png` | the picture; also `.svg` and `.pdf` |
+| `info FILE` | one screen about the file |
+
+Changing:
+
+| Command | Does |
+|---|---|
+| `new FILE` | an empty document |
+| `add FILE shape [OUTLINE]` | a shape; `diagrand shapes` lists the outlines |
+| `add FILE text --text WORDS` | words with no box |
+| `add FILE line --from X,Y --to X,Y` | a line attached to nothing |
+| `connect FILE FROM TO [--label WORDS]` | a line attached at both ends |
+| `set FILE OBJECTS name=value …` | properties; `diagrand properties` lists them |
+| `move FILE OBJECTS --by DX,DY` or `--to X,Y` | moves; attached lines and their labels follow |
+| `resize FILE OBJECTS --width W --height H` | a new size |
+| `align FILE FIRST OTHERS --left` (or `--center --right --top --middle --bottom`) | lines the others up with FIRST, **which stays where it is** |
+| `distribute FILE OBJECTS --across` or `--down`, `[--gap N]` | equal gaps |
+| `order FILE OBJECTS --front` (or `--back --forward --backward`) | which is drawn on top |
+| `group FILE OBJECTS [--name N]`, `ungroup FILE GROUP` | groups |
+| `duplicate FILE OBJECTS [--by DX,DY]` | copies |
+| `delete FILE OBJECTS` | removes; lines that were attached are let go |
+
+Every changing command takes `--canvas NAME` for documents with several
+canvases, `-o OUT` to write a copy, and `--dry-run`.
+
+## Reading a report
+
+```
+$ diagrand move flow.graffle @fail --by -100,0
+flow.graffle — canvas 1 "Sign-up"
+moved 1 object by (-100,0); 1 line followed
+  ~ #4 @fail  position (290,160) → (190,160)
+  ~ #8  line now runs (140,200) to (260,200)  (was (140,200) to (360,200))
+check: 2 new warnings
+  warning overlap  #2 @check, #4 @fail
+      #2 and #4 overlap by 20×80
+  warning hidden-line  #8
+      nothing of line #8 shows: the shapes it joins overlap or touch
+wrote flow.graffle
+```
+
+`+` is something made, `-` something removed, `~` something changed. A `check:`
+block means your change made the diagram look wrong: read it and fix it, with
+the `fix:` command if one is given. `check: 1 gone` means you put something
+right.
+
+## Habits that work
+
+- Describe before you edit a document you did not make.
+- Build top to bottom or left to right with `--below` and `--right-of`, then `align` and `distribute` to tidy.
+- After building, run `check`. Warnings are worth fixing. Notes (`near-miss`, `crossing`, `isolated`) are worth a look.
+- Lines are listed with what they join (`#1 → #2`); a line shown with coordinates instead is attached to nothing.
+- To restyle many objects, one `set` with several objects and several `name=value` words.
+- Colours are `#RRGGBB`. Sizes and places are plain numbers, in points.
+- When an error has a `hint:`, it says what to type instead.
+- Text is measured with the fonts on this machine. On another machine a box may be a few points off; `check` there will say if it matters.

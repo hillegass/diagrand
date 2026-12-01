@@ -1,18 +1,23 @@
-//! Widgets Diagrand needs that the toolkit lacks.
+//! What Diagrand needs of the toolkit that Xilem lacks.
 //!
-//! Nothing here knows about diagrams. So far: commands as data
-//! ([`command`]), keyboard shortcuts for a whole window ([`shortcuts`]), a
-//! menu bar drawn in the window ([`menu_bar`]), and on macOS the same menus
-//! given to the system's menu bar ([`NativeMenus`]).
+//! Nothing here knows about diagrams. The widgets themselves are in
+//! `diagrand-masonry-extras`, which depends on Masonry alone; this crate
+//! wraps them as Xilem views ([`menu_bar`], [`shortcuts`]) and, on macOS,
+//! gives the same menus to the system's menu bar ([`NativeMenus`]). What the
+//! other crate exports is exported from here too, so that the application
+//! has one place to look.
 
-pub mod command;
 mod menu_bar;
 #[cfg(target_os = "macos")]
 mod native;
 mod shortcuts;
 
-pub use command::{Binding, Entry, Held, Item, KeyName, Menu, Platform, Shortcut, bindings};
-pub use menu_bar::{BAR_HEIGHT, MenuBar, MenuBarWidget, MenuPopup, menu_bar};
+pub use diagrand_masonry_extras::command;
+pub use diagrand_masonry_extras::{
+    BAR_HEIGHT, Binding, Chosen, Entry, Held, Item, KeyName, Menu, MenuBarWidget, MenuPopup,
+    Platform, RootEvent, Shortcut, ShortcutsWidget, bindings,
+};
+pub use menu_bar::{MenuBar, menu_bar};
 #[cfg(target_os = "macos")]
 pub use native::NativeMenus;
-pub use shortcuts::{Chosen, RootEvent, Shortcuts, ShortcutsWidget, shortcuts};
+pub use shortcuts::{Shortcuts, shortcuts};

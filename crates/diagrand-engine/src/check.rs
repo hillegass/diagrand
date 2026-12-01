@@ -215,6 +215,9 @@ struct Label<'a> {
     /// Where it is drawn: where the document says, if the document also
     /// says where its line runs, and otherwise where the line carries it.
     drawn: Rect,
+    /// What of it is seen: all of it if it has a fill or a stroke, and
+    /// otherwise only its words, which keep clear of its edges.
+    seen: Rect,
     /// How far that is from where its line carries it.
     astray: f64,
     /// How far it is from its line, beyond what it is meant to be.
@@ -321,10 +324,26 @@ impl<'a> Scene<'a> {
                 );
                 (placed, 0.0, 0.0)
             };
+            let bare = !graphic.style.fill.draws && !graphic.style.stroke.draws;
+            let (across, down) = if bare {
+                (
+                    shape.text.side_padding.clamp(0.0, drawn.width / 2.0),
+                    shape.text.vertical_padding.clamp(0.0, drawn.height / 2.0),
+                )
+            } else {
+                (0.0, 0.0)
+            };
+            let seen = Rect::new(
+                drawn.x + across,
+                drawn.y + down,
+                drawn.width - 2.0 * across,
+                drawn.height - 2.0 * down,
+            );
             labels.push(Label {
                 graphic,
                 line: label.line,
                 drawn,
+                seen,
                 astray,
                 off_line,
             });
@@ -955,7 +974,7 @@ fn label_overlap(scene: &Scene<'_>, all: &mut Vec<Finding>) {
     for (index, label) in scene.labels.iter().enumerate() {
         let ends = scene.ends_of(label.line);
         for solid in &scene.solids {
-            if !over(&label.drawn, &solid.extent) {
+            if !over(&label.seen, &solid.extent) {
                 continue;
             }
             // A shape that holds the whole label is a box around that part
@@ -973,7 +992,7 @@ fn label_overlap(scene: &Scene<'_>, all: &mut Vec<Finding>) {
             );
         }
         for other in &scene.labels[index + 1..] {
-            if over(&label.drawn, &other.drawn) {
+            if over(&label.seen, &other.seen) {
                 found.add(
                     vec![label.graphic.id, other.graphic.id],
                     format!(

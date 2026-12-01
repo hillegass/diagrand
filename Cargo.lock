@@ -967,6 +967,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "diagrand-masonry-extras"
+version = "0.1.0"
+dependencies = [
+ "masonry",
+ "masonry_testing",
+]
+
+[[package]]
 name = "diagrand-model"
 version = "0.1.0"
 dependencies = [
@@ -1010,7 +1018,7 @@ dependencies = [
 name = "diagrand-ui-kit"
 version = "0.1.0"
 dependencies = [
- "masonry_testing",
+ "diagrand-masonry-extras",
  "muda",
  "xilem",
 ]

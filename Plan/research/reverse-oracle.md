@@ -436,6 +436,27 @@ when it writes.
 So text need not be measured exactly as OmniGraffle measures it: a text box
 keeps the size it is given until someone edits it there.
 
+## Eighth run: a document made from nothing
+
+`corpus/probes/scratch.graffle` was made by `diagrand new` and the script
+beside it (`scratch.script.txt`): four shapes, three lines, two labels and a
+piece of text. Its root has four keys (`Creator`, `GraphDocumentVersion`,
+`Modifier`, `Sheets`) and its canvas six. It has no dates, no background
+graphic, no canvas size and no grid. `scratch2.graffle` is OmniGraffle's copy.
+
+**OmniGraffle opened it and kept every graphic exactly**: the same ten, in the
+same order, with the same bounds, points and routes. It added what it adds to
+any document: about forty keys of settings at the root, a background graphic
+and grid for the canvas, `TextAlongPathGlyphAnchor` on each text, `Legacy` on
+each stroke, and the three `OrthogonalBar…` keys on the orthogonal line. It
+wrote a modification date and no creation date.
+
+Three things were learned.
+
+- **A label needs room for its padding.** The file was unchanged, but in OmniGraffle's picture the words of both labels sat about five points low. Diagrand had made each label only as tall as its words (15 points for one line at 12), and OmniGraffle sets a label's text inside the five points of padding a shape keeps at top and bottom. Labels OmniGraffle makes itself are the words and ten points more each way. Diagrand's now are too (`create::text_size`).
+- **It saved the document as a zip archive**, though it had been given a flat file. The flat documents it had saved flat before (`flow`, `moved`, `arranged`) all say `FileType` `flat`; this one said nothing. So `diagrand new` now writes `FileType`, to keep a document that was made to be read as text that way. That OmniGraffle goes by the key is an inference from those four cases, not something tried on its own.
+- **`scratch3.graffle`**, the same document saved again with another choice in the save panel, is the same kind of file: a zip archive round a binary property list and a preview. It differs from `scratch2` only in three keys that record the choice. Diagrand reads both, and writes each back in the form it came in.
+
 ## Not yet learned
 
 

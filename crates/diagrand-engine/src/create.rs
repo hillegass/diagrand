@@ -113,7 +113,11 @@ fn label_size(text: &str) -> (f64, f64) {
 }
 
 /// How wide and tall text of a size is taken to be when nobody has
-/// measured it.
+/// measured it, with the room a shape keeps clear round its text.
+///
+/// The room matters: OmniGraffle sets the text of a label inside its
+/// padding, and a label only as tall as its words had them drawn five
+/// points low (`corpus/probes/scratch2.graffle`).
 fn text_size(text: &str, size: f64) -> (f64, f64) {
     let longest = text
         .lines()
@@ -122,9 +126,10 @@ fn text_size(text: &str, size: f64) -> (f64, f64) {
         .unwrap_or(0)
         .max(1);
     let lines = text.lines().count().max(1);
+    let padding = Shape::default().text;
     (
-        (longest as f64 * size * 0.55).ceil() + 6.0,
-        (lines as f64 * size * 1.2).ceil(),
+        (longest as f64 * size * 0.55).ceil() + 2.0 * padding.side_padding,
+        (lines as f64 * size * 1.2).ceil() + 2.0 * padding.vertical_padding,
     )
 }
 
@@ -428,8 +433,10 @@ mod tests {
 
     #[test]
     fn a_label_is_sized_for_its_text_the_same_everywhere() {
-        assert_eq!(label_size("yes"), (26.0, 15.0));
-        assert_eq!(label_size(""), (13.0, 15.0));
-        assert_eq!(label_size("one\nlonger line"), (79.0, 29.0));
+        // Twenty points of words and five of room each side; one line of
+        // fifteen and five above and below.
+        assert_eq!(label_size("yes"), (30.0, 25.0));
+        assert_eq!(label_size(""), (17.0, 25.0));
+        assert_eq!(label_size("one\nlonger line"), (83.0, 39.0));
     }
 }

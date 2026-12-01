@@ -1,0 +1,31 @@
+# diagrand-masonry-extras
+
+Widgets for [Masonry](https://github.com/linebender/xilem/tree/main/masonry)
+that Masonry does not have yet. Diagrand needs them, and they are written so
+that they could be given to the Masonry project if it wants them.
+
+## What is here
+
+| Module | What it is |
+|---|---|
+| `command` | Commands, menus and keyboard shortcuts as plain data. No toolkit types. |
+| `shortcuts` | `ShortcutsWidget`: wraps the contents of a window and turns the keys nothing else wanted into commands. |
+| `menu_bar` | `MenuBarWidget` and `MenuPopup`: a menu bar drawn in the window, and the menus that drop from it, with check marks, separators, disabled rows and keyboard navigation. |
+
+## What belongs here
+
+A widget belongs here if another Masonry application could use it as it is.
+
+- **It depends on Masonry and on nothing else.** Not Xilem, not `muda`, not any other crate of Diagrand's. CI checks this.
+- **It knows nothing of diagrams.** A widget that draws a canvas, a shape or a ruler in Diagrand's units stays in `diagrand-app`.
+- **It is tested with Masonry's own harness** (`masonry_testing::TestHarness`): laid out, sent events, and rendered, with no window.
+- **It follows Masonry's conventions**, so that moving it costs a rename and not a rewrite: one widget to a file, its actions as plain types, its setters as functions on `WidgetMut`, its accessibility node filled in.
+
+What wraps one of these widgets for Xilem is a Xilem view, and goes in
+`diagrand-ui-kit`, which is where a view for Xilem would be offered from.
+
+## Before anything is offered
+
+- **The licence.** Diagrand is under the MIT licence; Masonry is under Apache 2.0. Whoever holds the copyright here would offer the code under Masonry's licence.
+- **The commit.** This is written against one pinned commit of Masonry (see the workspace's `Cargo.toml`). Masonry has no stable release and changes often, so a widget would first be brought up to Masonry's `main`.
+- **Their plans.** Masonry may already be building the same thing another way. Ask before polishing.
