@@ -241,6 +241,12 @@ fn text_from_a_document_cannot_act_on_the_reader() {
                 "--dry-run",
             ],
             vec!["delete", path, "#3,#4,#5", "--dry-run"],
+            // What is found names objects, names and fonts.
+            vec!["check", path],
+            vec!["relations", path, "#3,#4,#5,#7"],
+            // A drawing has the document's text in it, unquoted.
+            vec!["sketch", path],
+            vec!["sketch", path, "--cols", "30"],
         ] {
             let output = listing(&arguments);
             let found = output.chars().find(|c| is_unsafe(*c));
@@ -372,6 +378,9 @@ fn the_command_line_is_checked() {
         "connect",
         "delete",
         "apply",
+        "check",
+        "relations",
+        "sketch",
         "properties",
         "shapes",
         "arrows",
@@ -413,6 +422,8 @@ fn every_installed_document_can_be_listed() {
             vec!["graph", path],
             vec!["graph", path, "--dot"],
             vec!["raw", path],
+            vec!["check", path],
+            vec!["sketch", path],
         ] {
             let output = listing(&arguments);
             assert!(!output.is_empty(), "{arguments:?}");
@@ -421,7 +432,7 @@ fn every_installed_document_can_be_listed() {
         }
     }
     if !found.is_empty() {
-        eprintln!("listed {} installed documents five ways each", found.len());
+        eprintln!("listed {} installed documents seven ways each", found.len());
     }
 }
 
@@ -1538,4 +1549,419 @@ fn a_script_that_fails_anywhere_changes_nothing_and_names_the_line() {
         report.ends_with("nothing to change; nothing written\n"),
         "{report}"
     );
+}
+
+/// The words of a command as `check` prints it after `fix:`, read as a
+/// shell would read them.
+fn shell_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    let mut any = false;
+    for c in line.chars() {
+        match c {
+            '\'' => {
+                quoted = !quoted;
+                any = true;
+            }
+            ' ' if !quoted => {
+                if any {
+                    words.push(std::mem::take(&mut word));
+                    any = false;
+                }
+            }
+            c => {
+                word.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        words.push(word);
+    }
+    words
+}
+
+/// What `check` finds, as (severity, check, the line that says what is
+/// wrong, the fix if one is given).
+fn findings(report: &str) -> Vec<(String, String, String, Option<String>)> {
+    let lines: Vec<&str> = report.lines().collect();
+    let mut found = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let mut words = line.split_whitespace();
+        let (Some(severity), Some(check)) = (words.next(), words.next()) else {
+            continue;
+        };
+        if !line.starts_with("  ") || !matches!(severity, "warning" | "note") {
+            continue;
+        }
+        let said = lines.get(index + 1).map_or("", |line| line.trim());
+        let fix = lines
+            .get(index + 2)
+            .and_then(|line| line.trim().strip_prefix("fix: "))
+            .map(str::to_owned);
+        found.push((severity.to_owned(), check.to_owned(), said.to_owned(), fix));
+    }
+    found
+}
+
+#[test]
+fn check_finds_nothing_in_a_diagram_with_nothing_wrong() {
+    // Which fonts a machine has is its own affair, and so is how big they
+    // make the text: the smallest shape here has little room to spare.
+    let report = listing(&[
+        "check",
+        &document("features/flow.graffle"),
+        "--disable",
+        "font-missing",
+        "--disable",
+        "text-overflow",
+    ]);
+    assert_eq!(
+        report,
+        "flow.graffle — checked for what would look like a mistake\n\
+         canvas 1 \"Flow\"\n\
+         \x20 nothing found\n\
+         canvas 2 \"Legend\"\n\
+         \x20 nothing found\n\
+         0 warnings, 0 notes\n"
+    );
+    let one = listing(&[
+        "check",
+        &document("features/flow.graffle"),
+        "--canvas",
+        "Legend",
+        "--disable",
+        "font-missing",
+    ]);
+    assert!(!one.contains("canvas 1") && one.contains("canvas 2 \"Legend\""));
+}
+
+#[test]
+fn check_says_what_is_wrong_and_each_fix_it_gives_works() {
+    let directory = scratch("check");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let script = directory.join("mistakes.txt");
+    fs::write(
+        &script,
+        "# Nearly lined up with the shapes above it.\n\
+         set @save x=62\n\
+         # Two objects with one name.\n\
+         set @check name=start\n\
+         # Nothing of it shows.\n\
+         add shape Rectangle --name ghost --at 500,400 fill=none stroke=none\n\
+         # Off the right of the canvas, which is 800 wide.\n\
+         add shape Rectangle --name far --at 720,500\n\
+         # Far too much text for its size.\n\
+         add shape Rectangle --name small --at 400,300 --width 60 --height 24 \
+         --text 'A sentence far too long to be held by so small a box as this one'\n\
+         # Overlapping.\n\
+         add shape Rectangle --name over --at 430,310 --width 90 --height 50\n",
+    )
+    .unwrap();
+    listing(&["apply", path, script.to_str().unwrap()]);
+
+    let arguments = ["check", path, "--disable", "font-missing"];
+    let report = listing(&arguments);
+    // (#13 is a small circle with little room to spare for its text. With
+    // some fonts it has too little, and that is not what is tested here.)
+    let ours = |finding: &(String, String, String, Option<String>)| {
+        !(finding.1 == "text-overflow" && finding.2.contains("#13"))
+    };
+    let found: Vec<_> = findings(&report).into_iter().filter(ours).collect();
+    let named = |check: &str| found.iter().filter(|finding| finding.1 == check).count();
+    assert_eq!(named("near-miss"), 2, "{report}");
+    assert_eq!(named("duplicate-name"), 1, "{report}");
+    assert_eq!(named("invisible"), 1, "{report}");
+    assert_eq!(named("off-canvas"), 1, "{report}");
+    assert_eq!(named("text-overflow"), 1, "{report}");
+    assert_eq!(named("overlap"), 1, "{report}");
+    // What is found is named as a listing names it, and said in words.
+    assert!(
+        report.contains("  warning off-canvas  #15 @far\n      #15 reaches beyond the canvas (800×600): 40 past the right\n      fix: diagrand move "),
+        "{report}"
+    );
+    assert!(
+        report.contains("  note duplicate-name  #1 @start, #2 @start\n      \"start\": #1 and #2 both have this name, so it finds neither\n"),
+        "{report}"
+    );
+    let all = findings(&report);
+    let warnings = all.iter().filter(|finding| finding.0 == "warning").count();
+    let notes = all.len() - warnings;
+    assert!(
+        report.contains(&format!("{warnings} warnings, {notes} notes\n")),
+        "{report}"
+    );
+    assert!(report.ends_with("diagrand check --list says what each check looks for\n"));
+
+    // Every fix is a command that runs as printed, and afterwards what it
+    // was for is found no more. An overlap has no fix: which of the two
+    // should move is for whoever drew them to say.
+    for (_, check, said, fix) in &found {
+        let Some(fix) = fix else {
+            assert!(
+                matches!(check.as_str(), "overlap" | "isolated"),
+                "{check} gave no fix"
+            );
+            continue;
+        };
+        let words = shell_words(fix);
+        assert_eq!(words[0], "diagrand", "{fix}");
+        assert_eq!(words[2], path, "{fix}");
+        let words: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+        let outcome = run(&words);
+        // Two findings may share a fix; the second time it changes nothing.
+        assert_eq!(outcome.status, 0, "{fix}: {}", outcome.errors);
+        let after = listing(&arguments);
+        assert!(
+            !after.contains(said.as_str()),
+            "{fix} left: {said}\n{after}"
+        );
+    }
+    // When all are run, none of what had a fix is left. (A fix may bring
+    // something new: a box made bigger for its text may now be nearly lined
+    // up with another.)
+    let after = listing(&arguments);
+    for (_, _, said, fix) in &found {
+        if fix.is_some() {
+            assert!(!after.contains(said.as_str()), "{said}\n{after}");
+        }
+    }
+}
+
+#[test]
+fn check_can_leave_checks_out_and_can_fail_on_a_warning() {
+    let directory = scratch("check-strict");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    // Clean: strict or not, the status is 0.
+    let outcome = run(&["check", path, "--strict"]);
+    assert_eq!(outcome.status, 0, "{}", outcome.output);
+
+    // A note alone does not fail.
+    listing(&["set", path, "@save", "x=62"]);
+    let outcome = run(&["check", path, "--strict"]);
+    assert_eq!(outcome.status, 0, "{}", outcome.output);
+    assert!(outcome.output.contains("note near-miss"));
+
+    // A warning does, if asked; the findings are still printed.
+    listing(&["set", path, "@save", "x=700"]);
+    let relaxed = run(&["check", path]);
+    assert_eq!(relaxed.status, 0);
+    let strict = run(&["check", path, "--strict"]);
+    assert_eq!(strict.status, 1);
+    assert_eq!(strict.output, relaxed.output);
+    assert!(strict.output.contains("warning off-canvas"));
+    assert_eq!(strict.errors, "");
+
+    // Left out, it neither shows nor fails.
+    let outcome = run(&["check", path, "--strict", "--disable", "off-canvas"]);
+    assert_eq!(outcome.status, 0, "{}", outcome.output);
+    assert!(!outcome.output.contains("off-canvas"));
+
+    // A check that does not exist is refused, with the ones that do.
+    let outcome = run(&["check", path, "--disable", "overlaps"]);
+    assert_eq!(outcome.status, 1);
+    assert_eq!(outcome.output, "");
+    assert!(
+        outcome
+            .errors
+            .contains("there is no check called \"overlaps\"")
+            && outcome.errors.contains("overlap, covered"),
+        "{}",
+        outcome.errors
+    );
+    let outcome = run(&["check"]);
+    assert_eq!(outcome.status, 2);
+}
+
+#[test]
+fn check_lists_what_it_looks_for() {
+    let list = listing(&["check", "--list"]);
+    for name in [
+        "text-overflow",
+        "overlap",
+        "covered",
+        "line-through-shape",
+        "hidden-line",
+        "loose-end",
+        "stray-label",
+        "label-overlap",
+        "off-canvas",
+        "dangling",
+        "duplicate-id",
+        "duplicate-name",
+        "crossing",
+        "near-miss",
+        "isolated",
+        "invisible",
+        "font-missing",
+    ] {
+        assert!(
+            list.lines()
+                .any(|line| line.split_whitespace().nth(1) == Some(name)),
+            "{name}: {list}"
+        );
+    }
+    assert!(list.starts_with("checks (17 in all)\n"));
+    assert!(list.contains("--disable NAME"));
+    // What OmniGraffle saved with a label off its line is found in place.
+    let report = listing(&["check", &document("probes/moved2.graffle"), "--canvas", "1"]);
+    assert!(
+        report.contains("  warning stray-label  #10, #7\n      label #10 is drawn"),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_edit_says_what_it_did_to_what_check_finds() {
+    let directory = scratch("edit-check");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+
+    // A shape put over the bottom edge of #4, which is at (300,190) and
+    // 160 by 60.
+    let report = listing(&["add", path, "shape", "--name", "over", "--at", "360,240"]);
+    assert!(
+        report.contains(
+            "check: 1 new warning\n\
+             \x20 warning overlap  #4, #14 @over\n\
+             \x20     #4 and #14 overlap by 100×10\n\
+             wrote flow.graffle\n"
+        ),
+        "{report}"
+    );
+    // Changing it without curing it says nothing more of it.
+    let report = listing(&["move", path, "@over", "--by", "5,0"]);
+    assert!(!report.contains("check:"), "{report}");
+    // Curing it says so.
+    let report = listing(&["move", path, "@over", "--to", "500,400"]);
+    assert!(
+        report.contains("check: 1 gone\nwrote flow.graffle\n"),
+        "{report}"
+    );
+
+    // Text too long for its shape is found as it is set, with the fix, and
+    // the fix names the file the change went to. Nothing is said of the new
+    // shape having no lines yet.
+    let out = directory.join("out.graffle");
+    let report = listing(&[
+        "set",
+        path,
+        "@over",
+        "text=A sentence far too long to be held by a box of this size, whatever the font",
+        "width=60",
+        "height=24",
+        "-o",
+        out.to_str().unwrap(),
+    ]);
+    assert!(
+        report.contains("check: 1 new warning\n  warning text-overflow  #14 @over\n"),
+        "{report}"
+    );
+    assert!(
+        report.contains(&format!("      fix: diagrand set {} '#14' ", out.display())),
+        "{report}"
+    );
+    assert!(!report.contains("isolated"), "{report}");
+
+    // A dry run says what would be found.
+    let report = listing(&["move", path, "@save", "--by", "2,0", "--dry-run"]);
+    assert!(
+        report.contains("check: 2 new notes\n  note near-miss  #3 @save, #1 @start\n"),
+        "{report}"
+    );
+    assert!(report.ends_with("dry run: nothing written\n"), "{report}");
+}
+
+#[test]
+fn relations_says_where_an_object_is_among_the_others() {
+    let flow = document("features/flow.graffle");
+    let report = listing(&["relations", &flow, "@check"]);
+    assert_eq!(
+        report,
+        "flow.graffle — canvas 1 \"Flow\"\n\
+         distances in points; a gap is the clear space between two objects\n\
+         #2 @check  shape Diamond  (80,180) 120×80  fill #FFF2CC  stroke #000000 1  \"Valid?\"\n\
+         \x20 middle       (140,220)\n\
+         \x20 above        #1 @start \"Start\"  gap 60  middles lined up at x=140\n\
+         \x20 below        #3 @save \"Save record\"  gap 70  middles lined up at x=140\n\
+         \x20 right        #12 @fail \"!\"  gap 100  middles lined up at y=220\n\
+         \x20 above right  #11 @note \"Reviewed\\nin November\"  gap 373.63\n\
+         \x20 line to      → #4 \"Show error\"  by #7 \"no\"\n\
+         \x20 line to      → #3 @save \"Save record\"  by #6 \"yes\"\n\
+         \x20 line from    ← #1 @start \"Start\"  by #5\n"
+    );
+    // Several objects, each with its own block; a line says its ends.
+    let report = listing(&["relations", &flow, "#4,#7", "@note"]);
+    assert!(report.contains("  member of    #12 @fail"), "{report}");
+    assert!(
+        report.contains("  from         #2 @check \"Valid?\"\n  to           #4 \"Show error\"\n")
+    );
+    assert!(
+        report.contains("  left         #1 @start \"Start\"  gap 380  tops lined up at y=40\n")
+    );
+    assert!(report.contains("  lines        none\n"));
+    // Another canvas, and an object that is not there.
+    let report = listing(&["relations", &flow, "@key", "--canvas", "2"]);
+    assert!(
+        report.contains("  right        #6  gap 40  tops lined up at y=40\n"),
+        "{report}"
+    );
+    let outcome = run(&["relations", &flow, "@nobody"]);
+    assert_eq!(outcome.status, 1);
+    assert!(
+        outcome.errors.contains("no object is named @nobody"),
+        "{}",
+        outcome.errors
+    );
+    assert_eq!(run(&["relations", &flow]).status, 2);
+}
+
+#[test]
+fn sketch_draws_a_canvas_in_characters() {
+    let flow = document("features/flow.graffle");
+    let sketch = listing(&["sketch", &flow]);
+    snapshot("flow.sketch", &sketch);
+    snapshot(
+        "flow.sketch-legend",
+        &listing(&["sketch", &flow, "--canvas", "2", "--cols", "60"]),
+    );
+    // Every shape is there by its number, with its text, and the lines end
+    // in arrowheads that point the way they go.
+    for part in [
+        "#1─",
+        "#2─",
+        "#3─",
+        "#4─",
+        "#13",
+        "Start",
+        "Valid?",
+        "Save record",
+        "▼",
+        "▶",
+    ] {
+        assert!(sketch.contains(part), "{part}\n{sketch}");
+    }
+    // The labels are on it, and the text with no box round it.
+    assert!(sketch.contains("yes") && sketch.contains("no"));
+    assert!(sketch.contains("#11 Reviewed in November"));
+    // No line is wider than was asked for, beyond the rule down the side.
+    let narrow = listing(&["sketch", &flow, "--cols", "40"]);
+    for line in narrow.lines().skip(3) {
+        if line.starts_with(' ') {
+            assert!(line.chars().count() <= 8 + 40, "{line:?}");
+        }
+    }
+    // A width that makes no sense is refused.
+    let outcome = run(&["sketch", &flow, "--cols", "5"]);
+    assert_eq!(outcome.status, 1);
+    assert!(
+        outcome.errors.contains("from 20 to 400"),
+        "{}",
+        outcome.errors
+    );
+    // The same every time.
+    assert_eq!(sketch, listing(&["sketch", &flow]));
 }

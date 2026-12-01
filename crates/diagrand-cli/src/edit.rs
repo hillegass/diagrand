@@ -162,12 +162,22 @@ impl<'a> Edit<'a> {
             }
         }
 
+        // What the change did to how the diagram looks, as far as can be
+        // told without looking: whoever made it cannot see it.
+        let to = self.target.output.unwrap_or(self.target.file);
+        crate::check::report_change(
+            to,
+            self.canvas,
+            &self.before.canvases[self.canvas],
+            canvas,
+            out,
+        )?;
+
         if self.target.dry_run {
             writeln!(out, "dry run: nothing written")?;
             return Ok(());
         }
         let mut file = file_for(&self.original, self.session.document());
-        let to = self.target.output.unwrap_or(self.target.file);
         let mut note = String::new();
         if file.form.container == Container::Package {
             if self.target.output.is_none() {

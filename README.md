@@ -61,11 +61,15 @@ diagrand add FILE shape Diamond --text "Sure?" --below @save --name sure
 diagrand connect FILE @save @sure --label yes   a line that stays attached
 diagrand delete FILE '#7'                  delete objects
 diagrand apply FILE SCRIPT                 many of those at once: one change, one write
+diagrand check FILE [--strict]             what would look like a mistake, and the fix for each
+diagrand relations FILE @save              what is beside an object, how far, and what it is joined to
+diagrand sketch FILE [--cols 80]           the canvas drawn roughly, in characters
 diagrand properties                        what set takes; also: shapes, arrows
 ```
 
-Every command from `move` to `delete` changes FILE in place; `-o OUT` writes elsewhere and `--dry-run`
-only says what would change.
+Every command from `move` to `apply` changes FILE in place; `-o OUT` writes elsewhere and `--dry-run`
+only says what would change. Each says what it did, and what that did to what `check` finds:
+a shape put over another, or text too long for its box, is reported as it happens.
 
 `describe` lists objects back to front, each with the `#ID` and `@name` used
 to refer to it:

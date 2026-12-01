@@ -5,16 +5,20 @@
 //!   and undoes them.
 //! - `arrange` moves and resizes graphics, and has the lines and labels that
 //!   depend on them follow.
+//! - [`check`] looks a canvas over for what a person would see as mistakes.
 //! - `create` makes shapes and connections, and takes graphics away.
 //! - [`properties`] is the table of what can be set by name, and how.
+//! - [`relations`] says where a graphic is among the others.
 //! - [`save`] turns an edited document back into a file.
 //!
 //! Like everything below the front ends, this crate has no window system
 //! behind it.
 
 mod arrange;
+pub mod check;
 mod create;
 pub mod graph;
 pub mod properties;
+pub mod relations;
 pub mod save;
 pub mod session;

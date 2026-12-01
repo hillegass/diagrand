@@ -47,6 +47,12 @@ fn escape_into(out: &mut String, c: char) {
     }
 }
 
+/// Whether text can be printed as it is: nothing in it would change how
+/// the text around it is displayed.
+pub fn is_plain(text: &str) -> bool {
+    !text.chars().any(is_unsafe)
+}
+
 /// Whether a character could change how the text around it is displayed:
 /// control characters, which include the escape that starts terminal
 /// sequences, and the invisible characters that reorder or hide text.

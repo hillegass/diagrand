@@ -1,0 +1,1326 @@
+//! Looking a canvas over for things a person would see as mistakes.
+//!
+//! Whoever builds a diagram by command cannot see it. These checks stand in
+//! for a glance at the picture: text too long for its shape, shapes that
+//! overlap, a line that runs through a shape it has nothing to do with, a
+//! line that stops just short of a shape, things nearly but not quite lined
+//! up, things off the edge of the canvas.
+//!
+//! Each check has a name that does not change, so that it can be switched
+//! off and talked about. A finding names the graphics it is about and says
+//! in words what is wrong; where one command would put it right, it gives
+//! that command.
+//!
+//! Whether text fits depends on the fonts of the machine, so the checks of
+//! text are made only when fonts are given, and their answers belong to the
+//! machine they were made on. Everything else is geometry and connections,
+//! and is the same everywhere.
+
+use std::collections::BTreeMap;
+
+use diagrand_geom::{Frame, RoutedLine, outline, route};
+use diagrand_model::{
+    Alignment, Canvas, CanvasSizing, Graphic, GraphicKind, Point, Rect, TextFit, VerticalPlacement,
+};
+use diagrand_text::layout::Fonts;
+use diagrand_text::rtf;
+use diagrand_text::shape::{Setting, setting};
+use kurbo::{ParamCurve as _, ParamCurveArclen as _, ParamCurveNearest as _};
+
+use crate::graph::Graph;
+
+/// How much a finding matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    /// Something that looks wrong.
+    Warning,
+    /// Something that may be meant, and is worth a look.
+    Note,
+}
+
+/// One kind of thing that is looked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Check {
+    pub name: &'static str,
+    pub severity: Severity,
+    /// What it finds, in a sentence.
+    pub about: &'static str,
+    /// Whether it needs fonts, and so is left out when none are given.
+    pub needs_fonts: bool,
+}
+
+const fn warning(name: &'static str, about: &'static str) -> Check {
+    Check {
+        name,
+        severity: Severity::Warning,
+        about,
+        needs_fonts: false,
+    }
+}
+
+const fn note(name: &'static str, about: &'static str) -> Check {
+    Check {
+        name,
+        severity: Severity::Note,
+        about,
+        needs_fonts: false,
+    }
+}
+
+const fn with_fonts(check: Check) -> Check {
+    Check {
+        needs_fonts: true,
+        ..check
+    }
+}
+
+/// Every check, in the order findings are reported.
+pub static CHECKS: &[Check] = &[
+    with_fonts(warning(
+        "text-overflow",
+        "Text needs more room than its shape gives it.",
+    )),
+    warning(
+        "overlap",
+        "Two shapes partly cover each other without being grouped.",
+    ),
+    warning(
+        "covered",
+        "A shape is wholly behind another that is filled, and cannot be seen.",
+    ),
+    warning(
+        "line-through-shape",
+        "A line runs through a shape it is not attached to.",
+    ),
+    warning(
+        "hidden-line",
+        "Nothing of a line shows: it has no length, or the shapes it joins overlap.",
+    ),
+    warning(
+        "loose-end",
+        "A line ends at or near a shape without being attached to it.",
+    ),
+    warning(
+        "stray-label",
+        "A label is drawn away from the line it belongs to.",
+    ),
+    warning(
+        "label-overlap",
+        "A label lies over a shape or over another label.",
+    ),
+    warning(
+        "off-canvas",
+        "An object reaches beyond the edge of a canvas of fixed size.",
+    ),
+    warning(
+        "dangling",
+        "A line is attached to an object that is not there, or a label belongs to no line.",
+    ),
+    warning(
+        "duplicate-id",
+        "Two objects on a canvas have the same number.",
+    ),
+    note(
+        "duplicate-name",
+        "Two objects have the same name, so neither can be found by it.",
+    ),
+    note("crossing", "Two lines cross."),
+    note(
+        "near-miss",
+        "Two objects are almost, but not exactly, lined up.",
+    ),
+    note(
+        "isolated",
+        "A shape has no lines, in a diagram whose other shapes are joined.",
+    ),
+    note(
+        "invisible",
+        "A shape has no fill, no stroke, no text and no image: nothing of it shows.",
+    ),
+    with_fonts(note(
+        "font-missing",
+        "Text asks for a font this machine does not have, so its size here is a guess.",
+    )),
+];
+
+/// One thing found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Finding {
+    /// The name of the check that found it.
+    pub check: &'static str,
+    pub severity: Severity,
+    /// The graphics it is about, the one to act on first.
+    pub graphics: Vec<i64>,
+    /// What is wrong, in words. It names graphics only by number, so that a
+    /// front end can say more of each in its own way, and it holds nothing
+    /// taken from the document.
+    pub message: String,
+    /// Text from the document that the message is about and leads up to: a
+    /// name, a font. Kept apart so that a front end can quote it safely.
+    pub subject: Option<String>,
+    /// A command that would put it right, as the words that follow the
+    /// document on a command line: `set`, `#3`, `x=40`. `None` where
+    /// putting it right is a matter of judgement.
+    pub fix: Option<Vec<String>>,
+}
+
+/// How far apart two things may be and still be "nearly lined up", in
+/// points.
+const NEAR: f64 = 3.0;
+
+/// How close to a shape a free end of a line counts as meant for it.
+const REACH: f64 = 8.0;
+
+/// How far inside a shape a line must go to count as running through it.
+const INSIDE: f64 = 2.0;
+
+/// How far a label may be from its line before it counts as astray, in
+/// points.
+const ASTRAY: f64 = 6.0;
+
+/// How far along its line a label may be from its place before it counts
+/// as astray. This is generous: where exactly OmniGraffle puts a label on a
+/// curved line is not fully understood, and its own are up to 20 points
+/// from where Diagrand would put them.
+const MISPLACED: f64 = 25.0;
+
+/// How much more room text may need than it has before it counts. Fonts
+/// differ a little from one machine to the next.
+const SLACK: f64 = 1.0;
+
+/// How far a label must lie over something, each way, to count.
+const OVER: f64 = 2.0;
+
+/// No more findings than this are given for one check: after them, one more
+/// says how many were left out. No finding names more graphics than this,
+/// either.
+const MOST: usize = 12;
+
+/// A shape that is drawn, with where it is and what it belongs to.
+struct Solid<'a> {
+    graphic: &'a Graphic,
+    /// The box around it as drawn, turned if it is turned.
+    extent: Rect,
+    /// Whether it is neither turned nor mirrored, so that its outline is
+    /// where its bounds say.
+    upright: bool,
+    /// The top-level graphic it is, or is inside.
+    top: i64,
+}
+
+/// A label on a line.
+struct Label<'a> {
+    graphic: &'a Graphic,
+    line: i64,
+    /// Where it is drawn: where the document says, if the document also
+    /// says where its line runs, and otherwise where the line carries it.
+    drawn: Rect,
+    /// How far that is from where its line carries it.
+    astray: f64,
+    /// How far it is from its line, beyond what it is meant to be.
+    off_line: f64,
+}
+
+/// What is on the layers of a canvas that show, back to front.
+struct Scene<'a> {
+    canvas: &'a Canvas,
+    solids: Vec<Solid<'a>>,
+    labels: Vec<Label<'a>>,
+    /// Labels whose line is not on the canvas.
+    orphans: Vec<&'a Graphic>,
+    /// Each line with its route as it is seen.
+    lines: Vec<(&'a Graphic, Option<RoutedLine>)>,
+    /// The top-level graphics, labels apart.
+    tops: Vec<&'a Graphic>,
+}
+
+impl<'a> Scene<'a> {
+    fn of(canvas: &'a Canvas) -> Self {
+        let mut solids = Vec::new();
+        let mut tops: Vec<&Graphic> = Vec::new();
+        let mut line_graphics: Vec<&Graphic> = Vec::new();
+        let mut label_graphics: Vec<&Graphic> = Vec::new();
+        for layer in canvas.layers.iter().rev().filter(|layer| layer.visible) {
+            for top in &layer.graphics {
+                if !is_label(top) {
+                    tops.push(top);
+                }
+                top.walk(0, &mut |graphic: &Graphic, _| match &graphic.kind {
+                    GraphicKind::Shape(_) if is_label(graphic) => label_graphics.push(graphic),
+                    GraphicKind::Shape(_) => {
+                        if let Some(frame) = Frame::of(graphic) {
+                            solids.push(Solid {
+                                graphic,
+                                extent: frame.extent(),
+                                upright: frame.rotation == 0.0
+                                    && !frame.flipped_horizontally
+                                    && !frame.flipped_vertically,
+                                top: top.id,
+                            });
+                        }
+                    }
+                    GraphicKind::Line(_) => line_graphics.push(graphic),
+                    _ => {}
+                });
+            }
+        }
+        let lines: Vec<(&Graphic, Option<RoutedLine>)> = line_graphics
+            .into_iter()
+            .map(|line| (line, route(line, canvas)))
+            .collect();
+
+        let mut labels = Vec::new();
+        let mut orphans = Vec::new();
+        for graphic in label_graphics {
+            let Some(shape) = graphic.as_shape() else {
+                continue;
+            };
+            let Some(label) = shape.label_of.as_ref() else {
+                continue;
+            };
+            let Some((line, routed)) = lines.iter().find(|(line, _)| line.id == label.line) else {
+                // On a layer that does not show, it is merely not seen.
+                if canvas
+                    .find(label.line)
+                    .is_none_or(|line| line.as_line().is_none())
+                {
+                    orphans.push(graphic);
+                }
+                continue;
+            };
+            // Nothing of the line shows: the label has no place to be.
+            let Some(carried) = routed
+                .as_ref()
+                .and_then(|routed| routed.label_center(label.position, label.offset))
+            else {
+                continue;
+            };
+            let stored = shape.bounds;
+            let believed = line
+                .as_line()
+                .is_some_and(|line| line.stored_path.is_some());
+            let (drawn, astray, off_line) = if believed {
+                let center = stored.center();
+                let from_line = routed
+                    .iter()
+                    .flat_map(|routed| routed.between.segments())
+                    .map(|segment| segment.nearest(center, 0.01).distance_sq.sqrt())
+                    .fold(f64::INFINITY, f64::min);
+                let off_line = if from_line.is_finite() {
+                    (from_line - label.offset.abs()).max(0.0)
+                } else {
+                    0.0
+                };
+                (stored, (center - carried).hypot(), off_line)
+            } else {
+                let placed = Rect::new(
+                    carried.x - stored.width / 2.0,
+                    carried.y - stored.height / 2.0,
+                    stored.width,
+                    stored.height,
+                );
+                (placed, 0.0, 0.0)
+            };
+            labels.push(Label {
+                graphic,
+                line: label.line,
+                drawn,
+                astray,
+                off_line,
+            });
+        }
+
+        Self {
+            canvas,
+            solids,
+            labels,
+            orphans,
+            lines,
+            tops,
+        }
+    }
+
+    /// The top-level graphic a shape is, or is inside.
+    fn top_of(&self, id: i64) -> Option<i64> {
+        self.solids
+            .iter()
+            .find(|solid| solid.graphic.id == id)
+            .map(|solid| solid.top)
+    }
+
+    /// The graphics a line is attached to.
+    fn ends_of(&self, line: i64) -> Vec<i64> {
+        self.lines
+            .iter()
+            .find(|(graphic, _)| graphic.id == line)
+            .and_then(|(graphic, _)| graphic.as_line())
+            .map(|line| {
+                [&line.tail, &line.head]
+                    .into_iter()
+                    .flatten()
+                    .map(|connection| connection.target)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+fn number(value: f64) -> String {
+    let rounded = (value * 100.0).round() / 100.0;
+    let rounded = if rounded == 0.0 { 0.0 } else { rounded };
+    let text = format!("{rounded:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// Graphics by number, as a sentence lists them: `#1, #2 and #3`.
+fn listed(ids: &[i64]) -> String {
+    let names: Vec<String> = ids.iter().map(|id| format!("#{id}")).collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
+    }
+}
+
+fn is_label(graphic: &Graphic) -> bool {
+    graphic
+        .as_shape()
+        .is_some_and(|shape| shape.label_of.is_some())
+}
+
+/// Whether a shape's fill hides what is behind it.
+fn opaque(graphic: &Graphic) -> bool {
+    let fill = &graphic.style.fill;
+    fill.draws && fill.color.as_ref().is_none_or(|color| color.alpha >= 0.95)
+}
+
+/// The part two rectangles share, if any.
+fn shared(a: &Rect, b: &Rect) -> Option<Rect> {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let width = a.max_x().min(b.max_x()) - x;
+    let height = a.max_y().min(b.max_y()) - y;
+    (width > 0.0 && height > 0.0).then(|| Rect::new(x, y, width, height))
+}
+
+/// Whether one rectangle holds another, give or take half a point.
+fn holds(outer: &Rect, inner: &Rect) -> bool {
+    const SLACK: f64 = 0.5;
+    inner.x >= outer.x - SLACK
+        && inner.y >= outer.y - SLACK
+        && inner.max_x() <= outer.max_x() + SLACK
+        && inner.max_y() <= outer.max_y() + SLACK
+}
+
+fn inside(rect: &Rect, point: Point, margin: f64) -> bool {
+    point.x > rect.x + margin
+        && point.x < rect.max_x() - margin
+        && point.y > rect.y + margin
+        && point.y < rect.max_y() - margin
+}
+
+/// How far a point is from a rectangle: nought inside it.
+fn distance(rect: &Rect, point: Point) -> f64 {
+    let dx = (rect.x - point.x).max(0.0).max(point.x - rect.max_x());
+    let dy = (rect.y - point.y).max(0.0).max(point.y - rect.max_y());
+    dx.hypot(dy)
+}
+
+/// A path as straight pieces.
+fn pieces(path: &kurbo::BezPath) -> Vec<kurbo::Line> {
+    let mut lines = Vec::new();
+    let mut start = Point::ZERO;
+    let mut last = Point::ZERO;
+    kurbo::flatten(path, 0.25, |element| match element {
+        kurbo::PathEl::MoveTo(point) => {
+            start = point;
+            last = point;
+        }
+        kurbo::PathEl::LineTo(point) => {
+            lines.push(kurbo::Line::new(last, point));
+            last = point;
+        }
+        kurbo::PathEl::ClosePath => {
+            if last != start {
+                lines.push(kurbo::Line::new(last, start));
+            }
+            last = start;
+        }
+        _ => {}
+    });
+    lines
+}
+
+/// Where two straight pieces cross, if they do.
+fn meeting(a: kurbo::Line, b: kurbo::Line) -> Option<Point> {
+    let (along_a, along_b) = (a.p1 - a.p0, b.p1 - b.p0);
+    let denominator = along_a.cross(along_b);
+    if denominator.abs() < 1e-9 {
+        return None;
+    }
+    let between = b.p0 - a.p0;
+    let t = between.cross(along_b) / denominator;
+    let u = between.cross(along_a) / denominator;
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then(|| a.p0 + along_a * t)
+}
+
+/// Collects findings for one check, and stops at the most that are given.
+struct Found<'a> {
+    check: &'static Check,
+    all: &'a mut Vec<Finding>,
+    count: usize,
+}
+
+impl<'a> Found<'a> {
+    fn new(name: &str, all: &'a mut Vec<Finding>) -> Self {
+        let check = CHECKS
+            .iter()
+            .find(|check| check.name == name)
+            .expect("every check that is run is in the table");
+        Self {
+            check,
+            all,
+            count: 0,
+        }
+    }
+
+    fn add(&mut self, graphics: Vec<i64>, message: String, fix: Option<Vec<String>>) {
+        self.add_about(graphics, message, None, fix);
+    }
+
+    fn add_about(
+        &mut self,
+        mut graphics: Vec<i64>,
+        message: String,
+        subject: Option<String>,
+        fix: Option<Vec<String>>,
+    ) {
+        self.count += 1;
+        if self.count <= MOST {
+            graphics.truncate(MOST);
+            self.all.push(Finding {
+                check: self.check.name,
+                severity: self.check.severity,
+                graphics,
+                message,
+                subject,
+                fix,
+            });
+        }
+    }
+}
+
+impl Drop for Found<'_> {
+    fn drop(&mut self) {
+        if self.count > MOST {
+            self.all.push(Finding {
+                check: self.check.name,
+                severity: self.check.severity,
+                graphics: Vec::new(),
+                message: format!("and {} more of the same kind", self.count - MOST),
+                subject: None,
+                fix: None,
+            });
+        }
+    }
+}
+
+/// Looks a canvas over. Findings come in the order of [`CHECKS`], and
+/// within a check in the order the graphics are painted. Only layers that
+/// are showing are looked at.
+///
+/// With `fonts`, text is measured too. Without, the checks that need fonts
+/// are left out.
+pub fn check(canvas: &Canvas, fonts: Option<&mut Fonts>) -> Vec<Finding> {
+    let scene = Scene::of(canvas);
+    let mut all = Vec::new();
+    let font_missing = fonts.map(|fonts| text(&scene, fonts, &mut all));
+    overlap(&scene, &mut all);
+    covered(&scene, &mut all);
+    line_through_shape(&scene, &mut all);
+    hidden_line(&scene, &mut all);
+    loose_end(&scene, &mut all);
+    stray_label(&scene, &mut all);
+    label_overlap(&scene, &mut all);
+    off_canvas(&scene, &mut all);
+    dangling(&scene, &mut all);
+    duplicate_id(&scene, &mut all);
+    duplicate_name(&scene, &mut all);
+    crossing(&scene, &mut all);
+    near_miss(&scene, &mut all);
+    isolated(&scene, &mut all);
+    invisible(&scene, &mut all);
+    all.extend(font_missing.unwrap_or_default());
+    all
+}
+
+/// Measures the text of every shape. Adds what does not fit to `all`, and
+/// returns what is to be said of fonts the machine lacks.
+///
+/// Only text in a shape that shows an edge is asked to fit: text standing
+/// alone has nothing to run out of. Text that makes its shape grow, or that
+/// follows its outline, is left alone too.
+fn text(scene: &Scene<'_>, fonts: &mut Fonts, all: &mut Vec<Finding>) -> Vec<Finding> {
+    // Each font asked for and not found: what was used, and by whom.
+    let mut lacking: BTreeMap<String, (String, Vec<i64>)> = BTreeMap::new();
+    {
+        let mut found = Found::new("text-overflow", all);
+        let labels = scene.labels.iter().map(|label| label.graphic);
+        for graphic in scene.solids.iter().map(|solid| solid.graphic).chain(labels) {
+            let Some(shape) = graphic.as_shape() else {
+                continue;
+            };
+            let Some(source) = shape.text.rtf.as_deref() else {
+                continue;
+            };
+            let rich = rtf::read_attributed(source);
+            if rich.attributed.text.trim().is_empty() {
+                continue;
+            }
+            let area = outline(
+                shape,
+                graphic.style.stroke.corner_radius,
+                Some(scene.canvas),
+            )
+            .text_area;
+            let Setting { mut options, .. } = setting(graphic, shape, &area);
+            let layout = fonts.layout(&rich.attributed, &options);
+            for substitution in &layout.substitutions {
+                lacking
+                    .entry(substitution.requested.clone())
+                    .or_insert_with(|| (substitution.family.clone(), Vec::new()))
+                    .1
+                    .push(graphic.id);
+            }
+
+            let edged = graphic.style.fill.draws || graphic.style.stroke.draws;
+            let sized_by_hand = matches!(
+                shape.text_fit,
+                TextFit::Overflow | TextFit::Clip | TextFit::Other { .. }
+            );
+            if is_label(graphic) || !edged || !sized_by_hand {
+                continue;
+            }
+            // The room it has is the text area. Padding is room the text
+            // is asked to leave, and text that runs into it is cramped but
+            // still inside its shape; what counts is passing the edge.
+            // Text set against one side starts a padding in from it.
+            let centred = matches!(
+                shape.text.alignment,
+                Alignment::Center | Alignment::Other(_)
+            );
+            let middle = matches!(
+                shape.text_placement,
+                VerticalPlacement::Middle | VerticalPlacement::Other(_)
+            );
+            let room_across = if centred {
+                area.width
+            } else {
+                area.width - shape.text.side_padding.max(0.0)
+            };
+            let room_down = if middle {
+                area.height
+            } else {
+                area.height - shape.text.vertical_padding.max(0.0)
+            };
+            let wide = layout.width - room_across;
+            let tall = layout.height - room_down;
+            if wide <= SLACK && tall <= SLACK {
+                continue;
+            }
+
+            // The size that would hold it, padding and all. The text area
+            // is a share of the shape, so the shape must grow by more than
+            // the text lacks.
+            let bounds = shape.bounds;
+            let share = |part: f64, whole: f64| {
+                if part > 0.0 && whole > 0.0 {
+                    part / whole
+                } else {
+                    1.0
+                }
+            };
+            let across = share(area.width, bounds.width);
+            let down = share(area.height, bounds.height);
+            let padding_across = 2.0 * shape.text.side_padding.max(0.0);
+            let padding_down = 2.0 * shape.text.vertical_padding.max(0.0);
+            let mut words = vec!["set".to_owned(), format!("#{}", graphic.id)];
+            if options.max_width.is_some() && bounds.width > 0.0 && bounds.height > 0.0 {
+                // Text that wraps fits a box of any shape that is big
+                // enough. The one offered keeps the proportions the shape
+                // has: the smallest such that holds the text.
+                let mut holds = |times: f64| {
+                    let room = (
+                        (bounds.width * times * across - padding_across).max(0.0),
+                        (bounds.height * times * down - padding_down).max(0.0),
+                    );
+                    options.max_width = Some(room.0);
+                    let set = fonts.layout(&rich.attributed, &options);
+                    set.width <= room.0 + 0.01 && set.height <= room.1 + 0.01
+                };
+                let mut enough = 2.0;
+                while enough < 256.0 && !holds(enough) {
+                    enough *= 2.0;
+                }
+                let mut short = enough / 2.0;
+                for _ in 0..12 {
+                    let middle = (short + enough) / 2.0;
+                    if holds(middle) {
+                        enough = middle;
+                    } else {
+                        short = middle;
+                    }
+                }
+                let width = (bounds.width * enough + 0.5).ceil();
+                let height = (bounds.height * enough + 0.5).ceil();
+                words.push(format!("width={}", number(width)));
+                words.push(format!("height={}", number(height)));
+            } else {
+                // Text that does not wrap needs what it needs, each way.
+                if wide > SLACK {
+                    let width = ((layout.width + padding_across) / across + 0.5).ceil();
+                    words.push(format!("width={}", number(width)));
+                }
+                if tall > SLACK {
+                    let height = ((layout.height + padding_down) / down + 0.5).ceil();
+                    words.push(format!("height={}", number(height)));
+                }
+            }
+
+            let mut message = format!(
+                "the text of #{} needs {}×{}, and its shape has room for {}×{}",
+                graphic.id,
+                number(layout.width),
+                number(layout.height),
+                number(room_across.max(0.0)),
+                number(room_down.max(0.0))
+            );
+            if shape.text_fit == TextFit::Clip {
+                message.push_str("; what does not fit is cut off");
+            }
+            if !layout.substitutions.is_empty() {
+                message.push_str("; measured in a font other than the one it asks for");
+            }
+            found.add(vec![graphic.id], message, Some(words));
+        }
+    }
+
+    let mut findings = Vec::new();
+    let mut found = Found::new("font-missing", &mut findings);
+    for (requested, (family, ids)) in lacking {
+        let who = if ids.len() == 1 {
+            "1 object asks".to_owned()
+        } else {
+            format!("{} objects ask", ids.len())
+        };
+        found.add_about(
+            ids,
+            format!(
+                "this machine lacks this font; {who} for it, and their text is measured and \
+                 drawn in {family:?}"
+            ),
+            Some(requested),
+            None,
+        );
+    }
+    drop(found);
+    findings
+}
+
+fn overlap(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("overlap", all);
+    for (index, a) in scene.solids.iter().enumerate() {
+        for b in &scene.solids[index + 1..] {
+            if a.top == b.top {
+                // In one group: put together on purpose.
+                continue;
+            }
+            let Some(part) = shared(&a.extent, &b.extent) else {
+                continue;
+            };
+            if part.width <= 1.0 || part.height <= 1.0 {
+                continue;
+            }
+            // One wholly inside the other is a box with something in it,
+            // which is how diagrams are drawn. (If the box is in front and
+            // filled, that is `covered`.)
+            if holds(&a.extent, &b.extent) || holds(&b.extent, &a.extent) {
+                continue;
+            }
+            found.add(
+                vec![a.graphic.id, b.graphic.id],
+                format!(
+                    "#{} and #{} overlap by {}×{}",
+                    a.graphic.id,
+                    b.graphic.id,
+                    number(part.width),
+                    number(part.height)
+                ),
+                None,
+            );
+        }
+    }
+}
+
+fn covered(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("covered", all);
+    for (index, behind) in scene.solids.iter().enumerate() {
+        let corners = [
+            Point::new(behind.extent.x, behind.extent.y),
+            Point::new(behind.extent.max_x(), behind.extent.y),
+            Point::new(behind.extent.x, behind.extent.max_y()),
+            Point::new(behind.extent.max_x(), behind.extent.max_y()),
+        ];
+        let cover = scene.solids[index + 1..].iter().find(|front| {
+            if front.top == behind.top
+                || !front.upright
+                || !opaque(front.graphic)
+                || !holds(&front.extent, &behind.extent)
+            {
+                return false;
+            }
+            // Inside the box is not enough: a circle does not cover the
+            // corners of its box.
+            let Some(shape) = front.graphic.as_shape() else {
+                return false;
+            };
+            let fill = outline(
+                shape,
+                front.graphic.style.stroke.corner_radius,
+                Some(scene.canvas),
+            )
+            .fill;
+            let center = front.extent.center();
+            corners.iter().all(|corner| {
+                // A hair toward the middle, so that a corner on the very
+                // edge counts as covered.
+                let point = *corner + (center - *corner) * 0.001;
+                kurbo::Shape::contains(&fill, point)
+            })
+        });
+        if let Some(front) = cover {
+            found.add(
+                vec![behind.graphic.id, front.graphic.id],
+                format!(
+                    "#{} is wholly behind #{}, which is filled",
+                    behind.graphic.id, front.graphic.id
+                ),
+                None,
+            );
+        }
+    }
+}
+
+fn line_through_shape(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("line-through-shape", all);
+    for (line, routed) in &scene.lines {
+        let Some(routed) = routed else {
+            continue;
+        };
+        let attached = scene.ends_of(line.id);
+        let attached_tops: Vec<i64> = attached
+            .iter()
+            .map(|id| scene.top_of(*id).unwrap_or(*id))
+            .collect();
+        // Points along what shows of the line, a couple of points apart.
+        let mut points = Vec::new();
+        for segment in routed.path.segments() {
+            let length = segment.arclen(0.1);
+            let steps = (length / 2.0).ceil().max(1.0) as usize;
+            for step in 0..=steps {
+                points.push(segment.eval(step as f64 / steps as f64));
+            }
+        }
+        let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else {
+            continue;
+        };
+        for solid in &scene.solids {
+            let id = solid.graphic.id;
+            if attached.contains(&id) || attached_tops.contains(&solid.top) {
+                continue;
+            }
+            // A shape that holds an end of the line holds what the line
+            // joins: a box around part of the diagram.
+            if inside(&solid.extent, first, 0.0) || inside(&solid.extent, last, 0.0) {
+                continue;
+            }
+            if points
+                .iter()
+                .any(|point| inside(&solid.extent, *point, INSIDE))
+            {
+                found.add(
+                    vec![line.id, id],
+                    format!("line #{} runs through #{id}", line.id),
+                    None,
+                );
+            }
+        }
+    }
+}
+
+fn hidden_line(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("hidden-line", all);
+    for (line, routed) in &scene.lines {
+        let shows = routed
+            .as_ref()
+            .is_some_and(|routed| routed.between.segments().next().is_some());
+        if !shows {
+            let why = match line.as_line() {
+                Some(inner) if inner.tail.is_some() && inner.head.is_some() => {
+                    "the shapes it joins overlap or touch"
+                }
+                _ => "it has no length",
+            };
+            found.add(
+                vec![line.id],
+                format!("nothing of line #{} shows: {why}", line.id),
+                None,
+            );
+        }
+    }
+}
+
+fn loose_end(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("loose-end", all);
+    for (line, _) in &scene.lines {
+        let Some(inner) = line.as_line() else {
+            continue;
+        };
+        let ends = [
+            ("tail", inner.tail.is_none(), inner.points.first()),
+            ("head", inner.head.is_none(), inner.points.last()),
+        ];
+        for (which, free, point) in ends {
+            let Some(point) = point.filter(|_| free) else {
+                continue;
+            };
+            // The nearest shape within reach, if any.
+            let near = scene
+                .solids
+                .iter()
+                .map(|solid| (distance(&solid.extent, *point), solid))
+                .filter(|(distance, _)| *distance <= REACH)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((distance, solid)) = near {
+                let how = if distance == 0.0 {
+                    "inside".to_owned()
+                } else {
+                    format!("{} from", number(distance))
+                };
+                found.add(
+                    vec![line.id, solid.graphic.id],
+                    format!(
+                        "the {which} of line #{} ends {how} #{} but is not attached to it",
+                        line.id, solid.graphic.id
+                    ),
+                    None,
+                );
+            }
+        }
+    }
+}
+
+fn stray_label(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("stray-label", all);
+    for label in &scene.labels {
+        let message = if label.off_line > ASTRAY {
+            format!(
+                "label #{} is drawn {} away from line #{}",
+                label.graphic.id,
+                number(label.off_line),
+                label.line
+            )
+        } else if label.astray > MISPLACED {
+            format!(
+                "label #{} is drawn {} along line #{} from where it belongs",
+                label.graphic.id,
+                number(label.astray),
+                label.line
+            )
+        } else {
+            continue;
+        };
+        found.add(vec![label.graphic.id, label.line], message, None);
+    }
+}
+
+fn label_overlap(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("label-overlap", all);
+    let over = |a: &Rect, b: &Rect| {
+        shared(a, b).is_some_and(|part| part.width > OVER && part.height > OVER)
+    };
+    for (index, label) in scene.labels.iter().enumerate() {
+        let ends = scene.ends_of(label.line);
+        for solid in &scene.solids {
+            if !over(&label.drawn, &solid.extent) {
+                continue;
+            }
+            // A shape that holds the whole label is a box around that part
+            // of the diagram, unless it is one the line joins.
+            if holds(&solid.extent, &label.drawn) && !ends.contains(&solid.graphic.id) {
+                continue;
+            }
+            found.add(
+                vec![label.graphic.id, solid.graphic.id],
+                format!(
+                    "label #{} of line #{} lies over #{}",
+                    label.graphic.id, label.line, solid.graphic.id
+                ),
+                None,
+            );
+        }
+        for other in &scene.labels[index + 1..] {
+            if over(&label.drawn, &other.drawn) {
+                found.add(
+                    vec![label.graphic.id, other.graphic.id],
+                    format!(
+                        "labels #{} and #{} lie over each other",
+                        label.graphic.id, other.graphic.id
+                    ),
+                    None,
+                );
+            }
+        }
+    }
+}
+
+fn off_canvas(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let (CanvasSizing::Fixed, Some(size)) = (scene.canvas.sizing, scene.canvas.size) else {
+        return;
+    };
+    let mut found = Found::new("off-canvas", all);
+    for top in &scene.tops {
+        let Some(bounds) = top.bounds() else {
+            continue;
+        };
+        let over = [
+            ("left", -bounds.x),
+            ("top", -bounds.y),
+            ("right", bounds.max_x() - size.width),
+            ("bottom", bounds.max_y() - size.height),
+        ];
+        let sides: Vec<String> = over
+            .iter()
+            .filter(|(_, by)| *by > 0.5)
+            .map(|(side, by)| format!("{} past the {side}", number(*by)))
+            .collect();
+        if sides.is_empty() {
+            continue;
+        }
+        // Moving it back in is a fix when it would fit.
+        let fits = bounds.width <= size.width && bounds.height <= size.height;
+        let fix = (fits && top.as_line().is_none()).then(|| {
+            let x = bounds.x.clamp(0.0, size.width - bounds.width);
+            let y = bounds.y.clamp(0.0, size.height - bounds.height);
+            vec![
+                "move".to_owned(),
+                format!("#{}", top.id),
+                "--to".to_owned(),
+                format!("{},{}", number(x), number(y)),
+            ]
+        });
+        found.add(
+            vec![top.id],
+            format!(
+                "#{} reaches beyond the canvas ({}×{}): {}",
+                top.id,
+                number(size.width),
+                number(size.height),
+                sides.join(", ")
+            ),
+            fix,
+        );
+    }
+}
+
+fn dangling(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("dangling", all);
+    for (line, _) in &scene.lines {
+        let Some(inner) = line.as_line() else {
+            continue;
+        };
+        for (which, connection) in [("tail", &inner.tail), ("head", &inner.head)] {
+            if let Some(connection) = connection
+                && scene.canvas.find(connection.target).is_none()
+            {
+                found.add(
+                    vec![line.id],
+                    format!(
+                        "the {which} of line #{} is attached to #{}, and the canvas has no such \
+                         object",
+                        line.id, connection.target
+                    ),
+                    None,
+                );
+            }
+        }
+    }
+    for label in &scene.orphans {
+        let line = label
+            .as_shape()
+            .and_then(|shape| shape.label_of.as_ref())
+            .map_or(0, |label| label.line);
+        found.add(
+            vec![label.id],
+            format!(
+                "#{} is a label of line #{line}, and the canvas has no such line",
+                label.id
+            ),
+            Some(vec!["delete".to_owned(), format!("#{}", label.id)]),
+        );
+    }
+}
+
+fn duplicate_id(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("duplicate-id", all);
+    let mut counts: BTreeMap<i64, usize> = BTreeMap::new();
+    scene.canvas.walk(|graphic, _| {
+        *counts.entry(graphic.id).or_default() += 1;
+    });
+    for (id, count) in counts {
+        if count > 1 {
+            found.add(
+                vec![id],
+                format!("{count} objects are numbered #{id}, so no command can tell them apart"),
+                None,
+            );
+        }
+    }
+}
+
+fn duplicate_name(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("duplicate-name", all);
+    let mut named: BTreeMap<&str, Vec<i64>> = BTreeMap::new();
+    scene.canvas.walk(|graphic, _| {
+        if let Some(name) = graphic.name.as_deref() {
+            named.entry(name).or_default().push(graphic.id);
+        }
+    });
+    for (name, ids) in named {
+        if ids.len() < 2 {
+            continue;
+        }
+        let message = if ids.len() == 2 {
+            format!("{} both have this name, so it finds neither", listed(&ids))
+        } else {
+            let shown = &ids[..ids.len().min(MOST)];
+            format!(
+                "{} objects have this name, so it finds none of them: {}{}",
+                ids.len(),
+                listed(shown),
+                if shown.len() < ids.len() { " …" } else { "" }
+            )
+        };
+        let fix = vec![
+            "set".to_owned(),
+            format!("#{}", ids[1]),
+            format!("name={name}-{}", ids[1]),
+        ];
+        found.add_about(ids, message, Some(name.to_owned()), Some(fix));
+    }
+}
+
+fn crossing(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("crossing", all);
+    // What shows of each line, as straight pieces, with its two ends.
+    let drawn: Vec<(i64, Vec<kurbo::Line>, kurbo::Rect)> = scene
+        .lines
+        .iter()
+        .filter_map(|(line, routed)| {
+            let path = &routed.as_ref()?.path;
+            let pieces = pieces(path);
+            (!pieces.is_empty()).then(|| (line.id, pieces, kurbo::Shape::bounding_box(path)))
+        })
+        .collect();
+    // Lines that meet at their ends are joined there, not crossing.
+    const END: f64 = 2.0;
+    let at_an_end = |pieces: &[kurbo::Line], point: Point| {
+        let first = pieces.first().map(|piece| piece.p0);
+        let last = pieces.last().map(|piece| piece.p1);
+        [first, last]
+            .into_iter()
+            .flatten()
+            .any(|end| end.distance(point) <= END)
+    };
+    for (index, (a, a_pieces, a_box)) in drawn.iter().enumerate() {
+        for (b, b_pieces, b_box) in &drawn[index + 1..] {
+            let apart = a_box.x1 < b_box.x0
+                || b_box.x1 < a_box.x0
+                || a_box.y1 < b_box.y0
+                || b_box.y1 < a_box.y0;
+            if apart {
+                continue;
+            }
+            let mut places: Vec<Point> = Vec::new();
+            for a_piece in a_pieces {
+                for b_piece in b_pieces {
+                    if let Some(point) = meeting(*a_piece, *b_piece)
+                        && !at_an_end(a_pieces, point)
+                        && !at_an_end(b_pieces, point)
+                        && !places.iter().any(|place| place.distance(point) < 0.5)
+                    {
+                        places.push(point);
+                    }
+                }
+            }
+            if let Some(place) = places.first() {
+                let times = match places.len() {
+                    1 => String::new(),
+                    more => format!(" {more} times, first"),
+                };
+                found.add(
+                    vec![*a, *b],
+                    format!(
+                        "lines #{a} and #{b} cross{times} at ({}, {})",
+                        number(place.x),
+                        number(place.y)
+                    ),
+                    None,
+                );
+            }
+        }
+    }
+}
+
+fn near_miss(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("near-miss", all);
+    let placed: Vec<(&Graphic, Rect)> = scene
+        .tops
+        .iter()
+        .filter(|top| top.as_line().is_none())
+        .filter_map(|top| Some((*top, top.bounds()?)))
+        .collect();
+    for (index, (a, a_bounds)) in placed.iter().enumerate() {
+        for (b, b_bounds) in &placed[index + 1..] {
+            let axes = [
+                (
+                    "x",
+                    ["left edges", "middles", "right edges"],
+                    (a_bounds.x, a_bounds.max_x()),
+                    (b_bounds.x, b_bounds.max_x()),
+                ),
+                (
+                    "y",
+                    ["tops", "middles", "bottoms"],
+                    (a_bounds.y, a_bounds.max_y()),
+                    (b_bounds.y, b_bounds.max_y()),
+                ),
+            ];
+            for (axis, names, (a_low, a_high), (b_low, b_high)) in axes {
+                // How far b is from a, by each thing that could line up.
+                let apart = [
+                    b_low - a_low,
+                    (b_low + b_high) / 2.0 - (a_low + a_high) / 2.0,
+                    b_high - a_high,
+                ];
+                // Lined up one way, they are lined up.
+                if apart.iter().any(|by| by.abs() <= 0.01) {
+                    continue;
+                }
+                let Some((what, by)) = names
+                    .into_iter()
+                    .zip(apart)
+                    .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+                else {
+                    continue;
+                };
+                if by.abs() > NEAR {
+                    continue;
+                }
+                let on = if what == "middles" {
+                    format!(" on {axis}")
+                } else {
+                    String::new()
+                };
+                found.add(
+                    vec![b.id, a.id],
+                    format!(
+                        "the {what} of #{} and #{} are {} apart{on}; they were probably meant \
+                         to line up",
+                        a.id,
+                        b.id,
+                        number(by.abs())
+                    ),
+                    Some(vec![
+                        "set".to_owned(),
+                        format!("#{}", b.id),
+                        format!("{axis}={}", number(b_low - by)),
+                    ]),
+                );
+            }
+        }
+    }
+}
+
+fn isolated(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("isolated", all);
+    let graph = Graph::of(scene.canvas);
+    if graph.edges.is_empty() {
+        return;
+    }
+    for id in graph.summary().isolated {
+        // Only what is showing, and what is a thing in its own right: not a
+        // member of a group that is itself joined. Text standing alone,
+        // with no fill and no outline, is a note on the diagram and not a
+        // part of it.
+        let Some(top) = scene.tops.iter().find(|top| top.id == id) else {
+            continue;
+        };
+        let bare = top.as_shape().is_some() && !top.style.fill.draws && !top.style.stroke.draws;
+        if !bare {
+            found.add(vec![id], format!("#{id} has no lines to or from it"), None);
+        }
+    }
+}
+
+fn invisible(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("invisible", all);
+    for solid in &scene.solids {
+        let graphic = solid.graphic;
+        let Some(shape) = graphic.as_shape() else {
+            continue;
+        };
+        let style = &graphic.style;
+        let stroked = style.stroke.draws && style.stroke.width > 0.0;
+        if !style.fill.draws && !stroked && shape.text.rtf.is_none() && shape.image.is_none() {
+            found.add(
+                vec![graphic.id],
+                format!("#{} has no fill, stroke, text or image", graphic.id),
+                Some(vec!["delete".to_owned(), format!("#{}", graphic.id)]),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_check_has_a_name_of_its_own_and_says_what_it_finds() {
+        for (index, check) in CHECKS.iter().enumerate() {
+            assert!(!CHECKS[..index].iter().any(|other| other.name == check.name));
+            assert!(check.about.ends_with('.'), "{}", check.name);
+            assert!(
+                check
+                    .name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c == '-')
+            );
+        }
+    }
+
+    #[test]
+    fn rectangles_are_compared_as_the_checks_need() {
+        let a = Rect::new(0.0, 0.0, 100.0, 50.0);
+        let b = Rect::new(90.0, 40.0, 100.0, 50.0);
+        assert_eq!(shared(&a, &b), Some(Rect::new(90.0, 40.0, 10.0, 10.0)));
+        assert_eq!(shared(&a, &Rect::new(100.0, 0.0, 10.0, 10.0)), None);
+        assert!(holds(&a, &Rect::new(10.0, 10.0, 20.0, 20.0)));
+        assert!(holds(&a, &Rect::new(-0.3, 0.0, 20.0, 20.0)));
+        assert!(!holds(&a, &b));
+        assert_eq!(distance(&a, Point::new(50.0, 25.0)), 0.0);
+        assert_eq!(distance(&a, Point::new(103.0, 54.0)), 5.0);
+        assert!(inside(&a, Point::new(50.0, 25.0), 2.0));
+        assert!(!inside(&a, Point::new(1.0, 25.0), 2.0));
+    }
+}

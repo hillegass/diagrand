@@ -223,3 +223,66 @@ fn labels_sit_where_omnigraffle_put_them() {
     }
     assert_eq!(labels, 10);
 }
+
+#[test]
+fn labels_in_the_installed_documents_are_scored() {
+    // A report, not a demand: how far each label OmniGraffle saved is from
+    // where Diagrand would put it along the route saved beside it, by kind
+    // of line. Run with --nocapture to see it.
+    let mut by_kind: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for path in installed_documents() {
+        let Ok(file) = read_graffle_file(&path) else {
+            continue;
+        };
+        let Ok(loaded) = Document::from_plist(&file.data) else {
+            continue;
+        };
+        for canvas in &loaded.document.canvases {
+            canvas.walk(|graphic, _| {
+                let Some(shape) = graphic.as_shape() else {
+                    return;
+                };
+                let Some(label) = &shape.label_of else {
+                    return;
+                };
+                let Some(line) = canvas.find(label.line) else {
+                    return;
+                };
+                let Some(inner) = line.as_line() else {
+                    return;
+                };
+                if inner.stored_path.is_none() {
+                    return;
+                }
+                let Some(ours) = route(line, canvas)
+                    .and_then(|routed| routed.label_center(label.position, label.offset))
+                else {
+                    return;
+                };
+                let kind = match &line.style.stroke.routing {
+                    Routing::Straight => "straight",
+                    Routing::Curved => "curved",
+                    Routing::Orthogonal => "orthogonal",
+                    _ => "other",
+                };
+                let kind = format!("{kind}, orientation {}", label.orientation);
+                by_kind
+                    .entry(kind)
+                    .or_default()
+                    .push((ours - shape.bounds.center()).hypot());
+            });
+        }
+    }
+    for (kind, mut off) in by_kind {
+        off.sort_by(f64::total_cmp);
+        let within = |limit: f64| off.iter().filter(|by| **by <= limit).count();
+        println!(
+            "{kind}: {} labels, {} within 0.5, {} within 6, median {:.2}, worst {:.2}",
+            off.len(),
+            within(0.5),
+            within(6.0),
+            off[off.len() / 2],
+            off[off.len() - 1]
+        );
+    }
+}

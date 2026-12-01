@@ -25,7 +25,8 @@ use parley::fontique::{
 };
 use parley::{
     AlignmentOptions, FontContext, FontFamily, FontFamilyName, FontStyle, FontWeight, FontWidth,
-    GenericFamily, IndentOptions, LayoutContext, PositionedLayoutItem, TextStyle, VerticalAlign,
+    GenericFamily, IndentOptions, LayoutContext, OverflowWrap, PositionedLayoutItem, TextStyle,
+    VerticalAlign,
 };
 use skrifa::string::StringId;
 use skrifa::{FontRef, MetadataProvider};
@@ -691,6 +692,15 @@ impl Fonts {
                 ..TextStyle::default()
             });
         }
+        // A word too long for a line is broken where the line ends, as
+        // Cocoa breaks it, and does not stick out. Where each line has room
+        // of its own, a word that does not fit is first tried lower down,
+        // where there may be more, and so is kept whole.
+        let overflow_wrap = if room.is_some() {
+            OverflowWrap::Normal
+        } else {
+            OverflowWrap::BreakWord
+        };
         for style in styles {
             let traits = style.traits;
             let index = builder.push_style(TextStyle {
@@ -703,6 +713,7 @@ impl Fonts {
                 has_strikethrough: style.strikethrough,
                 vertical_align: VerticalAlign::length(style.raised),
                 letter_spacing: style.letter_spacing,
+                overflow_wrap,
                 ..TextStyle::default()
             });
             if !style.range.is_empty() {

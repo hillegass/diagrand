@@ -16,3 +16,4 @@ pub mod attributed;
 pub mod layout;
 pub mod rtf;
 pub mod rtf_write;
+pub mod shape;

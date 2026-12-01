@@ -9,6 +9,7 @@ license.workspace = true
 diagrand-format.workspace = true
 diagrand-model.workspace = true
 diagrand-text.workspace = true
+kurbo.workspace = true
 diagrand-engine.workspace = true
 diagrand-geom.workspace = true
 diagrand-render.workspace = true

@@ -7,6 +7,14 @@ can read and build diagrams. The plan is in `Plan/` (start at
 `Plan/research/reverse-oracle.md`. This file is the short version of how to
 work here.
 
+`Plan/20-better-than-omnigraffle.md` is a running list the owner asked for:
+where Diagrand could do better than OmniGraffle, and code that exists only to
+imitate one of its quirks and could be deleted if the quirk were given up.
+**Add to it as work goes on**: whenever OmniGraffle turns out to do something
+oddly, or code is written only so that OmniGraffle will accept or reproduce
+something, even if the note is no more than "this is messy and exists only
+for that".
+
 ## The name
 
 The project was called diagrat until 1 December 2026, when the owner renamed
@@ -37,11 +45,11 @@ These are the owner's decisions. Do not reopen them.
 |---|---|
 | `crates/diagrand-format` | Plists and containers: zip, package, flat; XML, binary, gzip. Writes all but packages. Atomic saves. Size caps. |
 | `crates/diagrand-model` | The typed document. `raw.rs` is the heart: read it before touching the model. |
-| `crates/diagrand-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), text in one style back to RTF (`rtf_write`), and layout with Parley into positioned glyphs (`layout`): in a rectangle, or line by line in whatever room a shape's outline leaves (`layout_in`). Symbols the named font lacks get a font that has them. |
+| `crates/diagrand-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), text in one style back to RTF (`rtf_write`), and layout with Parley into positioned glyphs (`layout`): in a rectangle, or line by line in whatever room a shape's outline leaves (`layout_in`). Symbols the named font lacks get a font that has them. `shape` says what room a shape's text has and what it is laid out with, for whoever draws it and whoever asks whether it fits. |
 | `crates/diagrand-geom` | Geometry: `shapes` (every built-in outline, drawn by us), `arrows`, `lines` (aim, route, cut, arrowheads, labels), `frame` (rotation, flips, magnets), `path`. |
 | `crates/diagrand-render` | `build` (canvas to display list), `svg`, `raster` (PNG through `vello_cpu`), `pdf` (through `krilla`), `text` (the `TextPainter` hook and `ShapeText`), `image` (decoding PNG, JPEG and TIFF from a document and painting the first page of a PDF through `hayro`, with size caps, and converting from the file's colour profile to sRGB), `color` (fill, stroke and shadow colours from whatever space they name to sRGB). |
-| `crates/diagrand-engine` | `graph` (connections as a graph), `session` (commands, snapshot undo and redo), `arrange` (moving and resizing, and settling the lines and labels that depend on what moved), `create` (making shapes and connections, deleting), `properties` (the table of what can be set by name), `save` (an edited document back into its file). |
-| `crates/diagrand-cli` | The `diagrand` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`), `render` (PNG, SVG, PDF), in `edit.rs` the commands that change a document (`move`, `resize`, `set`, `add`, `connect`, `delete`, and `apply`, which runs a script of them), and in `discover.rs` those that say what the tool knows (`properties`, `shapes`, `arrows`). `run()` in `lib.rs` is the whole program and returns the exit status. |
+| `crates/diagrand-engine` | `graph` (connections as a graph), `session` (commands, snapshot undo and redo), `arrange` (moving and resizing, and settling the lines and labels that depend on what moved), `create` (making shapes and connections, deleting), `properties` (the table of what can be set by name), `check` (looking a canvas over for what a person would see as a mistake), `relations` (where a graphic is among the others), `save` (an edited document back into its file). |
+| `crates/diagrand-cli` | The `diagrand` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`), `render` (PNG, SVG, PDF), in `edit.rs` the commands that change a document (`move`, `resize`, `set`, `add`, `connect`, `delete`, and `apply`, which runs a script of them), in `discover.rs` those that say what the tool knows (`properties`, `shapes`, `arrows`), and those that stand in for looking: `check`, `relations` and `sketch` (a canvas drawn in characters). `run()` in `lib.rs` is the whole program and returns the exit status. |
 | `crates/diagrand-ui-kit` | Widgets the toolkit lacks, knowing nothing of diagrams: `command` (menus and shortcuts as data, no toolkit types), `shortcuts` (the root widget that turns unwanted keys into commands), `menu_bar` (a menu bar in the window, for Linux), `native` (the same menus in the system's menu bar on macOS, through `muda`). |
 | `crates/diagrand-app` | The window, on Xilem `main` at a pinned commit: `replay` (display list to the toolkit's painter), `canvas` (the Masonry widget that owns pan and zoom and paints the rulers, and its Xilem view), `ruler` (where a ruler's marks fall), `work` (reading, drawing, exporting and waiting on file dialogs, away from the window), `main` (the window: commands, menus, canvas and layer lists). With `diagrand-ui-kit`, the only crates that may depend on Xilem, Masonry, winit or wgpu. |
 | `crates/diagrand-corpus` | Test-only: finds the test documents. |
@@ -175,6 +183,9 @@ fails until it is.
 - Everything that comes from a document is quoted and escaped before it is printed: text, names, canvas titles, shape names, plist keys, file names. Use `text::quote`, `quote_limited` and `handle`. A test runs every command over `corpus/hostile/` and fails on any control or text-reordering character.
 - Listings are back to front, deterministic, and say what was left out and how to see it (`--all`, `--text-limit 0`).
 - Errors name the bad value and list the valid ones (`Failure::hint`).
+- **A new check is an entry in `CHECKS` and a function** (`crates/diagrand-engine/src/check.rs`). A finding's `message` holds nothing taken from the document: numbers and `#ID`s only. Document text it is about (a name, a font) goes in `subject`, which the CLI quotes; a fix whose words cannot be printed safely is not printed. Checks that measure text are marked `needs_fonts`, and their answers differ from machine to machine, so tests either leave them out or assert only what holds for any font. `flow.graffle` has nothing wrong with it, and a test holds that nothing is found in it: a new check that fires there is too eager.
+- Every editing command ends by saying what it did to the findings (`check::report_change`, called from `Edit::finish`): what is new, with its fix, and how many are gone. `isolated` and `font-missing` are left out of that on purpose.
+- `sketch` prints document text unquoted inside its drawing, so it replaces anything unsafe with `?` (`tame`) and every row begins with the rule down the side, never with text.
 
 ## Pitfalls
 
@@ -186,7 +197,8 @@ fails until it is.
 - `rustfmt` rewraps code, so text copied from an earlier edit may no longer match the file. Before a scripted replacement, look at the lines as they are now; and make a script check every pattern before it writes anything, or a failure half way leaves some files changed and others not.
 - `sips --cropOffset 0 0` crops from the centre, not the corner; use `1 1`. `sips -s format png file.pdf` rasterises a PDF, which is how PDF output was looked at.
 - To see OmniGraffle's picture of a flat document: the `!Preview` dictionary's `data` is a JPEG. For a zipped one it is the entry `preview.jpeg`. Write such pictures to the scratch folder, never into the repository.
-- Clippy's `large_unopt_stack_frames` fires on the CLI's `Subcommand` derive when a variant grows many options: put them in an `Args` struct and box it, as `Add(Box<AddArgs>)`.
+- Clippy's `large_unopt_stack_frames` fires on the CLI's `Subcommand` derive when the variants between them hold too much: put a variant's options in an `Args` struct and box it, as `Add(Box<AddArgs>)`, `Check` and `Render` are. Adding a command may mean boxing another.
+- A word too long for its line is broken (Parley's `OverflowWrap::BreakWord`), as OmniGraffle breaks it, except where text follows an outline (`layout_in`), where the word is tried lower down first.
 - After the project's folder is moved or renamed, tests that open `corpus/` fail with missing files: the path is baked into the test crates and cargo does not notice. `cargo clean -p` each `diagrand-*` crate and build again.
 - In clap, `allow_hyphen_values` on a positional that takes several values swallows the options after it (`--dry-run` became an object's name). Use it only on options.
 - `env!("CARGO_TARGET_TMPDIR")` exists only in integration tests (`tests/*.rs`), not in unit tests inside a binary crate.
@@ -208,11 +220,12 @@ and home path, and for a picture of OmniGraffle's own shapes (see "Drawing").
 
 ## Where things stand
 
-Tier 0 and tier 1 are built, and tier 2 has begun: `diagrand add`, `connect`,
-`delete`, `move`, `resize`, `set` and `apply`, on commands that settle lines
-and labels, with a table of 38 properties. As of 1 December 2026, on the Mac:
-407 tests pass, clippy and rustfmt are clean, and the
-workspace type-checks for Linux.
+Tier 0 and tier 1 are built, and tier 2 is well under way: `diagrand add`,
+`connect`, `delete`, `move`, `resize`, `set` and `apply`, on commands that
+settle lines and labels, with a table of 38 properties; and `check` (17
+checks, with fixes), `relations` and `sketch`, which stand in for looking. As
+of 1 December 2026, on the Mac: 444 tests pass, clippy and rustfmt are clean,
+and the workspace type-checks for Linux.
 
 What nobody has yet seen or done, and so is not verified:
 
@@ -226,9 +239,9 @@ a marker on the rulers for the pointer; print; `cargo deny` in CI; PDF export
 keeping wide-gamut colours; vector images other than PDF.
 
 Tier 2 continues in the order given in `Plan/17-roadmap.md`, "What to do
-next": have OmniGraffle check an edited document (`corpus/probes/moved.graffle`
-and `moved-routed.graffle` have come back and are built on), then `check`,
-`relations` and `sketch`, and the rest of the arranging commands.
+next": the rest of the arranging commands (`duplicate`, `group`, `order`,
+`align`, free lines and text boxes through `add`), then the checks not yet
+built, then selection and moving in the window.
 
 ## What comes next
 

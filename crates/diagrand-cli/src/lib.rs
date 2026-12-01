@@ -10,13 +10,16 @@
 //!
 //! [`run`] is the whole program, so tests can call it without a process.
 
+mod check;
 mod describe;
 mod discover;
 mod edit;
 mod graph;
 mod info;
 mod raw;
+mod relations;
 mod render;
+mod sketch;
 pub mod text;
 
 use std::ffi::OsString;
@@ -90,27 +93,7 @@ enum Command {
     ///
     /// A canvas of fixed size is drawn whole. Any other is drawn as far as its objects reach.
     /// The command says what it could not draw as the document asks.
-    Render {
-        file: PathBuf,
-        /// Where to write the picture. A name ending in .png, .svg or .pdf also chooses the format.
-        #[arg(short, long, value_name = "OUT")]
-        output: PathBuf,
-        /// The canvas, by position (1 is the first) or by title. The first if not given.
-        #[arg(long, value_name = "CANVAS")]
-        canvas: Option<String>,
-        /// The kind of picture, when the name of OUT does not say.
-        #[arg(long, value_enum)]
-        format: Option<render::Format>,
-        /// Pixels to the point, for PNG. 2 is twice as sharp.
-        #[arg(long, value_name = "FACTOR", default_value_t = 1.0)]
-        scale: f64,
-        /// Leave the canvas's background out, so the picture is see-through where nothing is drawn.
-        #[arg(long)]
-        transparent: bool,
-        /// Draw layers that are switched off as well.
-        #[arg(long)]
-        hidden_layers: bool,
-    },
+    Render(Box<RenderArgs>),
     /// Move objects. Lines attached to them follow, and so do the labels on those lines.
     ///
     /// OBJECTS are named as #ID or @name, such as '#3' or @start; several can be given, or
@@ -218,6 +201,41 @@ enum Command {
         #[command(flatten)]
         write: WriteOptions,
     },
+    /// Look a document over for what a person would see as a mistake.
+    ///
+    /// Shapes that overlap, a line through a shape it is not attached to, a line that stops
+    /// short of a shape, things nearly but not quite lined up, things off the canvas. Where
+    /// one command would put a finding right, the command is given.
+    Check(Box<CheckArgs>),
+    /// Say where objects are among the others: what is beside each, how far, whether they
+    /// are lined up, what each is joined to and what it is inside.
+    ///
+    /// Example: diagrand relations FILE @check
+    Relations {
+        file: PathBuf,
+        /// The objects, as #ID or @name; several can be joined with commas.
+        #[arg(required = true, value_name = "OBJECT")]
+        objects: Vec<String>,
+        /// The canvas, by position (1 is the first) or by title. The first if not given.
+        #[arg(long, value_name = "CANVAS")]
+        canvas: Option<String>,
+        /// Show every object on each side, not only the nearest.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Draw a canvas roughly, in characters: enough to see the arrangement without a picture.
+    ///
+    /// Each shape is a box with its #ID in its top edge and its text inside, each line a run
+    /// of strokes with its arrowhead. The numbers round the edge are canvas coordinates.
+    Sketch {
+        file: PathBuf,
+        /// The canvas, by position (1 is the first) or by title. The first if not given.
+        #[arg(long, value_name = "CANVAS")]
+        canvas: Option<String>,
+        /// How many columns wide to draw it.
+        #[arg(long, value_name = "COLUMNS", default_value_t = 100)]
+        cols: usize,
+    },
     /// List the properties that set takes, or say more about one.
     Properties {
         /// One property, such as fill.color.
@@ -227,6 +245,50 @@ enum Command {
     Shapes,
     /// List the names of the arrowheads.
     Arrows,
+}
+
+/// What `render` is told.
+#[derive(clap::Args)]
+struct RenderArgs {
+    file: PathBuf,
+    /// Where to write the picture. A name ending in .png, .svg or .pdf also chooses the format.
+    #[arg(short, long, value_name = "OUT")]
+    output: PathBuf,
+    /// The canvas, by position (1 is the first) or by title. The first if not given.
+    #[arg(long, value_name = "CANVAS")]
+    canvas: Option<String>,
+    /// The kind of picture, when the name of OUT does not say.
+    #[arg(long, value_enum)]
+    format: Option<render::Format>,
+    /// Pixels to the point, for PNG. 2 is twice as sharp.
+    #[arg(long, value_name = "FACTOR", default_value_t = 1.0)]
+    scale: f64,
+    /// Leave the canvas's background out, so the picture is see-through where nothing is drawn.
+    #[arg(long)]
+    transparent: bool,
+    /// Draw layers that are switched off as well.
+    #[arg(long)]
+    hidden_layers: bool,
+}
+
+/// What `check` is told.
+#[derive(clap::Args)]
+struct CheckArgs {
+    /// The document. Not needed with --list.
+    #[arg(required_unless_present = "list")]
+    file: Option<PathBuf>,
+    /// Check one canvas, by position (1 is the first) or by title. All of them if not given.
+    #[arg(long, value_name = "CANVAS")]
+    canvas: Option<String>,
+    /// Leave a check out, by name. May be given more than once.
+    #[arg(long, value_name = "NAME")]
+    disable: Vec<String>,
+    /// Exit with status 1 if there is any warning.
+    #[arg(long)]
+    strict: bool,
+    /// List the checks and what each looks for.
+    #[arg(long)]
+    list: bool,
 }
 
 /// What `add` is told.
@@ -512,6 +574,8 @@ pub fn run(
     };
 
     let mut listing = String::new();
+    // Set by a command that did its work and still has bad news.
+    let mut failed = false;
     let result = match &cli.command {
         Command::Info { file } => info::run(file, &mut listing),
         Command::Describe {
@@ -529,23 +593,15 @@ pub fn run(
             depth,
             json,
         } => raw::run(file, keypath.as_deref(), *depth, *json, &mut listing),
-        Command::Render {
-            file,
-            output,
-            canvas,
-            format,
-            scale,
-            transparent,
-            hidden_layers,
-        } => render::run(
+        Command::Render(told) => render::run(
             &render::Request {
-                file,
-                output,
-                canvas: canvas.as_deref(),
-                format: *format,
-                scale: *scale,
-                transparent: *transparent,
-                hidden_layers: *hidden_layers,
+                file: &told.file,
+                output: &told.output,
+                canvas: told.canvas.as_deref(),
+                format: told.format,
+                scale: told.scale,
+                transparent: told.transparent,
+                hidden_layers: told.hidden_layers,
             },
             &mut listing,
         ),
@@ -565,6 +621,27 @@ pub fn run(
             }),
             None => Ok(()),
         },
+        Command::Check(told) => match (told.list, &told.file) {
+            (true, _) => check::list(&mut listing),
+            (false, Some(file)) => check::run(
+                file,
+                told.canvas.as_deref(),
+                &told.disable,
+                told.strict,
+                &mut failed,
+                &mut listing,
+            ),
+            (false, None) => Err(Failure::new("give a document to check")),
+        },
+        Command::Relations {
+            file,
+            objects,
+            canvas,
+            all,
+        } => relations::run(file, objects, canvas.as_deref(), *all, &mut listing),
+        Command::Sketch { file, canvas, cols } => {
+            sketch::run(file, canvas.as_deref(), *cols, &mut listing)
+        }
         Command::Properties { name } => discover::run_properties(name.as_deref(), &mut listing),
         Command::Shapes => discover::run_shapes(&mut listing),
         Command::Arrows => discover::run_arrows(&mut listing),
@@ -572,6 +649,7 @@ pub fn run(
 
     let result = result.and_then(|()| Ok(output.write_all(listing.as_bytes())?));
     match result {
+        Ok(()) if failed => 1,
         Ok(()) => 0,
         Err(failure) => {
             let _ = writeln!(errors, "error: {}", failure.message);

@@ -9,11 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use diagrand_geom::Frame;
 use diagrand_model::BezPath;
-use diagrand_model::{Alignment, Graphic, Rect, Shape, TextFit, VerticalPlacement};
+use diagrand_model::{Graphic, Rect, Shape, TextFit, VerticalPlacement};
 use diagrand_text::attributed::AttributedText;
 use diagrand_text::layout::{Fonts, LayoutOptions};
 use diagrand_text::layout::{Layout, Place};
 use diagrand_text::rtf;
+use diagrand_text::shape::{Setting, setting};
 use kurbo::{Affine, Point, Shape as _, Vec2};
 
 use crate::display::{Brush, Glyph, GlyphRun, Item};
@@ -363,28 +364,10 @@ impl TextPainter for ShapeText {
         if frame.flipped_vertically {
             area.y = bounds.y + bounds.max_y() - area.max_y();
         }
+        let Setting { inner, options } = setting(graphic, shape, &area);
+        let alignment = options.default_alignment;
         let side = shape.text.side_padding.max(0.0);
         let vertical = shape.text.vertical_padding.max(0.0);
-        let inner = Rect::new(
-            area.x + side,
-            area.y + vertical,
-            (area.width - 2.0 * side).max(0.0),
-            (area.height - 2.0 * vertical).max(0.0),
-        );
-
-        let alignment = match shape.text.alignment {
-            Alignment::Left => diagrand_text::attributed::Alignment::Left,
-            Alignment::Right => diagrand_text::attributed::Alignment::Right,
-            Alignment::Justified => diagrand_text::attributed::Alignment::Justified,
-            Alignment::Center | Alignment::Other(_) => diagrand_text::attributed::Alignment::Center,
-        };
-        let options = LayoutOptions {
-            max_width: shape.wraps.then_some(inner.width),
-            default_font: graphic.font.effective_font().to_owned(),
-            default_size: graphic.font.effective_size(),
-            default_color: [0.0, 0.0, 0.0, 1.0],
-            default_alignment: alignment,
-        };
         // Text that is to follow the outline is broken line by line to the
         // room the outline leaves. An outline with no inside has no such
         // room, and its text is set in the text area like any other.

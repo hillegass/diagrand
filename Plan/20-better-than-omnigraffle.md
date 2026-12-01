@@ -1,0 +1,182 @@
+# Where Diagrand could be better than OmniGraffle
+
+Diagrand began as a clone, and a clone copies faults along with features. This
+file collects the places where Diagrand could do better than the program it
+imitates: things it already does better, things it could do better without
+breaking anything, and code that exists only to imitate a quirk and could be
+deleted if the quirk were given up.
+
+It is a running list. Add to it whenever work turns up something OmniGraffle
+does oddly, or whenever a piece of code is written only so that OmniGraffle
+will accept or reproduce something. An entry needs no plan behind it; saying
+what was seen and what it costs is enough.
+
+The owner's rule still holds: Diagrand may differ from OmniGraffle wherever
+documents still pass between the two unchanged in appearance. Each entry says
+which side of that rule it is on.
+
+| Mark | Meaning |
+|---|---|
+| **Done** | Diagrand already does this better. |
+| **Free** | Could be done without affecting what OmniGraffle sees. |
+| **Format** | Needs something OmniGraffle would not understand: an extra key, or a format of Diagrand's own. Needs the owner's decision. |
+| **Break** | Would change how a document looks in one program or the other. Needs the owner's decision. |
+
+## 1. Already better
+
+| What | How | Mark |
+|---|---|---|
+| Runs on Linux, and without a screen | The core has no window system; the command-line tool does everything the window does to a document. | Done |
+| A diagram can be read and built as text | `describe`, `graph`, `add`, `connect`, `set`, `apply`. OmniGraffle's automation needs the application running on a Mac. | Done |
+| It looks for mistakes | `diagrand check` finds text too long for its shape, overlaps, hidden shapes, lines through shapes, loose ends, labels over shapes, near misses, and gives the command that fixes each where one command would. OmniGraffle has nothing of the kind, as far as we have seen. | Done |
+| A document is only data | Nothing in a document is ever run, sizes are capped, and everything printed from a document is quoted ([19-security.md](19-security.md)). OmniGraffle documents can carry actions and scripts. | Done |
+| A long word in a shape that follows its outline | Where text follows a circle or a triangle, Diagrand moves a word that does not fit down to where the shape is wide enough. In a plain text area it breaks the word, as OmniGraffle does. | Done |
+| An edit changes only its own keys | A document Diagrand edits differs from the original only where it was edited, so a diff of two versions shows the edit. OmniGraffle rewrites the whole file. | Done |
+| Open source | MIT. | Done |
+
+## 2. Better without breaking anything
+
+These change nothing that OmniGraffle reads.
+
+| What | The fault in OmniGraffle | What Diagrand could do | Mark |
+|---|---|---|---|
+| A picture of the document in the file | The preview goes stale only if another program edits the file; Diagrand, being that other program, currently drops the preview. | Write a fresh preview on saving, so that Quick Look and file browsers show the edited document. | Free |
+| Lines that avoid shapes | An orthogonal line puts its bar half way between its ends and goes through whatever is there. `check` already reports each case as `line-through-shape`. | Route round obstacles. OmniGraffle believes a route it is given (`moved-routed2.graffle`), so a better route survives being opened there, until OmniGraffle next moves an end. | Free |
+| Labels that keep clear | A label sits at a share of the way along its line whether or not a shape or another label is there. `check` reports `label-overlap`. | Choose the position and the side so that the label is clear. Position and offset are ordinary keys. | Free |
+| Shapes sized to their text when made by command | A new shape has whatever size it is given. | `add --text` could size the shape to hold the text, and `check` already computes that size. | Free |
+| Lining up | Near misses are left as they are. | `check` reports them with the fix; an `align` command and snapping in the window follow from the same code. | Free |
+| Names | Two objects may share a name, and most have none. | Suggest or require names that are unique on a canvas, so that every object can be addressed by name. | Free |
+| Deterministic layout | OmniGraffle's automatic layout runs in the application. | Layout by command, the same on every machine, so that a script can lay out a graph and get the same picture every time ([12-automatic-layout.md](12-automatic-layout.md)). | Free |
+| A semantic diff | There is none. | `diagrand diff A B`: what was added, removed, moved, restyled, reconnected ([14-cli-for-claude.md](14-cli-for-claude.md)). | Free |
+| Lines that cross | Crossings are drawn as they fall, with a hop if the line asks for one. | `check` reports them; layout could reduce them. | Free |
+
+## 3. Code that exists only to imitate
+
+Each of these is something Diagrand does because OmniGraffle's format or
+behaviour requires it. The cost is real code, listed so that the choice to keep
+paying it is a conscious one. Line counts are as of 1 December 2026.
+
+### 3.1 Keeping every document whole (`raw.rs` and every `source` field)
+
+Every struct read from a document keeps the dictionary it came from, writes
+back the original entry wherever the value is unchanged, and must be able to
+tell any two values of a field apart so that changing one removes the right
+keys. There are three kinds of source, rules about children, and enumerations
+that carry unknown values whole. This is the heart of the model: about 600
+lines in `raw.rs`, and a share of every one of the 5,000 lines of the model
+that reads or writes a node.
+
+It buys two things: documents that pass through unchanged, including keys
+Diagrand does not understand, and edits that touch only their own keys.
+
+*What would shed it:* a format of Diagrand's own, in which every key is
+understood and written canonically. The model would be plain structs with
+derived reading and writing. OmniGraffle documents would then be imported and
+exported, and anything Diagrand did not understand would be lost on the way.
+**Format**, and a large decision. Not recommended while OmniGraffle
+compatibility is the point of the project; recorded because it is the largest
+single cost of it.
+
+### 3.2 Things the file stores that could be worked out
+
+OmniGraffle saves several things that follow from the rest of the document,
+and then believes what it saved:
+
+- **A line's route** (`LogicalPath`). Diagrand keeps a three-way state for it (`RouteState`: as read, forgotten, computed), trusts a stored route only if nothing has changed, and writes a fresh one for every line it aims again. The last is needed because OmniGraffle, given a line with no route, makes a rough one, places the labels along it and leaves them there, off the line.
+- **A label's bounds.** Trusted only when the label's line has a stored route; otherwise worked out. `check` has a rule (`stray-label`) solely to notice when the stored bounds are wrong, which they are in documents OmniGraffle itself saved.
+- **The stored end of an attached line**: the middle of the shape or the magnet, which the attachment already says (`arrange::aim_of`).
+- **Text as drawn** (`RTFD`), **a colour as an archived object** (`archive`), **the preview**. Each is dropped when what it was made from changes.
+
+In a format of our own none of these would be stored, and `RouteState`, the
+trust rules, `settle`'s forget-then-set and the stale-cache rules would go.
+Within OmniGraffle's format the only saving available is to stop trusting
+stored routes and labels on reading and always work them out. That would
+shorten the code and make a document look the same however it was saved, but
+lines routed by older builds of OmniGraffle would move a little. **Break**
+(small).
+
+### 3.3 RTF as the form of text (`rtf.rs`, 1,530 lines; `rtf_write.rs`, 240)
+
+Text is stored as Cocoa RTF. Reading it means font tables, colour tables,
+character sets (non-Latin text is written as bytes in the character set of the
+current font, decoded through `encoding_rs`), and escapes that a careless tool
+turns into other characters. Writing it is so far done only for text in one
+style: setting any text property rewrites the whole text in that style
+(`retext`), so a shape with mixed styles loses the mix when its colour is set
+by command.
+
+*What would be better:* keep attributed text as the model's own type (it
+already exists: `AttributedText`), read RTF into it once, and write RTF from
+it in full. Then an edit to one property keeps the other styles, and the
+window's text editor has a model to edit. **Free** — it is the writer that is
+missing, not a decision. A format of our own would store the attributed text
+directly and need RTF only for exchange.
+
+### 3.4 Images in shapes
+
+OmniGraffle has three keys for how an image fills a shape, and they interact
+oddly: a manual size counts only if a scale or an offset is beside it; the
+offset is a fraction in which 1 means "just outside the shape", measured
+rightward and upward, and counts for no more than 1; and OmniGraffle drops a
+scale of 1 on saving and then reads its own file as a stretched image.
+`build.rs` (`placed`, `manual_place`, `tiled`) reproduces all of it, and the
+writer always states the scale to get round the last.
+
+*What would be better:* the choices people expect (stretch, fit, fill, tile,
+own size) with an offset in points. Fit and fill can be had now by computing a
+scale and an offset when the image is set. **Free** for that; **Format** to
+store the choice itself.
+
+### 3.5 Colour
+
+A colour may name a colour space, embed an ICC profile, or name nothing; it may
+also carry an archived Cocoa object that says the same thing again. Diagrand
+converts through `moxcms` as it draws, guesses Generic RGB for a colour that
+names no space (unconfirmed), and recognises a default only in one spelling
+because OmniGraffle does. About 700 lines across the model and the renderer.
+
+*What would be better:* sRGB and Display P3 by name, and nothing else, for
+colours Diagrand makes. That is already what it writes. The reading side has
+to stay as long as OmniGraffle's documents are read.
+
+### 3.6 Text that follows an outline (`render/text.rs`, `layout_in`)
+
+Text in a shape set to follow its outline is broken line by line to whatever
+room the outline leaves at each height, set again up to four times because
+centring it moves it to where the room is different, and each line may be set
+again when its real height differs from the guess. It is the most intricate
+code in text layout, it had a fault that only another font revealed, and it
+serves a feature few diagrams use.
+
+*What would shed it:* setting such text in the shape's ordinary text area.
+**Break** for the documents that use it. Worth asking how many do before
+spending more on it.
+
+### 3.7 Several containers
+
+A document may be a zip, a package (a folder) or a flat file, and the plist
+inside XML, binary or gzipped. `graffle.rs` is about 900 lines; it reads all of
+them and writes all but packages. Reading must stay. *Writing* could be one
+form (zipped, XML) for anything Diagrand creates, which it already is; the
+saving would be in not preserving the form of a document that is edited, and
+it is small.
+
+### 3.8 Small imitations
+
+- Arrowheads grow with the line by (4 + width) / 5, sit back from the end, and are stroked as wide as the line. A curved line's handles are 0.283305 of the span. These are OmniGraffle's numbers, measured, and cost only a constant each.
+- `Star` is read as `AdjustableStar`.
+- A shadow is lowered to an image before it reaches the screen, and what a shadow should look like is still unconfirmed.
+- A value equal to the default is never written, and numbers in geometry are written as C's `%.17g`, so that Diagrand's files match OmniGraffle's byte for byte where they say the same thing. Useful for tests; not needed for compatibility.
+
+## 4. Where OmniGraffle's behaviour is not understood, and matching it is not worth much
+
+- **Where a label sits on a curved line.** Of 347 labels on curved lines in the documents installed with OmniGraffle, Diagrand puts 209 exactly where OmniGraffle did and 70 between 6 and 20 points away (`cargo test -p diagrand-geom --test routes -- --nocapture`). OmniGraffle works the place out again when it opens a document, so nothing is lost by the difference.
+- **How much room a circle gives its text.** OmniGraffle fits four 13-point characters on one line in a circle 60 points across, where Diagrand's text area for a circle has room for three. Diagrand's outlines and text areas are its own, on purpose; this one could be widened if it matters.
+- **Line breaking in Japanese.** OmniGraffle will start a line with a small kana; Diagrand's rules will not.
+
+## 5. Ideas not yet looked at
+
+- Hyphenating a long word, or shrinking the text, where OmniGraffle breaks the word in the middle.
+- Magnets placed by rule (every side, every corner) and not one by one.
+- Styles that are named and shared, so that changing one changes every shape that uses it.
+- A text form of a document that can be kept in version control and merged.

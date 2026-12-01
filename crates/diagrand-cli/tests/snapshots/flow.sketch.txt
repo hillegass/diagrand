@@ -1,0 +1,31 @@
+flow.graffle — canvas 1 "Flow"
+a rough drawing, 100 columns by 26 rows: a column is 6.87 pt and a row 13.74 pt; the numbers round the edge are x and y on the canvas
+        60        129       197       266       335       403       472       541       609       678
+       ┌┬─────────┬─────────┬─────────┬─────────┬─────────┬─────────┬─────────┬─────────┬─────────┬─────────
+    40 ┤      ╭#1────────╮
+       │      │          │                                                       #11 Reviewed in November
+       │      │          │
+       │      │  Start   │
+       │      │          │
+   109 ┤      │          │
+       │      ╰──────────╯
+       │            │
+       │            │
+       │            ▼
+   177 ┤   ╭#2──────────────╮
+       │   │                │              ┌#4────────────────────┐
+       │   │                │              │                    ╭#13╮
+       │   │     Valid?     │─────────────▶│      Show error    │ ! │
+       │   │                │    no        │                    ╰───╯
+   246 ┤   │                │              └──────────────────────┘
+       │   ╰────────────────╯
+       │            │
+       │            │
+       │           yes
+   315 ┤            ▼
+       │╭#3────────────────────╮
+       ││                      │
+       ││     Save record      │
+       ││                      │
+   383 ┤╰──────────────────────╯
+each shape has its #ID in its top edge; diagrand describe says the rest

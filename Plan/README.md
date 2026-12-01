@@ -41,6 +41,7 @@ in [01](01-scope-and-features.md)) is built; the table under
 | [17-roadmap.md](17-roadmap.md) | Spikes, milestones with exit criteria, next steps |
 | [18-risks-and-open-questions.md](18-risks-and-open-questions.md) | Decisions needed, risks, open technical questions |
 | [19-security.md](19-security.md) | Untrusted documents: no execution, parsing limits, links, the CLI and Claude |
+| [20-better-than-omnigraffle.md](20-better-than-omnigraffle.md) | Where Diagrand could do better than OmniGraffle, and the code that exists only to imitate it. A running list |
 
 ### Research notes
 

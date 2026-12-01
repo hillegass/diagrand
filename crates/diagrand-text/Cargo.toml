@@ -6,11 +6,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+diagrand-model.workspace = true
 encoding_rs.workspace = true
 parley.workspace = true
 skrifa.workspace = true
 
 [dev-dependencies]
 diagrand-format.workspace = true
-diagrand-model.workspace = true
 diagrand-corpus.workspace = true

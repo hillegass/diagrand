@@ -245,5 +245,6 @@ arc-length and derivative functions. Shapes carry a glyph-anchor setting
 
 ## Risks
 
+- A word too long for a line is broken where the line ends, as OmniGraffle breaks it (seen in the pictures saved with its sample documents: a long name in a circle goes onto several lines inside it). Where text follows an outline, a word is first tried lower down, where the shape may be wider, and so is kept whole.
 - Line breaks will not match OmniGraffle exactly: the shaping and breaking engines differ, and sometimes the fonts do. This is accepted ([18-risks-and-open-questions.md](18-risks-and-open-questions.md)). Shapes sized to their text keep their stored size on open and are re-fitted only when edited, so the difference never rearranges a document. Font substitution is reported, and `diagrand check` flags text that no longer fits.
 - Parley's API changes in most releases. Only `diagrand-text` depends on it.

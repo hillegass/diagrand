@@ -220,8 +220,9 @@ Tier 2, in the order planned ([14-cli-for-claude.md](14-cli-for-claude.md), "Bui
 2. **`set`** is done: fill, stroke, text and the other properties, from one property table that the inspectors will also use.
 3. **`add`, `connect` and `delete`** are done, with relative placement (`--right-of`, `--below`). To do: free lines, text boxes, layers and canvases through `add`; `duplicate`, `group`, `order`.
 4. **`apply`** is done: many commands, one write.
-5. **`check`, `relations`, `sketch`**: the tool's substitute for eyesight.
-6. Selection, moving and resizing in the window, on the same commands.
+5. **`check`, `relations` and `sketch`** are done: the tool's substitute for eyesight. `check` has seventeen checks, measures text with the machine's fonts, and gives the command that fixes a finding where one would; every editing command now says which findings it caused and which it cured. To do: the checks listed as not built in [14-cli-for-claude.md](14-cli-for-claude.md).
+6. The rest of the arranging commands: `duplicate`, `group` and `ungroup`, `order`, `align` and `distribute`; free lines and text boxes through `add`. `check` already works out what `align` and "size to the text" would do.
+7. Selection, moving and resizing in the window, on the same commands.
 
 ## Keeping score
 

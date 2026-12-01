@@ -17,7 +17,11 @@ Anything the GUI can do, the CLI can do, by construction.
 cover steps 1 and 4 of the loop below. Their real output for this repository's
 own documents is kept under `crates/diagrand-cli/tests/snapshots/`, which is
 the best place to see what the tool prints today. `--json` for the other
-commands, selectors, and everything that checks are still to come.
+commands and selectors are still to come.
+
+`check`, `relations` and `sketch` are built: step 3 of the loop, and two
+cheaper ways than a picture of seeing where things are. See
+[What is built of checking](#what-is-built-of-checking) below.
 
 Editing has begun, with `move`, `resize`, `set`, `add`, `connect`, `delete` and `apply`:
 
@@ -257,6 +261,101 @@ $ diagrand sketch flow.graffle --cols 56
       └────────────┘
 ```
 
+## What is built of checking
+
+```
+$ diagrand check flow.graffle
+flow.graffle — checked for what would look like a mistake
+canvas 1 "Flow"
+  warning text-overflow  #15 @small
+      the text of #15 needs 40.32×133.62, and its shape has room for 60×24
+      fix: diagrand set flow.graffle '#15' width=138 height=56
+  warning off-canvas  #14 @far
+      #14 reaches beyond the canvas (800×600): 40 past the right
+      fix: diagrand move flow.graffle '#14' --to 680,500
+  note near-miss  #3 @save, #1 @start
+      the middles of #1 and #3 are 2 apart on x; they were probably meant to line up
+      fix: diagrand set flow.graffle '#3' x=60
+2 warnings, 1 note
+diagrand check --list says what each check looks for
+```
+
+- Seventeen checks (`crates/diagrand-engine/src/check.rs`), each with a name that does not change, a severity (warning or note) and a sentence saying what it finds; `check --list` prints the table. Warnings: `text-overflow`, `overlap`, `covered`, `line-through-shape`, `hidden-line`, `loose-end`, `stray-label`, `label-overlap`, `off-canvas`, `dangling`, `duplicate-id`. Notes: `duplicate-name`, `crossing`, `near-miss`, `isolated`, `invisible`, `font-missing`.
+- A finding names the objects it is about as a listing names them, says what is wrong in a sentence with the numbers in it, and gives the command that would put it right wherever one command would. A test builds a document with one mistake of each kind that has a fix, runs every fix as printed, and asks that the finding be gone.
+- `--disable NAME` leaves a check out (more than once for more), `--strict` makes any warning exit with status 1, `--canvas` checks one canvas. No more than 12 findings of a kind are printed; a last line says how many more there are.
+- Text is measured with the fonts of the machine, as `render` draws it, so `text-overflow` and `font-missing` can differ from one machine to the next, and the listing says so. Text counts as too long when it passes the edge of its shape's text area, not when it merely runs into the padding. The fix is a size that holds the text with its padding: for text that wraps, the smallest of the shape's own proportions; for text that does not, as much wider or taller as it needs. Text that follows its shape's outline, text that makes its shape grow, and text with no box round it are not measured.
+- Only layers that show are looked at. A box with something wholly inside it is not an overlap; it is `covered` if the box is in front and filled.
+- A label is `stray-label` only where it is drawn off its line: where the document gives both the label's place and the line's route, and they disagree. OmniGraffle's own saves have such labels (`corpus/probes/moved2.graffle`).
+- **Every editing command says what it did to the findings**: each one that is new, with its fix, and how many are gone. So the loop needs no separate `check` after each step. Two checks are left out of that: `font-missing`, which no edit changes, and `isolated`, which is true of every shape between adding it and joining it.
+
+```
+$ diagrand add flow.graffle shape --name over --at 360,240
+flow.graffle — canvas 1 "Flow"
+added 1 shape
+  + #14 @over  shape Rectangle  (360,240) 120×60  fill #FFFFFF  stroke #000000 1
+check: 1 new warning
+  warning overlap  #4, #14 @over
+      #4 and #14 overlap by 100×10
+wrote flow.graffle
+```
+
+Not built: checks of text size and contrast, uneven gaps, an odd size among
+like shapes, page breaks, hidden or locked layers, one-off styles, missing
+image files; and a `check:` line in `describe`, which would make that listing
+depend on the machine's fonts.
+
+`relations` is built as below, for objects named by `#ID` or `@name`. It
+gives what is above, below, left and right (the three nearest each way, or
+`--all`), the clear gap to each, whether the two are lined up or nearly, what
+the object is inside, holds or overlaps, the group it belongs to, and each
+line to or from it. For a line it gives the two ends.
+
+```
+$ diagrand relations flow.graffle @check
+flow.graffle — canvas 1 "Flow"
+distances in points; a gap is the clear space between two objects
+#2 @check  shape Diamond  (80,180) 120×80  fill #FFF2CC  stroke #000000 1  "Valid?"
+  middle       (140,220)
+  above        #1 @start "Start"  gap 60  middles lined up at x=140
+  below        #3 @save "Save record"  gap 70  middles lined up at x=140
+  right        #12 @fail "!"  gap 100  middles lined up at y=220
+  above right  #11 @note "Reviewed\nin November"  gap 373.63
+  line to      → #4 "Show error"  by #7 "no"
+  line to      → #3 @save "Save record"  by #6 "yes"
+  line from    ← #1 @start "Start"  by #5
+```
+
+`sketch` is built: `--cols` sets the width (100 by default), and the numbers
+round the edge are canvas coordinates, so a place can be read off it. Every
+shape is a box (rounded if it is not a rectangle) with its `#ID` in its top
+edge. Text from the document stands in it unquoted, so anything in that text
+that could act on a terminal is replaced with `?`.
+
+```
+$ diagrand sketch flow.graffle --cols 60
+flow.graffle — canvas 1 "Flow"
+a rough drawing, 60 columns by 16 rows: a column is 11.53 pt and a row 23.05 pt; the numbers round the edge are x and y on the canvas
+        60        175       291       406       521       636
+       ┌┬─────────┬─────────┬─────────┬─────────┬─────────┬─────────
+    40 ┤   ╭#1────╮                                #11 Reviewed in
+       │   │Start │                                November
+       │   │      │
+       │   ╰──────╯
+       │       │
+   155 ┤       ▼
+       │  ╭#2───────╮
+       │  │         │        ┌#4─────────[#…]
+       │  │ Valid?  │──no───▶│ Show error  │
+       │  │         │        └─────────────┘
+   271 ┤  ╰─────────╯
+       │      yes
+       │       ▼
+       │╭#3───────────╮
+       ││ Save record │
+   386 ┤╰─────────────╯
+each shape has its #ID in its top edge; diagrand describe says the rest
+```
+
 ## What `check` looks for
 
 The checks are the tool's substitute for eyesight, so they are a first-class
@@ -312,7 +411,7 @@ wrapper, because commands and results are already typed and serialisable.
 1. `info`, `describe`, `raw`, `graph`: these need only the file format and model.
 2. `render` to PNG: needs shapes, lines and text rendering.
 3. `add`, `connect`, `set`, `apply`, relative placement: needs the command layer.
-4. `check`, `relations`, `sketch`.
+4. `check`, `relations`, `sketch`. *Built.*
 5. `build` from DOT, `layout`.
 6. `--live`, then MCP.
 

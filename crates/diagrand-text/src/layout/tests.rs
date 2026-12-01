@@ -1309,6 +1309,35 @@ fn a_line_goes_as_far_down_as_it_is_sent() {
 }
 
 #[test]
+fn a_word_too_long_for_a_line_is_broken_and_does_not_stick_out() {
+    // OmniGraffle breaks a word that no line has room for, where the line
+    // ends: a long name in a small circle goes onto several lines inside it.
+    let word = "Incomprehensibilities";
+    let text = format!("{word} of it");
+    for font in ["HelveticaNeue", "Courier", "DejaVuSans"] {
+        for size in [9.0, 16.0, 31.0] {
+            let options = |width: Option<f64>| LayoutOptions {
+                max_width: width,
+                default_font: font.to_owned(),
+                default_size: size,
+                ..options()
+            };
+            let whole = set_plain(word, &options(None)).width;
+            let width = whole / 2.5;
+            let broken = set_plain(&text, &options(Some(width)));
+            assert!(broken.lines.len() >= 3, "{font} {size}: {:?}", broken.lines);
+            for line in &broken.lines {
+                assert!(line.width <= width + 0.5, "{font} {size}: {line:?}");
+            }
+            assert!(broken.width <= width + 0.5);
+            // A word that a line does have room for is left whole.
+            let roomy = set_plain(&text, &options(Some(whole + 1.0)));
+            assert!(text[roomy.lines[0].range.clone()].starts_with(word));
+        }
+    }
+}
+
+#[test]
 fn a_line_that_does_not_fit_moves_down_to_where_it_does() {
     // One long word, and room that grows down the page: 4 points more for
     // every point down. In several fonts, since their lines are of
