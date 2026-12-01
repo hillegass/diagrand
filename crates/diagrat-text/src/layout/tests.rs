@@ -1311,25 +1311,50 @@ fn a_line_goes_as_far_down_as_it_is_sent() {
 #[test]
 fn a_line_that_does_not_fit_moves_down_to_where_it_does() {
     // One long word, and room that grows down the page: 4 points more for
-    // every point down.
+    // every point down. In several fonts, since their lines are of
+    // different heights and the first guess at a line's height is right
+    // for only some of them. (A font that is not installed is replaced,
+    // which is as good a font as any for this.)
     let word = "Incomprehensibilities";
-    let natural = set_plain(word, &options());
-    let needed = natural.width;
     let text = AttributedText::plain(format!("{word} of it"));
-    let layout = fonts().layout_in(&text, &wrapped(1000.0), &mut |top, _| Place {
-        top,
-        x: 0.0,
-        width: 20.0 + top * 4.0,
-    });
-    check(&text.text, &layout);
-    let first = &layout.lines[0];
-    // The word is whole, on a line with room for it, and no lower than it
-    // had to go by more than a couple of lines.
-    assert!(text.text[first.range.clone()].starts_with(word));
-    let room = 20.0 + first.top * 4.0;
-    assert!(first.width <= room + 0.5, "{first:?} in {room}");
-    let least = (needed - 20.0) / 4.0;
-    assert!(first.top >= least - 0.5 && first.top < least + 2.5 * natural.height);
+    for font in [
+        "HelveticaNeue",
+        "Courier",
+        "Georgia",
+        "Menlo-Regular",
+        "DejaVuSans",
+    ] {
+        for size in [9.0, 16.0, 31.0] {
+            let options = |width: Option<f64>| LayoutOptions {
+                max_width: width,
+                default_font: font.to_owned(),
+                default_size: size,
+                ..options()
+            };
+            let natural = set_plain(word, &options(None));
+            let needed = natural.width;
+            let layout = fonts().layout_in(&text, &options(Some(1000.0)), &mut |top, _| Place {
+                top,
+                x: 0.0,
+                width: 20.0 + top * 4.0,
+            });
+            check(&text.text, &layout);
+            let first = &layout.lines[0];
+            // The word is whole, on a line with room for it, and no lower
+            // than it had to go by more than a couple of lines.
+            assert!(text.text[first.range.clone()].starts_with(word));
+            let room = 20.0 + first.top * 4.0;
+            assert!(
+                first.width <= room + 0.5,
+                "{font} {size}: {first:?} in {room}"
+            );
+            let least = (needed - 20.0) / 4.0;
+            assert!(
+                first.top >= least - 0.5 && first.top < least + 2.5 * natural.height,
+                "{font} {size}: {first:?}, at least {least}"
+            );
+        }
+    }
 
     // Where there is never more room, the word stays where it was put and
     // spills.

@@ -792,7 +792,14 @@ impl Fonts {
                     for attempt in 0..MAX_ATTEMPTS {
                         let better = if (tall - asked).abs() > 0.25 {
                             asked = tall;
-                            ask(from, tall)
+                            let again = ask(from, tall);
+                            if again == place {
+                                // A line of its true height has the same
+                                // room. It need not be set again for that,
+                                // but it may still not fit there.
+                                continue;
+                            }
+                            again
                         } else if long > place.width + 0.5 {
                             let step = (tall / 4.0).max(1.0) * (1.0 + f64::from(attempt) / 8.0);
                             from = place.top + step;

@@ -7,7 +7,7 @@ understand a diagram without seeing it.
 
 It is early. The headless part exists: every kind of OmniGraffle document
 can be read, inspected and drawn from the command line, and written back with
-nothing lost. The window is a viewer so far, and nothing can be edited yet.
+nothing lost. The window is a viewer so far; editing has begun on the command line.
 
 ## What works today
 
@@ -20,7 +20,7 @@ nothing lost. The window is a viewer so far, and nothing can be edited yet.
 | Losing nothing | A document that is opened and saved comes back identical, including everything diagrat does not yet understand |
 | The `diagrat` tool | `info`, `describe`, `graph`, `raw` and `render` |
 | The window | `diagrat-app [FILE]` shows a canvas with its grid and rulers, beside a list of its canvases and layers, each document in its own window; drag or scroll to move it, hold Control or Command and scroll to magnify. Menus and keyboard shortcuts open another document, export the canvas as PNG, SVG or PDF, change the magnification and switch canvases. On a Mac the menus are in the system's menu bar; elsewhere they are in the window. |
-| Undo and redo | The mechanism, with three commands so far |
+| Changing documents | `diagrat move`, `resize` and `set`: positions, sizes, fills, strokes, arrowheads, text and more. Attached lines and their labels follow, and the document is written back with everything else as it was. Every change can be undone exactly. |
 
 Not drawn yet: the fancier fills and strokes (stipple and marker fills,
 hand-drawn strokes), and vector images other than PDF. `render` lists
@@ -53,7 +53,14 @@ diagrat describe FILE [--canvas NAME]   every canvas, layer and object
 diagrat graph FILE [--canvas N] [--dot] the shapes that lines connect, and the lines
 diagrat raw FILE [KEYPATH] [--json]     the property list underneath
 diagrat render FILE -o OUT.png|.svg|.pdf  a picture of a canvas
+diagrat move FILE '#3' @start --by 40,0   move objects; lines and labels follow
+diagrat resize FILE '#3' --width 200      give shapes or groups a new size
+diagrat set FILE '#3' fill.color=#DAE8FC text="Done"   set properties
+diagrat properties                        what set takes; also: shapes, arrows
 ```
+
+`move`, `resize` and `set` change FILE in place; `-o OUT` writes elsewhere and `--dry-run`
+only says what would change.
 
 `describe` lists objects back to front, each with the `#ID` and `@name` used
 to refer to it:

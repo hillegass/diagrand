@@ -353,12 +353,25 @@ pub struct Line {
     /// The route OmniGraffle saved with the line, before it is cut back at the
     /// shapes it joins. This is a cache of what the rest of the line implies,
     /// and is not written from here: whoever changes a line, or moves what it
-    /// is attached to, must clear it.
+    /// is attached to, must drop it with [`Line::forget_route`].
     pub stored_path: Option<BezPath>,
+    /// Set when the saved route was dropped, so that the file's copy of it
+    /// is not written back. Use [`Line::forget_route`] to drop a route.
+    pub route_forgotten: bool,
     /// What the first point is attached to: the source of a connection.
     pub tail: Option<Connection>,
     /// What the last point is attached to: the destination.
     pub head: Option<Connection>,
+}
+
+impl Line {
+    /// Drops the route that was saved with the line, because the line or
+    /// something it is attached to has changed. The line is then routed
+    /// afresh wherever its route is wanted, and written without one.
+    pub fn forget_route(&mut self) {
+        self.stored_path = None;
+        self.route_forgotten = true;
+    }
 }
 
 /// A group of graphics, or the cells of a table.
@@ -865,6 +878,7 @@ impl Graphic {
                 points: raw::list(dict, "Points", raw::as_point).unwrap_or_default(),
                 control_points: raw::list(dict, "ControlPoints", raw::as_point).unwrap_or_default(),
                 stored_path: raw::path(dict, "LogicalPath"),
+                route_forgotten: false,
                 tail: raw::dictionary(dict, "Tail").map(Connection::parse),
                 head: raw::dictionary(dict, "Head").map(Connection::parse),
             }),
@@ -1000,10 +1014,12 @@ impl Graphic {
             GraphicKind::Line(line) => {
                 written.child("Tail", line.tail.as_ref().and_then(Connection::write));
                 written.child("Head", line.head.as_ref().and_then(Connection::write));
-                if written.changed {
-                    // The routed path is a cache of what the fields imply.
-                    // Until diagrat can route lines itself, a line that has
-                    // changed is written without one rather than with a stale one.
+                if written.changed || line.route_forgotten {
+                    // The routed path is a cache of what the fields imply,
+                    // and it is not written from here. A line that has
+                    // changed, or whose route was dropped because something
+                    // it is attached to changed, is written without one
+                    // rather than with a stale one.
                     written.dict.remove("LogicalPath");
                 }
             }

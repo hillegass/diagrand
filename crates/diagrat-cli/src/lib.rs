@@ -11,6 +11,8 @@
 //! [`run`] is the whole program, so tests can call it without a process.
 
 mod describe;
+mod discover;
+mod edit;
 mod graph;
 mod info;
 mod raw;
@@ -26,7 +28,7 @@ use clap::{Parser, Subcommand};
 use diagrat_format::graffle::{GraffleFile, read_graffle_file};
 use diagrat_model::{Canvas, Document, Loaded};
 
-/// Read and inspect OmniGraffle documents.
+/// Read, inspect, draw and change OmniGraffle documents.
 #[derive(Parser)]
 #[command(name = "diagrat", version, about, max_term_width = 100)]
 struct Cli {
@@ -109,6 +111,97 @@ enum Command {
         #[arg(long)]
         hidden_layers: bool,
     },
+    /// Move objects. Lines attached to them follow, and so do the labels on those lines.
+    ///
+    /// OBJECTS are named as #ID or @name, such as '#3' or @start; several can be given, or
+    /// joined with commas ('#3,#4'). A group moves with everything in it. The document is
+    /// written back in place unless -o names another file.
+    Move {
+        file: PathBuf,
+        /// The objects to move: '#ID' or @name. Quote # in a shell.
+        #[arg(required = true, value_name = "OBJECTS")]
+        objects: Vec<String>,
+        /// How far to move, as DX,DY in points. X grows to the right and Y downward.
+        #[arg(
+            long,
+            value_name = "DX,DY",
+            allow_hyphen_values = true,
+            conflicts_with = "to"
+        )]
+        by: Option<String>,
+        /// Where to move to, as X,Y: the top left corner of the box around the objects goes there.
+        #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
+        to: Option<String>,
+        #[command(flatten)]
+        write: WriteOptions,
+    },
+    /// Give shapes, groups or tables a new width, height or both.
+    ///
+    /// The top left corner stays where it is unless --centered is given. What is inside a
+    /// group is scaled with it. Lines attached to what is resized follow.
+    Resize {
+        file: PathBuf,
+        /// The objects to resize: '#ID' or @name. Quote # in a shell.
+        #[arg(required = true, value_name = "OBJECTS")]
+        objects: Vec<String>,
+        /// The new width, in points.
+        #[arg(long, value_name = "POINTS")]
+        width: Option<f64>,
+        /// The new height, in points.
+        #[arg(long, value_name = "POINTS")]
+        height: Option<f64>,
+        /// Keep the middle where it is, instead of the top left corner.
+        #[arg(long)]
+        centered: bool,
+        #[command(flatten)]
+        write: WriteOptions,
+    },
+    /// Set properties of objects: fill, stroke, text and the rest, each as name=value.
+    ///
+    /// diagrat properties lists the properties. A matter of style set on a group is set on
+    /// everything in it. Text is replaced whole, in the style of its first character.
+    Set {
+        file: PathBuf,
+        /// The objects ('#ID' or @name) and the properties (name=value), in any order.
+        #[arg(required = true, value_name = "OBJECTS and NAME=VALUE")]
+        arguments: Vec<String>,
+        #[command(flatten)]
+        write: WriteOptions,
+    },
+    /// List the properties that set takes, or say more about one.
+    Properties {
+        /// One property, such as fill.color.
+        name: Option<String>,
+    },
+    /// List the names of the built-in shapes.
+    Shapes,
+    /// List the names of the arrowheads.
+    Arrows,
+}
+
+/// What every command that changes a document accepts.
+#[derive(clap::Args)]
+struct WriteOptions {
+    /// The canvas, by position (1 is the first) or by title. The first if not given.
+    #[arg(long, value_name = "CANVAS")]
+    canvas: Option<String>,
+    /// Write the changed document here, and leave FILE as it is.
+    #[arg(short, long, value_name = "OUT")]
+    output: Option<PathBuf>,
+    /// Say what would change, and write nothing.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+impl WriteOptions {
+    fn target<'a>(&'a self, file: &'a Path) -> edit::Target<'a> {
+        edit::Target {
+            file,
+            canvas: self.canvas.as_deref(),
+            output: self.output.as_deref(),
+            dry_run: self.dry_run,
+        }
+    }
 }
 
 /// Why a command stopped, with advice on what to do instead.
@@ -206,6 +299,42 @@ pub fn run(
             },
             &mut listing,
         ),
+        Command::Move {
+            file,
+            objects,
+            by,
+            to,
+            write,
+        } => edit::run_move(
+            &write.target(file),
+            objects,
+            by.as_deref(),
+            to.as_deref(),
+            &mut listing,
+        ),
+        Command::Resize {
+            file,
+            objects,
+            width,
+            height,
+            centered,
+            write,
+        } => edit::run_resize(
+            &write.target(file),
+            objects,
+            *width,
+            *height,
+            *centered,
+            &mut listing,
+        ),
+        Command::Set {
+            file,
+            arguments,
+            write,
+        } => edit::run_set(&write.target(file), arguments, &mut listing),
+        Command::Properties { name } => discover::run_properties(name.as_deref(), &mut listing),
+        Command::Shapes => discover::run_shapes(&mut listing),
+        Command::Arrows => discover::run_arrows(&mut listing),
     };
 
     let result = result.and_then(|()| Ok(output.write_all(listing.as_bytes())?));

@@ -27,11 +27,22 @@ macOS implementation, and an in-memory one for tests.
 
 ### Where the Linux build stands
 
-Nothing here has yet run on Linux. What has been done on the Mac:
+The first CI run (1 December 2026) was the first build on Linux. On Ubuntu
+the whole workspace compiled, tests and all, and passed the format check and
+the lints. The tests of every crate that ran passed but one, and that one was
+a real fault that Linux's fonts exposed and the Mac's default font had
+hidden: text in a shape did not move down to find room when its font's lines
+were not as tall as first guessed. It is fixed, and the test now tries
+several fonts and sizes. The run stopped at that failure, so the tests of
+`diagrat-ui-kit` have still not run on Linux; the workflow now runs every
+crate's tests whatever fails. Nobody has yet opened the window on a Linux
+desktop.
+
+What was done on the Mac beforehand:
 
 - The whole workspace type-checks for `x86_64-unknown-linux-gnu` (`cargo check --workspace --target x86_64-unknown-linux-gnu`), which exercises the code that exists only off the Mac: the in-window menu bar in place of the system's, Control as the primary modifier.
 - The in-window menu bar, which is what Linux will show, is tested on the Mac in the headless harness, and `DIAGRAT_MENUS=window` shows it in a real window there.
-- A CI workflow (`.github/workflows/ci.yml`) builds, lints and tests on Ubuntu and macOS at every push to `master`. Its first run will be the first Linux build and test run; until it has passed, treat Linux as unverified.
+- A CI workflow (`.github/workflows/ci.yml`) builds, lints and tests on Ubuntu and macOS at every push to `master`. Until a run has passed on Ubuntu, treat Linux as unverified.
 
 To build on Linux: `pkg-config` and the fontconfig development package are needed at build time (Fontique links fontconfig); the Wayland, X11 and xkbcommon libraries are loaded at run time. Checking from a Mac needs a stand-in `pkg-config` that answers `-lfontconfig`, since nothing is linked; tests cannot be type-checked that way, because the test harness pulls in a C library that wants a Linux C compiler.
 

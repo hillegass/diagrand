@@ -6,13 +6,17 @@
 //! inverse.
 //!
 //! Every edit is a [`Command`]: plain data that a menu item, a gesture or a
-//! command line can each produce. Only a few exist so far. Commands that move
-//! or reshape graphics wait until lines can be re-routed to follow.
+//! command line can each produce. Only a few exist so far. A command that
+//! moves or reshapes graphics also settles the canvas: the lines attached to
+//! what moved are aimed again and their labels follow (`arrange`).
 
 use std::fmt;
 use std::sync::Arc;
 
-use diagrat_model::{Canvas, Document};
+use diagrat_model::{Canvas, Document, Rect, Vec2};
+
+use crate::arrange::{self, Effect};
+use crate::properties::{self, Value};
 
 /// One edit to a document.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,13 +40,85 @@ pub enum Command {
         graphic: i64,
         notes: Option<String>,
     },
+    /// Moves graphics by a distance. Lines attached to them follow, and so
+    /// do the labels on those lines. A graphic inside a group that is also
+    /// named moves with its group, once.
+    Move {
+        canvas: usize,
+        /// The IDs of the graphics.
+        graphics: Vec<i64>,
+        by: Vec2,
+    },
+    /// Gives a shape, a group or a table new bounds: a new place, a new
+    /// size, or both. What is inside a group is moved and scaled with it.
+    /// Lines and labels follow as for [`Command::Move`].
+    SetBounds {
+        canvas: usize,
+        graphic: i64,
+        bounds: Rect,
+    },
+    /// Sets a property, by its name in the table of properties
+    /// ([`crate::properties`]), on graphics. A matter of style set on a
+    /// group is set on everything in it that it applies to. Whatever
+    /// depends on the change follows: lines, labels.
+    Set {
+        canvas: usize,
+        graphics: Vec<i64>,
+        property: String,
+        value: Value,
+    },
 }
 
 /// Why a command could not be applied. The document is left as it was.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandError {
-    NoSuchCanvas { canvas: usize, count: usize },
-    NoSuchGraphic { canvas: usize, graphic: i64 },
+    NoSuchCanvas {
+        canvas: usize,
+        count: usize,
+    },
+    NoSuchGraphic {
+        canvas: usize,
+        graphic: i64,
+    },
+    /// The graphic is locked, or (`layer`) is on a locked layer.
+    Locked {
+        canvas: usize,
+        graphic: i64,
+        layer: bool,
+    },
+    /// The graphic is the label of a line, and goes where its line goes.
+    IsLabel {
+        canvas: usize,
+        graphic: i64,
+        line: i64,
+    },
+    /// The graphic is a line, which has no size of its own to set.
+    NotSizable {
+        canvas: usize,
+        graphic: i64,
+    },
+    /// The graphic is of a kind diagrat does not know.
+    UnknownKind {
+        canvas: usize,
+        graphic: i64,
+        class: String,
+    },
+    /// The property is not one this graphic has, nor anything in it.
+    DoesNotApply {
+        canvas: usize,
+        graphic: i64,
+        property: &'static str,
+        /// What the property does apply to, in words.
+        applies: &'static str,
+    },
+    /// There is no property of this name. `near` holds the names nearest
+    /// to it.
+    NoSuchProperty {
+        property: String,
+        near: Vec<&'static str>,
+    },
+    /// A value the command was given cannot be used. The text says why.
+    BadValue(String),
 }
 
 impl fmt::Display for CommandError {
@@ -56,6 +132,41 @@ impl fmt::Display for CommandError {
             Self::NoSuchGraphic { canvas, graphic } => {
                 write!(f, "there is no graphic #{graphic} on canvas {}", canvas + 1)
             }
+            Self::Locked {
+                graphic,
+                layer: false,
+                ..
+            } => write!(f, "graphic #{graphic} is locked"),
+            Self::Locked {
+                graphic,
+                layer: true,
+                ..
+            } => write!(f, "graphic #{graphic} is on a locked layer"),
+            Self::IsLabel { graphic, line, .. } => write!(
+                f,
+                "graphic #{graphic} is the label of line #{line} and goes where the line goes"
+            ),
+            Self::NotSizable { graphic, .. } => write!(
+                f,
+                "graphic #{graphic} is a line, which has no size of its own"
+            ),
+            Self::UnknownKind { graphic, class, .. } => write!(
+                f,
+                "graphic #{graphic} is of a kind diagrat does not know ({class:?})"
+            ),
+            Self::DoesNotApply {
+                graphic,
+                property,
+                applies,
+                ..
+            } => write!(
+                f,
+                "graphic #{graphic} has no {property}: that is a property of {applies}"
+            ),
+            Self::NoSuchProperty { property, .. } => {
+                write!(f, "there is no property called {property:?}")
+            }
+            Self::BadValue(why) => f.write_str(why),
         }
     }
 }
@@ -187,8 +298,68 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             &mut report,
             |graphic| &mut graphic.notes,
         )?,
+        Command::Move {
+            canvas,
+            graphics,
+            by,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (moved, changed) = arrange::move_graphics(on, *canvas, graphics, *by)?;
+            let followed = arrange::settle(on, &changed);
+            record(&mut report, *canvas, moved, followed);
+        }
+        Command::SetBounds {
+            canvas,
+            graphic,
+            bounds,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (resized, changed) = arrange::set_bounds(on, *canvas, *graphic, *bounds)?;
+            let followed = arrange::settle(on, &changed);
+            record(&mut report, *canvas, resized, followed);
+        }
+        Command::Set {
+            canvas,
+            graphics,
+            property,
+            value,
+        } => {
+            canvas_at(document, *canvas)?;
+            let found = properties::find(property).ok_or_else(|| CommandError::NoSuchProperty {
+                property: property.clone(),
+                near: properties::suggestions(property),
+            })?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            found.check(value, on).map_err(CommandError::BadValue)?;
+            let (set, followed) = properties::apply(on, *canvas, graphics, found, value)?;
+            record(&mut report, *canvas, set, followed);
+        }
     }
     Ok(report)
+}
+
+/// Adds to a report what a command did, and what followed from it. A line
+/// that was itself moved is reported once, as moved.
+fn record(report: &mut ChangeReport, canvas: usize, done: Vec<Effect>, followed: Vec<Effect>) {
+    let direct: Vec<i64> = done
+        .iter()
+        .filter(|effect| effect.property == "position")
+        .map(|effect| effect.graphic)
+        .collect();
+    let followed = followed
+        .into_iter()
+        .filter(|effect| !direct.contains(&effect.graphic));
+    for effect in done.into_iter().chain(followed) {
+        report.changes.push(Change {
+            canvas,
+            graphic: Some(effect.graphic),
+            property: effect.property,
+            before: Some(effect.before),
+            after: Some(effect.after),
+        });
+    }
 }
 
 fn canvas_at(document: &Document, canvas: usize) -> Result<&Canvas, CommandError> {

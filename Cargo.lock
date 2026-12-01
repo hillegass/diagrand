@@ -924,6 +924,7 @@ dependencies = [
  "diagrat-corpus",
  "diagrat-engine",
  "diagrat-format",
+ "diagrat-geom",
  "diagrat-model",
  "diagrat-render",
  "diagrat-text",
@@ -939,8 +940,10 @@ version = "0.1.0"
 dependencies = [
  "diagrat-corpus",
  "diagrat-format",
+ "diagrat-geom",
  "diagrat-model",
  "diagrat-text",
+ "kurbo",
 ]
 
 [[package]]

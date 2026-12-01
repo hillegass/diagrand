@@ -25,11 +25,11 @@ These are the owner's decisions. Do not reopen them.
 |---|---|
 | `crates/diagrat-format` | Plists and containers: zip, package, flat; XML, binary, gzip. Writes all but packages. Atomic saves. Size caps. |
 | `crates/diagrat-model` | The typed document. `raw.rs` is the heart: read it before touching the model. |
-| `crates/diagrat-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), and layout with Parley into positioned glyphs (`layout`): in a rectangle, or line by line in whatever room a shape's outline leaves (`layout_in`). Symbols the named font lacks get a font that has them. |
+| `crates/diagrat-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), text in one style back to RTF (`rtf_write`), and layout with Parley into positioned glyphs (`layout`): in a rectangle, or line by line in whatever room a shape's outline leaves (`layout_in`). Symbols the named font lacks get a font that has them. |
 | `crates/diagrat-geom` | Geometry: `shapes` (every built-in outline, drawn by us), `arrows`, `lines` (aim, route, cut, arrowheads, labels), `frame` (rotation, flips, magnets), `path`. |
 | `crates/diagrat-render` | `build` (canvas to display list), `svg`, `raster` (PNG through `vello_cpu`), `pdf` (through `krilla`), `text` (the `TextPainter` hook and `ShapeText`), `image` (decoding PNG, JPEG and TIFF from a document and painting the first page of a PDF through `hayro`, with size caps, and converting from the file's colour profile to sRGB), `color` (fill, stroke and shadow colours from whatever space they name to sRGB). |
-| `crates/diagrat-engine` | `graph` (connections as a graph) and `session` (commands, snapshot undo and redo). |
-| `crates/diagrat-cli` | The `diagrat` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`), `render` (PNG, SVG, PDF). `run()` in `lib.rs` is the whole program and returns the exit status. |
+| `crates/diagrat-engine` | `graph` (connections as a graph), `session` (commands, snapshot undo and redo), `arrange` (moving and resizing, and settling the lines and labels that depend on what moved), `properties` (the table of what can be set by name), `save` (an edited document back into its file). |
+| `crates/diagrat-cli` | The `diagrat` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`), `render` (PNG, SVG, PDF), in `edit.rs` the commands that change a document (`move`, `resize`, `set`), and in `discover.rs` those that say what the tool knows (`properties`, `shapes`, `arrows`). `run()` in `lib.rs` is the whole program and returns the exit status. |
 | `crates/diagrat-ui-kit` | Widgets the toolkit lacks, knowing nothing of diagrams: `command` (menus and shortcuts as data, no toolkit types), `shortcuts` (the root widget that turns unwanted keys into commands), `menu_bar` (a menu bar in the window, for Linux), `native` (the same menus in the system's menu bar on macOS, through `muda`). |
 | `crates/diagrat-app` | The window, on Xilem `main` at a pinned commit: `replay` (display list to the toolkit's painter), `canvas` (the Masonry widget that owns pan and zoom and paints the rulers, and its Xilem view), `ruler` (where a ruler's marks fall), `work` (reading, drawing, exporting and waiting on file dialogs, away from the window), `main` (the window: commands, menus, canvas and layer lists). With `diagrat-ui-kit`, the only crates that may depend on Xilem, Masonry, winit or wgpu. |
 | `crates/diagrat-corpus` | Test-only: finds the test documents. |
@@ -83,7 +83,7 @@ Rules that follow, each learned the hard way or nearly:
 - **Reading never fails.** A missing or malformed key leaves the field at its default and stays in the source. Only "not a document at all" and the old single-canvas layout are errors.
 - **A child key is taken from the source only if its value has the expected type.** A `Style` that is a string stays where it is.
 - **Three kinds of source:** `New` (made by diagrat; written canonically in full), `Absent` (the file had no such dictionary; written only if it changes), `Read`.
-- **Caches are dropped when stale, not regenerated yet:** a changed line loses `LogicalPath`; changed text loses `RTFD`; a changed colour loses `archive`.
+- **Caches are dropped when stale, not regenerated yet:** a changed line loses `LogicalPath`; changed text loses `RTFD`; a changed colour loses `archive`. A line whose own fields did not change but whose route did (something it is attached to moved) must be told with `Line::forget_route`, which also keeps the file's `LogicalPath` from being written back. A picture of the document in the file (`!Preview`, `preview.jpeg`) is left out once the document differs (`engine::save::file_for`).
 - Dictionary equality in the `plist` crate ignores key order. `Source` sorts its list of taken keys for the same reason.
 - Our own `Rect` is origin and size, not Kurbo's two corners, so a width survives a move.
 
@@ -112,7 +112,7 @@ Full account in `Plan/research/reverse-oracle.md`. The essentials:
 - An image is stretched, or tiled (`TiledImage`), or at a manual size (`ManualSizeImage` with a `Scale` or an `Offset` beside it; without either OmniGraffle stretches it, even where it wrote the key itself, so always write the scale): at its own size times `Scale` (one if absent), in the middle of the shape unless an `Offset` moves it. An offset of 1 puts the image just outside the shape, to the right or upward, and counts for no more than 1. Tiles are laid from where the single image would be. These are OmniGraffle's rules, measured from `corpus/probes/images2.graffle` and `image-offsets2` and `3`.
 - A PDF image is painted by `hayro` inside caps on its size, but not on its time.
 - The display list says what it could not draw (`Omissions`), and `render` prints it. Keep that honest when adding a feature half way.
-- `render`'s text depends on the machine's fonts, so no test compares text pixels or SVG text positions. Everything else about a picture is tested with `NoText`.
+- `render`'s text depends on the machine's fonts, so no test compares text pixels or SVG text positions. A test of text layout should also hold for whatever font the machine has: try several fonts and sizes, as `a_line_that_does_not_fit_moves_down_to_where_it_does` does. A fault there was hidden on the Mac by the default font and found by Linux. Everything else about a picture is tested with `NoText`.
 - A flat document saved by OmniGraffle holds a JPEG of its first canvas under `!Preview`, cropped to the objects, about 2.8 pixels to the point. That is the picture oracle: extract it to the scratch folder and compare with `diagrat render`. A zipped document's `preview.jpeg` may instead show only what was in OmniGraffle's window, magnified more: find the scale and the place from a shape's own outline in the picture, not from the canvas, and measure with a script (Pillow is installed) and not by eye. Few of OmniGraffle's bundled documents carry one.
 
 ## The window
@@ -146,6 +146,16 @@ a test (`crates/diagrat-engine/tests/reverse_oracle.rs`).
 writes `flow.graffle` changes, the pair must be made again by hand; a test
 fails until it is.
 
+## Changing documents
+
+- An edit is a `Command` applied to a `Session` (`crates/diagrat-engine/src/session.rs`). It returns a `ChangeReport`, and is one undo step if it changed anything. Undo is a snapshot, so no command needs an inverse.
+- **A command that changes geometry must settle the canvas afterwards** (`arrange::settle`, given the IDs of every graphic whose geometry changed): lines attached to them are aimed again, their saved routes dropped, and their labels moved to where the line now carries them. `Command::Move` and `Command::SetBounds` show the pattern; a new geometric command follows it.
+- What a line stores for an attached end is the start or end of `diagrat_geom::logical_path`: the middle of the shape, a magnet, or for an orthogonal line the point on the outline.
+- **A new settable property is one entry in `PROPERTIES`** (`properties.rs`): its name, kind, what it applies to, a getter and a setter. The setter returns whether lines must be settled. `set`, `properties` and the error messages follow from the entry; `every_property_takes_back_what_it_gives` checks it against real documents. Text properties rewrite the whole text in one style (`retext`).
+- A line's attached ends stay with their shapes when the line is moved; only free ends and middle points move.
+- `crates/diagrat-engine/tests/arrange.rs` holds the invariant worth keeping: moving everything on a canvas moves every route and label by the same distance.
+- In the CLI, an editing command opens an `Edit` (`edit.rs`), resolves objects with `resolve`, applies commands and calls `finish`, which prints the report and writes the file. Nothing is written on an error, on `--dry-run`, or when nothing changed.
+
 ## The command-line tool
 
 - Everything that comes from a document is quoted and escaped before it is printed: text, names, canvas titles, shape names, plist keys, file names. Use `text::quote`, `quote_limited` and `handle`. A test runs every command over `corpus/hostile/` and fails on any control or text-reordering character.
@@ -162,6 +172,7 @@ fails until it is.
 - `rustfmt` rewraps code, so text copied from an earlier edit may no longer match the file. Before a scripted replacement, look at the lines as they are now; and make a script check every pattern before it writes anything, or a failure half way leaves some files changed and others not.
 - `sips --cropOffset 0 0` crops from the centre, not the corner; use `1 1`. `sips -s format png file.pdf` rasterises a PDF, which is how PDF output was looked at.
 - To see OmniGraffle's picture of a flat document: the `!Preview` dictionary's `data` is a JPEG. For a zipped one it is the entry `preview.jpeg`. Write such pictures to the scratch folder, never into the repository.
+- In clap, `allow_hyphen_values` on a positional that takes several values swallows the options after it (`--dry-run` became an object's name). Use it only on options.
 - `env!("CARGO_TARGET_TMPDIR")` exists only in integration tests (`tests/*.rs`), not in unit tests inside a binary crate.
 
 ## Git
@@ -181,21 +192,25 @@ and home path, and for a picture of OmniGraffle's own shapes (see "Drawing").
 
 ## Where things stand
 
-Tier 0 and tier 1 are built. As of 1 December 2026, on the Mac: 362 tests
-pass, clippy and rustfmt are clean, and the workspace type-checks for Linux.
+Tier 0 and tier 1 are built, and tier 2 has begun: `diagrat move`, `resize`
+and `set`, on commands that settle lines and labels, with a table of 38
+properties. As of 1 December 2026, on the Mac: 394 tests pass, clippy and rustfmt are clean, and the
+workspace type-checks for Linux.
 
 What nobody has yet seen or done, and so is not verified:
 
 - The owner has used the menus and opened documents, and said the menus work well. Several documents at once, each in its own window, were built after that and have not been looked at: two windows were made by the program itself without error, and that is all that is known. In particular, whether the system's menus follow the window in front.
 - Exporting from the window.
-- Anything at all on Linux. The CI workflow has never run: it runs at the first push that includes it.
+- Linux beyond its first CI run. That run built and linted everything on Ubuntu and passed on macOS; one test failed on Ubuntu (a real fault in placing text, since fixed) and stopped the run before `diagrat-ui-kit`'s tests. The next push shows whether Ubuntu now passes. Nobody has opened the window on a Linux desktop.
 - What a shadow should look like; a colour with no named space. Each needs the owner and OmniGraffle (`Plan/17-roadmap.md`, "What to do next").
 
 Small things left undone on purpose: submenus and context menus in the kit;
 a marker on the rulers for the pointer; print; `cargo deny` in CI; PDF export
 keeping wide-gamut colours; vector images other than PDF.
 
-Then tier 2 begins with commands that move things (`Plan/17-roadmap.md`).
+Tier 2 continues in the order given in `Plan/17-roadmap.md`, "What to do
+next": have OmniGraffle check an edited document (`corpus/probes/moved.graffle`
+awaits its copy), then `add` and `connect`, `apply`, and `check`.
 
 ## What comes next
 

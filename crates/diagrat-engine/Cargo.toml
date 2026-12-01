@@ -9,6 +9,8 @@ license.workspace = true
 diagrat-format.workspace = true
 diagrat-model.workspace = true
 diagrat-text.workspace = true
+diagrat-geom.workspace = true
+kurbo.workspace = true
 
 [dev-dependencies]
 diagrat-corpus.workspace = true

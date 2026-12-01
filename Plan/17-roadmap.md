@@ -47,7 +47,7 @@ and M3. It is built:
 |---|---|
 | Read all container forms | Done |
 | Write zipped and flat documents; preserve unknown data | Done. Every installed document passes through unchanged. |
-| Undo and redo | Done as a mechanism: snapshots, with three commands (rename a canvas, name a graphic, set its note). Commands that move things wait for line routing. |
+| Undo and redo | Done: snapshots. Every command undoes exactly, those that move things included. |
 | `info`, `describe`, `graph`, `raw` | Done |
 
 The reverse-oracle spike has been run once, by hand: a document written from
@@ -115,10 +115,10 @@ with every failure explained.
 
 *Edit documents safely, without a GUI.*
 
-- `Command`, `Session`, snapshot undo, change reports, and `settle` (re-route, re-label, resize canvas).
-- The writer: sparse defaults, regenerated caches, previews; the RTF writer.
-- The property table.
-- CLI: `new`, `add`, `connect`, `set`, `move`, `resize`, `align`, `distribute`, `order`, `group`, `delete`, `duplicate`, `apply`, with relative placement and selectors.
+- `Command`, `Session`, snapshot undo, change reports, and `settle` (re-route, re-label, resize canvas). *Done* for moving and resizing: `Command::Move` and `Command::SetBounds`, after which every line attached to what changed is aimed again, the route OmniGraffle saved with it is dropped, and its labels follow (`crates/diagrat-engine/src/arrange.rs`). Growing a flexible canvas to fit is to do.
+- The writer: sparse defaults, regenerated caches, previews; the RTF writer. *The RTF writer is done for text in one style* (`diagrat-text/src/rtf_write.rs`); text of several styles, regenerated caches and previews are to do.
+- The property table. *Done*, with 38 properties (`crates/diagrat-engine/src/properties.rs`): each has a name, the kind of value it takes, what it applies to, and how it is read and set. `set`, `properties` and, later, the inspectors are driven by it. A test holds that every property takes back what it gives, on every graphic of four documents.
+- CLI: `new`, `add`, `connect`, `set`, `move`, `resize`, `align`, `distribute`, `order`, `group`, `delete`, `duplicate`, `apply`, with relative placement and selectors. *`move`, `resize` and `set` are done*, with `#ID` and `@name` addressing, `-o` and `--dry-run`; the rest is to do.
 - CLI: `check`, `relations`, `diff`, `styles`, `show`, `properties`.
 - The Claude Code skill and the first agent evaluation tasks.
 
@@ -206,13 +206,22 @@ Each item is independent and can be scheduled by demand:
 
 ## What to do next
 
-Tier 1 is built. Three things about it need a person, and then tier 2
-begins:
+Tier 1 is built, and tier 2 has begun with the commands that move things.
+
+Three things about tier 1 still need a person:
 
 1. **Look at the window.** The owner has used the menus and opened documents. Still unseen: several documents open at once, each in its own window, with the system's menu bar following the one in front; and exporting. They are tested as far as can be without a screen ([08-gui-shell-xilem.md](08-gui-shell-xilem.md)). `DIAGRAT_MENUS=window diagrat-app FILE` shows the menu bar Linux will have.
-2. **Run on Linux.** The first push runs the CI workflow, which is the first build and test run there ([15-platforms.md](15-platforms.md)). After that, someone should open the window on a Linux desktop.
-3. **Questions for OmniGraffle.** Export a picture of a canvas with shadows (the saved previews leave them out), to compare with ours; a colour with no named space could be checked the same way. The image probes have come back and are built on ([research/reverse-oracle.md](research/reverse-oracle.md)); nothing about images is left open.
-4. **Commands that move things** (tier 2). The stored end of an attached line is the centre or magnet of its shape, and the router now exists for the rest: `move`, `resize` and their undo, with lines and labels following.
+2. **Run on Linux.** The CI workflow builds and tests there at every push ([15-platforms.md](15-platforms.md)). After its first run passes, someone should open the window on a Linux desktop.
+3. **Questions for OmniGraffle.** Export a picture of a canvas with shadows (the saved previews leave them out), to compare with ours; a colour with no named space could be checked the same way.
+
+Tier 2, in the order planned ([14-cli-for-claude.md](14-cli-for-claude.md), "Build order"):
+
+1. **Have OmniGraffle check an edited document.** `corpus/probes/moved.graffle` is the flow document after four edits by `diagrat move` and `resize`. Opened and saved in OmniGraffle as `moved2.graffle`, it shows whether OmniGraffle puts the lines and labels where diagrat did.
+2. **`set`** is done: fill, stroke, text and the other properties, from one property table that the inspectors will also use.
+3. **`add` and `connect`**, with relative placement (`--right-of`, `--below`), then `delete`, `duplicate`, `group`, `order`.
+4. **`apply`**: many commands, one write.
+5. **`check`, `relations`, `sketch`**: the tool's substitute for eyesight.
+6. Selection, moving and resizing in the window, on the same commands.
 
 ## Keeping score
 

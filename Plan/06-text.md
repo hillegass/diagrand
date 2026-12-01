@@ -30,8 +30,14 @@ macOS, Linux and Windows, and `render` says which were used and how many
 characters no font had. Ordinary writing is left to the system's own choice
 of fallback. And text that fills a shape follows its outline (below).
 
+Text in one style is written back as RTF (`rtf_write.rs`): one font, size,
+colour and alignment, everything outside ASCII as UTF-16 escapes, and nothing
+in a font's name able to break the document. `diagrat set` uses it for `text`,
+`font`, `font.size`, `text.color` and `text.align`, each of which rewrites
+the whole text in the style of its first character.
+
 Not done: tab stops; a table of substitutes for missing fonts, which all
-become a sans-serif; writing RTF; editing. Nothing has been checked on Linux, where Fontique needs
+become a sans-serif; writing text of several styles; editing in the window. Nothing has been checked on Linux, where Fontique needs
 fontconfig, and line heights, superscripts and paragraph spacing follow
 guesses at Cocoa's rules that no picture has yet confirmed.
 
@@ -84,6 +90,45 @@ paragraph attributes.
 It supports the operations editing needs: insert, delete, replace a range, set
 an attribute over a range, and query attributes at a position.
 
+#### Why the model is ours, and how Parley is given it
+
+Parley has no attributed string. (Checked against Parley 0.13, the version
+diagrat builds with.) An application keeps its text and styles in whatever
+form it likes and hands them to Parley each time a layout is built. Parley
+offers three ways to hand them over, and each suggests a way of keeping them:
+
+| Parley's builder | What it is given | The form it suggests |
+|---|---|---|
+| `RangedBuilder` | A string, default properties, then one property over a range of bytes at a time | A string and a flat list of (property, range); ranges may overlap and later ones win |
+| `StyleRunBuilder` | A table of whole styles, then runs that each name one of them | A string and runs that do not overlap, each with a complete style: closest to Cocoa's `NSAttributedString` |
+| `TreeBuilder` | Spans opened and closed around pieces of text, nested | A tree of spans, as in HTML |
+
+A property is a variant of Parley's `StyleProperty` (font family, size,
+weight, underline, brush, letter spacing and the rest). Ranges are byte
+offsets into UTF-8.
+
+What applications built on Parley do with this:
+
+- A simple text widget keeps a string and one set of styles for all of it. Masonry's label does, and so does Parley's own `PlainEditor`, which is why editing with it is editing in a single style.
+- An application with rich text defines its own type, text and ranges, and replays it into a builder at every layout. There is no type that everyone shares. (Parley's repository is believed to hold newer, experimental crates for a reusable attributed text; they are not in the releases diagrat uses, and their state has not been checked.)
+
+Diagrat is of the second kind, for two reasons beyond there being nothing to
+borrow. Its text comes from RTF and must go back to RTF, so the model has to
+hold what RTF says (fonts by PostScript name, colours in their own colour
+spaces, Cocoa's paragraph settings) and not only what Parley can draw. And
+the headless core must be able to read, change and write text with no layout
+engine in sight.
+
+`AttributedText` is runs that do not overlap, each with complete attributes,
+and one entry for each paragraph. It is given to Parley through
+`StyleRunBuilder`, one style for each run, a paragraph at a time
+(`layout.rs`).
+
+Two things follow for editing:
+
+- **Parley keeps nothing between layouts.** A layout is built afresh from the text and its styles after every change. Nothing in Parley moves a range when text is put in or taken out: keeping runs and paragraphs in step with the text is the job of `AttributedText`'s editing operations, and must be exact, since a range that ends inside a character is an error waiting for the next layout.
+- **`PlainEditor` cannot be stretched to rich text.** It can be reused for stage 1 of editing below, and its cursor and selection types work on any layout; but stage 2 needs our own editor over `AttributedText`.
+
 ### 2. RTF reader and writer
 
 Scoped to the dialect Cocoa writes, which the corpus shows is small:
@@ -108,7 +153,7 @@ dropped when the text is edited ([03-file-format.md](03-file-format.md)).
 
 ### 3. Layout
 
-`AttributedText` is handed to Parley as ranged style properties. Parley
+`AttributedText` is handed to Parley as runs of whole styles (above). Parley
 provides shaping, bidirectional text, line breaking, alignment and font
 fallback through Fontique.
 
@@ -161,7 +206,11 @@ Editing arrives in two stages:
 2. **Rich text.** The full engine above.
 
 Until stage 2, a text with several styles that the user edits keeps its styles
-where the edit does not touch them.
+where the edit does not touch them. That is the aim; it is not yet so on the
+command line, where `diagrat set text=…` (and `font`, `font.size`,
+`text.color`, `text.align`) rewrites the whole text in the style of its first
+character, because only text in one style can be written back as RTF so far.
+Writing `AttributedText` back as RTF with all its runs is what lifts that.
 
 ## Data variables
 

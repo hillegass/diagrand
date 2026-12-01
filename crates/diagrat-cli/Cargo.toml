@@ -10,6 +10,7 @@ diagrat-format.workspace = true
 diagrat-model.workspace = true
 diagrat-text.workspace = true
 diagrat-engine.workspace = true
+diagrat-geom.workspace = true
 diagrat-render.workspace = true
 clap.workspace = true
 

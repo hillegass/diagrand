@@ -17,7 +17,31 @@ Anything the GUI can do, the CLI can do, by construction.
 cover steps 1 and 4 of the loop below. Their real output for this repository's
 own documents is kept under `crates/diagrat-cli/tests/snapshots/`, which is
 the best place to see what the tool prints today. `--json` for the other
-commands, selectors, and everything that edits or checks are still to come.
+commands, selectors, and everything that checks are still to come.
+
+Editing has begun, with `move`, `resize` and `set`:
+
+```
+$ diagrat move flow.graffle '#2' --by 40,0
+flow.graffle — canvas 1 "Flow"
+moved 1 object by (40,0); 3 lines and 2 labels followed
+  ~ #2 @check  position (80,180) → (120,180)
+  ~ #7  line now runs (240,220) to (300,220)  (was (200,220) to (300,220))
+  ~ #6  line now runs (180,220) to (140,360)  (was (140,260) to (140,330))
+  ~ #5  line now runs (140,80) to (180,220)  (was (140,120) to (140,180))
+  ~ #10  label at (228,212) → (255,221)
+  ~ #9  label at (129,280) → (148.62,284.32)
+wrote flow.graffle
+```
+
+- Objects are named `#ID` or `@name`, several at once or joined with commas. Selectors are still to come.
+- `move` takes `--by DX,DY` or `--to X,Y` (the top left corner of the box around the objects); `resize` takes `--width`, `--height` and `--centered`.
+- Every editing command takes `--canvas`, `-o OUT` and `--dry-run`. The document is written in place, atomically, unless `-o` names another file; nothing is written if nothing changed or anything was refused. A package cannot be written yet: with `-o` it is written as a zipped document.
+- `set` takes any number of `name=value` pairs, on any number of objects, in any order: `diagrat set FILE '#3' fill.color=#DAE8FC stroke.width=2 text="Done"`. The properties come from one table in the engine (`properties.rs`): 38 so far, covering name, lock, position and size, rotation, shape, fill, stroke, line type and arrowheads, shadow, text and its font, size, colour, alignment and padding, and a label's place on its line. A matter of style set on a group is set on everything in it. Text is replaced whole, in the style of its first character; rich text is to come.
+- `properties` lists them, and `properties NAME` says what one takes and applies to. `shapes` and `arrows` list the names those two properties take. An unknown property suggests its neighbours, and a bad value says what would be right.
+- The report lists what was asked for first and then what followed: each line that was aimed again, and each label that moved with its line.
+- A label, a locked object and an object on a locked layer are refused, with the reason and what to do instead.
+- A picture of the document that came with the file (OmniGraffle's preview) is left out once the document has changed, since it would show something else. Writing a fresh one is to do. The modification date in the file is not touched, so the same edit always writes the same bytes.
 
 Three things were settled in building them:
 
@@ -141,7 +165,7 @@ follow. Inventing a new diagram language would only add something to learn.
 | Command | Purpose |
 |---|---|
 | `shapes`, `arrows`, `fonts`, `templates` | List valid names for this installation. |
-| `properties [KIND]` | Every settable property, its type, range and default. |
+| `properties [NAME]` | Every settable property, what it takes and what it applies to. *Built.* (`shapes` and `arrows` above are built too.) |
 | `schema` | JSON Schema for all `--json` output. |
 | `help TOPIC`, `examples` | Task-oriented help with runnable examples. |
 

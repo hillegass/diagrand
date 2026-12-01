@@ -57,8 +57,10 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # Every crate's tests are run even when one fails, so that one failure
+      # does not hide another.
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
       - name: The command-line tool stays free of the window toolkit
         run: |
