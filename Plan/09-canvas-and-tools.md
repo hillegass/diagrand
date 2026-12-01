@@ -3,6 +3,30 @@
 The canvas is one custom Masonry widget. It is the largest single piece of GUI
 code, and the part where the feel of the application is decided.
 
+## What is built
+
+Editing in the window has begun (1 December 2026). Each open document is a
+`Session` of the engine's, changed by the commands the command-line tool
+issues, so that what a drag does and what `diagrand move` does are one thing.
+
+- **Hit testing** is in the engine (`diagrand_engine::hit`), against what is drawn: a filled shape by its outline, an unfilled one by its edge, a line by its route and arrowheads, a turned shape as it is turned, a group as one. Locked graphics and layers are passed over. `diagrand at FILE X,Y` asks it from the command line.
+- **The selection tool** (`crates/diagrand-app/src/select.rs`) is plain logic with no toolkit types, as planned: pointer down, drag and up go in, in canvas coordinates; what a press would come to if it ended now (`trying`) and what it did come to (`up`) come out, as a `Gesture`: a selection, a move, a resize, a point of a line moved. Its tests feed it events.
+  - A click selects; with Shift it adds; a click on nothing deselects. Shift-click on something already selected takes it out of the selection when the pointer is let go without a drag. A group is chosen whole.
+  - **A label is selected as itself, and dragged, slides along its line**: it goes to the place on the line nearest the pointer, to the nearest hundredth of the way along (`label.position`), and stops at the ends. It has a box and no handles. Selected with other things, it stays put while they are dragged, since it goes where its line goes; deleted, it goes alone.
+  - A drag on something selected moves everything selected, by whole points, once the pointer has gone a few pixels. **With Shift the move is straight across or straight down**, whichever the pointer has gone farther.
+  - One upright shape or group selected has eight handles; dragging one moves the edges it is on, and no edge passes the one opposite. **With Shift a corner keeps the shape in proportion**, about the corner opposite.
+  - **A selected line is drawn over along its path, with no box.** The points of the one line selected that can be dragged have small squares: the points it passes through, and an end attached to nothing. Dragging one moves it (`Command::MoveLinePoint`); dragging the line anywhere else moves the whole line. **A double click on a line gives it a point there** (`Command::AddLinePoint`), which is how a line is made to bend, in OmniGraffle too: a straight line bends at the point once it is dragged, and an orthogonal line turns there, each stretch running level first and then upright. A point added on the middle part of an orthogonal line and dragged sideways moves that part.
+- **The canvas widget** passes pointer events to the tool and draws what it says over the picture, in pixels. A drag that starts on nothing still moves the picture.
+- **A drag is shown as it goes.** While something is dragged the widget tells the window what the drag would come to (`Report::Trying`). The window tries the command on a copy of the document and has the canvas drawn from that, so the shape itself, its text as it wraps, and the lines attached to it are all redrawn as the pointer moves. One drawing is in hand at a time: if the pointer moves faster than a canvas can be drawn, the next drawing is of wherever the drag has got to. The session is not touched until the pointer is let go, when the command is carried out once, as one step to undo.
+- **The window** turns a gesture into a command on the session. A new picture of the same canvas leaves the view where it was. Undo and Redo step the session; Delete removes what is selected, **and the lines attached to it**; Save writes the document back to its file in the form it came in. The title says `edited` while the document differs from its file, and a window with changes unsaved is not closed at the first asking: it says what would be lost, and closes at the second.
+- **Text that did not wrap** (text with no box, as `add text` makes it) wraps to its new width once it is resized by a handle (`Command::ResizeByHand`).
+
+Not built: everything else in this file. In particular:
+
+- The rubber band, snapping, nudging with the arrow keys, drilling into groups, rotating, dragging an attached end off its shape or a free end onto one, the other tools, editing text in place.
+- The display list cached per object: the whole canvas is drawn again for each step of a drag, which is quick for a small document and will not be for a large one.
+- A question on quitting the program with changes unsaved.
+
 ## Responsibilities
 
 | The widget owns | The widget does not own |
@@ -41,7 +65,7 @@ snapshot identity. Moving one shape rebuilds one entry.
 - The camera is an affine transform between canvas points and widget pixels.
 - Three canvas size modes change the scrollable area: fixed, flexible (grows to fit content on enabled sides) and infinite.
 - Scroll wheel and two-finger scroll pan. Control plus scroll, and pinch, zoom about the pointer.
-- "Fit in window" and zoom presets are view state, saved per window.
+- "Fit in window" and zoom presets are view state, saved per window. *Built:* fitting happens once, when a canvas is first shown, and after that only when it is asked for. Nothing else moves the view: not the drawing growing or shrinking as it is edited, not the window changing size, not the rulers being shown or hidden.
 - Rulers run along the top and the left of the canvas, and are painted by the canvas widget itself, since it owns the camera. *Built:* marks fall at round numbers of the canvas's unit (1, 2 or 5 times a power of ten), far enough apart to read at any magnification, with shorter marks between; the unit and scale come from the canvas (`1 in = 1 ft` numbers the ruler in feet, `RulerScale` in the model); the corner names the unit. A marker for the pointer and dragging guides out of a ruler are to do.
 
 ## Hit testing

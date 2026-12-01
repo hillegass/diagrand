@@ -296,14 +296,17 @@ pub(crate) fn connect(
     Ok((made, Vec::new()))
 }
 
-/// Takes graphics away. The labels of a line go with it. A line that was
-/// attached to something taken away stays, let go at that end, which is
-/// left where it was seen to be. Returns the IDs removed, in the order
-/// found, and the lines that were let go.
+/// Takes graphics away. A line attached to something taken away goes too,
+/// and so on along lines attached to lines; the labels of every line that
+/// goes go with it. With `keep_lines`, an attached line stays instead, let
+/// go at that end, which is left where it was seen to be; so does one
+/// that is locked. Returns the IDs removed, in the order found, and the
+/// lines that were let go.
 pub(crate) fn delete(
     canvas: &mut Canvas,
     index: usize,
     ids: &[i64],
+    keep_lines: bool,
 ) -> Result<(Vec<i64>, Vec<Effect>), CommandError> {
     let mut doomed: BTreeSet<i64> = BTreeSet::new();
     for &id in ids {
@@ -311,6 +314,31 @@ pub(crate) fn delete(
         graphic.walk(0, &mut |inner: &Graphic, _| {
             doomed.insert(inner.id);
         });
+    }
+    // The lines attached to what is going, and the lines attached to
+    // those.
+    loop {
+        if keep_lines {
+            break;
+        }
+        let mut more = Vec::new();
+        canvas.walk(|graphic, _| {
+            let Some(line) = graphic.as_line() else {
+                return;
+            };
+            let attached = [&line.tail, &line.head]
+                .into_iter()
+                .flatten()
+                .any(|end| doomed.contains(&end.target));
+            if attached && !doomed.contains(&graphic.id) {
+                more.push(graphic.id);
+            }
+        });
+        more.retain(|&id| arrange::editable(canvas, index, id).is_ok());
+        if more.is_empty() {
+            break;
+        }
+        doomed.extend(more);
     }
     // The labels of lines that are going go too, wherever they are.
     let mut labels = Vec::new();

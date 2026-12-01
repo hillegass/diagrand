@@ -36,6 +36,10 @@ pub enum KeyName {
     ArrowRight,
     ArrowUp,
     ArrowDown,
+    /// The key that deletes backward: "delete" on a Mac's keyboard.
+    Backspace,
+    /// The key that deletes forward.
+    Delete,
 }
 
 /// The modifiers held while a key was pressed.
@@ -104,6 +108,8 @@ impl Shortcut {
             KeyName::ArrowRight => "→".to_owned(),
             KeyName::ArrowUp => "↑".to_owned(),
             KeyName::ArrowDown => "↓".to_owned(),
+            KeyName::Backspace => "⌫".to_owned(),
+            KeyName::Delete => "⌦".to_owned(),
         };
         let mut label = String::new();
         match platform {

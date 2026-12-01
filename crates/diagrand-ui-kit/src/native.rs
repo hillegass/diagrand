@@ -131,6 +131,8 @@ fn accelerator(shortcut: Shortcut) -> Option<Accelerator> {
         KeyName::ArrowRight => Code::ArrowRight,
         KeyName::ArrowUp => Code::ArrowUp,
         KeyName::ArrowDown => Code::ArrowDown,
+        KeyName::Backspace => Code::Backspace,
+        KeyName::Delete => Code::Delete,
         KeyName::Character(character) => code_of(character)?,
     };
     let mut modifiers = Modifiers::empty();

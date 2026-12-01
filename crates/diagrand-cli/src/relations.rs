@@ -214,3 +214,53 @@ pub(crate) fn run(
     }
     Ok(())
 }
+
+/// `at`: what is at a point of a canvas, the frontmost first.
+pub(crate) fn run_at(
+    file: &Path,
+    point: &str,
+    canvas: Option<&str>,
+    reach: f64,
+    out: &mut String,
+) -> Result<(), Failure> {
+    let wrong = || {
+        Failure::new(format!("{} is not a point", crate::text::quote(point)))
+            .hint("write two numbers with a comma between, such as 140,220")
+    };
+    let (x, y) = point.split_once(',').ok_or_else(wrong)?;
+    let x: f64 = x.trim().parse().map_err(|_| wrong())?;
+    let y: f64 = y.trim().parse().map_err(|_| wrong())?;
+    if !(x.is_finite() && y.is_finite()) {
+        return Err(wrong());
+    }
+    if !(reach.is_finite() && reach >= 0.0) {
+        return Err(Failure::new("--reach must be a distance of nought or more"));
+    }
+    let (_, loaded) = open_document(file)?;
+    let index = choose_canvas(&loaded.document, canvas)?;
+    let canvas = &loaded.document.canvases[index];
+    writeln!(
+        out,
+        "{} — {}",
+        display_name(file),
+        canvas_heading(index, canvas)
+    )?;
+    let found = diagrand_engine::hit::hits(canvas, diagrand_model::Point::new(x, y), reach, true);
+    if found.is_empty() {
+        writeln!(out, "nothing is at ({},{})", number(x), number(y))?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "at ({},{}), the frontmost first: {}",
+        number(x),
+        number(y),
+        count(found.len(), "object", "objects")
+    )?;
+    for id in found {
+        if let Some(graphic) = canvas.find(id) {
+            writeln!(out, "  {}", one_line(graphic))?;
+        }
+    }
+    Ok(())
+}

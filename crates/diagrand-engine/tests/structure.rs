@@ -507,3 +507,234 @@ fn text_and_lines_that_stand_alone_are_made() {
         assert!(matches!(error, CommandError::BadValue(_)), "{error:?}");
     }
 }
+
+#[test]
+fn a_point_of_a_line_is_moved_and_an_attached_end_is_not() {
+    let (mut session, file) = open();
+    let line = session
+        .apply(&Command::AddLine {
+            canvas: 0,
+            points: vec![
+                Point::new(300.0, 500.0),
+                Point::new(400.0, 540.0),
+                Point::new(500.0, 500.0),
+            ],
+            name: None,
+        })
+        .unwrap()
+        .changes[0]
+        .graphic
+        .unwrap();
+    let point = |line: i64, point: usize, x: f64, y: f64| Command::MoveLinePoint {
+        canvas: 0,
+        line,
+        point,
+        to: Point::new(x, y),
+    };
+    // Its middle, and then an end.
+    let report = session.apply(&point(line, 1, 400.0, 460.0)).unwrap();
+    assert_eq!(said(&report), [(line, "point")]);
+    assert_eq!(report.changes[0].before.as_deref(), Some("(400,540)"));
+    assert_eq!(report.changes[0].after.as_deref(), Some("(400,460)"));
+    session.apply(&point(line, 2, 520.0, 480.0)).unwrap();
+    let points = &canvas(&session)
+        .find(line)
+        .unwrap()
+        .as_line()
+        .unwrap()
+        .points;
+    assert_eq!(
+        points[..],
+        [
+            Point::new(300.0, 500.0),
+            Point::new(400.0, 460.0),
+            Point::new(520.0, 480.0)
+        ]
+    );
+    // The route it is written with is the new one.
+    let again = reread(&file, &session);
+    let read = again.canvases[0].find(line).unwrap().as_line().unwrap();
+    assert_eq!(read.points[1], Point::new(400.0, 460.0));
+    assert!(read.stored_path.is_some());
+    // To where it already is changes nothing.
+    assert!(
+        session
+            .apply(&point(line, 2, 520.0, 480.0))
+            .unwrap()
+            .changes
+            .is_empty()
+    );
+
+    // #5 is attached at both ends: neither can be dragged off. A point
+    // that is not there, and a shape, are refused too.
+    for command in [
+        point(5, 0, 1.0, 1.0),
+        point(5, 1, 1.0, 1.0),
+        point(line, 7, 1.0, 1.0),
+        point(1, 0, 1.0, 1.0),
+    ] {
+        let error = session.apply(&command).unwrap_err();
+        assert!(matches!(error, CommandError::BadValue(_)), "{error:?}");
+    }
+    assert!(session.undo() && session.undo());
+    let points = &canvas(&session)
+        .find(line)
+        .unwrap()
+        .as_line()
+        .unwrap()
+        .points;
+    assert_eq!(points[1], Point::new(400.0, 540.0));
+}
+
+#[test]
+fn text_that_did_not_wrap_wraps_once_it_is_resized_by_hand() {
+    let (mut session, file) = open();
+    let text = session
+        .apply(&Command::AddText {
+            canvas: 0,
+            at: Point::new(400.0, 400.0),
+            size: Some((150.0, 30.0)),
+            text: "Made from nothing".to_owned(),
+            name: None,
+        })
+        .unwrap()
+        .changes[0]
+        .graphic
+        .unwrap();
+    let shape = |session: &Session| {
+        canvas(session)
+            .find(text)
+            .unwrap()
+            .as_shape()
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        (shape(&session).wraps, shape(&session).text_fit),
+        (false, TextFit::ResizeBoth)
+    );
+    // Made taller only, it is as it was: its width is still its words'.
+    session
+        .apply(&Command::ResizeByHand {
+            canvas: 0,
+            graphic: text,
+            bounds: Rect::new(400.0, 400.0, 150.0, 60.0),
+        })
+        .unwrap();
+    assert!(!shape(&session).wraps);
+    // Made narrower, it wraps, and one undo takes back both the size and
+    // the wrapping.
+    session
+        .apply(&Command::ResizeByHand {
+            canvas: 0,
+            graphic: text,
+            bounds: Rect::new(400.0, 400.0, 70.0, 60.0),
+        })
+        .unwrap();
+    let narrowed = shape(&session);
+    assert_eq!(
+        (narrowed.wraps, narrowed.text_fit),
+        (true, TextFit::ResizeVertically)
+    );
+    assert_eq!(narrowed.bounds.width, 70.0);
+    let again = reread(&file, &session);
+    assert!(
+        again.canvases[0]
+            .find(text)
+            .unwrap()
+            .as_shape()
+            .unwrap()
+            .wraps
+    );
+    assert!(session.undo());
+    assert_eq!(
+        (shape(&session).wraps, shape(&session).bounds.width),
+        (false, 150.0)
+    );
+
+    // A shape that wraps already is only resized.
+    let before = canvas(&session)
+        .find(3)
+        .unwrap()
+        .as_shape()
+        .unwrap()
+        .text_fit
+        .clone();
+    session
+        .apply(&Command::ResizeByHand {
+            canvas: 0,
+            graphic: 3,
+            bounds: Rect::new(60.0, 330.0, 90.0, 60.0),
+        })
+        .unwrap();
+    let after = canvas(&session).find(3).unwrap().as_shape().unwrap();
+    assert_eq!((after.wraps, &after.text_fit), (true, &before));
+}
+
+#[test]
+fn a_line_is_given_a_point_to_pass_through() {
+    let (mut session, file) = open();
+    let add = |line: i64, x: f64, y: f64| Command::AddLinePoint {
+        canvas: 0,
+        line,
+        at: Point::new(x, y),
+    };
+    let points = |session: &Session, line: i64| {
+        canvas(session)
+            .find(line)
+            .unwrap()
+            .as_line()
+            .unwrap()
+            .points
+            .clone()
+    };
+    // #7 is orthogonal, from the diamond #2 to #4 in the group, which is
+    // level with it: a straight run. A point on it changes nothing that
+    // is seen, and can then be dragged to make the line go round.
+    let before = route(canvas(&session).find(7).unwrap(), canvas(&session)).unwrap();
+    let report = session.apply(&add(7, 250.0, 220.0)).unwrap();
+    assert_eq!(said(&report)[0], (7, "points"));
+    assert_eq!(points(&session, 7).len(), 3);
+    assert_eq!(points(&session, 7)[1], Point::new(250.0, 220.0));
+    let after = route(canvas(&session).find(7).unwrap(), canvas(&session)).unwrap();
+    assert_eq!(before.path, after.path);
+    session
+        .apply(&Command::MoveLinePoint {
+            canvas: 0,
+            line: 7,
+            point: 1,
+            to: Point::new(250.0, 150.0),
+        })
+        .unwrap();
+    // Out of the diamond level, up to the point, on level and down into
+    // the rectangle: each stretch level first, then upright.
+    let bent = route(canvas(&session).find(7).unwrap(), canvas(&session)).unwrap();
+    let corners: Vec<Point> = bent
+        .logical
+        .elements()
+        .iter()
+        .filter_map(|element| match *element {
+            kurbo::PathEl::MoveTo(point) | kurbo::PathEl::LineTo(point) => Some(point),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(corners[1], Point::new(250.0, 220.0));
+    assert_eq!(corners[2], Point::new(250.0, 150.0));
+    assert!(corners.len() >= 5, "{corners:?}");
+    // Its label is still on it, and it is written with its route.
+    let again = reread(&file, &session);
+    let read = again.canvases[0].find(7).unwrap().as_line().unwrap();
+    assert_eq!(read.points.len(), 3);
+    assert!(read.stored_path.is_some());
+
+    // A second point goes between the two it lies most nearly between.
+    session.apply(&add(7, 280.0, 150.0)).unwrap();
+    let now = points(&session, 7);
+    assert_eq!(now[1], Point::new(250.0, 150.0));
+    assert_eq!(now[2], Point::new(280.0, 150.0));
+    // Where there is a point already, and on what is not a line, no.
+    for command in [add(7, 280.0, 150.0), add(1, 5.0, 5.0)] {
+        let error = session.apply(&command).unwrap_err();
+        assert!(matches!(error, CommandError::BadValue(_)), "{error:?}");
+    }
+}

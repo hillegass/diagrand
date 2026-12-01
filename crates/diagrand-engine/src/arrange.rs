@@ -269,6 +269,115 @@ pub(crate) fn move_each(
     (effects, changed)
 }
 
+/// Moves one point of a line: a free end, or a point it passes through on
+/// the way. An end that is attached stays with what it is attached to.
+/// Returns what moved, as [`move_graphics`] does.
+pub(crate) fn move_line_point(
+    canvas: &mut Canvas,
+    index: usize,
+    id: i64,
+    point: usize,
+    to: Point,
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    if !(to.x.is_finite() && to.y.is_finite()) {
+        return Err(CommandError::BadValue("a place must be two numbers".into()));
+    }
+    let graphic = movable(canvas, index, id)?;
+    let Some(line) = graphic.as_line() else {
+        return Err(CommandError::BadValue(format!(
+            "graphic #{id} is not a line, and has no points to move"
+        )));
+    };
+    let Some(&was) = line.points.get(point) else {
+        return Err(CommandError::BadValue(format!(
+            "line #{id} has {} points, and no point {}",
+            line.points.len(),
+            point + 1
+        )));
+    };
+    let last = line.points.len() - 1;
+    let attached = (point == 0 && line.tail.is_some()) || (point == last && line.head.is_some());
+    if attached {
+        return Err(CommandError::BadValue(format!(
+            "that end of line #{id} is attached, and goes where what it is attached to goes"
+        )));
+    }
+    let mut effects = Vec::new();
+    let mut changed = BTreeSet::new();
+    if was == to {
+        return Ok((effects, changed));
+    }
+    canvas.modify(id, |graphic| {
+        if let GraphicKind::Line(line) = &mut graphic.kind {
+            line.points[point] = to;
+            line.forget_route();
+        }
+    });
+    changed.insert(id);
+    effects.push(Effect {
+        graphic: id,
+        property: "point",
+        before: point_text(was),
+        after: point_text(to),
+    });
+    Ok((effects, changed))
+}
+
+/// Gives a line one more point to pass through, at a place, between the
+/// two of its points that the place lies most nearly between. Returns what
+/// changed, as [`move_graphics`] does.
+pub(crate) fn add_line_point(
+    canvas: &mut Canvas,
+    index: usize,
+    id: i64,
+    at: Point,
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    if !(at.x.is_finite() && at.y.is_finite()) {
+        return Err(CommandError::BadValue("a place must be two numbers".into()));
+    }
+    let graphic = movable(canvas, index, id)?;
+    let Some(line) = graphic.as_line() else {
+        return Err(CommandError::BadValue(format!(
+            "graphic #{id} is not a line, and has no points to add to"
+        )));
+    };
+    if !line.control_points.is_empty() {
+        return Err(CommandError::BadValue(format!(
+            "line #{id} is a curve drawn by hand, with handles of its own at each point; \
+             Diagrand cannot add a point to one yet"
+        )));
+    }
+    if line.points.len() < 2 || line.points.contains(&at) {
+        return Err(CommandError::BadValue(format!(
+            "line #{id} already has a point there"
+        )));
+    }
+    // Between which two: where going by way of the new point is the least
+    // out of the way.
+    let detour =
+        |pair: &[Point]| pair[0].distance(at) + at.distance(pair[1]) - pair[0].distance(pair[1]);
+    let after = line
+        .points
+        .windows(2)
+        .enumerate()
+        .min_by(|a, b| detour(a.1).total_cmp(&detour(b.1)))
+        .map_or(0, |(place, _)| place);
+    let count = line.points.len();
+    canvas.modify(id, |graphic| {
+        if let GraphicKind::Line(line) = &mut graphic.kind {
+            line.points.insert(after + 1, at);
+            line.forget_route();
+        }
+    });
+    let effects = vec![Effect {
+        graphic: id,
+        property: "points",
+        before: count.to_string(),
+        after: (count + 1).to_string(),
+    }];
+    Ok((effects, BTreeSet::from([id])))
+}
+
 /// What of graphics is lined up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Along {

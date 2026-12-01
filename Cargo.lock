@@ -906,7 +906,9 @@ name = "diagrand-app"
 version = "0.1.0"
 dependencies = [
  "diagrand-corpus",
+ "diagrand-engine",
  "diagrand-format",
+ "diagrand-geom",
  "diagrand-model",
  "diagrand-render",
  "diagrand-ui-kit",

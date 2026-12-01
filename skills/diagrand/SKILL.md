@@ -80,6 +80,7 @@ Reading, which changes nothing:
 | `describe FILE` | every canvas, layer and object |
 | `graph FILE` | the diagram as a graph: nodes, edges, roots, leaves (`--dot` for Graphviz) |
 | `relations FILE @name` | what is above, below, left and right of an object, the gaps, whether they line up, its lines |
+| `at FILE X,Y` | what is at a point, the frontmost first |
 | `check FILE` | what would look like a mistake, with the command that fixes each (`check --list` explains the checks) |
 | `sketch FILE` | a rough drawing in characters, with canvas coordinates round the edge |
 | `render FILE -o OUT.png` | the picture; also `.svg` and `.pdf` |
@@ -102,7 +103,7 @@ Changing:
 | `order FILE OBJECTS --front` (or `--back --forward --backward`) | which is drawn on top |
 | `group FILE OBJECTS [--name N]`, `ungroup FILE GROUP` | groups |
 | `duplicate FILE OBJECTS [--by DX,DY]` | copies |
-| `delete FILE OBJECTS` | removes; lines that were attached are let go |
+| `delete FILE OBJECTS` | removes them, and the lines attached to them (`--keep-lines` leaves those, let go) |
 
 Every changing command takes `--canvas NAME` for documents with several
 canvases, `-o OUT` to write a copy, and `--dry-run`.

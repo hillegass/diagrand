@@ -83,7 +83,10 @@ pub fn route(graphic: &Graphic, canvas: &Canvas) -> Option<RoutedLine> {
         t: 1.0,
     };
     let mut hidden = false;
-    let orthogonal = stroke.routing == Routing::Orthogonal;
+    // An orthogonal line between two points already ends on the sides of
+    // its shapes. One with points of its own runs from their middles, and
+    // is cut at their outlines like any other line.
+    let orthogonal = stroke.routing == Routing::Orthogonal && line.points.len() <= 2;
     let (mut tail_reach, mut head_reach) = (0.0, 0.0);
     match cut_at_target(&run, line.tail.as_ref(), canvas, false, orthogonal) {
         Cut::None => {}
@@ -397,6 +400,29 @@ pub fn logical_path(graphic: &Graphic, canvas: &Canvas) -> BezPath {
     );
     points[0] = tail.point;
     points[last] = head.point;
+    // An orthogonal line with points of its own to pass through runs from
+    // where each end is aimed, the middle of the shape or a magnet, as a
+    // straight line does, and not from the side of the shape: so
+    // OmniGraffle saved the two it was given (`corpus/probes/bar2.graffle`).
+    // Which way it leaves and arrives is still decided by the side.
+    if orthogonal && last > 1 {
+        points[0] = aim(
+            line.tail.as_ref(),
+            line.points[0],
+            toward_from_tail,
+            canvas,
+            false,
+        )
+        .point;
+        points[last] = aim(
+            line.head.as_ref(),
+            line.points[last],
+            toward_from_head,
+            canvas,
+            false,
+        )
+        .point;
+    }
 
     match routing {
         Routing::Curved => curved(&points),

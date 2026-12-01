@@ -50,7 +50,7 @@ wrote flow.graffle
 - `order FILE OBJECTS --front|--back|--forward|--backward` sends objects forward or back on their layer or in their group; the labels of a line go with it. The report gives each object's place counted from the back.
 - `group FILE OBJECTS [--name NAME]` makes a group of objects that are on one layer and in no group, where the frontmost of them was; `ungroup` takes groups apart. A group to which a line is itself attached is not taken apart.
 - `duplicate FILE OBJECTS [--by DX,DY]` copies objects, each copy in front and 20,20 from its original unless told otherwise. Labels are copied with their lines. A copied line joins the copies of what it joined where those were copied too, and otherwise stays attached where the original is. Copies have no names: a name finds one object.
-- `delete FILE OBJECTS` takes objects away, and the labels of deleted lines with them. A line that stays but was attached to something deleted is let go at that end, where it was seen to end, as OmniGraffle does.
+- `delete FILE OBJECTS` takes objects away, and with them the lines attached to them and the labels of every line that goes. With `--keep-lines`, a line that was attached to something deleted stays, let go at that end, where it was seen to end, as OmniGraffle leaves it.
 - `apply FILE SCRIPT` runs a script of any of those commands, one to a line and each without its file, on one document as one change and one write; `-` reads the script from standard input. Blank lines and lines beginning with `#` are skipped. Words are split as a shell splits them, and inside double quotes `\n` is a new line, so text of several lines fits on one. A line that fails stops everything, is named by its number, and nothing is written. A test holds that a script and the same commands run one by one write the same bytes.
 - What is made is reported as `+` and the line `describe` would give it; what is deleted as `-` and the line it had.
 - `properties` lists them, and `properties NAME` says what one takes and applies to. `shapes` and `arrows` list the names those two properties take. An unknown property suggests its neighbours, and a bad value says what would be right.
@@ -330,6 +330,10 @@ distances in points; a gap is the clear space between two objects
   line to      → #3 @save "Save record"  by #6 "yes"
   line from    ← #1 @start "Start"  by #5
 ```
+
+`at FILE X,Y` says what is at a point, the frontmost first: a shape by its
+outline and a line by its route, within `--reach` points (3 by default). A
+point read off a sketch or a picture can be asked about.
 
 `sketch` is built: `--cols` sets the width (100 by default), and the numbers
 round the edge are canvas coordinates, so a place can be read off it. Every

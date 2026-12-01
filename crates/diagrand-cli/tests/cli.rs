@@ -277,6 +277,7 @@ fn text_from_a_document_cannot_act_on_the_reader() {
             // What is found names objects, names and fonts.
             vec!["check", path],
             vec!["relations", path, "#3,#4,#5,#7"],
+            vec!["at", path, "50,50", "--reach", "400"],
             // A drawing has the document's text in it, unquoted.
             vec!["sketch", path],
             vec!["sketch", path, "--cols", "30"],
@@ -420,6 +421,7 @@ fn the_command_line_is_checked() {
         "apply",
         "check",
         "relations",
+        "at",
         "sketch",
         "properties",
         "shapes",
@@ -1301,7 +1303,7 @@ fn a_diagram_is_built_up_by_adding_and_connecting() {
 }
 
 #[test]
-fn delete_takes_labels_with_lines_and_lets_go_of_lines_that_stay() {
+fn delete_takes_attached_lines_and_their_labels_unless_told_to_keep_them() {
     let directory = scratch("delete");
     let copy = copy_of("features/flow.graffle", &directory);
     let path = copy.to_str().unwrap();
@@ -1314,9 +1316,21 @@ fn delete_takes_labels_with_lines_and_lets_go_of_lines_that_stay() {
          \x20 - #9  label on #6  (129,280) 22×14  \"yes\"\n\
          wrote flow.graffle\n"
     );
-    // A shape goes; the two lines still attached to it stay, each let go
-    // at that end, and are no longer edges of the graph.
-    let report = listing(&["delete", path, "@check"]);
+    // A shape goes, and with it the lines attached to it and their
+    // labels: #5 to it, #7 from it, and the label #10.
+    let report = listing(&["delete", path, "@check", "--dry-run"]);
+    assert!(report.contains("deleted 4 objects"), "{report}");
+    for gone in [
+        "- #2 @check  shape Diamond",
+        "- #5  line",
+        "- #7  line",
+        "- #10  label on #7",
+    ] {
+        assert!(report.contains(gone), "{gone}: {report}");
+    }
+    // Asked to keep them, the lines stay, each let go at that end, and
+    // are no longer edges of the graph.
+    let report = listing(&["delete", path, "@check", "--keep-lines"]);
     assert!(report.contains("deleted 1 object"), "{report}");
     assert!(report.contains("- #2 @check  shape Diamond"), "{report}");
     assert!(
@@ -1330,9 +1344,10 @@ fn delete_takes_labels_with_lines_and_lets_go_of_lines_that_stay() {
     let described = listing(&["describe", path]);
     assert!(!described.contains("@check"), "{described}");
     assert!(described.ends_with("issues: none\n"), "{described}");
-    // A group goes with all that is in it.
+    // A group goes with all that is in it, and the line that was left
+    // attached to one of its members, with that line's label.
     let report = listing(&["delete", path, "@fail", "--dry-run"]);
-    assert!(report.contains("deleted 3 objects"), "{report}");
+    assert!(report.contains("deleted 5 objects"), "{report}");
 }
 
 #[test]
@@ -2586,6 +2601,38 @@ fn every_command_in_the_skill_runs() {
             skill.contains(&format!("`{command} "))
                 || skill.contains(&format!("diagrand {command}")),
             "the skill does not mention {command}"
+        );
+    }
+}
+
+#[test]
+fn at_says_what_is_at_a_point() {
+    let flow = document("features/flow.graffle");
+    // The middle of the diamond.
+    assert_eq!(
+        listing(&["at", &flow, "140,220"]),
+        "flow.graffle — canvas 1 \"Flow\"\n\
+         at (140,220), the frontmost first: 1 object\n\
+         \x20 #2 @check  shape Diamond  (80,180) 120×80  fill #FFF2CC  stroke #000000 1  \"Valid?\"\n"
+    );
+    // The corner of its box is not the diamond.
+    assert_eq!(
+        listing(&["at", &flow, "85,185"]),
+        "flow.graffle — canvas 1 \"Flow\"\nnothing is at (85,185)\n"
+    );
+    // A line, within reach; and on the other canvas, what is on a locked
+    // layer is still seen.
+    assert!(listing(&["at", &flow, "142,150"]).contains("  #5  line straight  #1 → #2"));
+    assert!(listing(&["at", &flow, "148,150"]).contains("nothing is at"));
+    assert!(listing(&["at", &flow, "148,150", "--reach", "10"]).contains("#5  line"));
+    assert!(listing(&["at", &flow, "100,55", "--canvas", "2"]).contains("#5 @key  table"));
+    for point in ["140", "a,b", "1,inf"] {
+        let outcome = run(&["at", &flow, point]);
+        assert_eq!(outcome.status, 1, "{point}");
+        assert!(
+            outcome.errors.contains("is not a point"),
+            "{}",
+            outcome.errors
         );
     }
 }

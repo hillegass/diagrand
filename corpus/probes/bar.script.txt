@@ -1,0 +1,13 @@
+# What made bar.graffle, from nothing:
+#   diagrand new probes/bar.graffle --title "Bar"
+#   diagrand apply probes/bar.graffle probes/bar.script.txt
+# Two shapes joined by an orthogonal line that has to bend: it leaves the
+# first to the right, goes down, and goes on to the right. The question is
+# for OmniGraffle: when the middle part of that line is dragged sideways,
+# what does it write?
+add shape Rectangle --text "From" --at 100,100 --width 120 --height 60 --name from
+add shape Rectangle --text "To" --at 400,260 --width 120 --height 60 --name to
+connect @from @to line.type=orthogonal
+add shape Rectangle --text "From" --at 100,400 --width 120 --height 60 --name from2
+add shape Rectangle --text "To" --at 400,560 --width 120 --height 60 --name to2
+connect @from2 @to2 line.type=orthogonal

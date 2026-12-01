@@ -38,6 +38,8 @@ pub(crate) fn key_name(key: &Key) -> Option<KeyName> {
         Key::Named(NamedKey::ArrowRight) => Some(KeyName::ArrowRight),
         Key::Named(NamedKey::ArrowUp) => Some(KeyName::ArrowUp),
         Key::Named(NamedKey::ArrowDown) => Some(KeyName::ArrowDown),
+        Key::Named(NamedKey::Backspace) => Some(KeyName::Backspace),
+        Key::Named(NamedKey::Delete) => Some(KeyName::Delete),
         Key::Character(typed) => {
             let mut characters = typed.chars();
             let first = characters.next()?;

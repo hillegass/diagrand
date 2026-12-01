@@ -310,6 +310,7 @@ fn a_free_end_at_a_shape_is_found() {
         .apply(&Command::Delete {
             canvas: 0,
             graphics: vec![3],
+            keep_lines: true,
         })
         .unwrap();
     assert!(about(&found(&session), "loose-end").is_empty());

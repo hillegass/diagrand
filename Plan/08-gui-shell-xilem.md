@@ -21,12 +21,15 @@ needed**.
 ## What is built
 
 `crates/diagrand-app` is the window, on Xilem's `main` at commit `0703de27`
-(30 November 2026), pinned in the workspace `Cargo.toml`. It is a viewer:
+(30 November 2026), pinned in the workspace `Cargo.toml`. It began as a viewer,
+and editing has begun in it ([09-canvas-and-tools.md](09-canvas-and-tools.md),
+"What is built"):
 
 - `replay.rs` passes a display list to the toolkit's painter. Fills, strokes, gradients, clips, images and glyph runs each map to one call, as hoped.
 - `canvas.rs` is the canvas: one Masonry widget that owns the magnification and the place, and a Xilem view around it. Dragging and the wheel move the picture, the wheel with Control or Command (or a pinch) magnifies about the pointer, and none of that goes through Xilem; only a change of magnification is reported, for the window to show. It also paints the rulers ([09-canvas-and-tools.md](09-canvas-and-tools.md)).
 - `main.rs` is the program and its windows. Each document has a window of its own (`Win`): opening another makes another window, placed a little along and down from the last, and a window with nothing in it takes the first document it is given. Closing the last window ends the program. Whatever can be done is a `Command`; the menus, the keyboard shortcuts and the buttons all run commands. Down the side are the canvases and the layers, each layer with a small picture of itself. The window's title is the document's name.
-- `work.rs` is everything slow: reading a document, drawing a canvas, writing a picture, and waiting on a file dialog. The window sends a request and hears back with a reply; meanwhile it stays free to move and repaint. Fonts are found there too, the first time text is set. A drawing carries a number, so that one that comes back for a document since closed or a setting since changed is dropped.
+- `select.rs` is the selection tool: plain logic, fed the pointer and saying what to draw and what a press came to.
+- `work.rs` is everything slow: reading a document, drawing a canvas, writing a picture, saving a document, and waiting on a file dialog. The window sends a request and hears back with a reply; meanwhile it stays free to move and repaint. Fonts are found there too, the first time text is set. A drawing carries a number, so that one that comes back for a document since closed or a setting since changed is dropped.
 - Only the items in view are passed to the painter. Each item's extent is worked out once for a picture.
 
 `crates/diagrand-ui-kit` has begun, with what the viewer needed:

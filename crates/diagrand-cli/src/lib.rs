@@ -186,14 +186,18 @@ enum Command {
         #[command(flatten)]
         write: WriteOptions,
     },
-    /// Delete objects. The labels of deleted lines go with them.
+    /// Delete objects, the lines attached to them, and the labels of deleted lines.
     ///
-    /// A line that was attached to a deleted object stays, let go at that end.
+    /// With --keep-lines, a line that was attached to a deleted object stays, let go at that
+    /// end.
     Delete {
         file: PathBuf,
         /// The objects to delete: '#ID' or @name. Quote # in a shell.
         #[arg(required = true, value_name = "OBJECTS")]
         objects: Vec<String>,
+        /// Leave the lines that were attached to them, let go at that end.
+        #[arg(long)]
+        keep_lines: bool,
         #[command(flatten)]
         write: WriteOptions,
     },
@@ -254,6 +258,24 @@ enum Command {
         /// Show every object on each side, not only the nearest.
         #[arg(long)]
         all: bool,
+    },
+    /// Say what is at a point of a canvas, the frontmost first.
+    ///
+    /// A shape is found by its outline, not its box, and a line by its route. Read a point
+    /// off a sketch or a picture and ask what is there.
+    ///
+    /// Example: diagrand at FILE 140,220
+    At {
+        file: PathBuf,
+        /// The point, as X,Y in points.
+        #[arg(value_name = "X,Y", allow_hyphen_values = true)]
+        point: String,
+        /// The canvas, by position (1 is the first) or by title. The first if not given.
+        #[arg(long, value_name = "CANVAS")]
+        canvas: Option<String>,
+        /// How near a miss still counts, in points.
+        #[arg(long, value_name = "POINTS", default_value_t = 3.0)]
+        reach: f64,
     },
     /// Draw a canvas roughly, in characters: enough to see the arrangement without a picture.
     ///
@@ -671,7 +693,11 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             label,
             ..
         } => edit::step_connect(edit, from, to, label.as_deref(), settings),
-        Command::Delete { objects, .. } => edit::step_delete(edit, objects),
+        Command::Delete {
+            objects,
+            keep_lines,
+            ..
+        } => edit::step_delete(edit, objects, *keep_lines),
         Command::Align(told) => {
             use diagrand_engine::session::Along;
             let along = &told.along;
@@ -925,6 +951,12 @@ pub fn run(
             canvas,
             all,
         } => relations::run(file, objects, canvas.as_deref(), *all, &mut listing),
+        Command::At {
+            file,
+            point,
+            canvas,
+            reach,
+        } => relations::run_at(file, point, canvas.as_deref(), *reach, &mut listing),
         Command::Sketch { file, canvas, cols } => {
             sketch::run(file, canvas.as_deref(), *cols, &mut listing)
         }

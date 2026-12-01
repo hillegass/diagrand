@@ -32,6 +32,7 @@ which side of that rule it is on.
 | A document is only data | Nothing in a document is ever run, sizes are capped, and everything printed from a document is quoted ([19-security.md](19-security.md)). OmniGraffle documents can carry actions and scripts. | Done |
 | A long word in a shape that follows its outline | Where text follows a circle or a triangle, Diagrand moves a word that does not fit down to where the shape is wide enough. In a plain text area it breaks the word, as OmniGraffle does. | Done |
 | An edit changes only its own keys | A document Diagrand edits differs from the original only where it was edited, so a diff of two versions shows the edit. OmniGraffle rewrites the whole file. | Done |
+| Deleting a shape takes its lines | OmniGraffle leaves a line that was attached to a deleted shape where it was, joined to nothing. Diagrand deletes it with the shape (the owner's rule, 1 December 2026), in the window and in `diagrand delete`; `--keep-lines` gives the other behaviour. One undo brings everything back. | Done |
 | Open source | MIT. | Done |
 
 ## 2. Better without breaking anything

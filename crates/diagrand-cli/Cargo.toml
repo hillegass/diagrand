@@ -21,3 +21,9 @@ diagrand-corpus.workspace = true
 [[bin]]
 name = "diagrand"
 path = "src/main.rs"
+
+# The command-line parser that `clap` derives handles every command in one
+# function, whose frame in an unoptimised build grows with each command
+# added. It runs once, at the start, on the main thread.
+[lints.clippy]
+large_unopt_stack_frames = "allow"

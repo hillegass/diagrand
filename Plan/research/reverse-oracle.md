@@ -457,6 +457,37 @@ Three things were learned.
 - **It saved the document as a zip archive**, though it had been given a flat file. The flat documents it had saved flat before (`flow`, `moved`, `arranged`) all say `FileType` `flat`; this one said nothing. So `diagrand new` now writes `FileType`, to keep a document that was made to be read as text that way. That OmniGraffle goes by the key is an inference from those four cases, not something tried on its own.
 - **`scratch3.graffle`**, the same document saved again with another choice in the save panel, is the same kind of file: a zip archive round a binary property list and a preview. It differs from `scratch2` only in three keys that record the choice. Diagrand reads both, and writes each back in the form it came in.
 
+## Ninth run: bending an orthogonal line
+
+`corpus/probes/bar.graffle` has two orthogonal lines that each bend twice. The
+question was how OmniGraffle stores the middle part of one once it has been
+dragged. The answer is that it does not: **the bends of an orthogonal line
+cannot be dragged in OmniGraffle.** A line is given a point by a double click,
+and the point is dragged. The owner did that twice to the upper line, saving
+after each (`bar1.graffle` has one point added, `bar2.graffle` two; the first
+was saved over the probe, which has been made again from its script). The
+lower line was left alone, and is unchanged in both.
+
+| | The upper line |
+|---|---|
+| Its points, as made | the middles of its two shapes: (160, 130), (460, 290) |
+| In `bar1` | (160, 130), **(520, 205)**, (460, 290) |
+| In `bar2` | (160, 130), **(294.59, 129.11)**, (520, 205), (460, 290) |
+| The route saved in `bar1` | (160, 130) → (520, 130) → (520, 205) → (460, 205) → (460, 290) |
+
+- An added point is one more entry in `Points`, between the ends. Nothing else about the line changes: `OrthogonalBarAutomatic` is still true and `OrthogonalBarPosition` still -1.
+- Each stretch between two points runs level first and then upright. That is what Diagrand's router already did.
+- **With points of its own, the route runs from the middle of each shape**, as a straight line's does, and is cut at the outlines when it is drawn. With none, it runs from the sides of the shapes. Diagrand ran both from the sides; it now does as OmniGraffle does, and a test holds its routes to the two saved.
+- OmniGraffle wrote the name of the person using it as the document's `Modifier`. That is the one thing changed in the copies kept here.
+
+So Diagrand bends a line the same way: a double click adds a point
+(`Command::AddLinePoint`) and the point is dragged (`Command::MoveLinePoint`).
+A point added on the middle part of an orthogonal line and dragged sideways
+moves that part, which is what was wanted in the first place.
+
+What `OrthogonalBarPosition` and `OrthogonalBarPoint` are for is still not
+known.
+
 ## Not yet learned
 
 

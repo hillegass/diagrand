@@ -53,10 +53,32 @@ pub enum Command {
         graphics: Vec<i64>,
         by: Vec2,
     },
+    /// Moves one point of a line, counting from 0 at its tail: a free end,
+    /// or a point it passes through. Its labels follow.
+    MoveLinePoint {
+        canvas: usize,
+        line: i64,
+        point: usize,
+        to: Point,
+    },
+    /// Gives a line one more point to pass through, at a place. A straight
+    /// line then bends there if the point is moved; an orthogonal line
+    /// turns there.
+    AddLinePoint { canvas: usize, line: i64, at: Point },
     /// Gives a shape, a group or a table new bounds: a new place, a new
     /// size, or both. What is inside a group is moved and scaled with it.
     /// Lines and labels follow as for [`Command::Move`].
     SetBounds {
+        canvas: usize,
+        graphic: i64,
+        bounds: Rect,
+    },
+    /// As [`Command::SetBounds`], for a shape resized by hand, with one
+    /// thing more: if its text did not wrap and it has been given another
+    /// width, its text now wraps to that width. Words that stood on one
+    /// line as wide as they were (text with no box, as `add text` makes it)
+    /// would otherwise stick out of a box made narrower than they are.
+    ResizeByHand {
         canvas: usize,
         graphic: i64,
         bounds: Rect,
@@ -138,9 +160,15 @@ pub enum Command {
         head: i64,
         label: Option<String>,
     },
-    /// Takes graphics away, and the labels of any lines among them. A line
-    /// that stays but was attached to one of them is let go at that end.
-    Delete { canvas: usize, graphics: Vec<i64> },
+    /// Takes graphics away, and with them the lines attached to them and
+    /// the labels of every line that goes: a line joined to nothing it was
+    /// drawn to join is seldom wanted. With `keep_lines`, such a line
+    /// stays, let go at that end, as OmniGraffle leaves it.
+    Delete {
+        canvas: usize,
+        graphics: Vec<i64>,
+        keep_lines: bool,
+    },
     /// Sets a property, by its name in the table of properties
     /// ([`crate::properties`]), on graphics. A matter of style set on a
     /// group is set on everything in it that it applies to. Whatever
@@ -403,6 +431,33 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             let followed = arrange::settle(on, &changed);
             record(&mut report, *canvas, moved, followed);
         }
+        Command::MoveLinePoint {
+            canvas,
+            line,
+            point,
+            to,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (moved, changed) = arrange::move_line_point(on, *canvas, *line, *point, *to)?;
+            let followed = arrange::settle(on, &changed);
+            // The line is said once, as having had a point moved.
+            let followed = followed
+                .into_iter()
+                .filter(|effect| effect.graphic != *line)
+                .collect();
+            record(&mut report, *canvas, moved, followed);
+        }
+        Command::AddLinePoint { canvas, line, at } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (added, changed) = arrange::add_line_point(on, *canvas, *line, *at)?;
+            let followed = arrange::settle(on, &changed)
+                .into_iter()
+                .filter(|effect| effect.graphic != *line)
+                .collect();
+            record(&mut report, *canvas, added, followed);
+        }
         Command::SetBounds {
             canvas,
             graphic,
@@ -411,6 +466,35 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             canvas_at(document, *canvas)?;
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
             let (resized, changed) = arrange::set_bounds(on, *canvas, *graphic, *bounds)?;
+            let followed = arrange::settle(on, &changed);
+            record(&mut report, *canvas, resized, followed);
+        }
+        Command::ResizeByHand {
+            canvas,
+            graphic,
+            bounds,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let narrower_or_wider = on
+                .find(*graphic)
+                .and_then(|found| found.bounds())
+                .is_some_and(|was| was.width != bounds.width);
+            let (resized, changed) = arrange::set_bounds(on, *canvas, *graphic, *bounds)?;
+            if narrower_or_wider {
+                on.modify(*graphic, |found| {
+                    if let diagrand_model::GraphicKind::Shape(shape) = &mut found.kind
+                        && !shape.wraps
+                    {
+                        shape.wraps = true;
+                        // It no longer takes its width from its words; its
+                        // height still follows them.
+                        if shape.text_fit == diagrand_model::TextFit::ResizeBoth {
+                            shape.text_fit = diagrand_model::TextFit::ResizeVertically;
+                        }
+                    }
+                });
+            }
             let followed = arrange::settle(on, &changed);
             record(&mut report, *canvas, resized, followed);
         }
@@ -527,10 +611,14 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             note(&mut report, *canvas, &made, "created");
             record(&mut report, *canvas, Vec::new(), followed);
         }
-        Command::Delete { canvas, graphics } => {
+        Command::Delete {
+            canvas,
+            graphics,
+            keep_lines,
+        } => {
             canvas_at(document, *canvas)?;
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
-            let (removed, followed) = create::delete(on, *canvas, graphics)?;
+            let (removed, followed) = create::delete(on, *canvas, graphics, *keep_lines)?;
             note(&mut report, *canvas, &removed, "removed");
             record(&mut report, *canvas, Vec::new(), followed);
         }

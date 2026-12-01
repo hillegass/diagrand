@@ -7,7 +7,9 @@ understand a diagram without seeing it.
 
 It is early. The headless part exists: every kind of OmniGraffle document
 can be read, inspected and drawn from the command line, and written back with
-nothing lost. The window is a viewer so far; editing has begun on the command line.
+nothing lost. Diagrams are built and changed from the command line. In the
+window, editing has just begun: shapes can be selected, dragged, resized,
+deleted and saved, with undo.
 
 ## What works today
 
@@ -72,6 +74,7 @@ diagrand apply FILE SCRIPT                 many of those at once: one change, on
 diagrand check FILE [--strict]             what would look like a mistake, and the fix for each
 diagrand relations FILE @save              what is beside an object, how far, and what it is joined to
 diagrand sketch FILE [--cols 80]           the canvas drawn roughly, in characters
+diagrand at FILE 140,220                   what is at a point of the canvas
 diagrand properties                        what set takes; also: shapes, arrows
 ```
 

@@ -10,14 +10,14 @@
 //! The functions that do the work ([`read`], [`draw`], [`export`]) are plain
 //! and are tested as such; [`run`] only passes messages to and from them.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use diagrand_format::graffle::read_graffle_file;
+use diagrand_engine::save::file_for;
+use diagrand_format::graffle::{Container, GraffleFile, read_graffle_file, write_graffle_file};
 use diagrand_model::{Canvas, Document};
 use diagrand_render::{
     Colors, DisplayList, DocumentImages, Options, Picture, ShapeText, build_with, paint, to_pdf,
@@ -41,13 +41,16 @@ pub const THUMBNAIL: (f64, f64) = (96.0, 72.0);
 /// Layers past this many get no small picture.
 const MOST_THUMBNAILS: usize = 64;
 
-/// A document as read from a file.
+/// A document as it now stands, and the file it was read from. Cheap to
+/// copy: an edit makes a new one that shares everything but the document.
+#[derive(Clone)]
 pub struct Loaded {
     pub name: String,
     pub path: PathBuf,
-    pub document: Document,
-    /// The files the document carries: its images.
-    pub resources: BTreeMap<String, Vec<u8>>,
+    pub document: Arc<Document>,
+    /// The file as it was read: its form, and the other files it carries,
+    /// which are the document's images.
+    pub file: Arc<GraffleFile>,
 }
 
 /// Reads a document. It must have at least one canvas to be worth a window.
@@ -66,8 +69,8 @@ pub fn read(path: &Path) -> Result<Loaded, String> {
     Ok(Loaded {
         name,
         path: path.to_owned(),
-        document: loaded.document,
-        resources: file.resources,
+        document: Arc::new(loaded.document),
+        file: Arc::new(file),
     })
 }
 
@@ -93,7 +96,7 @@ fn options(loaded: &Loaded) -> Options {
 }
 
 fn list(loaded: &Loaded, canvas: &Canvas, options: &Options, text: &mut ShapeText) -> DisplayList {
-    let mut images = DocumentImages::new(&loaded.resources);
+    let mut images = DocumentImages::new(&loaded.file.resources);
     build_with(canvas, options, text, &mut images)
 }
 
@@ -197,6 +200,21 @@ pub fn export(
     std::fs::write(to, bytes).map_err(|error| format!("cannot write {}: {error}", to.display()))
 }
 
+/// Writes a document back to the file it came from, in the form it came
+/// in. A picture of the document that came with the file is left out, since
+/// it would now show something else.
+pub fn save(loaded: &Loaded) -> Result<(), String> {
+    let file = file_for(&loaded.file, &loaded.document);
+    if file.form.container == Container::Package {
+        return Err(format!(
+            "{} is a package, and Diagrand cannot write packages yet",
+            loaded.name
+        ));
+    }
+    write_graffle_file(&file, &loaded.path)
+        .map_err(|error| format!("cannot write {}: {error}", loaded.path.display()))
+}
+
 /// What a file dialog was opened for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
@@ -228,6 +246,8 @@ pub enum Request {
         canvas: usize,
         to: PathBuf,
     },
+    /// Write a document back to its file.
+    Save { document: Arc<Loaded> },
 }
 
 /// What came of a request.
@@ -240,6 +260,8 @@ pub enum Reply {
         drawn: Option<Drawn>,
     },
     Exported(Result<PathBuf, String>),
+    /// The document that was written, as it stood when it was.
+    Saved(Result<Arc<Document>, String>),
 }
 
 impl fmt::Debug for Reply {
@@ -252,6 +274,8 @@ impl fmt::Debug for Reply {
             Self::Opened(Err(message)) => write!(formatter, "Opened(Err({message:?}))"),
             Self::Drawn { serial, canvas, .. } => write!(formatter, "Drawn({serial}, {canvas})"),
             Self::Exported(result) => write!(formatter, "Exported({result:?})"),
+            Self::Saved(Ok(_)) => write!(formatter, "Saved"),
+            Self::Saved(Err(message)) => write!(formatter, "Saved(Err({message:?}))"),
         }
     }
 }
@@ -302,6 +326,9 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
             text.with(|text| export(&document, canvas, &to, text))
                 .map(|()| to),
         ),
+        Request::Save { document } => {
+            Reply::Saved(save(&document).map(|()| document.document.clone()))
+        }
     })
 }
 

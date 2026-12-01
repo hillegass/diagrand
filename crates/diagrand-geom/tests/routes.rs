@@ -173,6 +173,11 @@ fn routes_agree_for_the_documents_omnigraffle_saved_for_us() {
     for (name, expected) in [
         ("features/flow2.graffle", 4),
         ("probes/arrows2.graffle", 69 + 8 + 70),
+        // An orthogonal line given a point to pass through, and then
+        // another: each stretch runs level first and then upright. Beside
+        // it in each document, one with no points of its own.
+        ("probes/bar1.graffle", 2),
+        ("probes/bar2.graffle", 2),
     ] {
         let mut tallies = BTreeMap::new();
         compare(&repository_document(name), &mut tallies);

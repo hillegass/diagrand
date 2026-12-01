@@ -202,6 +202,7 @@ fn deleting_takes_labels_with_lines_and_lets_go_of_lines_that_stay() {
         .apply(&Command::Delete {
             canvas: 0,
             graphics: vec![6],
+            keep_lines: true,
         })
         .unwrap();
     assert_eq!(said(&report), [(6, "removed"), (9, "removed")]);
@@ -219,6 +220,7 @@ fn deleting_takes_labels_with_lines_and_lets_go_of_lines_that_stay() {
         .apply(&Command::Delete {
             canvas: 0,
             graphics: vec![2],
+            keep_lines: true,
         })
         .unwrap();
     assert_eq!(said(&report)[0], (2, "removed"));
@@ -236,6 +238,7 @@ fn deleting_takes_labels_with_lines_and_lets_go_of_lines_that_stay() {
         .apply(&Command::Delete {
             canvas: 0,
             graphics: vec![13],
+            keep_lines: true,
         })
         .unwrap();
     assert_eq!(graphic(&session, 12).unwrap().members().len(), 1);
@@ -243,6 +246,7 @@ fn deleting_takes_labels_with_lines_and_lets_go_of_lines_that_stay() {
         .apply(&Command::Delete {
             canvas: 0,
             graphics: vec![12],
+            keep_lines: true,
         })
         .unwrap();
     assert_eq!(said(&report)[..2], [(12, "removed"), (4, "removed")]);
@@ -261,16 +265,83 @@ fn deleting_takes_labels_with_lines_and_lets_go_of_lines_that_stay() {
     assert!(matches!(
         session.apply(&Command::Delete {
             canvas: 1,
-            graphics: vec![5]
+            graphics: vec![5],
+            keep_lines: true,
         }),
         Err(CommandError::Locked { .. })
     ));
     assert!(matches!(
         session.apply(&Command::Delete {
             canvas: 0,
-            graphics: vec![1, 99]
+            graphics: vec![1, 99],
+            keep_lines: true,
         }),
         Err(CommandError::NoSuchGraphic { .. })
     ));
     assert!(graphic(&session, 1).is_some());
+}
+
+#[test]
+fn deleting_a_shape_takes_the_lines_attached_to_it() {
+    let (document, file) = open("features/flow.graffle");
+    let original = document.clone();
+    let mut session = Session::new(document);
+    // #2 has three lines: #5 to it, #6 and #7 from it, and the last two
+    // have labels, #9 and #10.
+    let report = session
+        .apply(&Command::Delete {
+            canvas: 0,
+            graphics: vec![2],
+            keep_lines: false,
+        })
+        .unwrap();
+    let mut gone: Vec<i64> = said(&report)
+        .into_iter()
+        .map(|(id, what)| {
+            assert_eq!(what, "removed");
+            id
+        })
+        .collect();
+    gone.sort_unstable();
+    assert_eq!(gone, [2, 5, 6, 7, 9, 10]);
+    // What they joined it to is untouched, and nothing is left hanging.
+    for id in [1, 3, 12, 4] {
+        assert!(graphic(&session, id).is_some(), "#{id}");
+    }
+    let written = file_for(&file, session.document());
+    let loaded = Document::from_plist(&written.data).unwrap();
+    assert!(loaded.issues.is_empty(), "{:?}", loaded.issues);
+    assert!(Graph::of(&loaded.document.canvases[0]).edges.is_empty());
+
+    // One undo brings back the shape and every line and label.
+    assert!(session.undo());
+    assert_eq!(**session.document(), original);
+
+    // A line attached to a line that goes, goes too. Join #1 to #3, and
+    // hang another line on that one.
+    let made = session
+        .apply(&Command::Connect {
+            canvas: 0,
+            tail: 1,
+            head: 3,
+            label: None,
+        })
+        .unwrap();
+    let first = made.changes[0].graphic.unwrap();
+    let mut document = (**session.document()).clone();
+    std::sync::Arc::make_mut(&mut document.canvases[0]).modify(5, |graphic| {
+        if let diagrand_model::GraphicKind::Line(line) = &mut graphic.kind {
+            line.head = Some(diagrand_model::Connection::to(first));
+        }
+    });
+    let mut session = Session::new(document);
+    let report = session
+        .apply(&Command::Delete {
+            canvas: 0,
+            graphics: vec![3],
+            keep_lines: false,
+        })
+        .unwrap();
+    let gone: Vec<i64> = said(&report).into_iter().map(|(id, _)| id).collect();
+    assert!(gone.contains(&first) && gone.contains(&5), "{gone:?}");
 }

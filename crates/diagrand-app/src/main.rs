@@ -1,9 +1,11 @@
 //! The Diagrand application.
 //!
-//! So far a viewer: it opens documents, each in a window of its own, shows a
-//! canvas that can be dragged about and magnified, and exports a picture of
-//! it. Everything it shows comes from the same display list the command-line
-//! tool draws from.
+//! It opens documents, each in a window of its own, shows a canvas that can
+//! be dragged about and magnified, and exports a picture of it. Everything
+//! it shows comes from the same display list the command-line tool draws
+//! from. Editing has begun: each open document is a session of the engine's
+//! (`diagrand_engine::session`), changed by the same commands the tool
+//! issues, with undo, redo and saving.
 //!
 //! Whatever can be done is a [`Command`]. The menus, the keyboard shortcuts
 //! and the buttons all run commands, so each thing is done in one place.
@@ -13,13 +15,15 @@
 mod canvas;
 mod replay;
 mod ruler;
+mod select;
 mod work;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use diagrand_model::RulerScale;
+use diagrand_engine::session::{Command as Change, Session};
+use diagrand_model::{Document, RulerScale};
 use diagrand_ui_kit::{
     Binding, Entry, Item, KeyName, Menu, Shortcut, bindings, menu_bar, shortcuts,
 };
@@ -38,11 +42,16 @@ use xilem::view::{
 use xilem::winit::error::EventLoopError;
 use xilem::{AppState, EventLoop, WidgetView, WindowId, WindowView, Xilem, window};
 
-use crate::canvas::{LINE, ViewCommand, ZOOM_STEP, diagram};
+use crate::canvas::{LINE, Report, ViewCommand, ZOOM_STEP, diagram};
+use crate::select::Gesture;
 use crate::work::{Drawn, Loaded, Purpose, Reply, Request, THUMBNAIL};
 
 /// The name of the program, as its menus and windows give it.
 const NAME: &str = "Diagrand";
+
+/// What a window says when it is asked to close with changes unsaved.
+const UNSAVED: &str =
+    "this document has changes that are not saved: save it, or close again to lose them";
 
 /// The kinds of document Diagrand opens.
 const DOCUMENT_KINDS: [&str; 3] = ["graffle", "gstencil", "gtemplate"];
@@ -78,6 +87,11 @@ enum Command {
     PreviousCanvas,
     NextCanvas,
     Canvas(usize),
+    Save,
+    Undo,
+    Redo,
+    /// Delete what is selected.
+    Delete,
 }
 
 /// Where the menus are.
@@ -111,6 +125,25 @@ struct Open {
     drawn: Vec<Option<(u64, Drawn)>>,
     /// The number of the drawing each canvas was last asked for.
     asked: Vec<u64>,
+    /// The document, open for changing. `loaded` holds it as it stands.
+    session: Session,
+    /// The document as it is in its file: as read, or as last saved.
+    saved: Arc<Document>,
+    /// The graphics that are selected, on the canvas that is showing.
+    selection: Vec<i64>,
+    /// Whether the small pictures of the layers are of the document as it
+    /// was before a change.
+    stale_thumbnails: bool,
+    /// Whether `loaded` holds the document as a drag in progress would
+    /// leave it, and not as the session has it.
+    trying: bool,
+}
+
+impl Open {
+    /// Whether the document differs from what is in its file.
+    fn edited(&self) -> bool {
+        !Arc::ptr_eq(self.session.document(), &self.saved)
+    }
 }
 
 /// What the system's menu bar tells the program.
@@ -138,6 +171,17 @@ struct Win {
     /// document, the grid switched on or off. A drawing that comes back
     /// with an older number is for something no longer wanted.
     drawing: u64,
+    /// The oldest drawing still worth showing. Usually the newest: what
+    /// came before is of another document or another setting. While
+    /// something is dragged it stays where the drag began, so that each
+    /// drawing of the drag is shown as it comes, though the pointer has
+    /// since moved on.
+    accept_from: u64,
+    /// How many drawings have been asked for and not yet come.
+    in_flight: usize,
+    /// Whether another drawing is wanted as soon as one comes back: asked
+    /// for while a drag had one in hand already.
+    again: bool,
     /// Where requests for work go, once the worker is there to take them.
     work: Option<UnboundedSender<Request>>,
     /// Requests made before it was.
@@ -154,6 +198,9 @@ struct Win {
     grid: bool,
     rulers: bool,
     sidebar: bool,
+    /// Whether the window has said, on being asked to close, that its
+    /// document has changes that would be lost.
+    warned: bool,
 }
 
 /// The commands chosen in the system's menu bar, as they arrive. Every
@@ -292,6 +339,16 @@ impl App {
 
     /// A window was closed. With the last one the program ends.
     fn close(&mut self, id: WindowId) {
+        // A window whose document has changes that are not in its file is
+        // not closed the first time it is asked: it says what would be
+        // lost. Asked again, with nothing done between, it closes.
+        if let Some(win) = self.win(id)
+            && win.open.as_ref().is_some_and(Open::edited)
+            && !std::mem::replace(&mut win.warned, true)
+        {
+            win.message = Some(UNSAVED.to_owned());
+            return;
+        }
         self.windows.retain(|win| win.id != id);
         match self.windows.last() {
             None => self.running = false,
@@ -310,6 +367,9 @@ impl Win {
             open: None,
             arrivals: Vec::new(),
             drawing: 0,
+            accept_from: 0,
+            in_flight: 0,
+            again: false,
             work: None,
             waiting: Vec::new(),
             busy: None,
@@ -319,6 +379,7 @@ impl Win {
             grid: true,
             rulers: true,
             sidebar: true,
+            warned: false,
         }
     }
 
@@ -352,10 +413,17 @@ impl Win {
     }
 
     /// Shows a document that has been read.
-    fn show(&mut self, loaded: Loaded) {
+    fn show(&mut self, mut loaded: Loaded) {
         let canvases = loaded.document.canvases.len();
-        self.drawing += 1;
+        self.redraw();
+        let session = Session::new(Document::clone(&loaded.document));
+        loaded.document = session.document().clone();
         self.open = Some(Open {
+            saved: session.document().clone(),
+            session,
+            selection: Vec::new(),
+            stale_thumbnails: false,
+            trying: false,
             loaded: Arc::new(loaded),
             canvas: 0,
             drawn: vec![None; canvases],
@@ -378,16 +446,152 @@ impl Win {
         if current || open.asked[canvas] == drawing {
             return;
         }
+        // During a drag the pointer may move faster than a canvas can be
+        // drawn. One drawing is in hand at a time: the next is asked for
+        // when it comes back, and is then of wherever the drag has got to.
+        if open.trying && self.in_flight > 0 {
+            self.again = true;
+            return;
+        }
+        self.in_flight += 1;
         open.asked[canvas] = drawing;
         let request = Request::Draw {
             document: open.loaded.clone(),
             serial: drawing,
             canvas,
             grid,
-            // The small pictures of the layers do not change with the grid.
-            thumbnails: open.drawn[canvas].is_none(),
+            // The small pictures of the layers do not change with the
+            // grid, only with the document.
+            thumbnails: open.drawn[canvas].is_none() || open.stale_thumbnails,
         };
+        open.stale_thumbnails = false;
         self.send(request);
+    }
+
+    /// Changes the document. Says why if it cannot be done. Returns whether
+    /// anything changed.
+    fn change(&mut self, change: &Change) -> bool {
+        let Some(open) = &mut self.open else {
+            return false;
+        };
+        match open.session.apply(change) {
+            Ok(report) if report.changes.is_empty() => false,
+            Ok(_) => {
+                self.message = None;
+                self.changed();
+                true
+            }
+            Err(error) => {
+                self.message = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    /// What is to be drawn has changed for good: the canvas showing is
+    /// drawn again, and no drawing asked for before is of any use.
+    fn redraw(&mut self) {
+        self.drawing += 1;
+        self.accept_from = self.drawing;
+    }
+
+    /// The command that does to the document what a gesture asks. `None`
+    /// for one that only selects.
+    fn command_for(canvas: usize, gesture: Gesture) -> Option<Change> {
+        Some(match gesture {
+            Gesture::Select(_) => return None,
+            Gesture::Move { graphics, by } => Change::Move {
+                canvas,
+                graphics,
+                by,
+            },
+            Gesture::Resize { graphic, bounds } => Change::ResizeByHand {
+                canvas,
+                graphic,
+                bounds,
+            },
+            Gesture::MovePoint { line, point, to } => Change::MoveLinePoint {
+                canvas,
+                line,
+                point,
+                to,
+            },
+            Gesture::AddPoint { line, at } => Change::AddLinePoint { canvas, line, at },
+            Gesture::SlideLabel { label, position } => Change::Set {
+                canvas,
+                graphics: vec![label],
+                property: "label.position".to_owned(),
+                value: diagrand_engine::properties::Value::Number(position),
+            },
+        })
+    }
+
+    /// Takes in news of a press of the pointer on the canvas.
+    ///
+    /// While something is dragged, the document is shown as the drag would
+    /// leave it: the command is tried on a copy, and the canvas drawn from
+    /// that. The session is not touched until the pointer is let go, when
+    /// the command is carried out once, as one step to undo.
+    fn pressed(&mut self, report: Report) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let canvas = open.canvas;
+        match report {
+            Report::Done(Gesture::Select(graphics)) => open.selection = graphics,
+            Report::Done(gesture) => {
+                let was_trying = std::mem::take(&mut open.trying);
+                let changed =
+                    Self::command_for(canvas, gesture).is_some_and(|change| self.change(&change));
+                if !changed && was_trying {
+                    // Nothing came of it: show the document as it is.
+                    self.changed();
+                }
+            }
+            Report::Trying(gesture) => {
+                let base = open.session.document().clone();
+                let tried = gesture
+                    .and_then(|gesture| Self::command_for(canvas, gesture))
+                    .and_then(|change| {
+                        let mut scratch = Session::new(Document::clone(&base));
+                        scratch.apply(&change).ok()?;
+                        Some(scratch.document().clone())
+                    });
+                open.trying = tried.is_some();
+                open.loaded = Arc::new(Loaded {
+                    document: tried.unwrap_or(base),
+                    ..Loaded::clone(&open.loaded)
+                });
+                if open.trying {
+                    // Another drawing of the same drag: those on the way
+                    // are still worth showing.
+                    self.drawing += 1;
+                } else {
+                    self.redraw();
+                }
+                self.want_drawing();
+            }
+        }
+    }
+
+    /// Takes in the document as the session now has it: after a change, an
+    /// undo or a redo. What is showing is drawn again.
+    fn changed(&mut self) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let document = open.session.document().clone();
+        open.loaded = Arc::new(Loaded {
+            document,
+            ..Loaded::clone(&open.loaded)
+        });
+        // What is selected may be gone.
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        open.selection.retain(|id| canvas.find(*id).is_some());
+        open.stale_thumbnails = true;
+        open.trying = false;
+        self.redraw();
+        self.want_drawing();
     }
 
     fn ask(&mut self, command: ViewCommand) {
@@ -400,12 +604,18 @@ impl Win {
             && canvas != open.canvas
         {
             open.canvas = canvas;
+            // A selection is of one canvas.
+            open.selection.clear();
             self.want_drawing();
         }
     }
 
     /// Does what a menu, a key or a button asked.
     fn run(&mut self, command: Command) {
+        // Whatever is done, the warning about closing is over.
+        if std::mem::take(&mut self.warned) && self.message.as_deref() == Some(UNSAVED) {
+            self.message = None;
+        }
         match command {
             Command::Open => {
                 let dialog = rfd::AsyncFileDialog::new()
@@ -448,7 +658,7 @@ impl Win {
                 self.grid = !self.grid;
                 // Every canvas is now drawn wrongly; each is drawn again
                 // when it is next shown.
-                self.drawing += 1;
+                self.redraw();
                 self.want_drawing();
             }
             Command::Rulers => self.rulers = !self.rulers,
@@ -462,6 +672,42 @@ impl Win {
             Command::NextCanvas => {
                 if let Some(open) = &self.open {
                     self.turn_to(open.canvas + 1);
+                }
+            }
+            Command::Save => {
+                if let Some(open) = &self.open
+                    && open.edited()
+                {
+                    let request = Request::Save {
+                        document: open.loaded.clone(),
+                    };
+                    self.busy = Some("saving");
+                    self.send(request);
+                }
+            }
+            Command::Undo => {
+                if self.open.as_mut().is_some_and(|open| open.session.undo()) {
+                    self.message = None;
+                    self.changed();
+                }
+            }
+            Command::Redo => {
+                if self.open.as_mut().is_some_and(|open| open.session.redo()) {
+                    self.message = None;
+                    self.changed();
+                }
+            }
+            Command::Delete => {
+                if let Some(open) = &self.open
+                    && !open.selection.is_empty()
+                {
+                    // The lines attached to what goes go with it.
+                    let change = Change::Delete {
+                        canvas: open.canvas,
+                        graphics: open.selection.clone(),
+                        keep_lines: false,
+                    };
+                    self.change(&change);
                 }
             }
         }
@@ -502,23 +748,26 @@ impl Win {
                 canvas,
                 drawn,
             } => {
+                self.in_flight = self.in_flight.saturating_sub(1);
                 let Some(open) = &mut self.open else {
                     return;
                 };
-                if serial != self.drawing || canvas >= open.drawn.len() {
-                    // For a document since closed, or a setting since
-                    // changed.
-                    return;
+                // Not for a document since closed, or a setting since
+                // changed; and not older than what is showing.
+                let wanted = serial >= self.accept_from
+                    && canvas < open.drawn.len()
+                    && !matches!(&open.drawn[canvas], Some((shown, _)) if *shown >= serial);
+                if wanted && let Some(mut drawn) = drawn {
+                    if drawn.thumbnails.is_empty()
+                        && let Some((_, before)) = open.drawn[canvas].take()
+                    {
+                        drawn.thumbnails = before.thumbnails;
+                    }
+                    open.drawn[canvas] = Some((serial, drawn));
                 }
-                let Some(mut drawn) = drawn else {
-                    return;
-                };
-                if drawn.thumbnails.is_empty()
-                    && let Some((_, before)) = open.drawn[canvas].take()
-                {
-                    drawn.thumbnails = before.thumbnails;
+                if std::mem::take(&mut self.again) {
+                    self.want_drawing();
                 }
-                open.drawn[canvas] = Some((serial, drawn));
             }
             Reply::Exported(result) => {
                 self.busy = None;
@@ -526,6 +775,20 @@ impl Win {
                     Ok(to) => format!("exported to {}", to.display()),
                     Err(message) => format!("not exported: {message}"),
                 });
+            }
+            Reply::Saved(result) => {
+                self.busy = None;
+                match result {
+                    Ok(written) => {
+                        if let Some(open) = &mut self.open {
+                            // What was written is what the file now holds,
+                            // whatever has been changed since.
+                            open.saved = written;
+                        }
+                        self.message = Some("saved".to_owned());
+                    }
+                    Err(message) => self.message = Some(format!("not saved: {message}")),
+                }
             }
         }
     }
@@ -542,6 +805,10 @@ impl Win {
                 .enabled(has_document)
                 .into()
         };
+        let edited = open.is_some_and(Open::edited);
+        let can_undo = open.is_some_and(|open| open.session.can_undo());
+        let can_redo = open.is_some_and(|open| open.session.can_redo());
+        let selected = open.is_some_and(|open| !open.selection.is_empty());
         let mut canvases: Vec<Item<Command>> = vec![
             Entry::new(Command::PreviousCanvas, "Previous Canvas")
                 .shortcut(Shortcut {
@@ -577,10 +844,32 @@ impl Win {
                     Entry::new(Command::Open, "Open…")
                         .shortcut(Shortcut::primary('o'))
                         .into(),
+                    Entry::new(Command::Save, "Save")
+                        .shortcut(Shortcut::primary('s'))
+                        .enabled(edited)
+                        .into(),
                     Item::Separator,
                     Entry::new(Command::Export, "Export…")
                         .shortcut(Shortcut::primary('e'))
                         .enabled(has_document)
+                        .into(),
+                ],
+            ),
+            Menu::new(
+                "Edit",
+                vec![
+                    Entry::new(Command::Undo, "Undo")
+                        .shortcut(Shortcut::primary('z'))
+                        .enabled(can_undo)
+                        .into(),
+                    Entry::new(Command::Redo, "Redo")
+                        .shortcut(Shortcut::primary('z').with_shift())
+                        .enabled(can_redo)
+                        .into(),
+                    Item::Separator,
+                    Entry::new(Command::Delete, "Delete")
+                        .shortcut(Shortcut::plain(KeyName::Backspace))
+                        .enabled(selected)
                         .into(),
                 ],
             ),
@@ -632,6 +921,15 @@ impl Win {
                 enabled: has_document,
             });
         }
+        // The other key that deletes.
+        keys.push(Binding {
+            shortcut: Shortcut::plain(KeyName::Delete),
+            command: Command::Delete,
+            enabled: self
+                .open
+                .as_ref()
+                .is_some_and(|open| !open.selection.is_empty()),
+        });
         if style == MenuStyle::InWindow {
             keys.extend(bindings(menus));
         }
@@ -641,6 +939,7 @@ impl Win {
     /// What the window is called: the document, then the program.
     fn title(&self) -> String {
         match &self.open {
+            Some(open) if open.edited() => format!("{} — edited — {NAME}", open.loaded.name),
             Some(open) => format!("{} — {NAME}", open.loaded.name),
             None => NAME.to_owned(),
         }
@@ -785,7 +1084,17 @@ fn body(win: &Win) -> impl WidgetView<App> + use<> {
                     }
                 },
             )
-            .rulers(rulers),
+            .rulers(rulers)
+            .page(open.canvas)
+            .editing(
+                open.loaded.document.canvases[open.canvas].clone(),
+                open.selection.clone(),
+                move |app: &mut App, report| {
+                    if let Some(win) = app.win(id) {
+                        win.pressed(report);
+                    }
+                },
+            ),
         ),
         // Asked for and not yet come.
         None => Either::B(flex_col(label("Drawing…"))),
@@ -1024,6 +1333,25 @@ mod tests {
 
         fn titles(&self) -> Vec<String> {
             self.app.windows.iter().map(Win::title).collect()
+        }
+
+        /// Opens a copy of a document that a test may change, and returns
+        /// where the copy is.
+        fn open_copy(&mut self, document: &str, test: &str) -> PathBuf {
+            let directory =
+                std::env::temp_dir().join(format!("diagrand-app-{test}-{}", std::process::id()));
+            std::fs::create_dir_all(&directory).unwrap();
+            let copy = directory.join(Path::new(document).file_name().unwrap());
+            std::fs::copy(repository_document(document), &copy).unwrap();
+            self.heard(Reply::Chosen(Purpose::Open, Some(copy.clone())));
+            self.work();
+            copy
+        }
+
+        /// The window in front, to change.
+        fn front_mut(&mut self) -> &mut Win {
+            let front = self.app.front;
+            self.app.win(front).unwrap()
         }
     }
 
@@ -1337,11 +1665,11 @@ mod tests {
         let in_window = bench.front().keys(MenuStyle::InWindow, &menus);
         assert!(in_window.iter().any(|key| key.command == Command::Open));
         let beside_system = bench.front().keys(MenuStyle::System, &menus);
-        assert_eq!(beside_system.len(), 8);
+        assert_eq!(beside_system.len(), 9);
         assert!(
             beside_system
                 .iter()
-                .all(|key| matches!(key.command, Command::Pan(..)))
+                .all(|key| matches!(key.command, Command::Pan(..) | Command::Delete))
         );
         // No key is bound twice.
         for (index, key) in in_window.iter().enumerate() {
@@ -1353,6 +1681,313 @@ mod tests {
                 key.shortcut
             );
         }
+    }
+
+    #[test]
+    fn a_document_is_changed_undone_and_saved() {
+        let mut bench = Bench::new();
+        let copy = bench.open_copy("features/flow.graffle", "edit");
+        let before = picture(bench.front()).unwrap().clone();
+        let where_is = |bench: &Bench, id: i64| {
+            let open = bench.front().open.as_ref().unwrap();
+            open.loaded.document.canvases[0]
+                .find(id)
+                .unwrap()
+                .bounds()
+                .unwrap()
+        };
+        assert_eq!(where_is(&bench, 3).x, 60.0);
+        let enabled = |bench: &Bench, command: Command| {
+            bench
+                .front()
+                .menus()
+                .iter()
+                .flat_map(|menu| menu.items.iter())
+                .find_map(|item| match item {
+                    Item::Entry(entry) if entry.command == command => Some(entry.enabled),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        for command in [Command::Save, Command::Undo, Command::Redo, Command::Delete] {
+            assert!(!enabled(&bench, command), "{command:?}");
+        }
+
+        // A change is made with the engine's own command, and the canvas is
+        // drawn again, small pictures and all.
+        let moved = Change::Move {
+            canvas: 0,
+            graphics: vec![3],
+            by: Vec2::new(40.0, 0.0),
+        };
+        assert!(bench.front_mut().change(&moved));
+        assert_eq!(where_is(&bench, 3).x, 100.0);
+        assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+        assert_eq!(bench.work(), 1);
+        let after = picture(bench.front()).unwrap().clone();
+        assert!(!Arc::ptr_eq(&before, &after));
+        let open = bench.front().open.as_ref().unwrap();
+        assert_eq!(open.drawn[0].as_ref().unwrap().1.thumbnails.len(), 2);
+        assert!(enabled(&bench, Command::Save) && enabled(&bench, Command::Undo));
+        assert!(!enabled(&bench, Command::Redo));
+
+        // Undone, the document is as its file has it again.
+        bench.run(Command::Undo);
+        assert_eq!(where_is(&bench, 3).x, 60.0);
+        assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+        assert!(enabled(&bench, Command::Redo) && !enabled(&bench, Command::Save));
+        bench.run(Command::Redo);
+        assert_eq!(where_is(&bench, 3).x, 100.0);
+        bench.work();
+
+        // What cannot be done is said, and changes nothing.
+        let label = Change::Move {
+            canvas: 0,
+            graphics: vec![9],
+            by: Vec2::new(5.0, 5.0),
+        };
+        assert!(!bench.front_mut().change(&label));
+        assert!(
+            bench.front().status().contains("label of line #6"),
+            "{}",
+            bench.front().status()
+        );
+
+        // What is selected is deleted; a line it was joined to is let go.
+        bench.front_mut().open.as_mut().unwrap().selection = vec![1];
+        assert!(enabled(&bench, Command::Delete));
+        bench.run(Command::Delete);
+        let open = bench.front().open.as_ref().unwrap();
+        assert!(open.loaded.document.canvases[0].find(1).is_none());
+        assert!(open.selection.is_empty());
+        assert!(!enabled(&bench, Command::Delete));
+        bench.work();
+
+        // Saved, the file holds the document and the window says so.
+        let read_before = std::fs::read(&copy).unwrap();
+        bench.run(Command::Save);
+        assert_eq!(bench.front().status().rsplit(" — ").next(), Some("saving"));
+        assert_eq!(bench.work(), 1);
+        assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+        assert!(bench.front().status().ends_with("saved"));
+        assert_ne!(std::fs::read(&copy).unwrap(), read_before);
+        let again = crate::work::read(&copy).unwrap();
+        assert!(again.document.canvases[0].find(1).is_none());
+        assert_eq!(
+            again.document.canvases[0]
+                .find(3)
+                .unwrap()
+                .bounds()
+                .unwrap()
+                .x,
+            100.0
+        );
+        // Nothing more to save; and undoing past the save makes it edited
+        // again.
+        bench.run(Command::Save);
+        assert_eq!(bench.work(), 0);
+        bench.run(Command::Undo);
+        assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+
+        // A window with changes unsaved does not close at the first
+        // asking: it says what would be lost. At the second it does.
+        let front = bench.app.front;
+        bench.app.close(front);
+        assert_eq!(bench.app.windows.len(), 1);
+        assert!(bench.front().status().ends_with("close again to lose them"));
+        // Something done between counts as an answer: the warning is over.
+        bench.run(Command::Rulers);
+        assert!(!bench.front().status().contains("close again"));
+        bench.app.close(front);
+        assert_eq!(bench.app.windows.len(), 1);
+        bench.app.close(front);
+        assert!(bench.app.windows.is_empty());
+        let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+    }
+
+    #[test]
+    fn what_the_pointer_did_on_the_canvas_changes_the_document() {
+        let mut bench = Bench::new();
+        let copy = bench.open_copy("features/flow.graffle", "gesture");
+        let bounds = |bench: &Bench, id: i64| {
+            let open = bench.front().open.as_ref().unwrap();
+            open.loaded.document.canvases[0]
+                .find(id)
+                .unwrap()
+                .bounds()
+                .unwrap()
+        };
+        // Choosing changes no document.
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![3])));
+        assert_eq!(bench.front().open.as_ref().unwrap().selection, [3]);
+        assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+        assert_eq!(bench.work(), 0);
+
+        // A drag moves, and the line to what moved follows.
+        bench.front_mut().pressed(Report::Done(Gesture::Move {
+            graphics: vec![3],
+            by: Vec2::new(40.0, 20.0),
+        }));
+        assert_eq!(bounds(&bench, 3).origin(), kurbo::Point::new(100.0, 350.0));
+        assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+        assert_eq!(bench.work(), 1);
+        // What was selected still is.
+        assert_eq!(bench.front().open.as_ref().unwrap().selection, [3]);
+
+        // A handle resizes; one undo takes back one press.
+        bench.front_mut().pressed(Report::Done(Gesture::Resize {
+            graphic: 3,
+            bounds: diagrand_model::Rect::new(100.0, 350.0, 200.0, 80.0),
+        }));
+        assert_eq!(bounds(&bench, 3).width, 200.0);
+        bench.run(Command::Undo);
+        assert_eq!(
+            bounds(&bench, 3),
+            diagrand_model::Rect::new(100.0, 350.0, 160.0, 60.0)
+        );
+        bench.run(Command::Undo);
+        assert_eq!(bounds(&bench, 3).x, 60.0);
+
+        // Turning to another canvas lets the selection go.
+        bench.run(Command::NextCanvas);
+        assert!(bench.front().open.as_ref().unwrap().selection.is_empty());
+        let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+    }
+
+    #[test]
+    fn a_drag_is_shown_as_it_goes_and_changes_the_document_once() {
+        let mut bench = Bench::new();
+        let copy = bench.open_copy("features/flow.graffle", "trying");
+        let shown = |bench: &Bench, id: i64| {
+            let open = bench.front().open.as_ref().unwrap();
+            open.loaded.document.canvases[0]
+                .find(id)
+                .unwrap()
+                .bounds()
+                .unwrap()
+                .x
+        };
+        let held = |bench: &Bench, id: i64| {
+            let open = bench.front().open.as_ref().unwrap();
+            open.session.document().canvases[0]
+                .find(id)
+                .unwrap()
+                .bounds()
+                .unwrap()
+                .x
+        };
+        let moved = |by: f64| Gesture::Move {
+            graphics: vec![3],
+            by: Vec2::new(by, 0.0),
+        };
+        let before = picture(bench.front()).unwrap().clone();
+
+        // Part way through a drag: what is shown is the document as the
+        // drag would leave it, drawn again; the document itself is as it
+        // was, and there is nothing to undo or to save.
+        bench.front_mut().pressed(Report::Trying(Some(moved(10.0))));
+        assert_eq!((shown(&bench, 3), held(&bench, 3)), (70.0, 60.0));
+        assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+        assert!(!bench.front().open.as_ref().unwrap().session.can_undo());
+        assert_eq!(bench.work(), 1);
+        let part_way = picture(bench.front()).unwrap().clone();
+        assert!(!Arc::ptr_eq(&before, &part_way));
+
+        // The pointer moves on faster than the canvas is drawn: one
+        // drawing is in hand at a time, and the next is of wherever the
+        // drag has got to by then.
+        for by in [20.0, 30.0, 40.0, 50.0] {
+            bench.front_mut().pressed(Report::Trying(Some(moved(by))));
+        }
+        assert_eq!(shown(&bench, 3), 110.0);
+        assert_eq!(bench.work(), 2);
+        assert!(!Arc::ptr_eq(&part_way, picture(bench.front()).unwrap()));
+
+        // Let go: the change is made once, and one undo takes it back.
+        bench.front_mut().pressed(Report::Done(moved(50.0)));
+        assert_eq!((shown(&bench, 3), held(&bench, 3)), (110.0, 110.0));
+        assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+        bench.work();
+        bench.run(Command::Undo);
+        assert_eq!(held(&bench, 3), 60.0);
+        assert!(!bench.front().open.as_ref().unwrap().session.can_undo());
+        bench.work();
+
+        // Dragged back to where it began, the document is shown as it is.
+        bench.front_mut().pressed(Report::Trying(Some(moved(25.0))));
+        bench.front_mut().pressed(Report::Trying(None));
+        assert_eq!((shown(&bench, 3), held(&bench, 3)), (60.0, 60.0));
+        assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+        bench.work();
+
+        // A point of a line is dragged the same way. #7's ends are both
+        // attached, so nothing comes of trying to move one.
+        bench.front_mut().pressed(Report::Done(Gesture::MovePoint {
+            line: 7,
+            point: 0,
+            to: kurbo::Point::new(10.0, 10.0),
+        }));
+        assert!(
+            bench.front().status().contains("attached"),
+            "{}",
+            bench.front().status()
+        );
+        assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+        let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+    }
+
+    #[test]
+    fn a_label_slides_along_its_line_and_can_be_deleted_alone() {
+        let mut bench = Bench::new();
+        let copy = bench.open_copy("features/flow.graffle", "label");
+        // The label #9 is half way along line #6.
+        let label = |bench: &Bench| {
+            let open = bench.front().open.as_ref().unwrap();
+            let canvas = &open.loaded.document.canvases[0];
+            let graphic = canvas.find(9).unwrap();
+            let attached = graphic.as_shape().unwrap().label_of.clone().unwrap();
+            let carried = diagrand_geom::route(canvas.find(6).unwrap(), canvas)
+                .unwrap()
+                .label_center(attached.position, attached.offset)
+                .unwrap();
+            (
+                attached.position,
+                graphic.bounds().unwrap().center(),
+                carried,
+            )
+        };
+        assert_eq!(label(&bench).0, 0.5);
+        let slid = |position: f64| Gesture::SlideLabel { label: 9, position };
+
+        // Shown as it is slid, without the document changing.
+        bench.front_mut().pressed(Report::Trying(Some(slid(0.8))));
+        let (position, at, carried) = label(&bench);
+        assert_eq!(position, 0.8);
+        assert!(at.distance(carried) < 0.01, "{at:?} against {carried:?}");
+        assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+        bench.work();
+
+        // Let go: it is there, on its line, and one undo puts it back.
+        bench.front_mut().pressed(Report::Done(slid(0.25)));
+        let (position, at, carried) = label(&bench);
+        assert_eq!(position, 0.25);
+        assert!(at.distance(carried) < 0.01);
+        assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+        bench.work();
+        bench.run(Command::Undo);
+        assert_eq!(label(&bench).0, 0.5);
+
+        // Selected and deleted, the label goes and its line stays.
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![9])));
+        bench.run(Command::Delete);
+        let open = bench.front().open.as_ref().unwrap();
+        let canvas = &open.loaded.document.canvases[0];
+        assert!(canvas.find(9).is_none() && canvas.find(6).is_some());
+        let _ = std::fs::remove_dir_all(copy.parent().unwrap());
     }
 
     /// A place for messages to go when there is no window to take them.

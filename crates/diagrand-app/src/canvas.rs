@@ -2,15 +2,21 @@
 //! moved about and magnified.
 //!
 //! The widget owns the view of the picture: how large, and which part. A
-//! drag or a turn of the wheel changes that and repaints, without the rest
-//! of the window hearing of it. Only a change of magnification is reported,
-//! so that the window can show the figure.
+//! drag on nothing or a turn of the wheel changes that and repaints,
+//! without the rest of the window hearing of it. A change of magnification
+//! is reported, so that the window can show the figure.
+//!
+//! Given the canvas the picture is of, it also lets graphics be chosen,
+//! dragged and resized (`select`). While something is dragged the window is
+//! told what the drag would come to, so that it can show the document as
+//! it would be; when the pointer is let go it is told what the press did
+//! come to, and changes the document.
 
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use diagrand_model::RulerScale;
+use diagrand_model::{Canvas, RulerScale};
 use diagrand_render::DisplayList;
 use kurbo::{Affine, Axis, Line, Point, Rect, Size, Stroke, Vec2};
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
@@ -29,6 +35,7 @@ use xilem::{Pod, ViewCtx};
 
 use crate::replay::{Extents, Images, replay};
 use crate::ruler::marks;
+use crate::select::{Down, Gesture, Handle, SelectTool};
 
 /// The smallest and largest magnification: 5% and 6,400%.
 const ZOOM_RANGE: (f64, f64) = (0.05, 64.0);
@@ -68,9 +75,35 @@ pub enum ViewCommand {
     PanBy(Vec2),
 }
 
-/// Reported when the magnification changes.
+/// What the canvas tells the window.
 #[derive(Debug)]
-pub struct ZoomChanged(pub f64);
+pub enum CanvasAction {
+    /// The magnification changed.
+    Zoom(f64),
+    /// News of a press of the pointer.
+    Press(Report),
+}
+
+/// News of a press of the pointer on the canvas.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Report {
+    /// What the press would come to if the pointer were let go now: a
+    /// change to show without making it, or with `None` no change after
+    /// all.
+    Trying(Option<Gesture>),
+    /// What it came to.
+    Done(Gesture),
+}
+
+/// How near the pointer must be to a graphic or a handle to have it, in
+/// pixels.
+const REACH: f64 = 5.0;
+
+/// How big a handle is drawn, in pixels.
+const HANDLE: f64 = 7.0;
+
+/// How wide a selected line is drawn over, in pixels.
+const LINE_GLOW: f64 = 2.5;
 
 /// The widget.
 pub struct DiagramWidget {
@@ -84,9 +117,12 @@ pub struct DiagramWidget {
     /// The point of the canvas at the widget's top left corner.
     origin: Point,
     size: Size,
-    /// Whether the picture is still as it was fitted, and so should be
-    /// fitted again when the widget changes size.
-    fitted: bool,
+    /// Whether the picture is still to be fitted to the widget: it is
+    /// fitted once, when first there is room to fit it to, and after that
+    /// only when it is asked for or the picture is of something else.
+    /// Nothing else moves the view: not the window changing size, not the
+    /// drawing growing or shrinking as it is edited.
+    to_fit: bool,
     /// While dragging: where the pointer went down, and the origin then.
     drag: Option<(Point, Point)>,
     /// What the rulers measure in, if they are showing.
@@ -94,6 +130,13 @@ pub struct DiagramWidget {
     /// The numbers on the rulers, set and kept from one painting to the
     /// next.
     numbers: HashMap<String, Layout<BrushIndex>>,
+    /// The canvas the picture is of, when what is on it may be chosen and
+    /// moved.
+    canvas: Option<Arc<Canvas>>,
+    /// What is selected, and what the pointer is doing to it.
+    tool: SelectTool,
+    /// What the window was last told the press in hand would come to.
+    trying: Option<Gesture>,
 }
 
 impl DiagramWidget {
@@ -106,11 +149,21 @@ impl DiagramWidget {
             zoom: 1.0,
             origin: Point::ZERO,
             size: Size::ZERO,
-            fitted: true,
+            to_fit: true,
             drag: None,
             rulers: None,
             numbers: HashMap::new(),
+            canvas: None,
+            tool: SelectTool::default(),
+            trying: None,
         }
+    }
+
+    /// Lets what is on a canvas be chosen and moved.
+    pub fn with_editing(mut self, canvas: Arc<Canvas>, selection: Vec<i64>) -> Self {
+        self.canvas = Some(canvas);
+        self.tool.set_selection(selection);
+        self
     }
 
     /// Shows rulers along the top and the left, or takes them away.
@@ -136,12 +189,14 @@ impl DiagramWidget {
         let area = self.list.area;
         let window = self.window();
         if window.is_zero_area() || area.is_zero_area() {
+            // Nothing to fit, or nothing to fit it to, yet.
+            self.to_fit = true;
             return;
         }
+        self.to_fit = false;
         let zoom = (window.width() / area.width()).min(window.height() / area.height()) * FIT_SHARE;
         self.zoom = zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
         self.center_on(area.center());
-        self.fitted = true;
     }
 
     fn center_on(&mut self, point: Point) {
@@ -168,7 +223,6 @@ impl DiagramWidget {
         let held = self.origin + anchor.to_vec2() / self.zoom;
         self.zoom = zoom;
         self.origin = held - anchor.to_vec2() / zoom;
-        self.fitted = false;
         true
     }
 
@@ -182,30 +236,45 @@ impl DiagramWidget {
         Affine::scale(self.zoom) * Affine::translate(-self.origin.to_vec2())
     }
 
-    /// Shows another picture, fitted to the widget.
-    pub fn set_picture(this: &mut WidgetMut<'_, Self>, list: Arc<DisplayList>) {
+    /// Shows another picture. With `refit` it is fitted to the widget, as
+    /// a picture of something else should be. Without, the view stays
+    /// exactly as it is, however much larger or smaller the drawing has
+    /// become: a picture of the same canvas after a change should not
+    /// jump, and is fitted again only when that is asked for.
+    pub fn set_picture(this: &mut WidgetMut<'_, Self>, list: Arc<DisplayList>, refit: bool) {
         this.widget.extents = Extents::of(&list);
         this.widget.list = list;
         this.widget.images.clear();
-        this.widget.fit();
+        if refit {
+            this.widget.fit();
+        }
         let zoom = this.widget.zoom;
-        this.ctx.submit_action::<ZoomChanged>(ZoomChanged(zoom));
+        this.ctx
+            .submit_action::<CanvasAction>(CanvasAction::Zoom(zoom));
         this.ctx.request_render();
     }
 
-    /// Shows rulers, or takes them away. A picture that was fitted is
-    /// fitted again to the room that is left.
+    /// Shows rulers, or takes them away. The view stays as it is.
     pub fn set_rulers(this: &mut WidgetMut<'_, Self>, rulers: Option<RulerScale>) {
         if this.widget.rulers == rulers {
             return;
         }
-        let had = this.widget.rulers.is_some();
         this.widget.rulers = rulers;
-        if had != rulers.is_some() && this.widget.fitted {
-            this.widget.fit();
-            let zoom = this.widget.zoom;
-            this.ctx.submit_action::<ZoomChanged>(ZoomChanged(zoom));
+        this.ctx.request_render();
+    }
+
+    /// Takes the canvas the picture is of and what is selected on it, or
+    /// with no canvas stops anything being chosen.
+    pub fn set_editing(
+        this: &mut WidgetMut<'_, Self>,
+        canvas: Option<Arc<Canvas>>,
+        selection: Vec<i64>,
+    ) {
+        if canvas.is_none() {
+            this.widget.tool.cancel();
         }
+        this.widget.canvas = canvas;
+        this.widget.tool.set_selection(selection);
         this.ctx.request_render();
     }
 
@@ -225,12 +294,12 @@ impl DiagramWidget {
             ViewCommand::PanBy(pixels) => {
                 if pixels.x.is_finite() && pixels.y.is_finite() {
                     widget.origin += pixels / widget.zoom;
-                    widget.fitted = false;
                 }
             }
         }
         let zoom = widget.zoom;
-        this.ctx.submit_action::<ZoomChanged>(ZoomChanged(zoom));
+        this.ctx
+            .submit_action::<CanvasAction>(CanvasAction::Zoom(zoom));
         this.ctx.request_render();
     }
 }
@@ -345,7 +414,7 @@ impl DiagramWidget {
 }
 
 impl Widget for DiagramWidget {
-    type Action = ZoomChanged;
+    type Action = CanvasAction;
 
     fn on_pointer_event(
         &mut self,
@@ -357,18 +426,82 @@ impl Widget for DiagramWidget {
             PointerEvent::Down(PointerButtonEvent { state, .. }) => {
                 ctx.capture_pointer();
                 ctx.request_focus();
-                self.drag = Some((ctx.local_position(state.position), self.origin));
+                let at = ctx.local_position(state.position);
+                // On a graphic, the press is the tool's. On nothing, a
+                // drag moves the picture.
+                let held = self.canvas.clone().is_some_and(|canvas| {
+                    let point = self.view().inverse() * at;
+                    let reach = REACH / self.zoom;
+                    let extend = state.modifiers.shift();
+                    let down = self.tool.down(&canvas, point, reach, extend, state.count);
+                    let (held, selected, asked) = match down {
+                        Down::Held { selected } => (true, selected, None),
+                        Down::Missed { selected } => (false, selected, None),
+                        Down::Asked { gesture, selected } => (true, selected, Some(gesture)),
+                    };
+                    if let Some(selected) = selected {
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
+                            Gesture::Select(selected),
+                        )));
+                    }
+                    if let Some(gesture) = asked {
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
+                            gesture,
+                        )));
+                    }
+                    held
+                });
+                self.drag = (!held).then_some((at, self.origin));
+                ctx.request_paint_only();
                 ctx.set_handled();
             }
             PointerEvent::Move(PointerUpdate { current, .. }) if ctx.is_active() => {
-                if let Some((start, origin)) = self.drag {
-                    let now = ctx.local_position(current.position);
+                let now = ctx.local_position(current.position);
+                if self.tool.is_pressed() {
+                    // Shift keeps a drag straight, or a resizing in
+                    // proportion.
+                    let constrain = current.modifiers.shift();
+                    self.tool.drag(self.view().inverse() * now, constrain);
+                    let trying = self.tool.trying();
+                    if trying != self.trying {
+                        self.trying = trying.clone();
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Trying(
+                            trying,
+                        )));
+                    }
+                    ctx.request_paint_only();
+                } else if let Some((start, origin)) = self.drag {
                     self.origin = origin - (now - start) / self.zoom;
-                    self.fitted = false;
                     ctx.request_paint_only();
                 }
             }
-            PointerEvent::Up(..) | PointerEvent::Cancel(..) => self.drag = None,
+            PointerEvent::Up(..) => {
+                self.drag = None;
+                let was_trying = self.trying.take().is_some();
+                match self.tool.up() {
+                    Some(gesture) => {
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
+                            gesture,
+                        )));
+                    }
+                    // Dragged back to where it began: nothing after all.
+                    None if was_trying => {
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Trying(
+                            None,
+                        )));
+                    }
+                    None => {}
+                }
+                ctx.request_paint_only();
+            }
+            PointerEvent::Cancel(..) => {
+                self.drag = None;
+                self.tool.cancel();
+                if self.trying.take().is_some() {
+                    ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Trying(None)));
+                }
+                ctx.request_paint_only();
+            }
             PointerEvent::Scroll(PointerScrollEvent { delta, state, .. }) => {
                 let moved = match *delta {
                     ScrollDelta::PixelDelta(pixels) => Vec2::new(pixels.x, pixels.y),
@@ -382,11 +515,10 @@ impl Widget for DiagramWidget {
                     // With the key held, the wheel magnifies about the pointer.
                     let anchor = ctx.local_position(state.position);
                     if self.zoom_about((moved.y / 240.0).exp(), anchor) {
-                        ctx.submit_action::<ZoomChanged>(ZoomChanged(self.zoom));
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Zoom(self.zoom));
                     }
                 } else {
                     self.origin -= moved / self.zoom;
-                    self.fitted = false;
                 }
                 ctx.request_paint_only();
                 ctx.set_handled();
@@ -395,7 +527,7 @@ impl Widget for DiagramWidget {
                 if let PointerGesture::Pinch(amount) = gesture.gesture {
                     let anchor = ctx.local_position(gesture.state.position);
                     if self.zoom_about(1.0 + f64::from(amount), anchor) {
-                        ctx.submit_action::<ZoomChanged>(ZoomChanged(self.zoom));
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Zoom(self.zoom));
                     }
                     ctx.request_paint_only();
                     ctx.set_handled();
@@ -429,9 +561,9 @@ impl Widget for DiagramWidget {
     fn layout(&mut self, ctx: &mut LayoutCtx<'_>, _props: &PropertiesRef<'_>, size: Size) {
         if self.size != size {
             self.size = size;
-            if self.fitted {
+            if self.to_fit {
                 self.fit();
-                ctx.submit_action::<ZoomChanged>(ZoomChanged(self.zoom));
+                ctx.submit_action::<CanvasAction>(CanvasAction::Zoom(self.zoom));
             }
         }
         ctx.set_clip_path(size.to_rect());
@@ -456,6 +588,33 @@ impl Widget for DiagramWidget {
             showing,
             &mut self.images,
         );
+        // Over the picture: a box round each shape selected, each line
+        // selected drawn over itself, and small squares to drag by: the
+        // handles of the one shape that can be resized, the points of the
+        // one line. These are drawn in pixels, so that they are as thin
+        // and as small at any magnification.
+        if let Some(canvas) = &self.canvas {
+            let accent = Color::from_rgb8(0x0A, 0x84, 0xFF);
+            let overlay = self.tool.overlay(canvas);
+            for place in &overlay.boxes {
+                let on_screen = view.transform_rect_bbox(Rect::from(*place));
+                painter.stroke(on_screen, &Stroke::new(1.5), accent).draw();
+            }
+            for line in &overlay.lines {
+                painter
+                    .stroke(view * line.clone(), &Stroke::new(LINE_GLOW), accent)
+                    .draw();
+            }
+            let handles = overlay
+                .handles
+                .iter()
+                .flat_map(|place| Handle::ALL.map(|handle| handle.place(place)));
+            for at in handles.chain(overlay.points.iter().copied()) {
+                let square = Rect::from_center_size(view * at, (HANDLE, HANDLE));
+                painter.fill_rect(square, Color::WHITE);
+                painter.stroke(square, &Stroke::new(1.0), accent).draw();
+            }
+        }
         if let Some(scale) = self.rulers {
             self.paint_rulers(ctx, painter, scale);
         }
@@ -493,16 +652,29 @@ where
         list,
         command,
         rulers: None,
+        page: 0,
+        editing: None,
+        on_gesture: None,
         on_zoom,
         phantom: PhantomData,
     }
 }
+
+/// What hears of a press that came to something.
+type OnGesture<State> = Box<dyn Fn(&mut State, Report) + Send + Sync>;
 
 #[must_use = "View values do nothing unless provided to Xilem."]
 pub struct Diagram<State, F> {
     list: Arc<DisplayList>,
     command: (u64, ViewCommand),
     rulers: Option<RulerScale>,
+    /// Which picture this is of several: a picture of another page is
+    /// fitted to the widget, and another picture of the same one is not.
+    page: usize,
+    /// The canvas the picture is of and what is selected on it, if what is
+    /// on it may be chosen and moved.
+    editing: Option<(Arc<Canvas>, Vec<i64>)>,
+    on_gesture: Option<OnGesture<State>>,
     on_zoom: F,
     phantom: PhantomData<fn() -> State>,
 }
@@ -511,6 +683,26 @@ impl<State, F> Diagram<State, F> {
     /// Shows rulers along the top and the left, measuring in a unit.
     pub fn rulers(mut self, rulers: Option<RulerScale>) -> Self {
         self.rulers = rulers;
+        self
+    }
+
+    /// Says which of several pictures this is.
+    pub fn page(mut self, page: usize) -> Self {
+        self.page = page;
+        self
+    }
+
+    /// Lets what is on the canvas be chosen, dragged and resized.
+    /// `selection` is what is selected now, and `on_gesture` hears what
+    /// each press came to: another selection, a move, a resize.
+    pub fn editing(
+        mut self,
+        canvas: Arc<Canvas>,
+        selection: Vec<i64>,
+        on_gesture: impl Fn(&mut State, Report) + Send + Sync + 'static,
+    ) -> Self {
+        self.editing = Some((canvas, selection));
+        self.on_gesture = Some(Box::new(on_gesture));
         self
     }
 }
@@ -528,7 +720,11 @@ where
     fn build(&self, ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
         (
             ctx.with_action_widget(|ctx| {
-                ctx.create_pod(DiagramWidget::new(self.list.clone()).with_rulers(self.rulers))
+                let mut widget = DiagramWidget::new(self.list.clone()).with_rulers(self.rulers);
+                if let Some((canvas, selection)) = &self.editing {
+                    widget = widget.with_editing(canvas.clone(), selection.clone());
+                }
+                ctx.create_pod(widget)
             }),
             (),
         )
@@ -546,7 +742,19 @@ where
             DiagramWidget::set_rulers(&mut element, self.rulers);
         }
         if !Arc::ptr_eq(&prev.list, &self.list) {
-            DiagramWidget::set_picture(&mut element, self.list.clone());
+            DiagramWidget::set_picture(&mut element, self.list.clone(), prev.page != self.page);
+        }
+        let same = match (&prev.editing, &self.editing) {
+            (None, None) => true,
+            (Some((was, chosen)), Some((is, choose))) => Arc::ptr_eq(was, is) && chosen == choose,
+            _ => false,
+        };
+        if !same {
+            let (canvas, selection) = match &self.editing {
+                Some((canvas, selection)) => (Some(canvas.clone()), selection.clone()),
+                None => (None, Vec::new()),
+            };
+            DiagramWidget::set_editing(&mut element, canvas, selection);
         }
         if prev.command.0 != self.command.0 {
             DiagramWidget::apply(&mut element, self.command.1);
@@ -562,9 +770,15 @@ where
         _element: Mut<'_, Self::Element>,
         state: &mut State,
     ) -> MessageResult<Action> {
-        match message.take_message::<ZoomChanged>() {
-            Some(changed) => {
-                (self.on_zoom)(state, changed.0);
+        match message.take_message::<CanvasAction>().map(|action| *action) {
+            Some(CanvasAction::Zoom(zoom)) => {
+                (self.on_zoom)(state, zoom);
+                MessageResult::RequestRebuild
+            }
+            Some(CanvasAction::Press(report)) => {
+                if let Some(on_gesture) = &self.on_gesture {
+                    on_gesture(state, report);
+                }
                 MessageResult::RequestRebuild
             }
             None => MessageResult::Stale,
@@ -606,6 +820,268 @@ mod tests {
             widget.prepare().with_props(PropertySet::default()),
             TestHarnessParams::default().with_size((width, height)),
         )
+    }
+
+    /// The same, with what is on the canvas there to be chosen and moved.
+    fn editing(width: u32, height: u32) -> TestHarness<DiagramWidget> {
+        let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+        let loaded = Document::from_plist(&file.data).unwrap();
+        let canvas = loaded.document.canvases[0].clone();
+        let list = build(&canvas, &Options::default(), &mut NoText);
+        let widget = DiagramWidget::new(Arc::new(list.with_shadows_as_images(3.0)))
+            .with_editing(canvas, Vec::new());
+        TestHarness::create_with(
+            DefaultProperties::default(),
+            widget.prepare().with_props(PropertySet::default()),
+            TestHarnessParams::default().with_size((width, height)),
+        )
+    }
+
+    /// The news of presses so far, leaving out news of the magnification.
+    fn reports(harness: &mut TestHarness<DiagramWidget>) -> Vec<Report> {
+        let mut reports = Vec::new();
+        while let Some((action, _)) = harness.pop_action::<CanvasAction>() {
+            if let CanvasAction::Press(report) = action {
+                reports.push(report);
+            }
+        }
+        reports
+    }
+
+    /// What the presses so far came to.
+    fn gestures(harness: &mut TestHarness<DiagramWidget>) -> Vec<Gesture> {
+        reports(harness)
+            .into_iter()
+            .filter_map(|report| match report {
+                Report::Done(gesture) => Some(gesture),
+                Report::Trying(_) => None,
+            })
+            .collect()
+    }
+
+    /// Whether a pixel is the colour selections are drawn in.
+    fn accented(pixel: [u8; 4]) -> bool {
+        pixel[2] > 200 && pixel[0] < 120
+    }
+
+    #[test]
+    fn pointing_at_a_shape_selects_it_and_draws_a_box_round_it() {
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        gestures(&mut harness);
+        // The left edge of the circle's box, a quarter of the way down
+        // (half way down there is a handle): nothing there until the
+        // circle is chosen.
+        let edge = view * Point::new(100.0, 60.0);
+        let before = harness.render().get_pixel(edge.x as u32, edge.y as u32).0;
+        assert!(!accented(before), "{before:?}");
+
+        harness.mouse_move(view * START_AT);
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        assert_eq!(gestures(&mut harness), [Gesture::Select(vec![1])]);
+        let picture = harness.render();
+        if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+            picture
+                .save(std::path::Path::new(&directory).join("canvas-selected.png"))
+                .unwrap();
+        }
+        let found = (-1..=1).any(|across| {
+            accented(
+                picture
+                    .get_pixel((edge.x as i32 + across) as u32, edge.y as u32)
+                    .0,
+            )
+        });
+        assert!(found, "no box was drawn at {edge:?}");
+        // The view has not moved: a press on a shape is not a drag of the
+        // picture.
+        assert_eq!(view_of(&mut harness).1, view);
+
+        // Pointing at nothing lets it go.
+        harness.mouse_move(view * Point::new(600.0, 500.0));
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        assert_eq!(gestures(&mut harness), [Gesture::Select(vec![])]);
+        let after = harness.render().get_pixel(edge.x as u32, edge.y as u32).0;
+        assert!(!accented(after), "{after:?}");
+    }
+
+    #[test]
+    fn dragging_a_shape_asks_for_it_to_be_moved() {
+        let mut harness = editing(400, 400);
+        let (zoom, view) = view_of(&mut harness);
+        gestures(&mut harness);
+        let grabbed = view * START_AT;
+        harness.mouse_move(grabbed);
+        harness.mouse_button_press(None);
+        // 47 pixels across and 94 down, which at this size is 100 points
+        // and 200.
+        let by = Vec2::new(100.0, 200.0) * zoom;
+        harness.mouse_move(grabbed + by / 2.0);
+        harness.mouse_move(grabbed + by);
+        harness.mouse_button_release(None);
+        // The window hears what the drag would come to as it goes, and
+        // then what it came to.
+        let moved = |x: f64, y: f64| Gesture::Move {
+            graphics: vec![1],
+            by: Vec2::new(x, y),
+        };
+        assert_eq!(
+            reports(&mut harness),
+            [
+                Report::Done(Gesture::Select(vec![1])),
+                Report::Trying(Some(moved(50.0, 100.0))),
+                Report::Trying(Some(moved(100.0, 200.0))),
+                Report::Done(moved(100.0, 200.0)),
+            ]
+        );
+        // Given the canvas as it would be, the box is drawn where the
+        // shape would be: the window does this while the drag goes on.
+        let moved_canvas = {
+            let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+            let loaded = Document::from_plist(&file.data).unwrap();
+            let mut session = diagrand_engine::session::Session::new(loaded.document);
+            session
+                .apply(&diagrand_engine::session::Command::Move {
+                    canvas: 0,
+                    graphics: vec![1],
+                    by: Vec2::new(100.0, 200.0),
+                })
+                .unwrap();
+            session.document().canvases[0].clone()
+        };
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_editing(&mut widget, Some(moved_canvas), vec![1]);
+        });
+        let edge = view * Point::new(200.0, 260.0);
+        let picture = harness.render();
+        let found = (-1..=1).any(|across| {
+            accented(
+                picture
+                    .get_pixel((edge.x as i32 + across) as u32, edge.y as u32)
+                    .0,
+            )
+        });
+        assert!(found, "no box was drawn at {edge:?}");
+        // The picture itself did not move.
+        assert_eq!(view_of(&mut harness).1, view);
+
+        // A drag that starts on nothing still moves the picture.
+        let empty = view * Point::new(600.0, 500.0);
+        harness.mouse_move(empty);
+        harness.mouse_button_press(None);
+        harness.mouse_move(empty + Vec2::new(30.0, 10.0));
+        harness.mouse_button_release(None);
+        assert_ne!(view_of(&mut harness).1, view);
+    }
+
+    #[test]
+    fn a_line_selected_is_drawn_over_and_has_no_box() {
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        // #5 runs straight down from the circle to the diamond, at x = 140.
+        let on_line = view * Point::new(140.0, 150.0);
+        harness.mouse_move(on_line);
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        assert_eq!(gestures(&mut harness), [Gesture::Select(vec![5])]);
+        let picture = harness.render();
+        if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+            picture
+                .save(std::path::Path::new(&directory).join("canvas-line-selected.png"))
+                .unwrap();
+        }
+        // The line itself is in the colour of a selection.
+        assert!(accented(
+            picture.get_pixel(on_line.x as u32, on_line.y as u32).0
+        ));
+        // Nothing is drawn beside it: a line has no box. Six points to the
+        // side is clear of the line and inside where a box would be drawn
+        // only if it were as wide as the shapes it joins.
+        let beside = view * Point::new(152.0, 150.0);
+        assert!(!accented(
+            picture.get_pixel(beside.x as u32, beside.y as u32).0
+        ));
+    }
+
+    #[test]
+    fn a_handle_of_the_shape_selected_resizes_it() {
+        let mut harness = editing(400, 400);
+        let (zoom, view) = view_of(&mut harness);
+        // #3 is at (60,330), 160 by 60. Choose it, then drag its bottom
+        // right handle 40 points out and 20 down.
+        harness.mouse_move(view * Point::new(140.0, 360.0));
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        let corner = view * Point::new(220.0, 390.0);
+        // The handle is drawn: white in the middle.
+        let handle = harness
+            .render()
+            .get_pixel(corner.x as u32, corner.y as u32)
+            .0;
+        assert_eq!(handle, [0xFF, 0xFF, 0xFF, 0xFF]);
+        gestures(&mut harness);
+        harness.mouse_move(corner);
+        harness.mouse_button_press(None);
+        harness.mouse_move(corner + Vec2::new(40.0, 20.0) * zoom);
+        harness.mouse_button_release(None);
+        assert_eq!(
+            gestures(&mut harness),
+            [Gesture::Resize {
+                graphic: 3,
+                bounds: diagrand_model::Rect::new(60.0, 330.0, 200.0, 80.0)
+            }]
+        );
+    }
+
+    #[test]
+    fn another_picture_of_the_same_page_leaves_the_view_where_it_was() {
+        let mut harness = editing(400, 400);
+        // The picture as it opened, fitted. The drawing then grows: a
+        // picture of the same canvas, twice as far across. The view stays
+        // exactly where it was, though nothing had moved it since it was
+        // fitted.
+        let (fitted, at_first) = view_of(&mut harness);
+        let list = harness.edit_root_widget(|widget| widget.widget.list.clone());
+        let mut grown = (*list).clone();
+        grown.area = kurbo::Rect::new(0.0, 0.0, 1600.0, 600.0);
+        let grown = Arc::new(grown);
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_picture(&mut widget, grown.clone(), false);
+        });
+        assert_eq!(view_of(&mut harness), (fitted, at_first));
+        // Asked to fit, it is fitted, once.
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::apply(&mut widget, ViewCommand::Fit);
+        });
+        let (smaller, _) = view_of(&mut harness);
+        assert!((smaller - fitted / 2.0).abs() < 1e-9, "{smaller}");
+        // And when the drawing shrinks again, the view stays again.
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_picture(&mut widget, list.clone(), false);
+        });
+        assert_eq!(view_of(&mut harness).0, smaller);
+
+        // Magnified, likewise.
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::apply(&mut widget, ViewCommand::ZoomBy(2.0));
+        });
+        let (zoom, view) = view_of(&mut harness);
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_picture(&mut widget, list.clone(), false);
+        });
+        assert_eq!(view_of(&mut harness), (zoom, view));
+        // The picture of another page is fitted afresh. Moved first, so
+        // that it has somewhere to come back from.
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::apply(&mut widget, ViewCommand::PanBy(Vec2::new(90.0, 40.0)));
+        });
+        assert_ne!(view_of(&mut harness).1, at_first);
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_picture(&mut widget, list.clone(), true);
+        });
+        assert_eq!(view_of(&mut harness), (fitted, at_first));
     }
 
     fn view_of(harness: &mut TestHarness<DiagramWidget>) -> (f64, Affine) {
@@ -722,10 +1198,16 @@ mod tests {
     #[test]
     fn rulers_take_the_top_and_left_and_the_picture_fits_in_the_rest() {
         let mut harness = harness(400, 400);
-        let (plain, _) = view_of(&mut harness);
+        let (plain, before) = view_of(&mut harness);
         let without = harness.render();
         harness.edit_root_widget(|mut widget| {
             DiagramWidget::set_rulers(&mut widget, Some(RulerScale::default()));
+        });
+        // Showing them moves nothing: the view changes only when asked.
+        assert_eq!(view_of(&mut harness), (plain, before));
+        // Asked to fit, the picture is fitted to the room that is left.
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::apply(&mut widget, ViewCommand::Fit);
         });
         let (ruled, view) = view_of(&mut harness);
         // 800 points across in what is left of 400 pixels.
@@ -756,8 +1238,13 @@ mod tests {
             .collect();
         assert!(top.len() > 1, "the top ruler has no marks");
 
-        // Taking them away gives the room back.
+        // Taking them away leaves the view as it is; fitting again takes
+        // the room back.
         harness.edit_root_widget(|mut widget| DiagramWidget::set_rulers(&mut widget, None));
+        assert_eq!(view_of(&mut harness).0, ruled);
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::apply(&mut widget, ViewCommand::Fit);
+        });
         assert_eq!(view_of(&mut harness).0, plain);
     }
 

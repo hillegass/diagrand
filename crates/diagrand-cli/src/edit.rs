@@ -1071,12 +1071,18 @@ pub(crate) fn step_connect(
     Ok(summary.to_owned())
 }
 
-/// `delete`: objects, with the labels of any lines among them.
-pub(crate) fn step_delete(edit: &mut Edit<'_>, objects: &[String]) -> Result<String, Failure> {
+/// `delete`: objects, with the lines attached to them unless those are to
+/// be kept, and the labels of every line that goes.
+pub(crate) fn step_delete(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    keep_lines: bool,
+) -> Result<String, Failure> {
     let ids = resolve(edit.canvas(), objects)?;
     edit.apply(&Command::Delete {
         canvas: edit.canvas,
         graphics: ids,
+        keep_lines,
     })?;
     let removed = edit
         .report
