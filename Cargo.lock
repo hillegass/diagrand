@@ -914,6 +914,7 @@ dependencies = [
  "diagrand-ui-kit",
  "kurbo",
  "masonry_testing",
+ "masonry_winit",
  "rfd",
  "xilem",
 ]

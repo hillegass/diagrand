@@ -38,6 +38,7 @@ png = "0.18.1"
 # (Plan/08-gui-shell-xilem.md). Only diagrand-app may depend on it.
 xilem = { git = "https://github.com/linebender/xilem", rev = "0703de27b13fb82fdcabf43ae9bf88d0c8effc4c" }
 masonry = { git = "https://github.com/linebender/xilem", rev = "0703de27b13fb82fdcabf43ae9bf88d0c8effc4c" }
+masonry_winit = { git = "https://github.com/linebender/xilem", rev = "0703de27b13fb82fdcabf43ae9bf88d0c8effc4c" }
 masonry_testing = { git = "https://github.com/linebender/xilem", rev = "0703de27b13fb82fdcabf43ae9bf88d0c8effc4c" }
 rfd = "0.18.0"
 muda = { version = "0.22.0", default-features = false }

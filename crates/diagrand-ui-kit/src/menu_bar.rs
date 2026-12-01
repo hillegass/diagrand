@@ -12,10 +12,10 @@ use xilem::{Pod, ViewCtx};
 
 /// A menu bar for the window. `on_command` is given the command of the row
 /// that was chosen.
-pub fn menu_bar<State, C, F>(menus: &[Menu<C>], on_command: F) -> MenuBar<State, C, F>
+pub fn menu_bar<State, Action, C, F>(menus: &[Menu<C>], on_command: F) -> MenuBar<State, C, F>
 where
     C: Clone,
-    F: Fn(&mut State, C) + Send + Sync + 'static,
+    F: Fn(&mut State, C) -> Action + Send + Sync + 'static,
 {
     let (rows, commands) = number(menus);
     MenuBar {
@@ -40,7 +40,7 @@ impl<State, Action, C, F> View<State, Action, ViewCtx> for MenuBar<State, C, F>
 where
     State: 'static,
     C: Clone + 'static,
-    F: Fn(&mut State, C) + Send + Sync + 'static,
+    F: Fn(&mut State, C) -> Action + Send + Sync + 'static,
 {
     type Element = Pod<MenuBarWidget>;
     type ViewState = ();
@@ -83,10 +83,14 @@ where
     ) -> MessageResult<Action> {
         match message.take_message::<Chosen>() {
             Some(chosen) => {
-                if let Some(command) = self.commands.get(chosen.0) {
-                    (self.on_command)(state, command.clone());
+                // An action, so that the application is asked again what
+                // it shows.
+                match self.commands.get(chosen.0) {
+                    Some(command) => {
+                        MessageResult::Action((self.on_command)(state, command.clone()))
+                    }
+                    None => MessageResult::Nop,
                 }
-                MessageResult::RequestRebuild
             }
             None => MessageResult::Stale,
         }

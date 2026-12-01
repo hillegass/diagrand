@@ -640,13 +640,13 @@ impl Widget for DiagramWidget {
 
 /// A view of a picture. `command` is carried out when its number changes,
 /// and `on_zoom` hears of every change of magnification.
-pub fn diagram<State, F>(
+pub fn diagram<State, Action, F>(
     list: Arc<DisplayList>,
     command: (u64, ViewCommand),
     on_zoom: F,
-) -> Diagram<State, F>
+) -> Diagram<State, Action, F>
 where
-    F: Fn(&mut State, f64) + Send + Sync + 'static,
+    F: Fn(&mut State, f64) -> Action + Send + Sync + 'static,
 {
     Diagram {
         list,
@@ -661,10 +661,10 @@ where
 }
 
 /// What hears of a press that came to something.
-type OnGesture<State> = Box<dyn Fn(&mut State, Report) + Send + Sync>;
+type OnGesture<State, Action> = Box<dyn Fn(&mut State, Report) -> Action + Send + Sync>;
 
 #[must_use = "View values do nothing unless provided to Xilem."]
-pub struct Diagram<State, F> {
+pub struct Diagram<State, Action, F> {
     list: Arc<DisplayList>,
     command: (u64, ViewCommand),
     rulers: Option<RulerScale>,
@@ -674,12 +674,12 @@ pub struct Diagram<State, F> {
     /// The canvas the picture is of and what is selected on it, if what is
     /// on it may be chosen and moved.
     editing: Option<(Arc<Canvas>, Vec<i64>)>,
-    on_gesture: Option<OnGesture<State>>,
+    on_gesture: Option<OnGesture<State, Action>>,
     on_zoom: F,
     phantom: PhantomData<fn() -> State>,
 }
 
-impl<State, F> Diagram<State, F> {
+impl<State, Action, F> Diagram<State, Action, F> {
     /// Shows rulers along the top and the left, measuring in a unit.
     pub fn rulers(mut self, rulers: Option<RulerScale>) -> Self {
         self.rulers = rulers;
@@ -699,7 +699,7 @@ impl<State, F> Diagram<State, F> {
         mut self,
         canvas: Arc<Canvas>,
         selection: Vec<i64>,
-        on_gesture: impl Fn(&mut State, Report) + Send + Sync + 'static,
+        on_gesture: impl Fn(&mut State, Report) -> Action + Send + Sync + 'static,
     ) -> Self {
         self.editing = Some((canvas, selection));
         self.on_gesture = Some(Box::new(on_gesture));
@@ -707,12 +707,13 @@ impl<State, F> Diagram<State, F> {
     }
 }
 
-impl<State, F> ViewMarker for Diagram<State, F> {}
+impl<State, Action, F> ViewMarker for Diagram<State, Action, F> {}
 
-impl<State, Action, F> View<State, Action, ViewCtx> for Diagram<State, F>
+impl<State, Action, F> View<State, Action, ViewCtx> for Diagram<State, Action, F>
 where
     State: 'static,
-    F: Fn(&mut State, f64) + Send + Sync + 'static,
+    Action: 'static,
+    F: Fn(&mut State, f64) -> Action + Send + Sync + 'static,
 {
     type Element = Pod<DiagramWidget>;
     type ViewState = ();
@@ -771,16 +772,13 @@ where
         state: &mut State,
     ) -> MessageResult<Action> {
         match message.take_message::<CanvasAction>().map(|action| *action) {
-            Some(CanvasAction::Zoom(zoom)) => {
-                (self.on_zoom)(state, zoom);
-                MessageResult::RequestRebuild
-            }
-            Some(CanvasAction::Press(report)) => {
-                if let Some(on_gesture) = &self.on_gesture {
-                    on_gesture(state, report);
-                }
-                MessageResult::RequestRebuild
-            }
+            // Actions, so that the application is asked again what it
+            // shows: what a press changed is seen at once.
+            Some(CanvasAction::Zoom(zoom)) => MessageResult::Action((self.on_zoom)(state, zoom)),
+            Some(CanvasAction::Press(report)) => match &self.on_gesture {
+                Some(on_gesture) => MessageResult::Action(on_gesture(state, report)),
+                None => MessageResult::Nop,
+            },
             None => MessageResult::Stale,
         }
     }

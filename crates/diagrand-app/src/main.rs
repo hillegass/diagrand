@@ -13,6 +13,7 @@
 //! hears of the result when it is ready.
 
 mod canvas;
+mod host;
 mod replay;
 mod ruler;
 mod select;
@@ -1086,8 +1087,10 @@ fn body(win: &Win) -> impl WidgetView<App> + use<> {
             )
             .rulers(rulers)
             .page(open.canvas)
+            // The canvas as the picture shows it, so that what is drawn
+            // over the picture agrees with it.
             .editing(
-                open.loaded.document.canvases[open.canvas].clone(),
+                drawn.of.clone(),
                 open.selection.clone(),
                 move |app: &mut App, report| {
                     if let Some(win) = app.win(id) {
@@ -1231,7 +1234,6 @@ fn main() -> ExitCode {
 }
 
 fn run(app: App) -> Result<(), EventLoopError> {
-    #[cfg_attr(not(target_os = "macos"), expect(unused_mut))]
     let mut event_loop = EventLoop::with_user_event();
     #[cfg(target_os = "macos")]
     if app.menus == MenuStyle::System {
@@ -1239,7 +1241,12 @@ fn run(app: App) -> Result<(), EventLoopError> {
         // The menu bar is ours to fill.
         event_loop.with_default_menu(false);
     }
-    Xilem::new(app, windows).run_in(event_loop)
+    let event_loop = event_loop.build()?;
+    let proxy = event_loop.create_proxy();
+    let (driver, first) = Xilem::new(app, windows)
+        .into_driver_and_windows(move |event| proxy.send_event(event).map_err(|error| error.0));
+    // The loop is ours, for what the toolkit's own gets wrong (`host`).
+    host::run(event_loop, first, driver)
 }
 
 #[cfg(test)]
@@ -1547,6 +1554,15 @@ mod tests {
             canvas: 0,
             drawn: Some(Drawn {
                 picture: before.clone(),
+                of: bench
+                    .front()
+                    .open
+                    .as_ref()
+                    .unwrap()
+                    .loaded
+                    .document
+                    .canvases[0]
+                    .clone(),
                 thumbnails: Vec::new(),
             }),
         });
@@ -1697,18 +1713,6 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(where_is(&bench, 3).x, 60.0);
-        let enabled = |bench: &Bench, command: Command| {
-            bench
-                .front()
-                .menus()
-                .iter()
-                .flat_map(|menu| menu.items.iter())
-                .find_map(|item| match item {
-                    Item::Entry(entry) if entry.command == command => Some(entry.enabled),
-                    _ => None,
-                })
-                .unwrap()
-        };
         for command in [Command::Save, Command::Undo, Command::Redo, Command::Delete] {
             assert!(!enabled(&bench, command), "{command:?}");
         }
@@ -2070,6 +2074,118 @@ mod tests {
             width: picture.width(),
             pixels: picture.pixels().map(|pixel| pixel.0).collect(),
         }
+    }
+
+    /// Builds a window's contents with no screen, sends them an event, and
+    /// passes what the widgets report to the views, as the toolkit does.
+    /// Returns how many reports there were.
+    ///
+    /// Every one must be answered with an action. That is what has the
+    /// toolkit ask the program again what it shows; any other answer leaves
+    /// the windows and the menu bar as they were until something else
+    /// happens, which once left the menus speaking for the wrong window.
+    fn told(bench: &mut Bench, id: WindowId, event: xilem::masonry::core::TextEvent) -> usize {
+        use masonry_testing::{TestHarness, TestHarnessParams};
+        use xilem::core::{DynMessage, MessageCtx, MessageResult, View as _, ViewPathTracker as _};
+        use xilem::masonry::core::Widget as _;
+        use xilem::masonry::properties::Dimensions;
+        use xilem::masonry::widgets::Passthrough;
+
+        let runtime = Arc::new(xilem::tokio::runtime::Runtime::new().unwrap());
+        let mut ctx = xilem::ViewCtx::new(Arc::new(Nowhere), runtime);
+        let contents = view(bench.app.menus, bench.app.win(id).unwrap());
+        let (pod, mut state) = contents.build(&mut ctx, &mut bench.app);
+        let mut harness = TestHarness::create_with(
+            xilem::masonry::theme::default_property_set(),
+            Passthrough::new(pod.new_widget)
+                .prepare()
+                .with_props(Dimensions::MAX),
+            TestHarnessParams::default().with_size((900, 600)),
+        );
+        host::give_keys(harness.render_root());
+        // What laying the window out reported (the canvas, its
+        // magnification) is passed on too, but not counted.
+        let mut reports = 0;
+        for event in [None, Some(event)] {
+            if let Some(event) = event {
+                harness.process_text_event(event);
+                reports = 0;
+            }
+            while let Some((action, widget)) = harness.pop_action_erased() {
+                let path = ctx.get_id_path(widget).expect("a widget of a view").clone();
+                let mut message =
+                    MessageCtx::new(std::mem::take(ctx.environment()), path, DynMessage(action));
+                let answer = harness.edit_root_widget(|mut root| {
+                    let mut inside = Passthrough::child_mut(&mut root);
+                    contents.message(&mut state, &mut message, inside.downcast(), &mut bench.app)
+                });
+                assert!(
+                    matches!(answer, MessageResult::Action(())),
+                    "answered {answer:?}"
+                );
+                reports += 1;
+            }
+        }
+        reports
+    }
+
+    /// Whether the menus of the window in front let a command be run.
+    fn enabled(bench: &Bench, command: Command) -> bool {
+        bench
+            .front()
+            .menus()
+            .iter()
+            .flat_map(|menu| menu.items.iter())
+            .find_map(|item| match item {
+                Item::Entry(entry) if entry.command == command => Some(entry.enabled),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn the_menus_follow_the_window_in_front() {
+        use xilem::masonry::core::TextEvent;
+
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "front");
+        let first = bench.app.front;
+        bench.open_copy("probes/strokes.graffle", "front");
+        let second = bench.app.front;
+        assert_ne!(first, second);
+
+        // Something is changed in the first window, the second comes to the
+        // front, and then the first again.
+        assert!(bench.app.win(first).unwrap().change(&Change::Move {
+            canvas: 0,
+            graphics: vec![3],
+            by: Vec2::new(40.0, 0.0),
+        }));
+        bench.work();
+        assert_eq!(
+            told(&mut bench, first, TextEvent::WindowFocusChange(false)),
+            1
+        );
+        assert_eq!(
+            told(&mut bench, second, TextEvent::WindowFocusChange(true)),
+            1
+        );
+        assert_eq!(bench.app.front, second);
+        assert!(!enabled(&bench, Command::Undo), "nothing to undo there");
+        assert_eq!(
+            told(&mut bench, second, TextEvent::WindowFocusChange(false)),
+            1
+        );
+        assert_eq!(
+            told(&mut bench, first, TextEvent::WindowFocusChange(true)),
+            1
+        );
+        assert_eq!(bench.app.front, first);
+        // Undo is the first window's again, and undoes what was done there.
+        assert!(enabled(&bench, Command::Undo));
+        bench.app.run(bench.app.front, Command::Undo);
+        let open = bench.app.win(first).unwrap().open.as_ref().unwrap();
+        assert!(!open.edited() && !open.session.can_undo());
     }
 
     #[test]

@@ -22,7 +22,7 @@ where
     State: 'static,
     Action: 'static,
     V: WidgetView<State, Action>,
-    F: Fn(&mut State, C) + Send + Sync + 'static,
+    F: Fn(&mut State, C) -> Action + Send + Sync + 'static,
 {
     Shortcuts {
         child,
@@ -34,14 +34,14 @@ where
 }
 
 /// What is told when the window comes to the front or leaves it.
-type OnFocus<State> = Box<dyn Fn(&mut State, bool) + Send + Sync>;
+type OnFocus<State, Action> = Box<dyn Fn(&mut State, bool) -> Action + Send + Sync>;
 
 #[must_use = "View values do nothing unless provided to Xilem."]
 pub struct Shortcuts<State, Action, C, V, F> {
     child: V,
     bindings: Vec<Binding<C>>,
     on_command: F,
-    on_focus: Option<OnFocus<State>>,
+    on_focus: Option<OnFocus<State, Action>>,
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
@@ -49,7 +49,10 @@ impl<State, Action, C, V, F> Shortcuts<State, Action, C, V, F> {
     /// Has `on_focus` told when the window comes to the front (`true`) or
     /// leaves it. An application with several windows uses this to know
     /// which of them a menu outside any window speaks for.
-    pub fn on_focus(mut self, on_focus: impl Fn(&mut State, bool) + Send + Sync + 'static) -> Self {
+    pub fn on_focus(
+        mut self,
+        on_focus: impl Fn(&mut State, bool) -> Action + Send + Sync + 'static,
+    ) -> Self {
         self.on_focus = Some(Box::new(on_focus));
         self
     }
@@ -70,7 +73,7 @@ where
     Action: 'static,
     C: Clone + 'static,
     V: WidgetView<State, Action>,
-    F: Fn(&mut State, C) + Send + Sync + 'static,
+    F: Fn(&mut State, C) -> Action + Send + Sync + 'static,
 {
     type Element = Pod<ShortcutsWidget>;
     type ViewState = V::ViewState;
@@ -138,17 +141,20 @@ where
             ),
             None => match message.take_message::<RootEvent>().as_deref() {
                 Some(RootEvent::Chosen(index)) => {
-                    if let Some(binding) = self.bindings.get(*index) {
-                        (self.on_command)(state, binding.command.clone());
+                    // What a command does is seen only if the application
+                    // is asked again what it shows: an action, not a
+                    // rebuilding of what it showed before.
+                    match self.bindings.get(*index) {
+                        Some(binding) => {
+                            MessageResult::Action((self.on_command)(state, binding.command.clone()))
+                        }
+                        None => MessageResult::Nop,
                     }
-                    MessageResult::RequestRebuild
                 }
-                Some(RootEvent::Focused(focused)) => {
-                    if let Some(on_focus) = &self.on_focus {
-                        on_focus(state, *focused);
-                    }
-                    MessageResult::RequestRebuild
-                }
+                Some(RootEvent::Focused(focused)) => match &self.on_focus {
+                    Some(on_focus) => MessageResult::Action(on_focus(state, *focused)),
+                    None => MessageResult::Nop,
+                },
                 None => MessageResult::Stale,
             },
             Some(_) => MessageResult::Stale,

@@ -80,6 +80,10 @@ pub struct Drawn {
     /// The whole canvas, with shadows already painted into small bitmaps,
     /// since the screen's renderer is not asked to blur.
     pub picture: Arc<DisplayList>,
+    /// The canvas the picture is of, as it was when it was drawn: what is
+    /// chosen and dragged in the window is what the picture shows, which
+    /// during a drag is a moment behind the document.
+    pub of: Arc<Canvas>,
     /// A small picture of each layer alone, in the order of the layers.
     /// `None` where none could be made, and for a drawing that was asked
     /// for without them.
@@ -166,6 +170,7 @@ pub fn draw(
     };
     Some(Drawn {
         picture,
+        of: canvas.clone(),
         thumbnails,
     })
 }
