@@ -22,3 +22,4 @@ pub mod properties;
 pub mod relations;
 pub mod save;
 pub mod session;
+mod structure;

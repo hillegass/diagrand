@@ -180,7 +180,7 @@ pub(crate) fn editable(canvas: &Canvas, index: usize, id: i64) -> Result<&Graphi
 }
 
 /// Checks that a graphic may be moved or resized, and returns it.
-fn movable(canvas: &Canvas, index: usize, id: i64) -> Result<&Graphic, CommandError> {
+pub(crate) fn movable(canvas: &Canvas, index: usize, id: i64) -> Result<&Graphic, CommandError> {
     let graphic = editable(canvas, index, id)?;
     if let Some(label) = graphic.as_shape().and_then(|shape| shape.label_of.as_ref()) {
         return Err(CommandError::IsLabel {
@@ -237,13 +237,23 @@ pub(crate) fn move_graphics(
         .filter(|&id| !inside_another(id))
         .collect();
 
+    let moves: Vec<(i64, Vec2)> = top.into_iter().map(|id| (id, by)).collect();
+    Ok(move_each(canvas, &moves))
+}
+
+/// Moves graphics, each by a distance of its own. Returns what moved, and
+/// the IDs of every graphic whose geometry changed.
+pub(crate) fn move_each(
+    canvas: &mut Canvas,
+    moves: &[(i64, Vec2)],
+) -> (Vec<Effect>, BTreeSet<i64>) {
     let mut effects = Vec::new();
     let mut changed = BTreeSet::new();
-    if by == Vec2::ZERO {
-        return Ok((effects, changed));
-    }
-    let map = Map::shift(by);
-    for id in top {
+    for &(id, by) in moves {
+        if by == Vec2::ZERO {
+            continue;
+        }
+        let map = Map::shift(by);
         let before = canvas.find(id).map(place).unwrap_or_default();
         canvas.modify(id, |graphic| apply(graphic, &map, &mut changed));
         let after = canvas.find(id).map(place).unwrap_or_default();
@@ -256,7 +266,167 @@ pub(crate) fn move_graphics(
             });
         }
     }
-    Ok((effects, changed))
+    (effects, changed)
+}
+
+/// What of graphics is lined up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Along {
+    /// Their left edges.
+    Left,
+    /// Their middles, on a line that runs up and down.
+    Center,
+    /// Their right edges.
+    Right,
+    /// Their top edges.
+    Top,
+    /// Their middles, on a line that runs across.
+    Middle,
+    /// Their bottom edges.
+    Bottom,
+}
+
+/// Which way graphics are spread out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    /// In a row, from left to right.
+    Across,
+    /// In a column, from top to bottom.
+    Down,
+}
+
+/// The graphics a command about arrangement is to move, each with the box
+/// round it as drawn: those asked for that may be moved, once each, and
+/// none that is inside another of them.
+fn arrangeable(
+    canvas: &Canvas,
+    index: usize,
+    ids: &[i64],
+) -> Result<Vec<(i64, Rect)>, CommandError> {
+    let mut chosen: Vec<i64> = Vec::new();
+    for &id in ids {
+        movable(canvas, index, id)?;
+        if !chosen.contains(&id) {
+            chosen.push(id);
+        }
+    }
+    let mut boxes = Vec::new();
+    for &id in &chosen {
+        let inside_another = chosen.iter().any(|&other| {
+            other != id && canvas.find(other).is_some_and(|other| other.contains(id))
+        });
+        if inside_another {
+            continue;
+        }
+        let extent = canvas
+            .find(id)
+            .and_then(Frame::of)
+            .map(|frame| frame.extent())
+            .ok_or_else(|| {
+                CommandError::BadValue(format!("graphic #{id} has nothing in it to place"))
+            })?;
+        boxes.push((id, extent));
+    }
+    Ok(boxes)
+}
+
+/// Lines graphics up with the first of them, which stays where it is.
+/// Returns what moved, as [`move_graphics`] does.
+pub(crate) fn align(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+    along: Along,
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    let boxes = arrangeable(canvas, index, ids)?;
+    let Some(((_, anchor), rest)) = boxes.split_first().filter(|(_, rest)| !rest.is_empty()) else {
+        return Err(CommandError::BadValue(
+            "lining up takes at least two objects: the first stays, and the others line up \
+             with it"
+                .into(),
+        ));
+    };
+    let place = |bounds: &Rect| match along {
+        Along::Left => bounds.x,
+        Along::Center => bounds.x + bounds.width / 2.0,
+        Along::Right => bounds.max_x(),
+        Along::Top => bounds.y,
+        Along::Middle => bounds.y + bounds.height / 2.0,
+        Along::Bottom => bounds.max_y(),
+    };
+    let moves: Vec<(i64, Vec2)> = rest
+        .iter()
+        .map(|(id, bounds)| {
+            let by = place(anchor) - place(bounds);
+            let by = match along {
+                Along::Left | Along::Center | Along::Right => Vec2::new(by, 0.0),
+                Along::Top | Along::Middle | Along::Bottom => Vec2::new(0.0, by),
+            };
+            (*id, by)
+        })
+        .collect();
+    Ok(move_each(canvas, &moves))
+}
+
+/// Spreads graphics out in a row or a column with the same gap between
+/// each and the next. With no gap given, the two at the ends stay where
+/// they are and the others are spaced between them. With one, the first
+/// (the leftmost, or the topmost) stays and each of the others is put that
+/// far beyond the one before. Returns what moved, as [`move_graphics`]
+/// does.
+pub(crate) fn distribute(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+    axis: Axis,
+    gap: Option<f64>,
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    if gap.is_some_and(|gap| !gap.is_finite()) {
+        return Err(CommandError::BadValue("a gap must be a number".into()));
+    }
+    let mut boxes = arrangeable(canvas, index, ids)?;
+    let least = if gap.is_some() { 2 } else { 3 };
+    if boxes.len() < least {
+        return Err(CommandError::BadValue(if gap.is_some() {
+            "spacing takes at least two objects".to_owned()
+        } else {
+            "spacing evenly takes at least three objects: the two at the ends stay, and the \
+             others are spaced between them. Or give the gap, for two or more"
+                .to_owned()
+        }));
+    }
+    let span = |bounds: &Rect| match axis {
+        Axis::Across => (bounds.x, bounds.width),
+        Axis::Down => (bounds.y, bounds.height),
+    };
+    // In the order they lie in, whatever order they were named in.
+    boxes.sort_by(|a, b| span(&a.1).0.total_cmp(&span(&b.1).0).then(a.0.cmp(&b.0)));
+    let gap = gap.unwrap_or_else(|| {
+        let (first, last) = (span(&boxes[0].1), span(&boxes[boxes.len() - 1].1));
+        let between: f64 = boxes[1..boxes.len() - 1]
+            .iter()
+            .map(|(_, bounds)| span(bounds).1)
+            .sum();
+        (last.0 - (first.0 + first.1) - between) / (boxes.len() - 1) as f64
+    });
+    let mut moves = Vec::new();
+    let mut next = span(&boxes[0].1).0;
+    for (id, bounds) in &boxes {
+        let (at, size) = span(bounds);
+        let by = next - at;
+        // Less than a hair is arithmetic, not a move.
+        if by.abs() > 1e-9 {
+            moves.push((
+                *id,
+                match axis {
+                    Axis::Across => Vec2::new(by, 0.0),
+                    Axis::Down => Vec2::new(0.0, by),
+                },
+            ));
+        }
+        next += size + gap;
+    }
+    Ok(move_each(canvas, &moves))
 }
 
 /// Gives a shape, a group or a table new bounds. What is inside a group is

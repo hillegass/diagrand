@@ -173,7 +173,14 @@ pub(crate) fn report_change(
     let (was, is) = (findings(before), findings(after));
     // A finding is the same one if it is the same check about the same
     // graphics, whatever the numbers in its message have become.
-    let same = |a: &Finding, b: &Finding| a.check == b.check && a.graphics == b.graphics;
+    // Nor does it matter which of two graphics is named first: that
+    // follows the order they are painted in, which an edit may change.
+    let about = |finding: &Finding| {
+        let mut graphics = finding.graphics.clone();
+        graphics.sort_unstable();
+        graphics
+    };
+    let same = |a: &Finding, b: &Finding| a.check == b.check && about(a) == about(b);
     let new: Vec<&Finding> = is
         .iter()
         .filter(|finding| !was.iter().any(|old| same(old, finding)))

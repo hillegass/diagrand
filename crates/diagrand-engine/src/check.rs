@@ -804,7 +804,11 @@ fn covered(scene: &Scene<'_>, all: &mut Vec<Finding>) {
                     "#{} is wholly behind #{}, which is filled",
                     behind.graphic.id, front.graphic.id
                 ),
-                None,
+                Some(vec![
+                    "order".to_owned(),
+                    format!("#{}", behind.graphic.id),
+                    "--front".to_owned(),
+                ]),
             );
         }
     }

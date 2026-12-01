@@ -1,0 +1,436 @@
+//! Changing how graphics are stacked and held together: their order front
+//! to back, groups, and copies.
+//!
+//! None of this moves anything but a copy, so lines and labels need
+//! settling only there.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use diagrand_model::{Canvas, Graphic, GraphicKind, Group, Vec2};
+
+use crate::arrange::{self, Effect};
+use crate::session::CommandError;
+
+/// Where in the order front to back graphics are sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Depth {
+    /// In front of everything else on their layer, or in their group.
+    Front,
+    /// Behind everything else.
+    Back,
+    /// One step toward the front.
+    Forward,
+    /// One step toward the back.
+    Backward,
+}
+
+/// The labels of some lines, wherever on the canvas they are.
+fn labels_of(canvas: &Canvas, lines: &BTreeSet<i64>) -> Vec<i64> {
+    let mut labels = Vec::new();
+    canvas.walk(|graphic, _| {
+        if let Some(label) = graphic.as_shape().and_then(|shape| shape.label_of.as_ref())
+            && lines.contains(&label.line)
+        {
+            labels.push(graphic.id);
+        }
+    });
+    labels
+}
+
+/// Runs `edit` on the list that directly holds a graphic, a layer's or a
+/// group's, with the graphic's place in it.
+fn with_holder<R>(
+    canvas: &mut Canvas,
+    id: i64,
+    edit: impl FnOnce(&mut Vec<Arc<Graphic>>, usize) -> R,
+) -> Option<R> {
+    fn within<R>(
+        list: &mut Vec<Arc<Graphic>>,
+        id: i64,
+        edit: impl FnOnce(&mut Vec<Arc<Graphic>>, usize) -> R,
+    ) -> Option<R> {
+        if let Some(place) = list.iter().position(|graphic| graphic.id == id) {
+            return Some(edit(list, place));
+        }
+        let holder = list.iter_mut().find(|graphic| graphic.contains(id))?;
+        match &mut Arc::make_mut(holder).kind {
+            GraphicKind::Group(group) | GraphicKind::Table(group) => {
+                within(&mut group.members, id, edit)
+            }
+            _ => None,
+        }
+    }
+    let layer = canvas
+        .layers
+        .iter_mut()
+        .find(|layer| layer.graphics.iter().any(|top| top.contains(id)))?;
+    within(&mut Arc::make_mut(layer).graphics, id, edit)
+}
+
+/// Sends graphics forward or back among the others on their layer, or in
+/// their group. The labels of a line go with it. Returns what changed
+/// place, with each place counted from the back.
+pub(crate) fn order(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+    to: Depth,
+) -> Result<Vec<Effect>, CommandError> {
+    let mut chosen: Vec<i64> = Vec::new();
+    for &id in ids {
+        arrange::movable(canvas, index, id)?;
+        if !chosen.contains(&id) {
+            chosen.push(id);
+        }
+    }
+    let mut selected: BTreeSet<i64> = chosen.iter().copied().collect();
+    selected.extend(labels_of(canvas, &selected));
+
+    fn reorder(list: &mut Vec<Arc<Graphic>>, selected: &BTreeSet<i64>, to: Depth) {
+        let picked = |graphic: &Arc<Graphic>| selected.contains(&graphic.id);
+        if list.iter().any(picked) {
+            match to {
+                Depth::Front | Depth::Back => {
+                    let (mut chosen, mut others): (Vec<_>, Vec<_>) =
+                        std::mem::take(list).into_iter().partition(picked);
+                    if to == Depth::Front {
+                        others.append(&mut chosen);
+                        *list = others;
+                    } else {
+                        chosen.append(&mut others);
+                        *list = chosen;
+                    }
+                }
+                Depth::Forward => {
+                    for place in (0..list.len().saturating_sub(1)).rev() {
+                        if picked(&list[place]) && !picked(&list[place + 1]) {
+                            list.swap(place, place + 1);
+                        }
+                    }
+                }
+                Depth::Backward => {
+                    for place in 1..list.len() {
+                        if picked(&list[place]) && !picked(&list[place - 1]) {
+                            list.swap(place - 1, place);
+                        }
+                    }
+                }
+            }
+        }
+        for graphic in list.iter_mut() {
+            let inside = selected
+                .iter()
+                .any(|&id| id != graphic.id && graphic.contains(id));
+            if inside
+                && let GraphicKind::Group(group) | GraphicKind::Table(group) =
+                    &mut Arc::make_mut(graphic).kind
+            {
+                reorder(&mut group.members, selected, to);
+            }
+        }
+    }
+
+    let place = |canvas: &mut Canvas, id: i64| {
+        with_holder(canvas, id, |list, place| {
+            format!("{} of {}", place + 1, list.len())
+        })
+        .unwrap_or_default()
+    };
+    let before: Vec<String> = chosen.iter().map(|&id| place(canvas, id)).collect();
+    for layer in &mut canvas.layers {
+        let touched = layer
+            .graphics
+            .iter()
+            .any(|top| selected.iter().any(|&id| top.contains(id)));
+        if touched {
+            reorder(&mut Arc::make_mut(layer).graphics, &selected, to);
+        }
+    }
+    let mut effects = Vec::new();
+    for (&id, before) in chosen.iter().zip(before) {
+        let after = place(canvas, id);
+        if after != before {
+            effects.push(Effect {
+                graphic: id,
+                property: "order",
+                before,
+                after,
+            });
+        }
+    }
+    Ok(effects)
+}
+
+/// Makes one group of graphics that are on one layer and in no group. The
+/// labels of lines among them go in with their lines. The group takes the
+/// place, front to back, of the frontmost of them. Returns its ID.
+pub(crate) fn group(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+    name: Option<&str>,
+) -> Result<i64, CommandError> {
+    let mut chosen: BTreeSet<i64> = BTreeSet::new();
+    for &id in ids {
+        arrange::movable(canvas, index, id)?;
+        chosen.insert(id);
+    }
+    if chosen.len() < 2 {
+        return Err(CommandError::BadValue(
+            "a group takes at least two objects".into(),
+        ));
+    }
+    let mut layers = BTreeSet::new();
+    for &id in &chosen {
+        let layer = canvas
+            .layers
+            .iter()
+            .position(|layer| layer.graphics.iter().any(|top| top.id == id));
+        match layer {
+            Some(layer) => {
+                layers.insert(layer);
+            }
+            None => {
+                let holder = canvas
+                    .graphics()
+                    .find(|top| top.contains(id))
+                    .map_or(0, |top| top.id);
+                return Err(CommandError::BadValue(format!(
+                    "graphic #{id} is inside the group #{holder}: group that, or ungroup it \
+                     first"
+                )));
+            }
+        }
+    }
+    let Some(&layer) = layers.first().filter(|_| layers.len() == 1) else {
+        return Err(CommandError::BadValue(
+            "objects on different layers cannot be put in one group".into(),
+        ));
+    };
+    chosen.extend(labels_of(canvas, &chosen));
+
+    let id = crate::create::next_id(canvas);
+    let list = &mut Arc::make_mut(&mut canvas.layers[layer]).graphics;
+    let (members, mut others): (Vec<_>, Vec<_>) = std::mem::take(list)
+        .into_iter()
+        .enumerate()
+        .partition(|(_, graphic)| chosen.contains(&graphic.id));
+    // Where the frontmost member was, less the members that were behind it.
+    let front = members.last().map_or(0, |(place, _)| *place);
+    let at = (front + 1).saturating_sub(members.len());
+    let members: Vec<Arc<Graphic>> = members.into_iter().map(|(_, graphic)| graphic).collect();
+    let mut made = Graphic::new(
+        id,
+        GraphicKind::Group(Group {
+            members,
+            connects_as_one: false,
+        }),
+    );
+    made.name = name.filter(|name| !name.is_empty()).map(str::to_owned);
+    let mut rebuilt: Vec<Arc<Graphic>> = others.drain(..).map(|(_, graphic)| graphic).collect();
+    rebuilt.insert(at.min(rebuilt.len()), Arc::new(made));
+    *list = rebuilt;
+    Ok(id)
+}
+
+/// Takes groups apart: each is replaced, where it was, by what was in it.
+/// Returns the IDs of the groups that are gone.
+pub(crate) fn ungroup(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+) -> Result<Vec<i64>, CommandError> {
+    let mut chosen: Vec<i64> = Vec::new();
+    for &id in ids {
+        let graphic = arrange::editable(canvas, index, id)?;
+        match &graphic.kind {
+            GraphicKind::Group(_) => {}
+            GraphicKind::Table(_) => {
+                return Err(CommandError::BadValue(format!(
+                    "graphic #{id} is a table, and its cells stay together"
+                )));
+            }
+            _ => {
+                return Err(CommandError::BadValue(format!(
+                    "graphic #{id} is not a group"
+                )));
+            }
+        }
+        if !chosen.contains(&id) {
+            chosen.push(id);
+        }
+    }
+    // A line attached to the group itself would be left attached to
+    // nothing.
+    let mut attached = None;
+    canvas.walk(|graphic, _| {
+        if let Some(line) = graphic.as_line() {
+            for end in [&line.tail, &line.head].into_iter().flatten() {
+                if chosen.contains(&end.target) && attached.is_none() {
+                    attached = Some((graphic.id, end.target));
+                }
+            }
+        }
+    });
+    if let Some((line, group)) = attached {
+        return Err(CommandError::BadValue(format!(
+            "line #{line} is attached to the group #{group} itself; delete the line or attach \
+             it to something in the group first"
+        )));
+    }
+    // The innermost first, so that a group inside a group being taken
+    // apart is still where it is looked for.
+    let mut order = chosen.clone();
+    order.sort_by_key(|&id| {
+        std::cmp::Reverse(
+            chosen
+                .iter()
+                .filter(|&&other| {
+                    other != id && canvas.find(other).is_some_and(|other| other.contains(id))
+                })
+                .count(),
+        )
+    });
+    for id in order {
+        with_holder(canvas, id, |list, place| {
+            let members = list[place].members().to_vec();
+            list.splice(place..=place, members);
+        });
+    }
+    Ok(chosen)
+}
+
+/// Gives a graphic and everything in it new IDs, noting each change.
+fn renumber(graphic: &mut Graphic, next: &mut i64, renamed: &mut BTreeMap<i64, i64>) {
+    renamed.insert(graphic.id, *next);
+    graphic.id = *next;
+    *next = next.saturating_add(1);
+    // A name finds one object. The copy is found by its number.
+    graphic.name = None;
+    if let GraphicKind::Group(group) | GraphicKind::Table(group) = &mut graphic.kind {
+        for member in &mut group.members {
+            renumber(Arc::make_mut(member), next, renamed);
+        }
+    }
+}
+
+/// Points a copy's lines and labels at the copies of what they were
+/// attached to, where those were copied too.
+fn repoint(graphic: &mut Graphic, renamed: &BTreeMap<i64, i64>) {
+    match &mut graphic.kind {
+        GraphicKind::Line(line) => {
+            for end in [&mut line.tail, &mut line.head].into_iter().flatten() {
+                if let Some(&copy) = renamed.get(&end.target) {
+                    end.target = copy;
+                }
+            }
+        }
+        GraphicKind::Shape(shape) => {
+            if let Some(label) = &mut shape.label_of
+                && let Some(&copy) = renamed.get(&label.line)
+            {
+                label.line = copy;
+            }
+        }
+        GraphicKind::Group(group) | GraphicKind::Table(group) => {
+            for member in &mut group.members {
+                repoint(Arc::make_mut(member), renamed);
+            }
+        }
+        GraphicKind::Other(_) => {}
+    }
+}
+
+/// Copies graphics, and puts each copy in front of the others where its
+/// original is, moved by a distance. The labels of a copied line are
+/// copied with it. A copied line stays attached to what its original is
+/// attached to, unless that was copied as well: then it joins the copies.
+/// Copies have no names. Returns the IDs of the copies, and what followed.
+pub(crate) fn duplicate(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+    by: Vec2,
+) -> Result<(Vec<i64>, Vec<Effect>), CommandError> {
+    if !(by.x.is_finite() && by.y.is_finite()) {
+        return Err(CommandError::BadValue("a distance must be a number".into()));
+    }
+    let mut chosen: Vec<i64> = Vec::new();
+    for &id in ids {
+        arrange::movable(canvas, index, id)?;
+        if !chosen.contains(&id) {
+            chosen.push(id);
+        }
+    }
+    // Not what is inside another of them: it is copied with that.
+    let top: Vec<i64> = chosen
+        .iter()
+        .copied()
+        .filter(|&id| {
+            !chosen
+                .iter()
+                .any(|&other| other != id && canvas.find(other).is_some_and(|o| o.contains(id)))
+        })
+        .collect();
+    // The lines among them, at any depth, and so their labels.
+    let mut lines = BTreeSet::new();
+    for &id in &top {
+        if let Some(graphic) = canvas.find(id) {
+            graphic.walk(0, &mut |inner: &Graphic, _| {
+                if inner.as_line().is_some() {
+                    lines.insert(inner.id);
+                }
+            });
+        }
+    }
+    let labels: Vec<i64> = labels_of(canvas, &lines)
+        .into_iter()
+        .filter(|label| {
+            !top.iter()
+                .any(|&id| canvas.find(id).is_some_and(|g| g.contains(*label)))
+        })
+        .collect();
+
+    let mut next = crate::create::next_id(canvas);
+    let mut renamed = BTreeMap::new();
+    let mut copies: Vec<(i64, Graphic)> = Vec::new();
+    for &id in top.iter().chain(&labels) {
+        let Some(original) = canvas.find(id) else {
+            continue;
+        };
+        let mut copy = original.clone();
+        renumber(&mut copy, &mut next, &mut renamed);
+        copies.push((id, copy));
+    }
+    let mut made = Vec::new();
+    let mut moves = Vec::new();
+    let mut copied_lines = BTreeSet::new();
+    for (original, mut copy) in copies {
+        repoint(&mut copy, &renamed);
+        copy.walk(0, &mut |inner: &Graphic, _| {
+            if inner.as_line().is_some() {
+                copied_lines.insert(inner.id);
+            }
+        });
+        let id = copy.id;
+        let is_label = copy
+            .as_shape()
+            .is_some_and(|shape| shape.label_of.is_some());
+        with_holder(canvas, original, |list, _| list.push(Arc::new(copy)));
+        made.push(id);
+        if !is_label {
+            moves.push((id, by));
+        }
+    }
+    let (_, mut changed) = arrange::move_each(canvas, &moves);
+    if by != Vec2::ZERO {
+        changed.extend(copied_lines);
+    }
+    let all: BTreeSet<i64> = renamed.values().copied().collect();
+    let followed = arrange::settle(canvas, &changed)
+        .into_iter()
+        .filter(|effect| !all.contains(&effect.graphic))
+        .collect();
+    Ok((made, followed))
+}

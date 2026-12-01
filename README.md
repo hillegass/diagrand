@@ -60,6 +60,13 @@ diagrand set FILE '#3' fill.color=#DAE8FC text="Done"   set properties
 diagrand add FILE shape Diamond --text "Sure?" --below @save --name sure
 diagrand connect FILE @save @sure --label yes   a line that stays attached
 diagrand delete FILE '#7'                  delete objects
+diagrand align FILE @start @save --center  line objects up with the first one named
+diagrand distribute FILE '#1,#2,#3' --down space objects evenly, or --gap 30 apart
+diagrand order FILE @frame --back          send objects to the back or the front
+diagrand group FILE @a @b --name pair      make a group; ungroup takes one apart
+diagrand duplicate FILE @save --by 200,0   copy objects
+diagrand add FILE text --text "Draft" --at 400,40      text with no box round it
+diagrand add FILE line --from 40,300 --to 400,300      a line attached to nothing
 diagrand apply FILE SCRIPT                 many of those at once: one change, one write
 diagrand check FILE [--strict]             what would look like a mistake, and the fix for each
 diagrand relations FILE @save              what is beside an object, how far, and what it is joined to

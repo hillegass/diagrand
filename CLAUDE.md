@@ -48,8 +48,8 @@ These are the owner's decisions. Do not reopen them.
 | `crates/diagrand-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), text in one style back to RTF (`rtf_write`), and layout with Parley into positioned glyphs (`layout`): in a rectangle, or line by line in whatever room a shape's outline leaves (`layout_in`). Symbols the named font lacks get a font that has them. `shape` says what room a shape's text has and what it is laid out with, for whoever draws it and whoever asks whether it fits. |
 | `crates/diagrand-geom` | Geometry: `shapes` (every built-in outline, drawn by us), `arrows`, `lines` (aim, route, cut, arrowheads, labels), `frame` (rotation, flips, magnets), `path`. |
 | `crates/diagrand-render` | `build` (canvas to display list), `svg`, `raster` (PNG through `vello_cpu`), `pdf` (through `krilla`), `text` (the `TextPainter` hook and `ShapeText`), `image` (decoding PNG, JPEG and TIFF from a document and painting the first page of a PDF through `hayro`, with size caps, and converting from the file's colour profile to sRGB), `color` (fill, stroke and shadow colours from whatever space they name to sRGB). |
-| `crates/diagrand-engine` | `graph` (connections as a graph), `session` (commands, snapshot undo and redo), `arrange` (moving and resizing, and settling the lines and labels that depend on what moved), `create` (making shapes and connections, deleting), `properties` (the table of what can be set by name), `check` (looking a canvas over for what a person would see as a mistake), `relations` (where a graphic is among the others), `save` (an edited document back into its file). |
-| `crates/diagrand-cli` | The `diagrand` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`), `render` (PNG, SVG, PDF), in `edit.rs` the commands that change a document (`move`, `resize`, `set`, `add`, `connect`, `delete`, and `apply`, which runs a script of them), in `discover.rs` those that say what the tool knows (`properties`, `shapes`, `arrows`), and those that stand in for looking: `check`, `relations` and `sketch` (a canvas drawn in characters). `run()` in `lib.rs` is the whole program and returns the exit status. |
+| `crates/diagrand-engine` | `graph` (connections as a graph), `session` (commands, snapshot undo and redo), `arrange` (moving, resizing, lining up and spacing, and settling the lines and labels that depend on what moved), `create` (making shapes, text, lines and connections, deleting), `structure` (order front to back, groups, copies), `properties` (the table of what can be set by name), `check` (looking a canvas over for what a person would see as a mistake), `relations` (where a graphic is among the others), `save` (an edited document back into its file). |
+| `crates/diagrand-cli` | The `diagrand` binary: `info`, `describe`, `graph` (`--dot`), `raw` (`--json`), `render` (PNG, SVG, PDF), in `edit.rs` the commands that change a document (`move`, `resize`, `set`, `add`, `connect`, `delete`, `align`, `distribute`, `order`, `group`, `ungroup`, `duplicate`, and `apply`, which runs a script of them), in `discover.rs` those that say what the tool knows (`properties`, `shapes`, `arrows`), and those that stand in for looking: `check`, `relations` and `sketch` (a canvas drawn in characters). `run()` in `lib.rs` is the whole program and returns the exit status. |
 | `crates/diagrand-ui-kit` | Widgets the toolkit lacks, knowing nothing of diagrams: `command` (menus and shortcuts as data, no toolkit types), `shortcuts` (the root widget that turns unwanted keys into commands), `menu_bar` (a menu bar in the window, for Linux), `native` (the same menus in the system's menu bar on macOS, through `muda`). |
 | `crates/diagrand-app` | The window, on Xilem `main` at a pinned commit: `replay` (display list to the toolkit's painter), `canvas` (the Masonry widget that owns pan and zoom and paints the rulers, and its Xilem view), `ruler` (where a ruler's marks fall), `work` (reading, drawing, exporting and waiting on file dialogs, away from the window), `main` (the window: commands, menus, canvas and layer lists). With `diagrand-ui-kit`, the only crates that may depend on Xilem, Masonry, winit or wgpu. |
 | `crates/diagrand-corpus` | Test-only: finds the test documents. |
@@ -114,6 +114,7 @@ Full account in `Plan/research/reverse-oracle.md`. The essentials:
 - It opens a document with very few keys and supplies the rest. `LogicalPath`, label bounds and the stored end points of attached lines are all recomputed on opening.
 - **The stored end of an attached line is where it is aimed:** the centre of the shape, or the magnet, whatever the kind of line. (An orthogonal line's *route* begins on the outline; its stored end does not. These notes once said otherwise, without evidence, and `moved2.graffle` showed it wrong.)
 - **OmniGraffle keeps what `diagrand move` and `resize` write:** every shape, line and straight-line label of `corpus/probes/moved2.graffle` is where Diagrand put it. But given a line with no `LogicalPath`, OmniGraffle makes a rough route on opening, places the line's labels along it, and routes the line properly only when it draws it, so an orthogonal line's label ends up off the line. Given the route, it believes it and the label stays (`moved-routed2.graffle`). So **every line Diagrand aims again is written with its route**.
+- **OmniGraffle keeps what the arranging commands write** (`corpus/probes/arranged2.graffle`): a group, a copy, a free line, a new order front to back, and text with no box at the size Diagrand measured for it, which it does not resize. It takes the `Layer` key off the members of a group, and so does Diagrand's writer now (`Graphic::write`).
 - `LogicalPath` is the path *before* trimming at outlines and arrowheads.
 - It never writes a value equal to the default. The defaults, all confirmed: fill white; stroke black, width 1, cap 1, join 1; shadow draws, black at alpha 0.5, offset {0, 2}, blur 3; text padding 5 each way, centred, middle; font Helvetica Neue at 16; a label with no `Position` sits at the tail (0).
 - A default is recognised only in one spelling (black as sRGB, not as a grey).
@@ -175,6 +176,10 @@ fails until it is.
 - **A new settable property is one entry in `PROPERTIES`** (`properties.rs`): its name, kind, what it applies to, a getter and a setter. The setter returns whether lines must be settled. `set`, `properties` and the error messages follow from the entry; `every_property_takes_back_what_it_gives` checks it against real documents. Text properties rewrite the whole text in one style (`retext`).
 - A new graphic goes on the canvas's active layer with the next ID after the largest on the canvas (`create.rs`). A report says `created` or `removed` for a graphic, and the CLI describes it with `describe::one_line`: what was removed, from the document as it was opened.
 - A line's attached ends stay with their shapes when the line is moved; only free ends and middle points move.
+- The labels of a line go wherever the line goes: to the front or back with it, into a group with it, and into a copy with it (`structure.rs`, `labels_of`). A label is never named in such a command itself.
+- A copy has new IDs throughout and no names. Its lines and labels are pointed at the copies of what they belonged to, where those were copied in the same command.
+- **In a script, a step must look only at what it did itself.** `Edit::report` holds every step's changes; a step that needs what it just made takes the changes from where the report stood before it (`created(report, before)`). Once, the settings given to one `add` were applied to everything added earlier in the script.
+- `add text` measures its words with the machine's fonts, so the size it writes is not the same on every machine. Tests of it assert ranges, not sizes.
 - `crates/diagrand-engine/tests/arrange.rs` holds the invariant worth keeping: moving everything on a canvas moves every route and label by the same distance.
 - In the CLI, an editing command is a `step_*` function on an open `Edit` (`edit.rs`): it resolves objects with `resolve`, applies commands and returns a few words on what it did. `edit::run` opens the document, runs one step and calls `finish`, which prints the report and writes the file; `apply` runs many steps between one open and one finish, parsing each script line with the same clap definitions as the command line. A new editing command is a clap variant, an arm in `step` and `destination` (`lib.rs`), and a `step_*` function. Nothing is written on an error, on `--dry-run`, or when nothing changed.
 
@@ -220,12 +225,13 @@ and home path, and for a picture of OmniGraffle's own shapes (see "Drawing").
 
 ## Where things stand
 
-Tier 0 and tier 1 are built, and tier 2 is well under way: `diagrand add`,
-`connect`, `delete`, `move`, `resize`, `set` and `apply`, on commands that
-settle lines and labels, with a table of 38 properties; and `check` (17
-checks, with fixes), `relations` and `sketch`, which stand in for looking. As
-of 1 December 2026, on the Mac: 444 tests pass, clippy and rustfmt are clean,
-and the workspace type-checks for Linux.
+Tier 0 and tier 1 are built, and tier 2 is well under way: `diagrand add`
+(shapes, text, lines), `connect`, `delete`, `move`, `resize`, `set`, `align`,
+`distribute`, `order`, `group`, `ungroup`, `duplicate` and `apply`, on
+commands that settle lines and labels, with a table of 38 properties; and
+`check` (17 checks, with fixes), `relations` and `sketch`, which stand in for
+looking. As of 1 December 2026, on the Mac: 455 tests pass, clippy and
+rustfmt are clean, and the workspace type-checks for Linux.
 
 What nobody has yet seen or done, and so is not verified:
 
@@ -239,8 +245,7 @@ a marker on the rulers for the pointer; print; `cargo deny` in CI; PDF export
 keeping wide-gamut colours; vector images other than PDF.
 
 Tier 2 continues in the order given in `Plan/17-roadmap.md`, "What to do
-next": the rest of the arranging commands (`duplicate`, `group`, `order`,
-`align`, free lines and text boxes through `add`), then the checks not yet
+next": `rotate` and layers and canvases by command, the checks not yet
 built, then selection and moving in the window.
 
 ## What comes next

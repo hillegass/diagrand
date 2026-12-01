@@ -13,11 +13,14 @@
 use std::fmt;
 use std::sync::Arc;
 
-use diagrand_model::{Canvas, Document, Rect, Vec2};
+use diagrand_model::{Canvas, Document, Point, Rect, Vec2};
 
 use crate::arrange::{self, Effect};
+pub use crate::arrange::{Along, Axis};
 use crate::create;
 use crate::properties::{self, Value};
+use crate::structure;
+pub use crate::structure::Depth;
 
 /// One edit to a document.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +71,62 @@ pub enum Command {
         name: Option<String>,
         /// Its text, in OmniGraffle's default style.
         text: Option<String>,
+    },
+    /// Makes text that stands alone, with no box round it, its top left
+    /// corner at a point. `size` is how big the text is, if it has been
+    /// measured; otherwise it is estimated.
+    AddText {
+        canvas: usize,
+        at: Point,
+        size: Option<(f64, f64)>,
+        text: String,
+        name: Option<String>,
+    },
+    /// Draws a line through points, attached to nothing, with no
+    /// arrowheads.
+    AddLine {
+        canvas: usize,
+        points: Vec<Point>,
+        name: Option<String>,
+    },
+    /// Lines graphics up with the first of them, which stays where it is.
+    /// Lines and labels follow as for [`Command::Move`].
+    Align {
+        canvas: usize,
+        graphics: Vec<i64>,
+        along: Along,
+    },
+    /// Spreads graphics out in a row or a column, with the same gap between
+    /// each and the next. With no gap given, the two at the ends stay and
+    /// the others are spaced between them; with one, the first stays.
+    Distribute {
+        canvas: usize,
+        graphics: Vec<i64>,
+        axis: Axis,
+        gap: Option<f64>,
+    },
+    /// Sends graphics forward or back among the others on their layer or
+    /// in their group. The labels of a line go with it.
+    Order {
+        canvas: usize,
+        graphics: Vec<i64>,
+        to: Depth,
+    },
+    /// Makes one group of graphics that are on one layer. The report names
+    /// the group as created.
+    Group {
+        canvas: usize,
+        graphics: Vec<i64>,
+        name: Option<String>,
+    },
+    /// Takes groups apart, leaving what was in them where it was.
+    Ungroup { canvas: usize, graphics: Vec<i64> },
+    /// Copies graphics, each copy in front and moved by a distance. The
+    /// report names the copies as created.
+    Duplicate {
+        canvas: usize,
+        graphics: Vec<i64>,
+        by: Vec2,
     },
     /// Draws a line from one graphic to another, attached at both ends,
     /// with an arrowhead at its head and, if asked, a label at its middle.
@@ -373,6 +432,88 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
                 text.as_deref(),
             )?;
             note(&mut report, *canvas, &[id], "created");
+        }
+        Command::AddText {
+            canvas,
+            at,
+            size,
+            text,
+            name,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let id = create::add_text(on, *canvas, *at, *size, text, name.as_deref())?;
+            note(&mut report, *canvas, &[id], "created");
+        }
+        Command::AddLine {
+            canvas,
+            points,
+            name,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let id = create::add_line(on, *canvas, points, name.as_deref())?;
+            note(&mut report, *canvas, &[id], "created");
+        }
+        Command::Align {
+            canvas,
+            graphics,
+            along,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (moved, changed) = arrange::align(on, *canvas, graphics, *along)?;
+            let followed = arrange::settle(on, &changed);
+            record(&mut report, *canvas, moved, followed);
+        }
+        Command::Distribute {
+            canvas,
+            graphics,
+            axis,
+            gap,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (moved, changed) = arrange::distribute(on, *canvas, graphics, *axis, *gap)?;
+            let followed = arrange::settle(on, &changed);
+            record(&mut report, *canvas, moved, followed);
+        }
+        Command::Order {
+            canvas,
+            graphics,
+            to,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let moved = structure::order(on, *canvas, graphics, *to)?;
+            record(&mut report, *canvas, moved, Vec::new());
+        }
+        Command::Group {
+            canvas,
+            graphics,
+            name,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let id = structure::group(on, *canvas, graphics, name.as_deref())?;
+            note(&mut report, *canvas, &[id], "created");
+        }
+        Command::Ungroup { canvas, graphics } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let gone = structure::ungroup(on, *canvas, graphics)?;
+            note(&mut report, *canvas, &gone, "removed");
+        }
+        Command::Duplicate {
+            canvas,
+            graphics,
+            by,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (made, followed) = structure::duplicate(on, *canvas, graphics, *by)?;
+            note(&mut report, *canvas, &made, "created");
+            record(&mut report, *canvas, Vec::new(), followed);
         }
         Command::Connect {
             canvas,

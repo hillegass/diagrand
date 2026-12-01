@@ -1,0 +1,14 @@
+# What was done to features/flow.graffle to make arranged.graffle:
+#   diagrand apply features/flow.graffle probes/arranged.script.txt -o probes/arranged.graffle
+# The text is as big as the fonts of the machine that ran this made it, so
+# running it again elsewhere may not give the same bytes.
+group @start @check '#5' --name top
+duplicate @save --by 220,0
+add text --text "Reviewed in May" --below @save --name stamp
+add line --from 40,520 --via 200,560 --to 400,520 head=FilledArrow line.type=curved --name swoop
+order @fail --back
+add shape Rectangle --name a --at 500,400 --width 60 --height 40
+add shape Rectangle --name b --at 600,410 --width 60 --height 40
+add shape Rectangle --name c --at 720,405 --width 60 --height 40
+align @a @b @c --top
+distribute @a @b @c --across --gap 20

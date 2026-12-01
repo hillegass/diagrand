@@ -241,6 +241,39 @@ fn text_from_a_document_cannot_act_on_the_reader() {
                 "--dry-run",
             ],
             vec!["delete", path, "#3,#4,#5", "--dry-run"],
+            vec!["align", path, "#4,#5", "--left", "--dry-run"],
+            vec![
+                "distribute",
+                path,
+                "#4,#5",
+                "--down",
+                "--gap",
+                "9",
+                "--dry-run",
+            ],
+            vec!["order", path, "#4", "--front", "--dry-run"],
+            vec!["group", path, "#4,#5", "--name", "a\u{202e}b", "--dry-run"],
+            vec!["duplicate", path, "#4,#5", "--dry-run"],
+            vec![
+                "add",
+                path,
+                "text",
+                "--text",
+                "\u{1b}[2J",
+                "--at",
+                "5,5",
+                "--dry-run",
+            ],
+            vec![
+                "add",
+                path,
+                "line",
+                "--from",
+                "0,0",
+                "--to",
+                "9,9",
+                "--dry-run",
+            ],
             // What is found names objects, names and fonts.
             vec!["check", path],
             vec!["relations", path, "#3,#4,#5,#7"],
@@ -377,6 +410,12 @@ fn the_command_line_is_checked() {
         "add",
         "connect",
         "delete",
+        "align",
+        "distribute",
+        "order",
+        "group",
+        "ungroup",
+        "duplicate",
         "apply",
         "check",
         "relations",
@@ -1504,7 +1543,7 @@ fn a_script_that_fails_anywhere_changes_nothing_and_names_the_line() {
         (
             "describe\n",
             "line 1: that command does not change a document",
-            "a script may use: add, connect, delete, move, resize, set",
+            "a script may use: add, align, connect, delete, distribute, duplicate, group, move",
         ),
         ("set @save text=\"open\n", "line 1: a \" is not closed", ""),
         (
@@ -1964,4 +2003,339 @@ fn sketch_draws_a_canvas_in_characters() {
     );
     // The same every time.
     assert_eq!(sketch, listing(&["sketch", &flow]));
+}
+
+#[test]
+fn objects_are_lined_up_spaced_ordered_grouped_and_copied() {
+    let directory = scratch("arrange");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+
+    // The first object named stays, and the others line up with it.
+    listing(&["set", path, "@save", "x=70"]);
+    let report = listing(&["align", path, "@start", "@save", "--center"]);
+    assert_eq!(
+        report,
+        "flow.graffle — canvas 1 \"Flow\"\n\
+         lined up 1 object with #1 @start by their middles, one above another; 1 moved; \
+         1 line and 1 label followed\n\
+         \x20 ~ #3 @save  position (70,330) → (60,330)\n\
+         \x20 ~ #6  line now runs (140,220) to (140,360)  (was (140,220) to (150,360))\n\
+         \x20 ~ #9  label at (134.26,286.59) → (129,287.5)\n\
+         wrote flow.graffle\n"
+    );
+    let report = listing(&["align", path, "@start", "@save", "--center"]);
+    assert!(
+        report.ends_with("nothing to change; nothing written\n"),
+        "{report}"
+    );
+
+    // Spaced down the page, 30 apart, from the topmost.
+    let report = listing(&[
+        "distribute",
+        path,
+        "@save,@check,@start",
+        "--down",
+        "--gap",
+        "30",
+    ]);
+    assert!(
+        report.contains("spaced 3 objects in a column, 30 apart; 2 moved;"),
+        "{report}"
+    );
+    assert!(
+        report.contains("  ~ #2 @check  position (80,180) → (80,150)\n"),
+        "{report}"
+    );
+    assert!(
+        report.contains("  ~ #3 @save  position (60,330) → (60,260)\n"),
+        "{report}"
+    );
+
+    // To the front; then nothing more to do.
+    let report = listing(&["order", path, "@start", "--front"]);
+    assert!(
+        report.contains(
+            "sent 1 object to the front\n  ~ #1 @start  now 9 of 9 from the back  (was 1 of 9)\n"
+        ),
+        "{report}"
+    );
+    let report = listing(&["order", path, "@start", "--front"]);
+    assert!(report.ends_with("nothing to change; nothing written\n"));
+
+    // A group, found afterwards by its name, and taken apart again.
+    let report = listing(&["group", path, "@start", "@check", "#5", "--name", "top"]);
+    assert!(
+        report.contains("grouped 3 objects\n  + #14 @top  group  (80,40) 120×190  3 members\n"),
+        "{report}"
+    );
+    let described = listing(&["describe", path, "--canvas", "1"]);
+    assert!(
+        described.contains("    #14 @top  group  (80,40) 120×190  3 members\n      #2 @check"),
+        "{described}"
+    );
+    let report = listing(&["ungroup", path, "@top"]);
+    assert!(
+        report.contains(
+            "took 1 group apart; 3 objects are left where they were\n  - #14 @top  group"
+        ),
+        "{report}"
+    );
+
+    // Copies: of two shapes and the line between them, which joins the
+    // copies and has its label copied with it.
+    let report = listing(&["duplicate", path, "@check,@save,#6", "--by", "300,0"]);
+    assert!(
+        report.contains("copied 3 objects, each copy (300,0) from its original\n"),
+        "{report}"
+    );
+    // (The group's number, 14, is free again now that the group is gone.)
+    assert!(
+        report.contains("  + #16  line straight  #14 → #15  "),
+        "{report}"
+    );
+    assert!(report.contains("  + #17  label on #16  "), "{report}");
+    assert!(report.contains("\"Valid?\"") && report.contains("\"Save record\""));
+
+    // What cannot be done says why, and writes nothing.
+    let before = fs::read(&copy).unwrap();
+    for (arguments, error, hint) in [
+        (
+            vec!["align", path, "@start", "--left"],
+            "lining up takes at least two objects",
+            "diagrand align FILE @start @check --center",
+        ),
+        (
+            vec!["distribute", path, "@start,@check", "--across"],
+            "spacing evenly takes at least three objects",
+            "--gap",
+        ),
+        (
+            vec!["group", path, "@start,#4"],
+            "graphic #4 is inside the group #12",
+            "on one layer and in no group",
+        ),
+        (
+            vec!["ungroup", path, "@start"],
+            "graphic #1 is not a group",
+            "diagrand describe shows which objects are groups",
+        ),
+        (
+            vec!["order", path, "#9", "--front"],
+            "graphic #9 is the label of line #6",
+            "",
+        ),
+        (
+            vec!["group", path, "@start,@check", "--name", "save"],
+            "an object is already named @save",
+            "choose another",
+        ),
+    ] {
+        let outcome = run(&arguments);
+        assert_eq!(outcome.status, 1, "{arguments:?}: {}", outcome.output);
+        assert_eq!(outcome.output, "", "{arguments:?}");
+        assert!(
+            outcome.errors.contains(error),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+        assert!(
+            outcome.errors.contains(hint),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+        assert_eq!(
+            fs::read(&copy).unwrap(),
+            before,
+            "{arguments:?} wrote the file"
+        );
+    }
+    // One way of lining up, and one only.
+    assert_eq!(run(&["align", path, "@start", "@save"]).status, 2);
+    assert_eq!(
+        run(&["align", path, "@start", "@save", "--left", "--top"]).status,
+        2
+    );
+    assert_eq!(run(&["order", path, "@start"]).status, 2);
+}
+
+#[test]
+fn text_and_lines_that_stand_alone_are_added() {
+    let directory = scratch("add-more");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+
+    // Text is as big as its words, which depends on the machine's fonts;
+    // it has no box, and goes where it is put.
+    let report = listing(&[
+        "add",
+        path,
+        "text",
+        "--text",
+        "Reviewed in May",
+        "--at",
+        "400,40",
+        "--name",
+        "stamp",
+    ]);
+    assert!(
+        report.contains("added 1 text\n  + #14 @stamp  shape Rectangle  (400,40) "),
+        "{report}"
+    );
+    assert!(
+        report.contains("  fill none  stroke none  \"Reviewed in May\"\n"),
+        "{report}"
+    );
+    let size = |report: &str| -> (f64, f64) {
+        let line = report.lines().find(|line| line.contains("@stamp")).unwrap();
+        let size = line.split_whitespace().nth(6).unwrap();
+        let (width, height) = size.split_once('×').unwrap();
+        (width.parse().unwrap(), height.parse().unwrap())
+    };
+    let (width, height) = size(&report);
+    assert!(
+        (60.0..300.0).contains(&width) && (20.0..50.0).contains(&height),
+        "{report}"
+    );
+    // Nothing is found wrong with it: its words fit it.
+    assert!(!report.contains("check:"), "{report}");
+
+    // Beside another object it is centred on it; and bigger words make a
+    // bigger box.
+    listing(&["delete", path, "@stamp"]);
+    let report = listing(&[
+        "add",
+        path,
+        "text",
+        "--text",
+        "Reviewed in May",
+        "--below",
+        "@save",
+        "--name",
+        "stamp",
+        "font.size=32",
+    ]);
+    let (wider, taller) = size(&report);
+    assert!(wider > width * 1.5 && taller > height * 1.3, "{report}");
+    let described = listing(&["relations", path, "@stamp"]);
+    assert!(
+        described
+            .contains("above        #3 @save \"Save record\"  gap 40  middles lined up at x=140"),
+        "{described}"
+    );
+
+    // A line through points, with settings as for any other object.
+    let report = listing(&[
+        "add",
+        path,
+        "line",
+        "--from",
+        "40,480",
+        "--via",
+        "200,520",
+        "--to",
+        "400,480",
+        "head=FilledArrow",
+        "line.type=curved",
+        "--name",
+        "swoop",
+    ]);
+    assert!(
+        report.contains(
+            "added 1 line\n  + #15 @swoop  line curved  (40,480) → (400,480) via 1 point  \
+             stroke #000000 1  arrow none→FilledArrow\n"
+        ),
+        "{report}"
+    );
+
+    // What is missing is asked for.
+    for (arguments, error) in [
+        (
+            vec!["add", path, "text", "--at", "5,5"],
+            "say what the text is, with --text",
+        ),
+        (
+            vec!["add", path, "text", "words", "--at", "5,5"],
+            "the words go in --text",
+        ),
+        (
+            vec!["add", path, "line", "--from", "5,5"],
+            "say where the line runs, with --from and --to",
+        ),
+        (
+            vec!["add", path, "line", "--from", "5,5", "--to", "5,5"],
+            "two points that are not the same",
+        ),
+        (
+            vec![
+                "add", path, "text", "--text", "x", "--at", "5,5", "--name", "swoop",
+            ],
+            "already named @swoop",
+        ),
+    ] {
+        let outcome = run(&arguments);
+        assert_eq!(outcome.status, 1, "{arguments:?}: {}", outcome.output);
+        assert!(
+            outcome.errors.contains(error),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+    }
+}
+
+#[test]
+fn a_script_may_arrange_as_well_as_make() {
+    let directory = scratch("apply-arrange");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let script = directory.join("script.txt");
+    fs::write(
+        &script,
+        "add shape Rectangle --name a --at 400,400 --width 60 --height 40\n\
+         duplicate @a --by 100,7\n\
+         align @a '#15' --top\n\
+         group @a '#15' --name pair\n\
+         order @pair --back\n\
+         add line --from 400,470 --to 560,470\n",
+    )
+    .unwrap();
+    let report = listing(&["apply", path, script.to_str().unwrap()]);
+    assert!(report.contains("applied 6 commands"), "{report}");
+    let described = listing(&["describe", path, "--canvas", "1"]);
+    // The copy was lined up with its original before the two were grouped.
+    assert!(
+        described.contains(
+            "    #16 @pair  group  (400,400) 160×40  2 members\n\
+             \x20     #14 @a  shape Rectangle  (400,400) 60×40  fill #FFFFFF  stroke #000000 1\n\
+             \x20     #15  shape Rectangle  (500,400) 60×40  fill #FFFFFF  stroke #000000 1\n"
+        ),
+        "{described}"
+    );
+    assert!(
+        described.contains("#17  line straight  (400,470) → (560,470)"),
+        "{described}"
+    );
+
+    // The settings given to one thing a script adds are for that thing
+    // alone, and not for what the script added before it.
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    fs::write(
+        &script,
+        "add shape --name red --at 400,400 fill.color=#FF0000\n\
+         add shape --name blue --at 400,500 fill.color=#0000FF\n\
+         connect @red @blue stroke.width=3\n\
+         add line --from 600,400 --to 700,400 stroke.color=#00FF00\n",
+    )
+    .unwrap();
+    listing(&["apply", path, script.to_str().unwrap()]);
+    let described = listing(&["describe", path, "--canvas", "1"]);
+    for line in [
+        "#14 @red  shape Rectangle  (400,400) 120×60  fill #FF0000  stroke #000000 1\n",
+        "#15 @blue  shape Rectangle  (400,500) 120×60  fill #0000FF  stroke #000000 1\n",
+        "#16  line straight  #14 → #15  stroke #000000 3  arrow none→FilledArrow\n",
+        "#17  line straight  (600,400) → (700,400)  stroke #00FF00 1\n",
+    ] {
+        assert!(described.contains(line), "{line}{described}");
+    }
 }

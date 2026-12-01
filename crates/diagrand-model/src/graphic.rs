@@ -1054,7 +1054,17 @@ impl Graphic {
                 }
             }
             GraphicKind::Group(group) | GraphicKind::Table(group) => {
-                let members = group.members.iter().rev().map(|member| member.write());
+                // What is in a group is on the group's layer, and says
+                // nothing of its own: no member in any document OmniGraffle
+                // wrote has a `Layer`. One that was put in a group here
+                // still has the key it had on its own.
+                let members = group.members.iter().rev().map(|member| {
+                    let mut member = member.write();
+                    if member.dict.remove("Layer").is_some() {
+                        member.changed = true;
+                    }
+                    member
+                });
                 written.children(&self.source, "Graphics", members);
             }
             GraphicKind::Other(_) => {}

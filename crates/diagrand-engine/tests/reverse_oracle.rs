@@ -660,6 +660,107 @@ fn omnigraffle_keeps_what_diagrand_moved() {
 
 /// Whether a route saved with a line keeps its label on the line.
 ///
+/// `corpus/probes/arranged.graffle` is `flow.graffle` after the script
+/// beside it: a group made, a shape copied, text and a free line added, a
+/// group sent to the back, three shapes lined up and spaced.
+/// `arranged2.graffle` is OmniGraffle's copy, and it kept all of it: the
+/// same graphics in the same order front to back, the group with its
+/// members and its name, the copy, the text at the size Diagrand measured
+/// for it, and the line with the route Diagrand gave it.
+///
+/// What it changed is what it changes in any document: it worked out again
+/// the stored ends and routes of the lines Diagrand had not touched, and so
+/// their labels. And it took the `Layer` key off the members of the new
+/// group, which Diagrand now leaves off too.
+#[test]
+fn omnigraffle_keeps_what_diagrand_arranged() {
+    let (ours, _) = open("probes/arranged.graffle");
+    let (theirs, raw) = open("probes/arranged2.graffle");
+    let (ours, theirs) = (&ours.canvases[0], &theirs.canvases[0]);
+
+    // The same graphics, nested the same way, in the same order.
+    let listed = |canvas: &Canvas| -> Vec<(i64, usize, Option<String>)> {
+        graphics(canvas)
+            .into_iter()
+            .map(|(graphic, depth)| (graphic.id, depth, graphic.name.clone()))
+            .collect()
+    };
+    assert_eq!(listed(ours), listed(theirs));
+    assert_eq!(listed(theirs).len(), 19);
+
+    // Everything Diagrand made or moved is where Diagrand put it: the
+    // group #14, the copy #15, the text #16, the line #17, and the three
+    // shapes that were lined up and spaced, #18 to #20.
+    for id in 14..=20 {
+        let (mine, saved) = (ours.find(id).unwrap(), theirs.find(id).unwrap());
+        assert_eq!(mine.bounds(), saved.bounds(), "#{id}");
+        assert_eq!(
+            std::mem::discriminant(&mine.kind),
+            std::mem::discriminant(&saved.kind),
+            "#{id}"
+        );
+    }
+    let group = theirs.find(14).unwrap();
+    assert!(matches!(group.kind, GraphicKind::Group(_)));
+    let members: Vec<i64> = group.members().iter().map(|member| member.id).collect();
+    assert_eq!(members, [1, 2, 5]);
+    assert_eq!(group.name.as_deref(), Some("top"));
+
+    // The text is still text that fits itself, at the size it was given.
+    let (mine, saved) = (ours.find(16).unwrap(), theirs.find(16).unwrap());
+    let (mine, saved) = (mine.as_shape().unwrap(), saved.as_shape().unwrap());
+    assert_eq!(saved.text_fit, diagrand_model::TextFit::ResizeBoth);
+    assert_eq!((saved.wraps, saved.bounds), (false, mine.bounds));
+    assert_eq!(text_of(theirs.find(16).unwrap()), "Reviewed in May");
+
+    // The free line has its points, its arrowhead and its curve.
+    let (mine, saved) = (ours.find(17).unwrap(), theirs.find(17).unwrap());
+    assert_eq!(
+        mine.as_line().unwrap().points,
+        saved.as_line().unwrap().points
+    );
+    assert_eq!(
+        saved.style.stroke.head_arrow.as_deref(),
+        Some("FilledArrow")
+    );
+    let route = |graphic: &Graphic| -> Vec<kurbo::Point> {
+        let path = graphic.as_line().unwrap().stored_path.clone().unwrap();
+        path.elements()
+            .iter()
+            .flat_map(|element| match *element {
+                kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) => vec![p],
+                kurbo::PathEl::QuadTo(a, b) => vec![a, b],
+                kurbo::PathEl::CurveTo(a, b, c) => vec![a, b, c],
+                kurbo::PathEl::ClosePath => Vec::new(),
+            })
+            .collect()
+    };
+    let (my_route, their_route) = (route(mine), route(saved));
+    assert_eq!(my_route.len(), their_route.len());
+    for (a, b) in my_route.iter().zip(&their_route) {
+        assert!(a.distance(*b) < 1e-4, "{a:?} against {b:?}");
+    }
+
+    // In OmniGraffle's copy no member of a group says which layer it is on.
+    let sheets = raw.as_dictionary().unwrap()["Sheets"].as_array().unwrap();
+    let list = sheets[0].as_dictionary().unwrap()["GraphicsList"]
+        .as_array()
+        .unwrap();
+    let mut members = 0;
+    for graphic in list.iter().filter_map(|graphic| graphic.as_dictionary()) {
+        for member in graphic
+            .get("Graphics")
+            .and_then(|members| members.as_array())
+            .into_iter()
+            .flatten()
+        {
+            assert!(!member.as_dictionary().unwrap().contains_key("Layer"));
+            members += 1;
+        }
+    }
+    assert_eq!(members, 5);
+}
+
 /// `corpus/probes/moved-routed.graffle` has the moved flow on two canvases.
 /// On the first the orthogonal line carries its route; on the second it
 /// does not. `moved-routed2.graffle` is OmniGraffle's copy. With the route,

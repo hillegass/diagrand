@@ -1,0 +1,509 @@
+//! Lining up, spacing, ordering, grouping and copying. The document is
+//! `corpus/features/flow.graffle`; `tests/arrange.rs` says what is on its
+//! first canvas.
+
+use diagrand_corpus::repository_document;
+use diagrand_engine::save::file_for;
+use diagrand_engine::session::{Along, Axis, ChangeReport, Command, CommandError, Depth, Session};
+use diagrand_format::graffle::{GraffleFile, read_graffle_file};
+use diagrand_geom::route;
+use diagrand_model::{Canvas, Document, Graphic, GraphicKind, Point, Rect, TextFit, Vec2};
+use diagrand_text::rtf::plain_text;
+
+fn open() -> (Session, GraffleFile) {
+    let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+    let loaded = Document::from_plist(&file.data).unwrap();
+    (Session::new(loaded.document), file)
+}
+
+fn canvas(session: &Session) -> &Canvas {
+    &session.document().canvases[0]
+}
+
+fn bounds(session: &Session, id: i64) -> Rect {
+    canvas(session).find(id).unwrap().bounds().unwrap()
+}
+
+/// The IDs on the layer called "Flow", back to front.
+fn stacked(session: &Session) -> Vec<i64> {
+    let layer = canvas(session)
+        .layers
+        .iter()
+        .find(|layer| layer.name == "Flow")
+        .unwrap();
+    layer.graphics.iter().map(|graphic| graphic.id).collect()
+}
+
+fn said(report: &ChangeReport) -> Vec<(i64, &'static str)> {
+    report
+        .changes
+        .iter()
+        .map(|change| (change.graphic.unwrap(), change.property))
+        .collect()
+}
+
+fn add(session: &mut Session, bounds: Rect) -> i64 {
+    let report = session
+        .apply(&Command::AddShape {
+            canvas: 0,
+            shape: "Rectangle".to_owned(),
+            bounds,
+            name: None,
+            text: None,
+        })
+        .unwrap();
+    report.changes[0].graphic.unwrap()
+}
+
+/// Written and read again, the document has no faults; returns it.
+fn reread(file: &GraffleFile, session: &Session) -> Document {
+    let written = file_for(file, session.document());
+    let loaded = Document::from_plist(&written.data).unwrap();
+    assert!(loaded.issues.is_empty(), "{:?}", loaded.issues);
+    loaded.document
+}
+
+#[test]
+fn objects_line_up_with_the_first_which_stays() {
+    let (mut session, _) = open();
+    // #1 is at x 100..180, #3 at 60..220, #4 (in a group) at 300..460.
+    let align = |graphics: &[i64], along| Command::Align {
+        canvas: 0,
+        graphics: graphics.to_vec(),
+        along,
+    };
+    let report = session.apply(&align(&[1, 3, 12], Along::Left)).unwrap();
+    assert_eq!(bounds(&session, 1).x, 100.0);
+    assert_eq!(bounds(&session, 3).x, 100.0);
+    assert_eq!(bounds(&session, 12).x, 100.0);
+    // What is in the group went with it, and the lines to what moved
+    // followed with their labels.
+    assert_eq!(bounds(&session, 4).x, 100.0);
+    let told = said(&report);
+    assert_eq!(&told[..2], [(3, "position"), (12, "position")]);
+    assert!(told.contains(&(6, "route")) && told.contains(&(7, "route")));
+    assert!(told.contains(&(9, "label")));
+    assert!(!told.iter().any(|(id, _)| *id == 1));
+
+    // Each way of lining up.
+    let (mut session, _) = open();
+    let first = bounds(&session, 1);
+    for (along, expected) in [
+        (Along::Right, Rect::new(20.0, 330.0, 160.0, 60.0)),
+        (Along::Center, Rect::new(60.0, 330.0, 160.0, 60.0)),
+        (Along::Top, Rect::new(60.0, 40.0, 160.0, 60.0)),
+        (Along::Middle, Rect::new(60.0, 50.0, 160.0, 60.0)),
+        (Along::Bottom, Rect::new(60.0, 60.0, 160.0, 60.0)),
+    ] {
+        session.apply(&align(&[1, 3], along)).unwrap();
+        assert_eq!(bounds(&session, 3), expected, "{along:?}");
+        assert_eq!(bounds(&session, 1), first);
+    }
+    // Already lined up, nothing changes and there is nothing to undo.
+    let report = session.apply(&align(&[1, 3], Along::Bottom)).unwrap();
+    assert!(report.changes.is_empty());
+
+    // One object has nothing to line up with, and a label goes where its
+    // line goes.
+    let (mut session, _) = open();
+    let error = session.apply(&align(&[1], Along::Left)).unwrap_err();
+    assert!(matches!(error, CommandError::BadValue(_)), "{error:?}");
+    let error = session.apply(&align(&[1, 9], Along::Left)).unwrap_err();
+    assert!(matches!(error, CommandError::IsLabel { graphic: 9, .. }));
+}
+
+#[test]
+fn objects_are_spaced_evenly_or_by_a_gap() {
+    let (mut session, _) = open();
+    // Three shapes in a ragged row, named out of order.
+    let a = add(&mut session, Rect::new(300.0, 400.0, 40.0, 30.0));
+    let b = add(&mut session, Rect::new(350.0, 420.0, 60.0, 30.0));
+    let c = add(&mut session, Rect::new(500.0, 410.0, 100.0, 30.0));
+    let report = session
+        .apply(&Command::Distribute {
+            canvas: 0,
+            graphics: vec![c, a, b],
+            axis: Axis::Across,
+            gap: None,
+        })
+        .unwrap();
+    // The ends stay; the middle one has 50 either side: 340 to 500 less 60.
+    assert_eq!(said(&report), [(b, "position")]);
+    assert_eq!(bounds(&session, a).x, 300.0);
+    assert_eq!(bounds(&session, b), Rect::new(390.0, 420.0, 60.0, 30.0));
+    assert_eq!(bounds(&session, c).x, 500.0);
+
+    // By a gap, the first stays and the others follow it.
+    session
+        .apply(&Command::Distribute {
+            canvas: 0,
+            graphics: vec![a, b, c],
+            axis: Axis::Across,
+            gap: Some(10.0),
+        })
+        .unwrap();
+    assert_eq!(bounds(&session, a).x, 300.0);
+    assert_eq!(bounds(&session, b).x, 350.0);
+    assert_eq!(bounds(&session, c).x, 420.0);
+
+    // Down the page, with the shapes of the diagram: lines follow.
+    let report = session
+        .apply(&Command::Distribute {
+            canvas: 0,
+            graphics: vec![1, 2, 3],
+            axis: Axis::Down,
+            gap: Some(20.0),
+        })
+        .unwrap();
+    assert_eq!(bounds(&session, 1).y, 40.0);
+    assert_eq!(bounds(&session, 2).y, 140.0);
+    assert_eq!(bounds(&session, 3).y, 240.0);
+    assert!(said(&report).contains(&(5, "route")));
+
+    // Two objects cannot be spaced evenly: there is nothing between them.
+    let error = session
+        .apply(&Command::Distribute {
+            canvas: 0,
+            graphics: vec![1, 2],
+            axis: Axis::Down,
+            gap: None,
+        })
+        .unwrap_err();
+    assert!(matches!(error, CommandError::BadValue(_)));
+}
+
+#[test]
+fn objects_are_sent_forward_and_back_and_labels_go_with_their_lines() {
+    let (mut session, _) = open();
+    assert_eq!(stacked(&session), [1, 2, 3, 12, 7, 6, 5, 10, 9]);
+    let order = |graphics: &[i64], to| Command::Order {
+        canvas: 0,
+        graphics: graphics.to_vec(),
+        to,
+    };
+    let report = session.apply(&order(&[2], Depth::Front)).unwrap();
+    assert_eq!(stacked(&session), [1, 3, 12, 7, 6, 5, 10, 9, 2]);
+    assert_eq!(said(&report), [(2, "order")]);
+    assert_eq!(report.changes[0].before.as_deref(), Some("2 of 9"));
+    assert_eq!(report.changes[0].after.as_deref(), Some("9 of 9"));
+
+    // A line takes its label with it.
+    session.apply(&order(&[7], Depth::Back)).unwrap();
+    assert_eq!(stacked(&session), [7, 10, 1, 3, 12, 6, 5, 9, 2]);
+    session.apply(&order(&[7], Depth::Forward)).unwrap();
+    assert_eq!(stacked(&session), [1, 7, 10, 3, 12, 6, 5, 9, 2]);
+    session.apply(&order(&[3, 12], Depth::Backward)).unwrap();
+    assert_eq!(stacked(&session), [1, 7, 3, 12, 10, 6, 5, 9, 2]);
+
+    // At the front already, there is nothing to do.
+    let report = session.apply(&order(&[2], Depth::Front)).unwrap();
+    assert!(report.changes.is_empty());
+    // Inside a group, order is among the members.
+    let report = session.apply(&order(&[13], Depth::Back)).unwrap();
+    assert_eq!(report.changes[0].after.as_deref(), Some("1 of 2"));
+    let group = canvas(&session).find(12).unwrap();
+    let members: Vec<i64> = group.members().iter().map(|member| member.id).collect();
+    assert_eq!(members, [13, 4]);
+    // A label is not ordered by itself.
+    let error = session.apply(&order(&[9], Depth::Front)).unwrap_err();
+    assert!(matches!(error, CommandError::IsLabel { .. }));
+}
+
+#[test]
+fn a_group_is_made_and_taken_apart() {
+    let (mut session, file) = open();
+    let original = session.document().clone();
+    let report = session
+        .apply(&Command::Group {
+            canvas: 0,
+            graphics: vec![1, 2, 5],
+            name: Some("top".to_owned()),
+        })
+        .unwrap();
+    // The next ID after 13, where the frontmost of them (the line) was.
+    assert_eq!(said(&report), [(14, "created")]);
+    assert_eq!(stacked(&session), [3, 12, 7, 6, 14, 10, 9]);
+    let group = canvas(&session).find(14).unwrap();
+    assert!(matches!(group.kind, GraphicKind::Group(_)));
+    assert_eq!(group.name.as_deref(), Some("top"));
+    let members: Vec<i64> = group.members().iter().map(|member| member.id).collect();
+    assert_eq!(members, [1, 2, 5]);
+    assert_eq!(group.bounds(), Some(Rect::new(80.0, 40.0, 120.0, 220.0)));
+    // Nothing moved: the lines to its members run as they did.
+    let before = route(original.canvases[0].find(6).unwrap(), &original.canvases[0]).unwrap();
+    let after = route(canvas(&session).find(6).unwrap(), canvas(&session)).unwrap();
+    assert_eq!(before.path, after.path);
+
+    // It moves as one, and survives a save.
+    session
+        .apply(&Command::Move {
+            canvas: 0,
+            graphics: vec![14],
+            by: Vec2::new(30.0, 0.0),
+        })
+        .unwrap();
+    assert_eq!(bounds(&session, 1).x, 130.0);
+    let again = reread(&file, &session);
+    let read = again.canvases[0].find(14).unwrap();
+    assert_eq!(read.members().len(), 3);
+    assert_eq!(read.name.as_deref(), Some("top"));
+    // As written, the group says which layer it is on and its members do
+    // not, though each did when it stood alone: OmniGraffle writes it so.
+    let written = file_for(&file, session.document());
+    let sheets = written.data.as_dictionary().unwrap()["Sheets"]
+        .as_array()
+        .unwrap();
+    let list = sheets[0].as_dictionary().unwrap()["GraphicsList"]
+        .as_array()
+        .unwrap();
+    let group = list
+        .iter()
+        .filter_map(|graphic| graphic.as_dictionary())
+        .find(|graphic| graphic["ID"].as_signed_integer() == Some(14))
+        .unwrap();
+    assert!(group.contains_key("Layer"));
+    let members = group["Graphics"].as_array().unwrap();
+    assert_eq!(members.len(), 3);
+    for member in members {
+        assert!(!member.as_dictionary().unwrap().contains_key("Layer"));
+    }
+    session.undo();
+
+    // A line's labels go in with it.
+    session
+        .apply(&Command::Group {
+            canvas: 0,
+            graphics: vec![3, 6],
+            name: None,
+        })
+        .unwrap();
+    let with_label = canvas(&session).find(15).unwrap();
+    let members: Vec<i64> = with_label.members().iter().map(|m| m.id).collect();
+    assert_eq!(members, [3, 6, 9]);
+
+    // Taken apart, a group leaves its members where it was.
+    let report = session
+        .apply(&Command::Ungroup {
+            canvas: 0,
+            graphics: vec![14],
+        })
+        .unwrap();
+    assert_eq!(said(&report), [(14, "removed")]);
+    assert_eq!(stacked(&session), [12, 7, 1, 2, 5, 10, 15]);
+    assert!(canvas(&session).find(14).is_none());
+    reread(&file, &session);
+}
+
+#[test]
+fn grouping_and_ungrouping_refuse_what_makes_no_sense() {
+    let (mut session, _) = open();
+    let group = |graphics: &[i64]| Command::Group {
+        canvas: 0,
+        graphics: graphics.to_vec(),
+        name: None,
+    };
+    let refused = |session: &mut Session, command: &Command, word: &str| {
+        let before = session.document().clone();
+        match session.apply(command).unwrap_err() {
+            CommandError::BadValue(why) => assert!(why.contains(word), "{why}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(*session.document(), before);
+    };
+    refused(&mut session, &group(&[1]), "at least two");
+    // #4 is inside the group #12; #11 is on another layer.
+    refused(&mut session, &group(&[1, 4]), "inside the group #12");
+    refused(&mut session, &group(&[1, 11]), "different layers");
+    let ungroup = |graphics: &[i64]| Command::Ungroup {
+        canvas: 0,
+        graphics: graphics.to_vec(),
+    };
+    refused(&mut session, &ungroup(&[1]), "not a group");
+    // A line attached to the group itself would be left hanging.
+    session
+        .apply(&Command::Connect {
+            canvas: 0,
+            tail: 1,
+            head: 12,
+            label: None,
+        })
+        .unwrap();
+    refused(&mut session, &ungroup(&[12]), "attached to the group #12");
+}
+
+#[test]
+fn copies_have_new_numbers_and_join_each_other() {
+    let (mut session, file) = open();
+    // #2 and #3, the line between them and so its label.
+    let report = session
+        .apply(&Command::Duplicate {
+            canvas: 0,
+            graphics: vec![2, 3, 6],
+            by: Vec2::new(300.0, 100.0),
+        })
+        .unwrap();
+    assert_eq!(
+        said(&report),
+        [
+            (14, "created"),
+            (15, "created"),
+            (16, "created"),
+            (17, "created")
+        ]
+    );
+    assert_eq!(
+        stacked(&session),
+        [1, 2, 3, 12, 7, 6, 5, 10, 9, 14, 15, 16, 17]
+    );
+    assert_eq!(bounds(&session, 14), Rect::new(380.0, 280.0, 120.0, 80.0));
+    assert_eq!(bounds(&session, 15), Rect::new(360.0, 430.0, 160.0, 60.0));
+    // The originals are as they were, names and all; the copies have none.
+    assert_eq!(bounds(&session, 2), Rect::new(80.0, 180.0, 120.0, 80.0));
+    assert_eq!(
+        canvas(&session).find(2).unwrap().name.as_deref(),
+        Some("check")
+    );
+    assert_eq!(canvas(&session).find(14).unwrap().name, None);
+    // The copied line joins the copies, and its label is on it.
+    let line = canvas(&session).find(16).unwrap().as_line().unwrap();
+    assert_eq!(line.tail.as_ref().unwrap().target, 14);
+    assert_eq!(line.head.as_ref().unwrap().target, 15);
+    let label = canvas(&session).find(17).unwrap();
+    let attachment = label.as_shape().unwrap().label_of.as_ref().unwrap();
+    assert_eq!(attachment.line, 16);
+    let routed = route(canvas(&session).find(16).unwrap(), canvas(&session)).unwrap();
+    let carried = routed
+        .label_center(attachment.position, attachment.offset)
+        .unwrap();
+    assert!((label.bounds().unwrap().center() - carried).hypot() < 0.01);
+    // The other line from #2 was not copied, and still leaves #2 alone.
+    let other = canvas(&session).find(7).unwrap().as_line().unwrap();
+    assert_eq!(other.tail.as_ref().unwrap().target, 2);
+
+    let again = reread(&file, &session);
+    assert_eq!(
+        again.canvases[0]
+            .find(16)
+            .unwrap()
+            .as_line()
+            .unwrap()
+            .points
+            .len(),
+        2
+    );
+
+    // A line copied alone stays attached where its original is; a group is
+    // copied with what is in it.
+    let (mut session, file) = open();
+    session
+        .apply(&Command::Duplicate {
+            canvas: 0,
+            graphics: vec![5, 12],
+            by: Vec2::new(0.0, 100.0),
+        })
+        .unwrap();
+    let copy = canvas(&session).find(14).unwrap().as_line().unwrap();
+    assert_eq!(copy.tail.as_ref().unwrap().target, 1);
+    assert_eq!(copy.head.as_ref().unwrap().target, 2);
+    let group = canvas(&session).find(15).unwrap();
+    let members: Vec<i64> = group.members().iter().map(|member| member.id).collect();
+    assert_eq!(members, [16, 17]);
+    assert_eq!(bounds(&session, 16), Rect::new(300.0, 290.0, 160.0, 60.0));
+    assert_eq!(group.name, None);
+    reread(&file, &session);
+    assert!(session.undo());
+    assert!(canvas(&session).find(14).is_none());
+}
+
+#[test]
+fn text_and_lines_that_stand_alone_are_made() {
+    let (mut session, file) = open();
+    let report = session
+        .apply(&Command::AddText {
+            canvas: 0,
+            at: Point::new(400.0, 400.0),
+            size: Some((90.0, 30.0)),
+            text: "A note".to_owned(),
+            name: Some("aside".to_owned()),
+        })
+        .unwrap();
+    assert_eq!(said(&report), [(14, "created")]);
+    let text: &Graphic = canvas(&session).find(14).unwrap();
+    let shape = text.as_shape().unwrap();
+    assert_eq!(shape.bounds, Rect::new(400.0, 400.0, 90.0, 30.0));
+    assert_eq!(plain_text(shape.text.rtf.as_deref().unwrap()), "A note");
+    assert!(!text.style.fill.draws && !text.style.stroke.draws && !text.style.shadow.draws);
+    assert_eq!(
+        (&shape.text_fit, shape.wraps),
+        (&TextFit::ResizeBoth, false)
+    );
+    // With no size given, one is estimated, the same on every machine.
+    session
+        .apply(&Command::AddText {
+            canvas: 0,
+            at: Point::new(400.0, 450.0),
+            size: None,
+            text: "A note".to_owned(),
+            name: None,
+        })
+        .unwrap();
+    assert_eq!(bounds(&session, 15), Rect::new(400.0, 450.0, 59.0, 20.0));
+
+    let report = session
+        .apply(&Command::AddLine {
+            canvas: 0,
+            points: vec![
+                Point::new(300.0, 500.0),
+                Point::new(400.0, 540.0),
+                Point::new(500.0, 500.0),
+            ],
+            name: None,
+        })
+        .unwrap();
+    assert_eq!(said(&report), [(16, "created")]);
+    let line = canvas(&session).find(16).unwrap();
+    let inner = line.as_line().unwrap();
+    assert_eq!(inner.points.len(), 3);
+    assert!(inner.tail.is_none() && inner.head.is_none());
+    assert_eq!(line.style.stroke.head_arrow, None);
+    assert!(route(line, canvas(&session)).is_some());
+
+    let again = reread(&file, &session);
+    let read = again.canvases[0].find(14).unwrap();
+    assert_eq!(read.as_shape().unwrap().text_fit, TextFit::ResizeBoth);
+    assert!(!read.style.fill.draws);
+    assert_eq!(
+        again.canvases[0]
+            .find(16)
+            .unwrap()
+            .as_line()
+            .unwrap()
+            .points
+            .len(),
+        3
+    );
+
+    // What makes no sense is refused.
+    for command in [
+        Command::AddText {
+            canvas: 0,
+            at: Point::new(0.0, 0.0),
+            size: None,
+            text: "  ".to_owned(),
+            name: None,
+        },
+        Command::AddLine {
+            canvas: 0,
+            points: vec![Point::new(1.0, 1.0)],
+            name: None,
+        },
+        Command::AddLine {
+            canvas: 0,
+            points: vec![Point::new(1.0, 1.0), Point::new(1.0, 1.0)],
+            name: None,
+        },
+    ] {
+        let error = session.apply(&command).unwrap_err();
+        assert!(matches!(error, CommandError::BadValue(_)), "{error:?}");
+    }
+}

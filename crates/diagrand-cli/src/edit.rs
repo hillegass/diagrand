@@ -12,9 +12,13 @@ use std::path::Path;
 
 use diagrand_engine::properties;
 use diagrand_engine::save::file_for;
-use diagrand_engine::session::{ChangeReport, Command, Session};
+use diagrand_engine::session::{Along, Axis, ChangeReport, Command, Depth, Session};
 use diagrand_format::graffle::{Container, GraffleFile, write_graffle_file};
-use diagrand_model::{Canvas, Graphic, Rect, Vec2};
+use diagrand_model::{Canvas, Graphic, Point, Rect, Vec2};
+use diagrand_text::attributed::AttributedText;
+use diagrand_text::layout::{Fonts, LayoutOptions};
+use diagrand_text::rtf;
+use diagrand_text::shape::setting;
 
 use crate::describe::{one_line, reference};
 use crate::text::{count, handle, number, quote_limited};
@@ -121,6 +125,19 @@ impl<'a> Edit<'a> {
                 };
                 let line = from.find(id).map_or_else(|| format!("#{id}"), one_line);
                 writeln!(out, "  {mark} {line}")?;
+                continue;
+            }
+            if change.property == "order" {
+                let name = change
+                    .graphic
+                    .and_then(|id| canvas.find(id))
+                    .map_or_else(String::new, reference);
+                writeln!(
+                    out,
+                    "  ~ {name}  now {} from the back  (was {})",
+                    change.after.as_deref().unwrap_or("?"),
+                    change.before.as_deref().unwrap_or("?")
+                )?;
                 continue;
             }
             if change.property == "attachment" {
@@ -610,10 +627,10 @@ fn apply_settings(edit: &mut Edit<'_>, ids: &[i64], settings: &[String]) -> Resu
     Ok(())
 }
 
-/// The IDs a report says were created, in order.
-fn created(report: &ChangeReport) -> Vec<i64> {
-    report
-        .changes
+/// The IDs a report says were created, in order, from a place in it on:
+/// what one step made, and not what earlier steps of a script did.
+fn created(report: &ChangeReport, from: usize) -> Vec<i64> {
+    report.changes[from..]
         .iter()
         .filter(|change| change.property == "created")
         .filter_map(|change| change.graphic)
@@ -628,6 +645,294 @@ fn only_what_was_made(report: &mut ChangeReport, made: &[i64]) {
     });
 }
 
+/// Refuses a name that an object on the canvas already has.
+fn name_is_free(edit: &Edit<'_>, name: Option<&str>) -> Result<(), Failure> {
+    let Some(name) = name else {
+        return Ok(());
+    };
+    let mut taken = false;
+    edit.canvas().walk(|graphic, _| {
+        taken |= graphic.name.as_deref() == Some(name);
+    });
+    if taken {
+        return Err(
+            Failure::new(format!("an object is already named {}", handle(name)))
+                .hint("names are how objects are found again; choose another"),
+        );
+    }
+    Ok(())
+}
+
+/// How big text that stands alone is, with the room it keeps round it: as
+/// this machine's fonts set it.
+fn text_box(edit: &Edit<'_>, id: i64, fonts: &mut Fonts) -> Option<(f64, f64)> {
+    let graphic = edit.canvas().find(id)?;
+    let shape = graphic.as_shape()?;
+    let rich = rtf::read_attributed(shape.text.rtf.as_deref()?);
+    let options = setting(graphic, shape, &shape.bounds).options;
+    let set = fonts.layout(&rich.attributed, &options);
+    Some((
+        (set.width + 2.0 * shape.text.side_padding.max(0.0)).ceil(),
+        (set.height + 2.0 * shape.text.vertical_padding.max(0.0)).ceil(),
+    ))
+}
+
+/// `add text`: words with no box round them, as big as the words are.
+pub(crate) fn step_add_text(
+    edit: &mut Edit<'_>,
+    text: Option<&str>,
+    name: Option<&str>,
+    placement: &Placement<'_>,
+    settings: &[String],
+) -> Result<String, Failure> {
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        return Err(Failure::new("say what the text is, with --text")
+            .hint("diagrand add FILE text --text \"Reviewed in May\" --at 400,40"));
+    };
+    edit.on_bad_value = "give a place as X,Y and a size as numbers greater than nought";
+    name_is_free(edit, name)?;
+    // As big as its words in the style new text has, unless a size is
+    // given. It is measured here and not guessed, so that it is right on
+    // the machine that draws it.
+    let mut fonts = Fonts::system();
+    let set = fonts.layout(&AttributedText::plain(text), &LayoutOptions::default());
+    let padding = 2.0 * diagrand_model::Shape::default().text.side_padding.max(0.0);
+    let measured = Placement {
+        width: placement.width.or(Some((set.width + padding).ceil())),
+        height: placement.height.or(Some((set.height + padding).ceil())),
+        ..*placement
+    };
+    let bounds = measured.bounds(edit.canvas())?;
+    let before = edit.report.changes.len();
+    edit.apply(&Command::AddText {
+        canvas: edit.canvas,
+        at: Point::new(bounds.x, bounds.y),
+        size: Some((bounds.width, bounds.height)),
+        text: text.to_owned(),
+        name: name.map(str::to_owned),
+    })?;
+    let made = created(&edit.report, before);
+    apply_settings(edit, &made, settings)?;
+    // A setting may have changed how big the words are: a font, a size.
+    // The box is fitted again, and placed again as it was asked to be.
+    if let Some(&id) = made.first()
+        && !settings.is_empty()
+        && (placement.width.is_none() || placement.height.is_none())
+        && let Some((width, height)) = text_box(edit, id, &mut fonts)
+    {
+        let fitted = Placement {
+            width: placement.width.or(Some(width)),
+            height: placement.height.or(Some(height)),
+            ..*placement
+        };
+        let bounds = fitted.bounds(edit.canvas())?;
+        edit.apply(&Command::SetBounds {
+            canvas: edit.canvas,
+            graphic: id,
+            bounds,
+        })?;
+    }
+    only_what_was_made(&mut edit.report, &made);
+    Ok("added 1 text".to_owned())
+}
+
+/// `add line`: a line through points, attached to nothing.
+pub(crate) fn step_add_line(
+    edit: &mut Edit<'_>,
+    from: Option<&str>,
+    via: &[String],
+    to: Option<&str>,
+    name: Option<&str>,
+    settings: &[String],
+) -> Result<String, Failure> {
+    let (Some(from), Some(to)) = (from, to) else {
+        return Err(
+            Failure::new("say where the line runs, with --from and --to").hint(
+                "diagrand add FILE line --from 40,300 --to 400,300; to join two objects, use \
+                 diagrand connect",
+            ),
+        );
+    };
+    edit.on_bad_value = "give each point as X,Y";
+    name_is_free(edit, name)?;
+    let mut points = Vec::new();
+    for text in std::iter::once(from)
+        .chain(via.iter().map(String::as_str))
+        .chain(std::iter::once(to))
+    {
+        let (x, y) = pair(text, "a place")?;
+        points.push(Point::new(x, y));
+    }
+    let before = edit.report.changes.len();
+    edit.apply(&Command::AddLine {
+        canvas: edit.canvas,
+        points,
+        name: name.map(str::to_owned),
+    })?;
+    let made = created(&edit.report, before);
+    apply_settings(edit, &made, settings)?;
+    only_what_was_made(&mut edit.report, &made);
+    Ok("added 1 line".to_owned())
+}
+
+/// How many graphics a report says changed in some way.
+fn changed(report: &ChangeReport, from: usize, property: &str) -> usize {
+    report.changes[from..]
+        .iter()
+        .filter(|change| change.property == property)
+        .count()
+}
+
+/// `align`: the first object stays, and the others line up with it.
+pub(crate) fn step_align(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    along: Along,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.on_bad_value = "name two or more objects: diagrand align FILE @start @check --center";
+    let anchor = ids
+        .first()
+        .and_then(|&id| edit.canvas().find(id))
+        .map_or_else(String::new, reference);
+    let before = edit.report.changes.len();
+    edit.apply(&Command::Align {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        along,
+    })?;
+    let what = match along {
+        Along::Left => "left edges",
+        Along::Center => "middles, one above another",
+        Along::Right => "right edges",
+        Along::Top => "top edges",
+        Along::Middle => "middles, side by side",
+        Along::Bottom => "bottom edges",
+    };
+    Ok(format!(
+        "lined up {} with {anchor} by their {what}; {} moved",
+        count(ids.len() - 1, "object", "objects"),
+        changed(&edit.report, before, "position")
+    ))
+}
+
+/// `distribute`: the same gap between each object and the next.
+pub(crate) fn step_distribute(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    axis: Axis,
+    gap: Option<f64>,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.on_bad_value = "name three or more objects, or two or more with --gap: diagrand distribute FILE \
+                         '#1,#2,#3' --across";
+    let before = edit.report.changes.len();
+    edit.apply(&Command::Distribute {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        axis,
+        gap,
+    })?;
+    let way = match axis {
+        Axis::Across => "in a row",
+        Axis::Down => "in a column",
+    };
+    let how = match gap {
+        Some(gap) => format!("{} apart", number(gap)),
+        None => "evenly between the two at the ends".to_owned(),
+    };
+    Ok(format!(
+        "spaced {} {way}, {how}; {} moved",
+        count(ids.len(), "object", "objects"),
+        changed(&edit.report, before, "position")
+    ))
+}
+
+/// `order`: to the front or the back, or a step either way.
+pub(crate) fn step_order(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    to: Depth,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.apply(&Command::Order {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        to,
+    })?;
+    let place = match to {
+        Depth::Front => "to the front",
+        Depth::Back => "to the back",
+        Depth::Forward => "one step forward",
+        Depth::Backward => "one step back",
+    };
+    Ok(format!(
+        "sent {} {place}",
+        count(ids.len(), "object", "objects")
+    ))
+}
+
+/// `group`: one group of the objects named.
+pub(crate) fn step_group(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    name: Option<&str>,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.on_bad_value = "name two or more objects that are on one layer and in no group";
+    name_is_free(edit, name)?;
+    edit.apply(&Command::Group {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        name: name.map(str::to_owned),
+    })?;
+    Ok(format!("grouped {}", count(ids.len(), "object", "objects")))
+}
+
+/// `ungroup`: groups taken apart.
+pub(crate) fn step_ungroup(edit: &mut Edit<'_>, objects: &[String]) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.on_bad_value = "diagrand describe shows which objects are groups";
+    let mut freed = 0;
+    for &id in &ids {
+        freed += edit
+            .canvas()
+            .find(id)
+            .map_or(0, |group| group.members().len());
+    }
+    edit.apply(&Command::Ungroup {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+    })?;
+    Ok(format!(
+        "took {} apart; {} left where {} were",
+        count(ids.len(), "group", "groups"),
+        count(freed, "object is", "objects are"),
+        if freed == 1 { "it" } else { "they" }
+    ))
+}
+
+/// `duplicate`: copies, each a little way from its original.
+pub(crate) fn step_duplicate(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    by: &str,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    let (x, y) = pair(by, "a distance")?;
+    edit.apply(&Command::Duplicate {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        by: Vec2::new(x, y),
+    })?;
+    Ok(format!(
+        "copied {}, each copy ({},{}) from its original",
+        count(ids.len(), "object", "objects"),
+        number(x),
+        number(y)
+    ))
+}
+
 /// `add shape`: one shape, at a place or beside another object.
 pub(crate) fn step_add_shape(
     edit: &mut Edit<'_>,
@@ -639,18 +944,8 @@ pub(crate) fn step_add_shape(
 ) -> Result<String, Failure> {
     edit.on_bad_value = "diagrand shapes lists the shapes; a size is a number greater than nought";
     let bounds = placement.bounds(edit.canvas())?;
-    let mut taken = false;
-    if let Some(name) = name {
-        edit.canvas().walk(|graphic, _| {
-            taken |= graphic.name.as_deref() == Some(name);
-        });
-    }
-    if let Some(name) = name.filter(|_| taken) {
-        return Err(
-            Failure::new(format!("an object is already named {}", handle(name)))
-                .hint("names are how objects are found again; choose another"),
-        );
-    }
+    name_is_free(edit, name)?;
+    let before = edit.report.changes.len();
     edit.apply(&Command::AddShape {
         canvas: edit.canvas,
         shape: shape.to_owned(),
@@ -658,7 +953,7 @@ pub(crate) fn step_add_shape(
         name: name.map(str::to_owned),
         text: text.map(str::to_owned),
     })?;
-    let made = created(&edit.report);
+    let made = created(&edit.report, before);
     apply_settings(edit, &made, settings)?;
     only_what_was_made(&mut edit.report, &made);
     Ok("added 1 shape".to_owned())
@@ -684,13 +979,14 @@ pub(crate) fn step_connect(
     };
     let (tail, head) = (one(from, edit)?, one(to, edit)?);
     edit.on_bad_value = "a line joins two different shapes, groups or tables";
+    let before = edit.report.changes.len();
     edit.apply(&Command::Connect {
         canvas: edit.canvas,
         tail,
         head,
         label: label.map(str::to_owned),
     })?;
-    let made = created(&edit.report);
+    let made = created(&edit.report, before);
     // Settings are for the line; its label keeps its own look.
     apply_settings(edit, &made[..1.min(made.len())], settings)?;
     only_what_was_made(&mut edit.report, &made);

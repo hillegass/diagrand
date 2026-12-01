@@ -27,7 +27,7 @@ const DEFAULT_HEAD: &str = "FilledArrow";
 
 /// The next ID to give out: one more than the largest on the canvas, the
 /// background included.
-fn next_id(canvas: &Canvas) -> i64 {
+pub(crate) fn next_id(canvas: &Canvas) -> i64 {
     let mut largest = canvas.background.as_ref().map_or(0, |graphic| graphic.id);
     canvas.walk(|graphic, _| largest = largest.max(graphic.id));
     largest.max(0).saturating_add(1)
@@ -109,6 +109,12 @@ pub(crate) fn add_shape(
 /// consulted: the size must be the same on every machine, and whatever
 /// draws the label fits it to its text again.
 fn label_size(text: &str) -> (f64, f64) {
+    text_size(text, LABEL_TEXT_SIZE)
+}
+
+/// How wide and tall text of a size is taken to be when nobody has
+/// measured it.
+fn text_size(text: &str, size: f64) -> (f64, f64) {
     let longest = text
         .lines()
         .map(|line| line.chars().count())
@@ -117,9 +123,89 @@ fn label_size(text: &str) -> (f64, f64) {
         .max(1);
     let lines = text.lines().count().max(1);
     (
-        (longest as f64 * LABEL_TEXT_SIZE * 0.55).ceil() + 6.0,
-        (lines as f64 * LABEL_TEXT_SIZE * 1.2).ceil(),
+        (longest as f64 * size * 0.55).ceil() + 6.0,
+        (lines as f64 * size * 1.2).ceil(),
     )
+}
+
+/// Makes text that stands alone: a shape with no fill and no stroke, as
+/// big as its text and no bigger, which does not wrap. `size` is how big
+/// the text is, if whoever asks has measured it. Returns its ID.
+pub(crate) fn add_text(
+    canvas: &mut Canvas,
+    index: usize,
+    at: Point,
+    size: Option<(f64, f64)>,
+    text: &str,
+    name: Option<&str>,
+) -> Result<i64, CommandError> {
+    if text.trim().is_empty() {
+        return Err(CommandError::BadValue("text needs some words".into()));
+    }
+    let style = PlainStyle::default();
+    let (width, height) = size.unwrap_or_else(|| text_size(text, style.size));
+    let finite = [at.x, at.y, width, height]
+        .iter()
+        .all(|value| value.is_finite());
+    if !finite || width <= 0.0 || height <= 0.0 {
+        return Err(CommandError::BadValue(
+            "text needs a place and a size greater than nought".into(),
+        ));
+    }
+    let layer = active_layer(canvas, index)?;
+    let id = next_id(canvas);
+    let mut shape = Shape {
+        bounds: Rect::new(at.x, at.y, width, height),
+        text_fit: TextFit::ResizeBoth,
+        wraps: false,
+        ..Shape::default()
+    };
+    shape.text.rtf = Some(rtf(text, style.size));
+    let mut graphic = Graphic::new(id, GraphicKind::Shape(shape));
+    graphic.name = name.filter(|name| !name.is_empty()).map(str::to_owned);
+    graphic.style.fill.draws = false;
+    graphic.style.stroke.draws = false;
+    graphic.style.shadow.draws = false;
+    put(canvas, layer, graphic);
+    Ok(id)
+}
+
+/// Draws a line through points, attached to nothing, with no arrowheads.
+/// Returns its ID.
+pub(crate) fn add_line(
+    canvas: &mut Canvas,
+    index: usize,
+    points: &[Point],
+    name: Option<&str>,
+) -> Result<i64, CommandError> {
+    let finite = points
+        .iter()
+        .all(|point| point.x.is_finite() && point.y.is_finite());
+    if points.len() < 2 || !finite {
+        return Err(CommandError::BadValue(
+            "a line needs at least two points".into(),
+        ));
+    }
+    if points.windows(2).all(|pair| pair[0] == pair[1]) {
+        return Err(CommandError::BadValue(
+            "a line needs two points that are not the same".into(),
+        ));
+    }
+    let layer = active_layer(canvas, index)?;
+    let id = next_id(canvas);
+    let mut graphic = Graphic::new(
+        id,
+        GraphicKind::Line(Line {
+            points: points.to_vec(),
+            ..Line::default()
+        }),
+    );
+    graphic.name = name.filter(|name| !name.is_empty()).map(str::to_owned);
+    graphic.style.fill.draws = false;
+    graphic.style.shadow.draws = false;
+    put(canvas, layer, graphic);
+    arrange::settle(canvas, &BTreeSet::from([id]));
+    Ok(id)
 }
 
 /// Draws a line from one graphic to another, attached at both ends, with an

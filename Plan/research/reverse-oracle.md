@@ -406,6 +406,36 @@ means OmniGraffle shows the route Diagrand worked out until something makes
 it route the line again, which is one more reason for the router to agree
 with OmniGraffle's.
 
+## Seventh run: what Diagrand arranged
+
+`corpus/probes/arranged.graffle` is `flow.graffle` after the script beside it
+(`arranged.script.txt`): three objects put in a group, a shape copied, text
+and a free curved line added, a group sent to the back, and three new shapes
+lined up and spaced. `arranged2.graffle` is OmniGraffle's copy.
+
+It kept all of it:
+
+| What Diagrand did | What OmniGraffle saved |
+|---|---|
+| A group of two shapes and the line between them, named | The same group, the same members in the same order, the name |
+| A copy of a shape | The copy, where it was put |
+| Text with no box, sized by Diagrand's measure of the words (132 by 30) | The same bounds, still text that fits itself (`FitText` YES, `Flow` Resize, `Wrap` NO). It did not resize it |
+| A free curved line with an arrowhead | The same points, and the route Diagrand wrote, to six decimal places |
+| A group sent to the back; shapes lined up and spaced | The same order front to back, all nineteen graphics; the same places |
+
+Its picture of the canvas and Diagrand's agree.
+
+It changed two kinds of thing. As in every run, it worked out again the stored
+ends, routes and labels of the lines Diagrand had not touched, which in
+`flow.graffle` are written by hand. And it took the `Layer` key off the three
+members of the new group. No member of a group has that key in any document
+OmniGraffle wrote (none of 5,687 in the documents installed with it): what is
+in a group is on its group's layer. Diagrand now leaves the key off members
+when it writes.
+
+So text need not be measured exactly as OmniGraffle measures it: a text box
+keeps the size it is given until someone edits it there.
+
 ## Not yet learned
 
 

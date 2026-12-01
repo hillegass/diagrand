@@ -39,7 +39,10 @@ struct Cli {
     command: Command,
 }
 
+// The parser this derives handles every command in one function, whose
+// frame grows with each command added. It runs once, at the start.
 #[derive(Subcommand)]
+#[allow(clippy::large_unopt_stack_frames)]
 enum Command {
     /// Summarise a document on one screen: format, canvases, object counts, fonts, problems.
     Info {
@@ -201,6 +204,29 @@ enum Command {
         #[command(flatten)]
         write: WriteOptions,
     },
+    /// Line objects up with the first one named, which stays where it is.
+    ///
+    /// Example: diagrand align FILE @start @check @save --center
+    Align(Box<AlignArgs>),
+    /// Space objects evenly in a row or a column.
+    ///
+    /// With no --gap, the two at the ends stay and the others are spaced between them. With
+    /// one, the first (leftmost or topmost) stays and each of the others goes that far beyond
+    /// the one before.
+    Distribute(Box<DistributeArgs>),
+    /// Send objects to the front or the back, or one step either way.
+    ///
+    /// Among the others on their layer, or in their group. The labels of a line go with it.
+    Order(Box<OrderArgs>),
+    /// Put objects in a group, which then moves and is copied as one.
+    Group(Box<GroupArgs>),
+    /// Take groups apart, leaving what was in them where it was.
+    Ungroup(Box<UngroupArgs>),
+    /// Copy objects. Each copy goes in front, a little down and to the right.
+    ///
+    /// The labels of a copied line are copied with it. A copied line stays attached to what
+    /// the original is attached to, unless that is copied too. Copies have no names.
+    Duplicate(Box<DuplicateArgs>),
     /// Look a document over for what a person would see as a mistake.
     ///
     /// Shapes that overlap, a line through a shape it is not attached to, a line that stops
@@ -291,26 +317,170 @@ struct CheckArgs {
     list: bool,
 }
 
+/// What `align` is told.
+#[derive(clap::Args)]
+struct AlignArgs {
+    file: PathBuf,
+    /// The objects: the first stays, and the others line up with it.
+    #[arg(required = true, value_name = "OBJECTS")]
+    objects: Vec<String>,
+    #[command(flatten)]
+    along: AlongArgs,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// What `distribute` is told.
+#[derive(clap::Args)]
+struct DistributeArgs {
+    file: PathBuf,
+    #[arg(required = true, value_name = "OBJECTS")]
+    objects: Vec<String>,
+    #[command(flatten)]
+    axis: AxisArgs,
+    /// The clear space to leave between each and the next, in points.
+    #[arg(long, value_name = "POINTS", allow_hyphen_values = true)]
+    gap: Option<f64>,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// What `order` is told.
+#[derive(clap::Args)]
+struct OrderArgs {
+    file: PathBuf,
+    #[arg(required = true, value_name = "OBJECTS")]
+    objects: Vec<String>,
+    #[command(flatten)]
+    depth: DepthArgs,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// What `group` is told.
+#[derive(clap::Args)]
+struct GroupArgs {
+    file: PathBuf,
+    #[arg(required = true, value_name = "OBJECTS")]
+    objects: Vec<String>,
+    /// A name to find the group by afterwards, as @NAME.
+    #[arg(long)]
+    name: Option<String>,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// What `ungroup` is told.
+#[derive(clap::Args)]
+struct UngroupArgs {
+    file: PathBuf,
+    #[arg(required = true, value_name = "GROUPS")]
+    objects: Vec<String>,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// What `duplicate` is told.
+#[derive(clap::Args)]
+struct DuplicateArgs {
+    file: PathBuf,
+    #[arg(required = true, value_name = "OBJECTS")]
+    objects: Vec<String>,
+    /// How far from the original to put each copy, as DX,DY in points.
+    #[arg(
+        long,
+        value_name = "DX,DY",
+        allow_hyphen_values = true,
+        default_value = "20,20"
+    )]
+    by: String,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// What of objects `align` lines up: one of these.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct AlongArgs {
+    /// Line up their left edges.
+    #[arg(long)]
+    left: bool,
+    /// Line up their middles, one above another.
+    #[arg(long)]
+    center: bool,
+    /// Line up their right edges.
+    #[arg(long)]
+    right: bool,
+    /// Line up their top edges.
+    #[arg(long)]
+    top: bool,
+    /// Line up their middles, side by side.
+    #[arg(long)]
+    middle: bool,
+    /// Line up their bottom edges.
+    #[arg(long)]
+    bottom: bool,
+}
+
+/// Which way `distribute` spaces objects: one of these.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct AxisArgs {
+    /// In a row, from left to right.
+    #[arg(long)]
+    across: bool,
+    /// In a column, from top to bottom.
+    #[arg(long)]
+    down: bool,
+}
+
+/// Where `order` sends objects: one of these.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct DepthArgs {
+    /// In front of everything else.
+    #[arg(long)]
+    front: bool,
+    /// Behind everything else.
+    #[arg(long)]
+    back: bool,
+    /// One step toward the front.
+    #[arg(long)]
+    forward: bool,
+    /// One step toward the back.
+    #[arg(long)]
+    backward: bool,
+}
+
 /// What `add` is told.
 #[derive(clap::Args)]
 struct AddArgs {
     file: PathBuf,
-    /// What to add. So far: shape.
+    /// What to add: a shape, text that stands alone, or a line attached to nothing.
     #[arg(value_enum)]
     kind: AddKind,
-    /// The outline, such as Rectangle or Diamond (Rectangle if not given), and any
-    /// properties to set on the new shape, as name=value.
+    /// For a shape, its outline, such as Rectangle or Diamond (Rectangle if not given).
+    /// For anything, properties to set on it, as name=value.
     #[arg(value_name = "SHAPE and NAME=VALUE")]
     rest: Vec<String>,
-    /// A name to find the shape by afterwards, as @NAME.
+    /// A name to find it by afterwards, as @NAME.
     #[arg(long)]
     name: Option<String>,
-    /// The text in the shape.
+    /// The text in the shape, or the text that stands alone.
     #[arg(long)]
     text: Option<String>,
     /// Where its top left corner goes, as X,Y.
     #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
     at: Option<String>,
+    /// Where a line starts, as X,Y.
+    #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
+    from: Option<String>,
+    /// Where a line ends, as X,Y.
+    #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
+    to: Option<String>,
+    /// A point a line passes through on the way, as X,Y. May be given more than once.
+    #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
+    via: Vec<String>,
     /// Put it to the right of this object.
     #[arg(long, value_name = "OBJECT")]
     right_of: Option<String>,
@@ -340,6 +510,8 @@ struct AddArgs {
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum AddKind {
     Shape,
+    Text,
+    Line,
 }
 
 /// What every command that changes a document accepts.
@@ -375,6 +547,12 @@ fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
         | Command::Set { file, write, .. }
         | Command::Connect { file, write, .. }
         | Command::Delete { file, write, .. } => Some((file, write)),
+        Command::Align(told) => Some((&told.file, &told.write)),
+        Command::Distribute(told) => Some((&told.file, &told.write)),
+        Command::Order(told) => Some((&told.file, &told.write)),
+        Command::Group(told) => Some((&told.file, &told.write)),
+        Command::Ungroup(told) => Some((&told.file, &told.write)),
+        Command::Duplicate(told) => Some((&told.file, &told.write)),
         Command::Add(add) => Some((&add.file, &add.write)),
         _ => None,
     }
@@ -397,47 +575,68 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
         } => edit::step_resize(edit, objects, *width, *height, *centered),
         Command::Set { arguments, .. } => edit::step_set(edit, arguments),
         Command::Add(add) => {
-            let AddArgs {
-                kind: AddKind::Shape,
-                rest,
-                name,
-                text,
-                at,
-                right_of,
-                left_of,
-                below,
-                above,
-                gap,
-                width,
-                height,
-                ..
-            } = &**add;
-            // The first word that is not a setting is the outline.
-            let (settings, names): (Vec<String>, Vec<String>) =
-                rest.iter().cloned().partition(|word| word.contains('='));
-            match names.as_slice() {
-                [] | [_] => edit::step_add_shape(
-                    edit,
-                    names.first().map_or("Rectangle", String::as_str),
-                    name.as_deref(),
-                    text.as_deref(),
-                    &edit::Placement {
-                        at: at.as_deref(),
-                        right_of: right_of.as_deref(),
-                        left_of: left_of.as_deref(),
-                        below: below.as_deref(),
-                        above: above.as_deref(),
-                        gap: *gap,
-                        width: *width,
-                        height: *height,
-                    },
-                    &settings,
-                ),
-                [_, extra, ..] => Err(Failure::new(format!(
-                    "{} is one word too many: a shape has one outline",
+            // The first word that is not a setting is a shape's outline.
+            let (settings, names): (Vec<String>, Vec<String>) = add
+                .rest
+                .iter()
+                .cloned()
+                .partition(|word| word.contains('='));
+            let placement = edit::Placement {
+                at: add.at.as_deref(),
+                right_of: add.right_of.as_deref(),
+                left_of: add.left_of.as_deref(),
+                below: add.below.as_deref(),
+                above: add.above.as_deref(),
+                gap: add.gap,
+                width: add.width,
+                height: add.height,
+            };
+            let one_too_many = |extra: &str, what: &str, example: &str| {
+                Failure::new(format!(
+                    "{} is one word too many: {what}",
                     text::quote(extra)
                 ))
-                .hint("diagrand add FILE shape Diamond --at 100,200 fill.color=#FFF2CC")),
+                .hint(example.to_owned())
+            };
+            match (add.kind, names.as_slice()) {
+                (AddKind::Shape, [] | [_]) => edit::step_add_shape(
+                    edit,
+                    names.first().map_or("Rectangle", String::as_str),
+                    add.name.as_deref(),
+                    add.text.as_deref(),
+                    &placement,
+                    &settings,
+                ),
+                (AddKind::Shape, [_, extra, ..]) => Err(one_too_many(
+                    extra,
+                    "a shape has one outline",
+                    "diagrand add FILE shape Diamond --at 100,200 fill.color=#FFF2CC",
+                )),
+                (AddKind::Text, []) => edit::step_add_text(
+                    edit,
+                    add.text.as_deref(),
+                    add.name.as_deref(),
+                    &placement,
+                    &settings,
+                ),
+                (AddKind::Text, [extra, ..]) => Err(one_too_many(
+                    extra,
+                    "the words go in --text",
+                    "diagrand add FILE text --text \"Reviewed in May\" --at 400,40",
+                )),
+                (AddKind::Line, []) => edit::step_add_line(
+                    edit,
+                    add.from.as_deref(),
+                    &add.via,
+                    add.to.as_deref(),
+                    add.name.as_deref(),
+                    &settings,
+                ),
+                (AddKind::Line, [extra, ..]) => Err(one_too_many(
+                    extra,
+                    "a line is given by its points",
+                    "diagrand add FILE line --from 40,300 --to 400,300 stroke.dash=1",
+                )),
             }
         }
         Command::Connect {
@@ -448,8 +647,56 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             ..
         } => edit::step_connect(edit, from, to, label.as_deref(), settings),
         Command::Delete { objects, .. } => edit::step_delete(edit, objects),
-        _ => Err(Failure::new("that command does not change a document")
-            .hint("a script may use: add, connect, delete, move, resize, set")),
+        Command::Align(told) => {
+            use diagrand_engine::session::Along;
+            let along = &told.along;
+            let along = if along.left {
+                Along::Left
+            } else if along.center {
+                Along::Center
+            } else if along.right {
+                Along::Right
+            } else if along.top {
+                Along::Top
+            } else if along.middle {
+                Along::Middle
+            } else {
+                Along::Bottom
+            };
+            edit::step_align(edit, &told.objects, along)
+        }
+        Command::Distribute(told) => {
+            use diagrand_engine::session::Axis;
+            let axis = if told.axis.across {
+                Axis::Across
+            } else {
+                Axis::Down
+            };
+            edit::step_distribute(edit, &told.objects, axis, told.gap)
+        }
+        Command::Order(told) => {
+            use diagrand_engine::session::Depth;
+            let depth = &told.depth;
+            let to = if depth.front {
+                Depth::Front
+            } else if depth.back {
+                Depth::Back
+            } else if depth.forward {
+                Depth::Forward
+            } else {
+                Depth::Backward
+            };
+            edit::step_order(edit, &told.objects, to)
+        }
+        Command::Group(told) => edit::step_group(edit, &told.objects, told.name.as_deref()),
+        Command::Ungroup(told) => edit::step_ungroup(edit, &told.objects),
+        Command::Duplicate(told) => edit::step_duplicate(edit, &told.objects, &told.by),
+        _ => Err(
+            Failure::new("that command does not change a document").hint(
+                "a script may use: add, align, connect, delete, distribute, duplicate, group, \
+             move, order, resize, set, ungroup",
+            ),
+        ),
     }
 }
 
@@ -615,7 +862,13 @@ pub fn run(
         | Command::Set { .. }
         | Command::Add(_)
         | Command::Connect { .. }
-        | Command::Delete { .. }) => match destination(editing) {
+        | Command::Delete { .. }
+        | Command::Align(_)
+        | Command::Distribute(_)
+        | Command::Order(_)
+        | Command::Group(_)
+        | Command::Ungroup(_)
+        | Command::Duplicate(_)) => match destination(editing) {
             Some((file, write)) => edit::run(&write.target(file), &mut listing, |edit| {
                 step(editing, edit)
             }),
