@@ -938,3 +938,105 @@ fn a_saved_route_keeps_omnigraffle_from_moving_a_label_off_its_line() {
     }
     assert_eq!(reread.to_plist(), written.data);
 }
+
+/// `features/styled.graffle` has one shape whose words are of several
+/// styles; `styled2.graffle` is OmniGraffle's save of it, and
+/// `styled2.png` its picture of the canvas. It kept every style, and wrote
+/// the paragraph Diagrand had said was left as saying nothing at all,
+/// which it drew at the left though the shape's alignment is at its
+/// default, centred.
+#[test]
+fn omnigraffle_keeps_the_styles_of_a_text_and_sets_an_unaligned_paragraph_at_the_left() {
+    use diagrand_text::attributed::Alignment;
+    use diagrand_text::rtf::read_attributed;
+    let text = |name: &str| {
+        let (document, _) = open(name);
+        let canvas = &document.canvases[0];
+        let graphic = canvas.find(1).unwrap().clone();
+        let rtf = graphic.as_shape().unwrap().text.rtf.clone().unwrap();
+        (graphic, read_attributed(&rtf).attributed)
+    };
+    let (_, ours) = text("features/styled.graffle");
+    let (graphic, theirs) = text("features/styled2.graffle");
+    assert_eq!(theirs.text, ours.text);
+    // "Save" bold, "record" red, the rest plain.
+    let at = |rich: &diagrand_text::attributed::AttributedText, word: &str| {
+        let offset = rich.text.find(word).unwrap();
+        rich.attributes_at(offset).unwrap().clone()
+    };
+    assert!(at(&theirs, "Save").font.as_deref() == Some("HelveticaNeue-Bold"));
+    assert!(at(&theirs, "record").color.is_some());
+    assert!(
+        at(&theirs, "then")
+            .color
+            .is_none_or(|color| color.red == 0.0)
+    );
+    // Centred, then left: which OmniGraffle writes as nothing.
+    let alignments: Vec<Alignment> = theirs
+        .paragraphs
+        .iter()
+        .map(|paragraph| paragraph.attributes.alignment)
+        .collect();
+    assert_eq!(alignments, [Alignment::Center, Alignment::Natural]);
+    // And such a paragraph is set at the left, as its picture shows.
+    let shape = graphic.as_shape().unwrap();
+    let setting = diagrand_text::shape::setting(&graphic, shape, &shape.bounds);
+    assert_eq!(setting.options.default_alignment, Alignment::Natural);
+}
+
+/// `probes/styled-set.graffle` is `features/styled.graffle` with its font
+/// size set to 14 by `diagrand set`, which wrote its text of several styles
+/// run by run, each in a group of its own (`write_attributed`), as Cocoa
+/// never does; `styled-set2.graffle` is OmniGraffle's save of it, and
+/// `styled-set2.png` its picture. OmniGraffle read it all, and wrote back
+/// the same text in the same styles.
+#[test]
+fn omnigraffle_reads_a_text_of_several_styles_as_diagrand_writes_it() {
+    use diagrand_text::attributed::Alignment;
+    use diagrand_text::rtf::read_attributed;
+    let text = |name: &str| {
+        let (document, _) = open(name);
+        let graphic = document.canvases[0].find(1).unwrap().clone();
+        let rtf = graphic.as_shape().unwrap().text.rtf.clone().unwrap();
+        read_attributed(&rtf).attributed
+    };
+    let ours = text("probes/styled-set.graffle");
+    let theirs = text("probes/styled-set2.graffle");
+    // What Diagrand wrote is in groups, which is the question.
+    let (document, _) = open("probes/styled-set.graffle");
+    let rtf = document.canvases[0]
+        .find(1)
+        .unwrap()
+        .as_shape()
+        .unwrap()
+        .text
+        .rtf
+        .clone();
+    assert!(rtf.unwrap().contains("{\\f0\\fs28 Save}"));
+    // OmniGraffle's has the same words, all at 14 points, in the same
+    // fonts and colors, a run at a time.
+    assert_eq!(theirs.text, ours.text);
+    let style = |rich: &diagrand_text::attributed::AttributedText, word: &str| {
+        let attributes = rich.attributes_at(rich.text.find(word).unwrap()).unwrap();
+        let red = attributes.color.map(|color| (color.red * 100.0).round());
+        (attributes.font.clone(), attributes.size, red)
+    };
+    for word in ["Save", "the", "record", "then"] {
+        let (font, size, red) = style(&theirs, word);
+        assert_eq!(size, Some(14.0), "{word}");
+        assert_eq!((font, size), (style(&ours, word).0, Some(14.0)), "{word}");
+        let ours_red = style(&ours, word).2;
+        assert_eq!(
+            red.filter(|red| *red > 0.0),
+            ours_red.filter(|red| *red > 0.0),
+            "{word}"
+        );
+    }
+    // Centred, then left, which it writes as stating nothing.
+    let alignments: Vec<Alignment> = theirs
+        .paragraphs
+        .iter()
+        .map(|paragraph| paragraph.attributes.alignment)
+        .collect();
+    assert_eq!(alignments, [Alignment::Center, Alignment::Natural]);
+}

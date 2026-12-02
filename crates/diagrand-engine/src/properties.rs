@@ -17,9 +17,9 @@ use diagrand_model::{
     Alignment, Canvas, Cap, Color, FillKind, Graphic, GraphicKind, Join, Routing, Shape, Vec2,
     VerticalPlacement,
 };
-use diagrand_text::attributed::Alignment as ParagraphAlignment;
+use diagrand_text::attributed::{Alignment as ParagraphAlignment, AttributedText};
 use diagrand_text::rtf::read_attributed;
-use diagrand_text::rtf_write::{PlainStyle, write_plain};
+use diagrand_text::rtf_write::{PlainStyle, write_attributed, write_plain};
 
 use crate::arrange::{self, Effect};
 use crate::session::CommandError;
@@ -182,17 +182,137 @@ fn text_of(shape: &Shape) -> (String, PlainStyle) {
     }
     if let Some(paragraph) = rich.paragraphs.first() {
         style.alignment = match paragraph.attributes.alignment {
-            // A paragraph that says nothing takes the shape's alignment.
+            // A paragraph that says nothing takes the shape's alignment
+            // where that says left, right or justified, and otherwise starts
+            // at the left, as OmniGraffle sets it (`text::shape::setting`).
             ParagraphAlignment::Natural => match shape.text.alignment {
-                Alignment::Left => ParagraphAlignment::Left,
                 Alignment::Right => ParagraphAlignment::Right,
                 Alignment::Justified => ParagraphAlignment::Justified,
-                Alignment::Center | Alignment::Other(_) => ParagraphAlignment::Center,
+                Alignment::Left | Alignment::Center | Alignment::Other(_) => {
+                    ParagraphAlignment::Left
+                }
             },
             stated => stated,
         };
     }
     (rich.text, style)
+}
+
+/// Whether a text has more than one style: runs of several kinds, or
+/// paragraphs not all set alike. Such a text is made one style when its
+/// words are replaced.
+pub fn has_several_styles(graphic: &Graphic) -> bool {
+    let Some(rtf) = shape(graphic).and_then(|shape| shape.text.rtf.as_deref()) else {
+        return false;
+    };
+    let rich = read_attributed(rtf).attributed;
+    rich.runs.len() > 1
+        || rich
+            .paragraphs
+            .windows(2)
+            .any(|pair| pair[0].attributes != pair[1].attributes)
+}
+
+/// Changes one thing about how the text of a shape is set, keeping every
+/// other style it has: `edit` is given the text with all its runs and
+/// paragraphs. A text left in one style is written as one style always
+/// was; only one of several styles is written with them all.
+fn restyle(graphic: &mut Graphic, edit: impl FnOnce(&mut AttributedText)) -> bool {
+    let several = has_several_styles(graphic);
+    let Some(shape) = shape_mut(graphic) else {
+        return false;
+    };
+    let Some(rtf) = shape.text.rtf.as_deref() else {
+        return false;
+    };
+    if !several {
+        // One style: as it was always done.
+        return retext_shape(shape, |_, style| {
+            let mut rich = AttributedText::uniform(
+                "x",
+                diagrand_text::attributed::CharacterAttributes {
+                    font: Some(style.font.clone()),
+                    size: Some(style.size),
+                    color: Some(srgb(style.color)),
+                    ..Default::default()
+                },
+                diagrand_text::attributed::ParagraphAttributes {
+                    alignment: style.alignment,
+                    ..Default::default()
+                },
+            );
+            edit(&mut rich);
+            let run = &rich.runs[0].attributes;
+            style.font = run.font.clone().unwrap_or(style.font.clone());
+            style.size = run.size.unwrap_or(style.size);
+            style.color = run
+                .color
+                .map_or(style.color, |color| color.to_srgb().map(f64::from));
+            style.alignment = rich.paragraphs[0].attributes.alignment;
+        });
+    }
+    let mut rich = read_attributed(rtf).attributed;
+    let (was, was_style) = text_of(shape);
+    edit(&mut rich);
+    merge_runs(&mut rich);
+    shape.text.rtf = Some(write_attributed(&rich));
+    if let Some(paragraph) = rich.paragraphs.first() {
+        shape.text.alignment = match paragraph.attributes.alignment {
+            ParagraphAlignment::Left => Alignment::Left,
+            ParagraphAlignment::Right => Alignment::Right,
+            ParagraphAlignment::Justified => Alignment::Justified,
+            ParagraphAlignment::Center => Alignment::Center,
+            ParagraphAlignment::Natural => shape.text.alignment,
+        };
+    }
+    let style = text_of(shape).1;
+    let measures_differently = (was_style.size, &was_style.font) != (style.size, &style.font);
+    fit_words(shape, &was, style.size, measures_differently)
+}
+
+/// A color of the text in sRGB, from red, green, blue and alpha.
+fn srgb([red, green, blue, alpha]: [f64; 4]) -> diagrand_text::attributed::Color {
+    diagrand_text::attributed::Color {
+        red,
+        green,
+        blue,
+        alpha,
+        space: diagrand_text::attributed::ColorSpace::Srgb,
+    }
+}
+
+/// Joins runs that an edit has left alike, as a text of several styles
+/// promises they are not.
+fn merge_runs(rich: &mut AttributedText) {
+    let mut merged: Vec<diagrand_text::attributed::Run> = Vec::new();
+    for run in rich.runs.drain(..) {
+        match merged.last_mut() {
+            Some(last) if last.attributes == run.attributes => last.range.end = run.range.end,
+            _ => merged.push(run),
+        }
+    }
+    rich.runs = merged;
+}
+
+/// Words that stand alone are in a box as big as they are and no bigger:
+/// when the words change, or their size, the box follows, from its top
+/// left corner. Left as it was, larger words would run out of it on both
+/// sides, since they are set in its middle. (A label is left alone: it is
+/// placed by its line, and fitted by whoever draws it.) Returns whether the
+/// box changed, so that what is attached to it is aimed again.
+fn fit_words(shape: &mut Shape, text: &str, size: f64, measures_differently: bool) -> bool {
+    let follows = shape.text_fit == diagrand_model::TextFit::ResizeBoth
+        && !shape.wraps
+        && shape.label_of.is_none();
+    if follows && measures_differently && !text.is_empty() {
+        let (width, height) = crate::create::text_size(text, size);
+        if (width, height) != (shape.bounds.width, shape.bounds.height) {
+            shape.bounds.width = width;
+            shape.bounds.height = height;
+            return true;
+        }
+    }
+    false
 }
 
 /// Rewrites the text of a shape in one style, after `edit` has changed the
@@ -201,6 +321,10 @@ fn retext(graphic: &mut Graphic, edit: impl FnOnce(&mut String, &mut PlainStyle)
     let Some(shape) = shape_mut(graphic) else {
         return false;
     };
+    retext_shape(shape, edit)
+}
+
+fn retext_shape(shape: &mut Shape, edit: impl FnOnce(&mut String, &mut PlainStyle)) -> bool {
     let (mut text, mut style) = text_of(shape);
     let was = (text.clone(), style.size, style.font.clone());
     edit(&mut text, &mut style);
@@ -216,24 +340,7 @@ fn retext(graphic: &mut Graphic, edit: impl FnOnce(&mut String, &mut PlainStyle)
     } else {
         Some(write_plain(&text, &style))
     };
-    // Words that stand alone are in a box as big as they are and no
-    // bigger: when the words change, or their size, the box follows, from
-    // its top left corner. Left as it was, larger words would run out of
-    // it on both sides, since they are set in its middle. (A label is left
-    // alone: it is placed by its line, and fitted by whoever draws it.)
-    let follows = shape.text_fit == diagrand_model::TextFit::ResizeBoth
-        && !shape.wraps
-        && shape.label_of.is_none();
-    if follows && measures_differently && !text.is_empty() {
-        let (width, height) = crate::create::text_size(&text, style.size);
-        if (width, height) != (shape.bounds.width, shape.bounds.height) {
-            shape.bounds.width = width;
-            shape.bounds.height = height;
-            // Whatever is attached to it must be aimed again.
-            return true;
-        }
-    }
-    false
+    fit_words(shape, &text, style.size, measures_differently)
 }
 
 fn hex(rgba: [f64; 4]) -> String {
@@ -687,7 +794,11 @@ pub static PROPERTIES: &[Property] = &[
         |graphic| shape(graphic).map(|shape| text_of(shape).1.font),
         |graphic, value| {
             let font = as_text(value).to_owned();
-            retext(graphic, |_, style| style.font = font)
+            restyle(graphic, |rich| {
+                for run in &mut rich.runs {
+                    run.attributes.font = Some(font.clone());
+                }
+            })
         },
     ),
     field(
@@ -701,7 +812,11 @@ pub static PROPERTIES: &[Property] = &[
         |graphic| shape(graphic).map(|shape| number(text_of(shape).1.size)),
         |graphic, value| {
             let size = as_number(value);
-            retext(graphic, |_, style| style.size = size)
+            restyle(graphic, |rich| {
+                for run in &mut rich.runs {
+                    run.attributes.size = Some(size);
+                }
+            })
         },
     ),
     field(
@@ -715,7 +830,11 @@ pub static PROPERTIES: &[Property] = &[
                 return false;
             };
             let rgba = *rgba;
-            retext(graphic, |_, style| style.color = rgba)
+            restyle(graphic, |rich| {
+                for run in &mut rich.runs {
+                    run.attributes.color = Some(srgb(rgba));
+                }
+            })
         },
     ),
     field(
@@ -741,7 +860,11 @@ pub static PROPERTIES: &[Property] = &[
                 "justify" => ParagraphAlignment::Justified,
                 _ => ParagraphAlignment::Center,
             };
-            retext(graphic, |_, style| style.alignment = alignment)
+            restyle(graphic, |rich| {
+                for paragraph in &mut rich.paragraphs {
+                    paragraph.attributes.alignment = alignment;
+                }
+            })
         },
     ),
     field(

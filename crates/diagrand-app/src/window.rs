@@ -335,6 +335,15 @@ impl Win {
                 );
                 // Words typed with the text tool: it is put down after.
                 let wrote = matches!(gesture, Gesture::SetText { .. });
+                // Words typed over words of several styles leave them in
+                // one, which the editor cannot yet keep: that is said.
+                let flattened = match &gesture {
+                    Gesture::SetText { graphic, .. } => open.session.document().canvases[canvas]
+                        .find(*graphic)
+                        .filter(|found| properties::has_several_styles(found))
+                        .map(|_| *graphic),
+                    _ => None,
+                };
                 let report = Self::command_for(canvas, shape, gesture)
                     .map(|change| templates.styled(change))
                     .and_then(|change| self.carry_out(&change));
@@ -356,7 +365,14 @@ impl Win {
                         }
                         self.put_down_tool();
                     }
-                    Some(_) => {}
+                    Some(_) => {
+                        if let Some(id) = flattened {
+                            self.message = Some(format!(
+                                "the text of #{id} had several styles, and now has one: \
+                                 Undo has them back"
+                            ));
+                        }
+                    }
                     // Nothing came of it: show the document as it is.
                     None if was_trying => self.changed(),
                     None => {}

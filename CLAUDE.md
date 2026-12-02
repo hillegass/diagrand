@@ -117,7 +117,7 @@ These are the owner's decisions. Do not reopen them.
 |---|---|
 | `crates/diagrand-format` | Plists and containers: zip, package, flat; XML, binary, gzip. Writes all but packages. Atomic saves. Size caps. |
 | `crates/diagrand-model` | The typed document. `raw.rs` is the heart: read it before touching the model. |
-| `crates/diagrand-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), text in one style back to RTF (`rtf_write`), and layout with Parley into positioned glyphs (`layout`): in a rectangle, or line by line in whatever room a shape's outline leaves (`layout_in`). Symbols the named font lacks get a font that has them. `shape` says what room a shape's text has and what it is laid out with, for whoever draws it and whoever asks whether it fits. |
+| `crates/diagrand-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), text back to RTF in one style or with all its styles (`rtf_write`), and layout with Parley into positioned glyphs (`layout`): in a rectangle, or line by line in whatever room a shape's outline leaves (`layout_in`). Symbols the named font lacks get a font that has them. `shape` says what room a shape's text has and what it is laid out with, for whoever draws it and whoever asks whether it fits. |
 | `crates/diagrand-geom` | Geometry: `shapes` (every built-in outline, drawn by us), `arrows`, `lines` (aim, route, cut, arrowheads, labels), `frame` (rotation, flips, magnets), `path`. |
 | `crates/diagrand-render` | `build` (canvas to display list), `svg`, `raster` (PNG through `vello_cpu`), `pdf` (through `krilla`), `text` (the `TextPainter` hook and `ShapeText`), `image` (decoding PNG, JPEG and TIFF from a document and painting the first page of a PDF through `hayro`, with size caps, and converting from the file's color profile to sRGB), `color` (fill, stroke and shadow colors from whatever space they name to sRGB). |
 | `crates/diagrand-engine` | `layout` (where shapes go, worked out from the lines between them: one engine, hierarchical, pure), `dot` (a graph written in Graphviz's DOT, read), `graph` (connections as a graph), `hit` (what is at a point of a canvas, or touched by a box), `session` (commands, snapshot undo and redo), `arrange` (moving, resizing, lining up and spacing, and settling the lines and labels that depend on what moved), `create` (making shapes, text, lines and connections, deleting), `structure` (order front to back, groups, copies), `palette` (a named set of colors to draw with, the two that come with the program, the GIMP palette file one is kept in, and `color_name`, an everyday name for any color), `layers` (the layers of a canvas and the canvases of a document: adding, taking away, naming, hiding, locking, reordering, moving graphics between layers, and a canvas's own size and grid), `properties` (the table of what can be set by name), `check` (looking a canvas over for what a person would see as a mistake), `relations` (where a graphic is among the others), `diff` (what differs between two versions of a document), `styles` (what is on a canvas sorted by how it is drawn), `save` (an edited document back into its file). |
@@ -205,6 +205,7 @@ Full account in `Plan/research/reverse-oracle.md`. The essentials:
 - A flat document keeps its preview in the plist under the root key `!Preview`.
 - Numbers in geometry strings are written as C's `%.17g` (`geometry::format_number`).
 - `Star` is an old shape name; write `AdjustableStar`.
+- **A paragraph that states no alignment is set at the left**, though the shape's `Align` is at its default, centre; and OmniGraffle writes a paragraph set left as stating nothing (`corpus/features/styled2.graffle`, 2 December 2026). It keeps every style of a text of several styles. **It reads a text as `write_attributed` writes it**, each run in a group of its own, and keeps every style (`corpus/probes/styled-set2.graffle`).
 
 ## Drawing
 
@@ -402,11 +403,17 @@ owner's word, since a run spends usage; then the window, as use directs; and
 writing packages. Layout, `build` from DOT and the four checks on that list
 are done.
 
-**Any edit to a text of several styles writes it back in one**, by typing in
-the window or by setting its words, font, size or color (`retext`): the RTF
-writer knows one style. Nothing warns of it yet. It is second on that list;
-until it is mended, do not add anything else that rewrites a text without
-weighing this.
+**A text of several styles keeps them when its font, size, color or
+alignment is set** (`properties::restyle`, `rtf_write::write_attributed`;
+2 December 2026). **Replacing its words still makes it one style**, by
+`set text=` or by typing in the window, and each says so (the set step's
+report; the window's message, with Undo to have them back); keeping them
+there waits for the rich-text editor. A text of one style is still written
+by `write_plain`; the new writer, which puts each run in a group of its
+own, OmniGraffle has read and kept (`corpus/probes/styled-set2.graffle`).
+Run the corpus tests on the Mac before trusting it with OmniGraffle's own
+documents: on Linux only `corpus/features/styled.graffle` has several
+styles. Anything new that rewrites a text should go through `restyle`.
 
 The system's clipboard waits for Xilem to move to winit 0.31
 (`Plan/15-platforms.md`, "Clipboard"): do not build a Wayland clipboard layer

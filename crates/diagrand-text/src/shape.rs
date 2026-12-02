@@ -28,11 +28,17 @@ pub fn setting(graphic: &Graphic, shape: &Shape, area: &Rect) -> Setting {
         (area.width - 2.0 * side).max(0.0),
         (area.height - 2.0 * vertical).max(0.0),
     );
+    // What a paragraph that states no alignment of its own is given. The
+    // shape's alignment, where it says left, right or justified; but at its
+    // default, centred, it does not centre such a paragraph: OmniGraffle
+    // sets it where the writing starts, at the left
+    // (`corpus/features/styled2.graffle`, 2 December 2026). An alignment
+    // stated anywhere else is not yet seen.
     let alignment = match shape.text.alignment {
         Alignment::Left => attributed::Alignment::Left,
         Alignment::Right => attributed::Alignment::Right,
         Alignment::Justified => attributed::Alignment::Justified,
-        Alignment::Center | Alignment::Other(_) => attributed::Alignment::Center,
+        Alignment::Center | Alignment::Other(_) => attributed::Alignment::Natural,
     };
     let options = LayoutOptions {
         max_width: shape.wraps.then_some(inner.width),

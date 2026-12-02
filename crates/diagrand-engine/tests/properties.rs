@@ -384,3 +384,62 @@ fn every_property_takes_back_what_it_gives() {
         }
     }
 }
+
+#[test]
+fn a_text_of_several_styles_keeps_them_when_one_is_changed() {
+    use diagrand_engine::properties::has_several_styles;
+    // #3 says "Save record", "Save" in bold and "record" in red.
+    let (mut document, _) = open("features/flow.graffle");
+    let rtf = concat!(
+        r"{\rtf1\ansi{\fonttbl\f0\fnil\fcharset0 HelveticaNeue;}",
+        r"{\colortbl;\red255\green255\blue255;\red200\green0\blue0;}",
+        r"{\*\expandedcolortbl;;\cssrgb\c80000\c0\c0;}",
+        r"\pard\qc\f0\fs24 \b Save\b0  \cf2 record}",
+    );
+    std::sync::Arc::make_mut(&mut document.canvases[0]).modify(3, |graphic| {
+        if let diagrand_model::GraphicKind::Shape(shape) = &mut graphic.kind {
+            shape.text.rtf = Some(rtf.to_owned());
+        }
+    });
+    let mut session = Session::new(document);
+    let rich = |session: &Session| {
+        let rtf = graphic(session, 3)
+            .as_shape()
+            .unwrap()
+            .text
+            .rtf
+            .clone()
+            .unwrap();
+        read_attributed(&rtf).attributed
+    };
+    assert!(has_several_styles(graphic(&session, 3)));
+    let runs = rich(&session).runs.len();
+
+    // Each property set changes that one thing throughout, and the bold
+    // word stays bold and the red word red, where the color was not set.
+    set(&mut session, &[3], "font.size", "20");
+    set(&mut session, &[3], "font", "Georgia");
+    set(&mut session, &[3], "text.align", "right");
+    let now = rich(&session);
+    assert_eq!(now.text, "Save record");
+    assert_eq!(now.runs.len(), runs, "{:?}", now.runs);
+    assert!(now.runs.iter().all(|run| run.attributes.size == Some(20.0)));
+    assert!(
+        now.runs
+            .iter()
+            .all(|run| run.attributes.font.as_deref() == Some("Georgia"))
+    );
+    assert!(now.runs[0].attributes.bold);
+    assert!(now.runs.iter().any(|run| run.attributes.color.is_some()));
+    assert_eq!(read(&session, 3, "text.align").as_deref(), Some("right"));
+    // A color set on all of it makes the red word like the rest; the bold
+    // word stays bold.
+    set(&mut session, &[3], "text.color", "#336699");
+    let now = rich(&session);
+    assert!(now.runs[0].attributes.bold);
+    assert!(has_several_styles(graphic(&session, 3)));
+
+    // Its words replaced, it is one style: what typing still does.
+    set(&mut session, &[3], "text", "Keep it");
+    assert!(!has_several_styles(graphic(&session, 3)));
+}

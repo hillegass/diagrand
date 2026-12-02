@@ -1,17 +1,21 @@
 //! Writing text as RTF.
 //!
-//! A document keeps the text of a shape as a Cocoa RTF document. This writes
-//! one for text in a single style: one font, one size, one color, one
-//! alignment. It is what editing text with a single style needs; writing
-//! text of several styles is still to come.
+//! A document keeps the text of a shape as a Cocoa RTF document. This
+//! writes one for text in a single style ([`write_plain`]), and for text of
+//! as many styles as an [`AttributedText`] holds ([`write_attributed`]).
 //!
 //! The form follows what Cocoa writes and OmniGraffle has been seen to
-//! accept: a font table, a color table in two forms, one paragraph style,
-//! and the text with everything outside ASCII as UTF-16 escapes.
+//! accept: a font table, a color table in two forms, paragraph styles, and
+//! the text with everything outside ASCII as UTF-16 escapes. Text of
+//! several styles puts each run in a group of its own, which Cocoa does
+//! not; that OmniGraffle reads it so is still to be seen.
 
 use std::fmt::Write as _;
 
-use crate::attributed::Alignment;
+use crate::attributed::{
+    Alignment, AttributedText, CharacterAttributes, Color, ColorSpace, LineHeight,
+    ParagraphAttributes, ScriptPosition,
+};
 
 /// One style for a whole text.
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +111,14 @@ pub fn write_plain(text: &str, style: &PlainStyle) -> String {
         b = backslash,
     );
 
+    push_text(&mut rtf, text);
+    rtf.push('}');
+    rtf
+}
+
+/// Writes the characters of a text, escaped as RTF needs them.
+fn push_text(rtf: &mut String, text: &str) {
+    let backslash = '\\';
     for character in text.chars() {
         match character {
             '\n' => {
@@ -135,8 +147,250 @@ pub fn write_plain(text: &str, style: &PlainStyle) -> String {
             }
         }
     }
+}
+
+/// A font's name as far as it is plain: the characters that would end it
+/// or open a group are left out, so no name can break the document.
+fn plain_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, ';' | '{' | '}' | '\\') && !c.is_control())
+        .collect()
+}
+
+/// A length in points as twentieths of a point, which is how RTF states
+/// most lengths, within what its numbers can hold.
+fn twips(points: f64) -> i32 {
+    if points.is_finite() {
+        (points * 20.0).round().clamp(-1_000_000.0, 1_000_000.0) as i32
+    } else {
+        0
+    }
+}
+
+/// Writes text of any number of styles as an RTF document, so that reading
+/// it back ([`read_attributed`](crate::rtf::read_attributed)) gives the
+/// same text, runs and paragraphs. Each run is a group of its own, so that
+/// what it does not state it does not have, and each paragraph begins by
+/// stating its own formatting in full.
+pub fn write_attributed(text: &AttributedText) -> String {
+    let backslash = '\\';
+    // The fonts and the colors the runs use, each once, in the order met.
+    let mut fonts: Vec<String> = Vec::new();
+    let mut colors: Vec<Color> = Vec::new();
+    for run in &text.runs {
+        if let Some(font) = &run.attributes.font {
+            let font = plain_name(font);
+            if !font.trim().is_empty() && !fonts.contains(&font) {
+                fonts.push(font);
+            }
+        }
+        if let Some(color) = run.attributes.color
+            && !colors.contains(&color)
+        {
+            colors.push(color);
+        }
+    }
+
+    let mut rtf = String::new();
+    let _ = write!(
+        rtf,
+        "{{{b}rtf1{b}ansi{b}ansicpg1252{b}cocoartf2822\n\
+         {b}cocoatextscaling0{b}cocoaplatform0{{{b}fonttbl",
+        b = backslash,
+    );
+    for (number, font) in fonts.iter().enumerate() {
+        let _ = write!(
+            rtf,
+            "{backslash}f{number}{backslash}fnil{backslash}fcharset0 {font};"
+        );
+    }
+    // The classic table first, its first entry the default color; then
+    // Cocoa's own, which says which space each is in. A color of the
+    // classic table alone has an empty entry there, and is read from the
+    // classic table.
+    let _ = write!(rtf, "}}\n{{{backslash}colortbl;");
+    let byte = |value: f64| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    for color in &colors {
+        let _ = write!(
+            rtf,
+            "{b}red{}{b}green{}{b}blue{};",
+            byte(color.red),
+            byte(color.green),
+            byte(color.blue),
+            b = backslash,
+        );
+    }
+    let _ = write!(rtf, "}}\n{{{backslash}*{backslash}expandedcolortbl;");
+    let part = |value: f64| {
+        if value.is_finite() {
+            (value.clamp(0.0, 1.0) * 100_000.0).round() as u32
+        } else {
+            0
+        }
+    };
+    for color in &colors {
+        let components: &[f64] = match color.space {
+            ColorSpace::Classic => &[],
+            ColorSpace::GenericGray => &[color.red],
+            _ => &[color.red, color.green, color.blue],
+        };
+        let space = match color.space {
+            ColorSpace::Classic => "",
+            ColorSpace::Srgb => "cssrgb",
+            ColorSpace::GenericRgb => "csgenericrgb",
+            ColorSpace::DisplayP3 => "cspthree",
+            ColorSpace::GenericGray => "csgray",
+        };
+        if !space.is_empty() {
+            let _ = write!(rtf, "{backslash}{space}");
+            for component in components {
+                let _ = write!(rtf, "{backslash}c{}", part(*component));
+            }
+            if color.alpha < 1.0 {
+                let _ = write!(rtf, "{backslash}c{}", part(color.alpha));
+            }
+        }
+        rtf.push(';');
+    }
+    rtf.push_str("}\n");
+
+    for paragraph in &text.paragraphs {
+        push_paragraph(&mut rtf, &paragraph.attributes);
+        for run in &text.runs {
+            let start = run.range.start.max(paragraph.range.start);
+            let end = run.range.end.min(paragraph.range.end);
+            if start >= end {
+                continue;
+            }
+            rtf.push('{');
+            let before = rtf.len();
+            push_character(&mut rtf, &run.attributes, &fonts, &colors);
+            // A space ends the last control word; with none, it would be
+            // part of the text.
+            if rtf.len() > before {
+                rtf.push(' ');
+            }
+            push_text(&mut rtf, &text.text[start..end]);
+            rtf.push('}');
+        }
+    }
     rtf.push('}');
     rtf
+}
+
+/// States the formatting of a paragraph, from nothing.
+fn push_paragraph(rtf: &mut String, paragraph: &ParagraphAttributes) {
+    let backslash = '\\';
+    let alignment = match paragraph.alignment {
+        Alignment::Left => "ql",
+        Alignment::Center => "qc",
+        Alignment::Right => "qr",
+        Alignment::Justified => "qj",
+        Alignment::Natural => "qnatural",
+    };
+    let _ = write!(rtf, "{backslash}pard{backslash}{alignment}");
+    match paragraph.line_height {
+        LineHeight::Natural => {}
+        LineHeight::Multiple(multiple) => {
+            let lines = if multiple.is_finite() {
+                (multiple * 240.0).round().clamp(0.0, 1_000_000.0) as i32
+            } else {
+                0
+            };
+            let _ = write!(rtf, "{backslash}sl{lines}{backslash}slmult1");
+        }
+        LineHeight::AtLeast(points) => {
+            let _ = write!(rtf, "{backslash}sl{}", twips(points).max(0));
+        }
+        LineHeight::Exactly(points) => {
+            let _ = write!(rtf, "{backslash}sl-{}", twips(points).max(0));
+        }
+    }
+    for (word, points) in [
+        ("slleading", paragraph.line_spacing),
+        ("sb", paragraph.space_before),
+        ("sa", paragraph.space_after),
+        ("li", paragraph.left_indent),
+        ("fi", paragraph.first_line_indent),
+        ("ri", paragraph.right_indent),
+    ] {
+        let twips = twips(points);
+        if twips != 0 {
+            let _ = write!(rtf, "{backslash}{word}{twips}");
+        }
+    }
+    rtf.push('\n');
+}
+
+/// States the formatting of a run, from nothing: what it does not say, it
+/// does not have.
+fn push_character(
+    rtf: &mut String,
+    character: &CharacterAttributes,
+    fonts: &[String],
+    colors: &[Color],
+) {
+    let backslash = '\\';
+    if let Some(number) = character
+        .font
+        .as_deref()
+        .and_then(|font| fonts.iter().position(|known| *known == plain_name(font)))
+    {
+        let _ = write!(rtf, "{backslash}f{number}");
+    }
+    if let Some(size) = character
+        .size
+        .filter(|size| size.is_finite() && *size > 0.0)
+    {
+        let size = size.min(4000.0);
+        let half_points = (size * 2.0).round().max(1.0) as i32;
+        let _ = write!(rtf, "{backslash}fs{half_points}");
+        // Half points are too coarse for this size: Cocoa then states it
+        // exactly as well, in thousandths.
+        if f64::from(half_points) != size * 2.0 {
+            let _ = write!(rtf, "{backslash}fsmilli{}", (size * 1000.0).round() as i32);
+        }
+    }
+    if let Some(index) = character
+        .color
+        .and_then(|color| colors.iter().position(|known| *known == color))
+    {
+        let _ = write!(rtf, "{backslash}cf{}", index + 1);
+    }
+    for (on, word) in [
+        (character.bold, "b"),
+        (character.italic, "i"),
+        (character.underline, "ul"),
+        (character.strikethrough, "strike"),
+    ] {
+        if on {
+            let _ = write!(rtf, "{backslash}{word}");
+        }
+    }
+    if let Some(kerning) = character.kerning {
+        let _ = write!(rtf, "{backslash}expndtw{}", twips(kerning));
+    }
+    let raised = if character.baseline_shift.is_finite() {
+        (character.baseline_shift * 2.0)
+            .round()
+            .clamp(-100_000.0, 100_000.0) as i32
+    } else {
+        0
+    };
+    if raised > 0 {
+        let _ = write!(rtf, "{backslash}up{raised}");
+    } else if raised < 0 {
+        let _ = write!(rtf, "{backslash}dn{}", -raised);
+    }
+    match character.script {
+        ScriptPosition::Normal => {}
+        ScriptPosition::Superscript => {
+            let _ = write!(rtf, "{backslash}super");
+        }
+        ScriptPosition::Subscript => {
+            let _ = write!(rtf, "{backslash}sub");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -214,6 +468,55 @@ mod tests {
         );
         assert_eq!(read.runs[0].attributes.size, Some(16.0));
         assert_eq!(read.paragraphs[0].attributes.alignment, Alignment::Center);
+    }
+
+    /// Reads a text, writes it with all its styles, and reads that back:
+    /// the two readings must be the same.
+    fn styles_round_trip(source: &str) -> crate::attributed::AttributedText {
+        let first = read_attributed(source).attributed;
+        assert!(first.is_consistent());
+        let written = write_attributed(&first);
+        assert!(written.is_ascii(), "{written}");
+        let second = read_attributed(&written);
+        assert!(!second.truncated);
+        assert_eq!(second.attributed, first, "{written}");
+        first
+    }
+
+    #[test]
+    fn text_of_several_styles_is_written_as_it_was_read() {
+        // As Cocoa writes it: two fonts, a size finer than half a point,
+        // colors in each space, bold, italic, underline, struck through,
+        // kerning, a raised superscript, and three paragraphs that are not
+        // set alike.
+        let source = concat!(
+            r"{\rtf1\ansi\ansicpg1252\cocoartf2822",
+            r"{\fonttbl\f0\fnil\fcharset0 HelveticaNeue;\f1\fnil\fcharset0 Georgia-Bold;}",
+            r"{\colortbl;\red255\green255\blue255;\red200\green0\blue0;\red10\green20\blue30;\red128\green128\blue128;\red0\green0\blue255;}",
+            r"{\*\expandedcolortbl;;\cssrgb\c80000\c0\c0;\csgenericrgb\c4000\c8000\c12000\c50000;\csgray\c50000;\cspthree\c0\c0\c100000;}",
+            r"\pard\qc\sl360\slmult1\sb120\sa60\partightenfactor0",
+            "\n",
+            r"\f0\fs24 \cf2 Plain and \b bold\b0  and \i\ul italic\i0\ulnone .\",
+            "\n",
+            r"\pard\ql\li720\fi-360\ri240\sl-280\slleading40\partightenfactor0",
+            "\n",
+            r"\f1\fs27\fsmilli13500 \cf3 Georgia \cf4\strike gray\strike0 \cf5\expnd2\expndtw10 spaced\kerning0\expnd0\expndtw0 \up6\super 2\nosupersub\up0 \",
+            "\n",
+            r"\pard\qr\sl300 \cf0 last",
+            "}",
+        );
+        let read = styles_round_trip(source);
+        assert!(read.runs.len() >= 8, "{:?}", read.runs);
+        assert_eq!(read.paragraphs.len(), 3);
+        // Of one style, or of none at all, too.
+        styles_round_trip(&write_plain(
+            "one style\nthroughout",
+            &PlainStyle::default(),
+        ));
+        let none = AttributedText::plain("no style of its own");
+        assert_eq!(read_attributed(&write_attributed(&none)).attributed, none);
+        let empty = AttributedText::plain("");
+        assert_eq!(read_attributed(&write_attributed(&empty)).attributed, empty);
     }
 
     #[test]

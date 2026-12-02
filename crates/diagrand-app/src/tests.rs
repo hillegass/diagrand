@@ -998,6 +998,22 @@ fn a_color_square_says_what_its_color_is_called() {
 }
 
 #[test]
+fn typing_over_words_of_several_styles_says_they_are_now_one() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/styled.graffle", "styled-typing");
+    bench.front_mut().pressed(Report::Done(Gesture::SetText {
+        graphic: 1,
+        text: "Typed over".to_owned(),
+    }));
+    bench.work();
+    let said = bench.front().said();
+    assert!(
+        said.contains("the text of #1 had several styles, and now has one"),
+        "{said}"
+    );
+}
+
+#[test]
 fn the_question_before_closing_is_answered_in_the_window() {
     // Pressing one of the sheet's buttons by its words, as a person would.
     fn press(bench: &mut Bench, id: WindowId, words: &'static str) -> usize {

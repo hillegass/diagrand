@@ -4220,3 +4220,23 @@ fn what_is_added_can_be_drawn_like_something_there() {
     );
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn replacing_words_of_several_styles_says_they_are_now_one() {
+    let directory = scratch("styled");
+    let copy = copy_of("features/styled.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    // A size set on all of it keeps the bold word bold, and says nothing.
+    let report = listing(&["set", path, "#1", "font.size=20"]);
+    assert!(!report.contains("several styles"), "{report}");
+    // Its words replaced, it is one style, and that is said.
+    let report = listing(&["set", path, "#1", "text=Keep it"]);
+    assert!(
+        report.contains("the text of #1 had several styles, and now has one"),
+        "{report}"
+    );
+    // Now of one style, replacing its words again says nothing more.
+    let report = listing(&["set", path, "#1", "text=Keep it all"]);
+    assert!(!report.contains("several styles"), "{report}");
+    let _ = std::fs::remove_dir_all(&directory);
+}

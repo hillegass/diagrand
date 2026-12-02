@@ -112,6 +112,30 @@ fn every_text_in_the_corpus_reads_cleanly() {
     }
 }
 
+/// Every text, read with its styles, written with them and read again,
+/// comes back the same: so editing one property of a text can keep the
+/// rest of its styles. OmniGraffle's own documents are among them where it
+/// is installed; the hostile ones too.
+#[test]
+fn every_text_in_the_corpus_is_written_with_all_its_styles() {
+    let mut texts = every_text();
+    texts.extend(hostile_documents().iter().flat_map(|path| texts_of(path)));
+    let mut several = 0;
+    for (place, source) in &texts {
+        let read = rtf::read_attributed(source).attributed;
+        several += usize::from(read.runs.len() > 1);
+        let written = diagrand_text::rtf_write::write_attributed(&read);
+        assert!(written.is_ascii(), "{place}");
+        let again = rtf::read_attributed(&written);
+        assert!(!again.truncated, "{place}");
+        assert_eq!(again.attributed, read, "{place}: {written}");
+    }
+    eprintln!(
+        "{} texts written again, {several} of several styles",
+        texts.len()
+    );
+}
+
 /// Sets every text, wrapped and not, with whatever fonts this machine has.
 /// What comes out depends on those fonts, so this checks only what holds for
 /// any: that nothing panics, and that the lines account for the whole text.

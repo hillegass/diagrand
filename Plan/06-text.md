@@ -30,14 +30,22 @@ macOS, Linux and Windows, and `render` says which were used and how many
 characters no font had. Ordinary writing is left to the system's own choice
 of fallback. And text that fills a shape follows its outline (below).
 
-Text in one style is written back as RTF (`rtf_write.rs`): one font, size,
-color and alignment, everything outside ASCII as UTF-16 escapes, and nothing
-in a font's name able to break the document. `diagrand set` uses it for `text`,
-`font`, `font.size`, `text.color` and `text.align`, each of which rewrites
-the whole text in the style of its first character.
+Text is written back as RTF (`rtf_write.rs`): in one style (`write_plain`:
+one font, size, color and alignment), or with every style the model holds
+(`write_attributed`: each run in a group of its own, each paragraph stating
+its own formatting), everything outside ASCII as UTF-16 escapes, and nothing
+in a font's name able to break the document. Every text in the corpus,
+written with all its styles and read again, comes back the same (a test).
+Setting `font`, `font.size`, `text.color` or `text.align` changes that one
+thing throughout and keeps every other style (`properties::restyle`); a text
+still of one style afterwards is written as one style always was, so that
+only text of several styles meets the new form. Setting `text`, or typing
+in the window, still makes the words one style, and says so when they had
+several. OmniGraffle reads a text written run by run in groups and keeps every
+style (`corpus/probes/styled-set2.graffle`, 2 December 2026).
 
 Not done: tab stops; a table of substitutes for missing fonts, which all
-become a sans-serif; writing text of several styles; editing in the window. Nothing has been checked on Linux, where Fontique needs
+become a sans-serif; keeping several styles when the words are replaced, which waits for the rich-text editor. Nothing has been checked on Linux, where Fontique needs
 fontconfig, and line heights, superscripts and paragraph spacing follow
 guesses at Cocoa's rules that no picture has yet confirmed.
 
@@ -50,17 +58,14 @@ reader therefore gathers each run of such escapes and decodes it as a whole,
 in the character set of the current font, using `encoding_rs`. The RTF writer
 will need the same care, or should write Unicode escapes throughout.
 
-### What is not built, and costs something now
+### What was not built, and cost something (mended 2 December 2026)
 
-Text of several styles is read, kept and drawn, and cannot be written anew.
-So whatever changes a text writes it in one style: typing in a shape in the
-window, and setting its words, font, size or color by name
-(`properties::retext`). A shape from OmniGraffle with one bold word loses it
-when touched, without a word said. Until 2 December 2026 the plan left this
-to the rich-text editor, last of all. It is now second on the list of what
-to do next ([17-roadmap.md](17-roadmap.md)): first say so before it happens,
-then have the writer write every style the model holds, so that setting one
-property keeps the others. The editor itself stays where it was.
+Text of several styles was read, kept and drawn, and could not be written
+anew. So whatever changed a text wrote it in one style: typing in a shape in
+the window, and setting its words, font, size or color by name
+(`properties::retext`). A shape from OmniGraffle with one bold word lost it
+when touched, without a word said. Now only replacing its words does, and
+that is said (above). The editor itself stays where it was.
 
 ## What the format requires
 

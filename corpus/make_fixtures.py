@@ -810,6 +810,32 @@ def moved_routed_probe():
     print("wrote", path.relative_to(HERE.parent))
 
 
+def styled():
+    """A shape whose words are of several styles, as OmniGraffle keeps a text
+    in which one word was made bold and another red: what editing a text's
+    font, size or color must keep, and what typing over it still loses."""
+    head = (
+        "{" + BS + "rtf1" + BS + "ansi" + BS + "ansicpg1252" + BS + "cocoartf2578\n"
+        + BS + "cocoatextscaling0" + BS + "cocoaplatform0"
+        + "{" + BS + "fonttbl" + BS + "f0" + BS + "fnil" + BS + "fcharset0 HelveticaNeue;"
+        + BS + "f1" + BS + "fnil" + BS + "fcharset0 HelveticaNeue-Bold;}\n"
+        + "{" + BS + "colortbl;" + BS + "red255" + BS + "green255" + BS + "blue255;"
+        + BS + "red200" + BS + "green0" + BS + "blue0;}\n"
+        + "{" + BS + "*" + BS + "expandedcolortbl;;" + BS + "cssrgb" + BS + "c80000" + BS + "c0" + BS + "c0;}\n"
+        + BS + "pard" + BS + "qc" + BS + "partightenfactor0\n\n"
+    )
+    body = (
+        BS + "f1" + BS + "fs24 " + BS + "cf0 Save" + BS + "f0  the "
+        + BS + "cf2 record" + BS + "cf0 " + BS + "\n"
+        + BS + "pard" + BS + "ql" + BS + "partightenfactor0\n"
+        + BS + "cf0 then go on"
+    )
+    g = shape(1, (40, 40, 180, 70), name="styled")
+    g["Text"]["Text"] = head + body + "}"
+    doc = document([sheet(1, "Styled", (400, 200), [layer("Layer 1")], [g])])
+    write("features/styled.graffle", doc)
+
+
 if __name__ == "__main__":
     flow()
     hostile()
@@ -821,3 +847,4 @@ if __name__ == "__main__":
     images_probe()
     image_offsets_probe()
     moved_routed_probe()
+    styled()

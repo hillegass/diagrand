@@ -650,6 +650,9 @@ pub(crate) fn step_set(edit: &mut Edit<'_>, arguments: &[String]) -> Result<Stri
 
     let ids = resolve(edit.canvas(), &objects)?;
     let mut names = Vec::new();
+    // Words replaced are in one style: a text that had several loses the
+    // rest, and is said to.
+    let mut flattened = Vec::new();
     for (name, text) in assignments {
         let Some(property) = properties::find(name) else {
             let error = diagrand_engine::session::CommandError::NoSuchProperty {
@@ -666,6 +669,17 @@ pub(crate) fn step_set(edit: &mut Edit<'_>, arguments: &[String]) -> Result<Stri
             Failure::new(why).hint(format!("diagrand properties {name} says more"))
         })?;
         edit.on_bad_value = "diagrand properties lists what each property takes";
+        if property.name == "text" {
+            for id in &ids {
+                let several = edit
+                    .canvas()
+                    .find(*id)
+                    .is_some_and(properties::has_several_styles);
+                if several && !flattened.contains(id) {
+                    flattened.push(*id);
+                }
+            }
+        }
         edit.apply(&Command::Set {
             canvas: edit.canvas,
             graphics: ids.clone(),
@@ -676,11 +690,19 @@ pub(crate) fn step_set(edit: &mut Edit<'_>, arguments: &[String]) -> Result<Stri
             names.push(property.name);
         }
     }
-    let summary = format!(
+    let mut summary = format!(
         "set {} on {}",
         names.join(", "),
         count(ids.len(), "object", "objects")
     );
+    if !flattened.is_empty() {
+        let which: Vec<String> = flattened.iter().map(|id| format!("#{id}")).collect();
+        let _ = write!(
+            summary,
+            "; the text of {} had several styles, and now has one",
+            which.join(", ")
+        );
+    }
     Ok(summary)
 }
 

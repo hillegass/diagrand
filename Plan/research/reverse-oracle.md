@@ -488,6 +488,36 @@ moves that part, which is what was wanted in the first place.
 What `OrthogonalBarPosition` and `OrthogonalBarPoint` are for is still not
 known.
 
+## Tenth run: a text of several styles
+
+`corpus/features/styled.graffle` (written by `make_fixtures.py`) has one
+shape whose words are of several styles: "Save" bold, "record" red, the
+first paragraph centred and the second left. The owner opened it and saved
+it as `styled2.graffle`, and exported its canvas as `styled2.png`, on
+2 December 2026.
+
+- **Every style was kept**: the bold font, the red, the two paragraphs.
+  OmniGraffle wrote the text again in its own form: bold as the bold font
+  and `\b` both, and the classic color table's entry for the red changed
+  (200 to 190) where the expanded table's sRGB stayed exact.
+- **A paragraph set left is written as setting nothing** (`\pard` with no
+  `\q`), and **such a paragraph is drawn at the left**, though the shape's
+  `Align` is at its default, centre. So the shape's alignment does not
+  centre a paragraph that states none: Diagrand had assumed it did, and
+  drew it centred. Mended the same day (`diagrand_text::shape::setting`).
+  What an `Align` of left, right or justified does to such a paragraph is
+  not yet seen.
+
+What that did not answer, since the text was written in Cocoa's own form,
+was whether OmniGraffle reads a text as Diagrand's `write_attributed`
+writes it, each run in a group of its own. `probes/styled-set.graffle`
+asked: `styled.graffle` with its font size set to 14 by `diagrand set`.
+`styled-set2.graffle` is OmniGraffle's save and `styled-set2.png` its
+picture, the same day. **It read it all**: every run at 14 points, the bold
+word bold, the red word red, the paragraphs centred and left, and its
+picture matches Diagrand's but for the font. It wrote the text back in its
+own form, as before.
+
 ## Not yet learned
 
 
