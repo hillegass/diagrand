@@ -19,6 +19,7 @@ mod host;
 mod inspector;
 mod menus;
 mod replay;
+mod rows;
 mod ruler;
 mod select;
 mod sidebar;
@@ -59,8 +60,11 @@ use crate::canvas::{LINE, Report, ViewCommand, ZOOM_STEP, diagram};
 #[cfg(test)]
 use crate::inspector::rgba;
 use crate::inspector::{colours_of, inspector};
+use crate::rows::{
+    choice, command_button, group, named, panel, row, sharing, squares, typed_field,
+};
 use crate::select::{Gesture, Mode};
-use crate::sidebar::{canvas_title, sidebar, typed_field};
+use crate::sidebar::{canvas_title, sidebar};
 #[cfg(test)]
 use crate::view::view;
 use crate::view::windows;

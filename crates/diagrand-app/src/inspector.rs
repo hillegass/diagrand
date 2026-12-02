@@ -22,56 +22,19 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         let property = properties::find(name)?;
         selected.iter().find_map(|graphic| property.read(graphic))
     };
-    let set = move |title: String, name: &'static str, to: Setting| {
-        text_button(title, move |app: &mut App| {
-            app.run(id, Command::Set(name, to));
-        })
-    };
-    // One of several, the one it is now marked.
-    let choice = |name: &'static str, options: &[(&str, &'static str)]| {
-        let now = read(name);
-        let buttons: Vec<_> = options
-            .iter()
-            .map(|(title, value)| {
-                let mark = if now.as_deref() == Some(*value) {
-                    "▸ "
-                } else {
-                    ""
-                };
-                set(format!("{mark}{title}"), name, Setting::To(value))
-            })
-            .collect();
-        flex_row(buttons).gap(Length::const_px(4.0))
+    let has = |name: &str| read(name).is_some();
+    let one_of = |name: &'static str, options: &[(&str, &'static str)]| {
+        choice(id, name, read(name).as_deref(), options)
     };
     // A field to type a value into, for a property of what is selected.
     let field = |name: &'static str, width: f64| {
         typed_field(win, name, read(name).unwrap_or_default(), width)
     };
     // Colours to pick from: the same few always, then those the document
-    // uses already, and a field for any other, as #RRGGBB.
-    let square = move |name: &'static str, [red, green, blue, alpha]: [u8; 4]| {
-        sized_box(
-            text_button(String::new(), move |app: &mut App| {
-                let colour = Setting::Color([red, green, blue, alpha]);
-                app.run(id, Command::Set(name, colour));
-            })
-            .background_color(xilem::Color::from_rgba8(red, green, blue, alpha)),
-        )
-        .fixed_width(Length::const_px(SWATCH))
-        .fixed_height(Length::const_px(SWATCH))
-    };
+    // uses already, a field for any other as #RRGGBB, and the picker.
     let colours = |name: &'static str| {
-        let always: Vec<_> = SWATCHES
-            .into_iter()
-            .filter_map(rgba)
-            .map(|colour| square(name, colour))
-            .collect();
-        let used: Vec<_> = open
-            .colours
-            .iter()
-            .map(|colour| square(name, *colour))
-            .collect();
-        let used = (!used.is_empty()).then(|| flex_row(used).gap(Length::const_px(3.0)));
+        let always: Vec<[u8; 4]> = SWATCHES.into_iter().filter_map(rgba).collect();
+        let used = (!open.colours.is_empty()).then(|| squares(id, name, &open.colours));
         // The picker for this colour, when it is the one open.
         let open_here = win.picking == Some(name);
         let now = read(name)
@@ -86,43 +49,38 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             })
         });
         let mark = if open_here { "▸ " } else { "" };
-        flex_col((
-            flex_row(always).gap(Length::const_px(3.0)),
+        group((
+            squares(id, name, &always),
             used,
-            flex_row((
+            row((
                 field(name, 110.0),
-                text_button(format!("{mark}Pick…"), move |app: &mut App| {
-                    app.run(id, Command::Pick(name));
-                }),
-            ))
-            .gap(Length::const_px(4.0)),
+                command_button(id, &format!("{mark}Pick…"), Command::Pick(name)),
+            )),
             picker,
         ))
-        .cross_axis_alignment(CrossAxisAlignment::Start)
-        .gap(Length::const_px(4.0))
     };
     // A number: a field to type it into, a button to make it less and one
     // to make it more.
     let number = |title: &str, name: &'static str, step: f64| {
-        read(name).map(|_| {
-            flex_row((
-                label(title.to_owned()),
-                field(name, 64.0),
-                set("−".to_owned(), name, Setting::Step(-step)),
-                set("+".to_owned(), name, Setting::Step(step)),
-            ))
-            .gap(Length::const_px(4.0))
+        has(name).then(|| {
+            named(
+                title,
+                row((
+                    field(name, 64.0),
+                    command_button(id, "−", Command::Set(name, Setting::Step(-step))),
+                    command_button(id, "+", Command::Set(name, Setting::Step(step))),
+                )),
+            )
         })
     };
     // Two numbers side by side, each with its name.
     let pair = |first: (&str, &'static str), second: (&str, &'static str)| {
-        flex_row((
+        row((
             label(first.0.to_owned()),
             field(first.1, 72.0),
             label(second.0.to_owned()),
             field(second.1, 72.0),
         ))
-        .gap(Length::const_px(4.0))
     };
     let what = match selected.as_slice() {
         [] => "Nothing is selected".to_owned(),
@@ -138,40 +96,36 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         }
         several => format!("{} objects", several.len()),
     };
-    let has = |name: &str| read(name).is_some();
     let place = has("width").then(|| {
-        flex_col((
+        group((
             pair(("X", "x"), ("Y", "y")),
             pair(("W", "width"), ("H", "height")),
         ))
-        .cross_axis_alignment(CrossAxisAlignment::Start)
     });
     let fill = has("fill").then(|| {
-        flex_col((
-            flex_row((
-                label("Fill"),
-                choice("fill", &[("None", "none"), ("Solid", "solid")]),
-            )),
+        group((
+            named(
+                "Fill",
+                one_of("fill", &[("None", "none"), ("Solid", "solid")]),
+            ),
             colours("fill.color"),
         ))
-        .cross_axis_alignment(CrossAxisAlignment::Start)
     });
     let stroke = has("stroke").then(|| {
-        flex_col((
-            flex_row((
-                label("Stroke"),
-                choice("stroke", &[("None", "none"), ("Line", "single")]),
-            )),
+        group((
+            named(
+                "Stroke",
+                one_of("stroke", &[("None", "none"), ("Line", "single")]),
+            ),
             colours("stroke.color"),
             number("Width", "stroke.width", 1.0),
         ))
-        .cross_axis_alignment(CrossAxisAlignment::Start)
     });
     let line = has("line.type").then(|| {
         let arrows = [("None", "none"), ("Arrow", "FilledArrow")];
-        flex_col((
+        group((
             label("Line"),
-            choice(
+            one_of(
                 "line.type",
                 &[
                     ("Straight", "straight"),
@@ -179,36 +133,27 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                     ("Square", "orthogonal"),
                 ],
             ),
-            flex_row((label("Head"), choice("head", &arrows))),
-            flex_row((label("Tail"), choice("tail", &arrows))),
+            named("Head", one_of("head", &arrows)),
+            named("Tail", one_of("tail", &arrows)),
         ))
-        .cross_axis_alignment(CrossAxisAlignment::Start)
     });
     let text = has("font.size").then(|| {
-        flex_col((
+        group((
             label("Text"),
             number("Size", "font.size", 1.0),
-            choice(
+            one_of(
                 "text.align",
                 &[("Left", "left"), ("Centre", "center"), ("Right", "right")],
             ),
             colours("text.color"),
         ))
-        .cross_axis_alignment(CrossAxisAlignment::Start)
     });
-    let shadow = has("shadow").then(|| {
-        flex_row((
-            label("Shadow"),
-            choice("shadow", &[("On", "yes"), ("Off", "no")]),
-        ))
-    });
-    sized_box(portal(
-        flex_col((label(what), place, fill, stroke, line, text, shadow))
-            .cross_axis_alignment(CrossAxisAlignment::Start)
-            .gap(Length::const_px(12.0))
-            .padding(Length::const_px(8.0)),
-    ))
-    .fixed_width(Length::const_px(INSPECTOR_WIDTH))
+    let shadow =
+        has("shadow").then(|| named("Shadow", one_of("shadow", &[("On", "yes"), ("Off", "no")])));
+    panel(
+        (label(what), place, fill, stroke, line, text, shadow),
+        INSPECTOR_WIDTH,
+    )
 }
 
 /// A colour written as `#RRGGBB` or `#RRGGBBAA`, in its parts.
