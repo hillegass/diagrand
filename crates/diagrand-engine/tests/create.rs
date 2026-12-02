@@ -345,3 +345,81 @@ fn deleting_a_shape_takes_the_lines_attached_to_it() {
     let gone: Vec<i64> = said(&report).into_iter().map(|(id, _)| id).collect();
     assert!(gone.contains(&first) && gone.contains(&5), "{gone:?}");
 }
+
+#[test]
+fn a_line_drawn_by_hand_is_attached_where_it_starts_or_ends_on_a_shape() {
+    use diagrand_engine::session::EndPlace;
+    use diagrand_model::Point;
+
+    let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+    let mut session = Session::new(Document::from_plist(&file.data).unwrap().document);
+    let draw = |tail, head| Command::DrawLine {
+        canvas: 0,
+        tail,
+        head,
+    };
+    let line_of = |session: &Session, id: i64| {
+        session.document().canvases[0]
+            .find(id)
+            .unwrap()
+            .as_line()
+            .unwrap()
+            .clone()
+    };
+    // From the circle #1 to a place: attached at its tail, free at its
+    // head, with an arrowhead there.
+    let report = session
+        .apply(&draw(
+            EndPlace::On(1),
+            EndPlace::Free(Point::new(400.0, 60.0)),
+        ))
+        .unwrap();
+    assert_eq!(report.changes.len(), 1);
+    assert_eq!(report.changes[0].property, "created");
+    let id = report.changes[0].graphic.unwrap();
+    let line = line_of(&session, id);
+    assert_eq!(line.tail.as_ref().map(|tail| tail.target), Some(1));
+    assert!(line.head.is_none());
+    assert_eq!(
+        line.points,
+        [Point::new(140.0, 80.0), Point::new(400.0, 60.0)]
+    );
+    let drawn = session.document().canvases[0].find(id).unwrap();
+    assert!(drawn.style.stroke.head_arrow.is_some() && !drawn.style.fill.draws);
+
+    // From a place to a shape, between two shapes, and between two places.
+    let report = session
+        .apply(&draw(
+            EndPlace::Free(Point::new(500.0, 500.0)),
+            EndPlace::On(3),
+        ))
+        .unwrap();
+    let line = line_of(&session, report.changes[0].graphic.unwrap());
+    assert!(line.tail.is_none() && line.head.is_some());
+    let report = session
+        .apply(&draw(EndPlace::On(1), EndPlace::On(3)))
+        .unwrap();
+    let line = line_of(&session, report.changes[0].graphic.unwrap());
+    assert!(line.tail.is_some() && line.head.is_some());
+    let free = draw(
+        EndPlace::Free(Point::new(10.0, 10.0)),
+        EndPlace::Free(Point::new(90.0, 10.0)),
+    );
+    assert!(session.apply(&free).is_ok());
+
+    // What is no line is refused: from a shape to itself, onto a label or
+    // a line, or from a point to the same point.
+    let nowhere = EndPlace::Free(Point::new(10.0, 10.0));
+    for (tail, head) in [
+        (EndPlace::On(1), EndPlace::On(1)),
+        (EndPlace::On(1), EndPlace::On(9)),
+        (EndPlace::On(5), EndPlace::On(1)),
+        (nowhere, nowhere),
+        (nowhere, EndPlace::Free(Point::new(f64::NAN, 0.0))),
+    ] {
+        assert!(
+            session.apply(&draw(tail, head)).is_err(),
+            "{tail:?} {head:?}"
+        );
+    }
+}

@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use diagrand_engine::session::{Command as Change, Session};
+use diagrand_engine::session::{ChangeReport, Command as Change, Session};
 use diagrand_model::{Document, RulerScale};
 use diagrand_ui_kit::{
     Binding, Entry, Item, KeyName, Menu, Shortcut, bindings, menu_bar, shortcuts,
@@ -44,15 +44,11 @@ use xilem::winit::error::EventLoopError;
 use xilem::{AppState, EventLoop, WidgetView, WindowId, WindowView, Xilem, window};
 
 use crate::canvas::{LINE, Report, ViewCommand, ZOOM_STEP, diagram};
-use crate::select::Gesture;
-use crate::work::{Drawn, Loaded, Purpose, Reply, Request, THUMBNAIL};
+use crate::select::{Gesture, Mode};
+use crate::work::{Answer, Drawn, Loaded, Purpose, Question, Reply, Request, THUMBNAIL};
 
 /// The name of the program, as its menus and windows give it.
 const NAME: &str = "Diagrand";
-
-/// What a window says when it is asked to close with changes unsaved.
-const UNSAVED: &str =
-    "this document has changes that are not saved: save it, or close again to lose them";
 
 /// The kinds of document Diagrand opens.
 const DOCUMENT_KINDS: [&str; 3] = ["graffle", "gstencil", "gtemplate"];
@@ -62,6 +58,19 @@ const SIDEBAR_WIDTH: f64 = 220.0;
 
 /// How many steps Shift makes of one, when moving the picture with the keys.
 const LONG_STEP: f64 = 4.0;
+
+/// The shapes the shape tool can be set to draw: what each is called in
+/// the menu, and the name of its outline.
+const SHAPES: [(&str, &str); 4] = [
+    ("Rectangle", "Rectangle"),
+    ("Rounded Rectangle", "RoundRect"),
+    ("Circle", "Circle"),
+    ("Diamond", "Diamond"),
+];
+
+/// How far an arrow key moves what is selected, in points, and how far
+/// with the key that makes the step a long one.
+const NUDGE: (f64, f64) = (1.0, 10.0);
 
 /// Where the second window is put, and how far each one after it is moved
 /// along and down, so that a new window does not hide the one before.
@@ -85,6 +94,14 @@ enum Command {
     Sidebar,
     /// Move the view over the picture by so many steps across and down.
     Pan(f64, f64),
+    /// An arrow key, with or without the key that makes its step a long
+    /// one: what is selected is moved a little, or with nothing selected
+    /// the view is moved over the picture.
+    Arrow {
+        across: f64,
+        down: f64,
+        long: bool,
+    },
     PreviousCanvas,
     NextCanvas,
     Canvas(usize),
@@ -93,6 +110,15 @@ enum Command {
     Redo,
     /// Delete what is selected.
     Delete,
+    /// End the program, once every document with changes has been asked
+    /// about.
+    Quit,
+    /// Take the tool that chooses and moves.
+    Select,
+    /// Take the tool that draws a shape of this outline.
+    DrawShape(&'static str),
+    /// Take the tool that draws a line.
+    DrawLine,
 }
 
 /// Where the menus are.
@@ -199,9 +225,28 @@ struct Win {
     grid: bool,
     rulers: bool,
     sidebar: bool,
-    /// Whether the window has said, on being asked to close, that its
-    /// document has changes that would be lost.
-    warned: bool,
+    /// The tool in hand, and the outline of the shapes the shape tool
+    /// draws.
+    tool: Mode,
+    shape: &'static str,
+    /// How far the window has got with closing, if it has been asked to
+    /// close while its document has changes that are not saved.
+    leaving: Option<Leaving>,
+    /// Set when the window was asked to close and is staying open after
+    /// all: the question was cancelled, or the document could not be
+    /// saved. The program takes note and clears it.
+    stays: bool,
+}
+
+/// The steps by which a window with changes not saved comes to close.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    /// Whether to save has been asked, and not yet answered.
+    Asked,
+    /// The answer was to save, and the document is being written.
+    Saving,
+    /// Nothing more is in the way: the window is to be closed.
+    Gone,
 }
 
 /// The commands chosen in the system's menu bar, as they arrive. Every
@@ -225,12 +270,23 @@ struct App {
     started: bool,
     /// The commands in the system's menus, by number.
     system_commands: Vec<Command>,
+    /// Whether the program has been asked to end and is asking about each
+    /// document with changes in turn.
+    quitting: bool,
+    /// Set when the program is to end, for the event loop to see.
+    ended: host::Ended,
     #[cfg(target_os = "macos")]
     system_menus: Option<diagrand_ui_kit::NativeMenus>,
 }
 
 impl AppState for App {
     fn keep_running(&self) -> bool {
+        // The toolkit asks this after everything that changes the program,
+        // but acts on the answer only when a window next has something to
+        // say. The event loop is told as well, and acts at once (`host`).
+        if !self.running {
+            self.ended.set();
+        }
         self.running
     }
 }
@@ -248,6 +304,8 @@ impl App {
             menu_events: None,
             started: false,
             system_commands: Vec::new(),
+            quitting: false,
+            ended: host::Ended::default(),
             #[cfg(target_os = "macos")]
             system_menus: None,
         };
@@ -299,6 +357,9 @@ impl App {
     /// Does in a window what a menu, a key or a button asked. A window that
     /// has gone is asked nothing.
     fn run(&mut self, id: WindowId, command: Command) {
+        if command == Command::Quit {
+            return self.quit();
+        }
         if let Some(win) = self.win(id) {
             win.run(command);
         }
@@ -309,7 +370,54 @@ impl App {
         if let Some(win) = self.win(id) {
             win.heard(reply);
         }
+        self.leave();
         self.settle();
+    }
+
+    /// Closes the windows that have nothing more in the way of closing,
+    /// and goes on with ending the program if that was asked: unless a
+    /// window said it is staying, which calls the ending off.
+    fn leave(&mut self) {
+        let mut stayed = false;
+        for win in &mut self.windows {
+            stayed |= std::mem::take(&mut win.stays);
+        }
+        let gone: Vec<WindowId> = self
+            .windows
+            .iter()
+            .filter(|win| win.leaving == Some(Leaving::Gone))
+            .map(|win| win.id)
+            .collect();
+        for id in gone {
+            self.remove(id);
+        }
+        if stayed {
+            self.quitting = false;
+        }
+        if self.quitting && self.running {
+            self.quit();
+        }
+    }
+
+    /// Ends the program. A document with changes that are not saved is
+    /// asked about first, one at a time; the program ends when none is
+    /// left, and not at all if any question is cancelled.
+    fn quit(&mut self) {
+        self.quitting = true;
+        if self.windows.iter().any(|win| win.leaving.is_some()) {
+            // A question is being asked: what is answered comes back here.
+            return;
+        }
+        let edited = |win: &&mut Win| win.open.as_ref().is_some_and(Open::edited);
+        match self.windows.iter_mut().find(edited) {
+            Some(win) => {
+                // Its window comes to the menus' attention, since the
+                // question is about it.
+                self.front = win.id;
+                win.ask_before_leaving();
+            }
+            None => self.running = false,
+        }
     }
 
     /// Hears that a window has come to the front, or left it.
@@ -338,18 +446,21 @@ impl App {
         }
     }
 
-    /// A window was closed. With the last one the program ends.
+    /// A window was asked to close. One whose document has changes that
+    /// are not in its file asks first whether to save them, and closes when
+    /// that is answered, if it is not cancelled.
     fn close(&mut self, id: WindowId) {
-        // A window whose document has changes that are not in its file is
-        // not closed the first time it is asked: it says what would be
-        // lost. Asked again, with nothing done between, it closes.
         if let Some(win) = self.win(id)
             && win.open.as_ref().is_some_and(Open::edited)
-            && !std::mem::replace(&mut win.warned, true)
         {
-            win.message = Some(UNSAVED.to_owned());
+            win.ask_before_leaving();
             return;
         }
+        self.remove(id);
+    }
+
+    /// Closes a window. With the last one the program ends.
+    fn remove(&mut self, id: WindowId) {
         self.windows.retain(|win| win.id != id);
         match self.windows.last() {
             None => self.running = false,
@@ -380,7 +491,10 @@ impl Win {
             grid: true,
             rulers: true,
             sidebar: true,
-            warned: false,
+            tool: Mode::Select,
+            shape: SHAPES[0].1,
+            leaving: None,
+            stays: false,
         }
     }
 
@@ -472,19 +586,22 @@ impl Win {
     /// Changes the document. Says why if it cannot be done. Returns whether
     /// anything changed.
     fn change(&mut self, change: &Change) -> bool {
-        let Some(open) = &mut self.open else {
-            return false;
-        };
+        self.carry_out(change).is_some()
+    }
+
+    /// Changes the document, and returns what was changed if anything was.
+    fn carry_out(&mut self, change: &Change) -> Option<ChangeReport> {
+        let open = self.open.as_mut()?;
         match open.session.apply(change) {
-            Ok(report) if report.changes.is_empty() => false,
-            Ok(_) => {
+            Ok(report) if report.changes.is_empty() => None,
+            Ok(report) => {
                 self.message = None;
                 self.changed();
-                true
+                Some(report)
             }
             Err(error) => {
                 self.message = Some(error.to_string());
-                false
+                None
             }
         }
     }
@@ -498,9 +615,17 @@ impl Win {
 
     /// The command that does to the document what a gesture asks. `None`
     /// for one that only selects.
-    fn command_for(canvas: usize, gesture: Gesture) -> Option<Change> {
+    fn command_for(canvas: usize, shape: &str, gesture: Gesture) -> Option<Change> {
         Some(match gesture {
             Gesture::Select(_) => return None,
+            Gesture::AddShape { bounds } => Change::AddShape {
+                canvas,
+                shape: shape.to_owned(),
+                bounds,
+                name: None,
+                text: None,
+            },
+            Gesture::AddLine { tail, head } => Change::DrawLine { canvas, tail, head },
             Gesture::Move { graphics, by } => Change::Move {
                 canvas,
                 graphics,
@@ -518,6 +643,12 @@ impl Win {
                 to,
             },
             Gesture::AddPoint { line, at } => Change::AddLinePoint { canvas, line, at },
+            Gesture::SetEnd { line, head, to } => Change::SetLineEnd {
+                canvas,
+                line,
+                head,
+                to,
+            },
             Gesture::SlideLabel { label, position } => Change::Set {
                 canvas,
                 graphics: vec![label],
@@ -534,6 +665,7 @@ impl Win {
     /// that. The session is not touched until the pointer is let go, when
     /// the command is carried out once, as one step to undo.
     fn pressed(&mut self, report: Report) {
+        let shape = self.shape;
         let Some(open) = &mut self.open else {
             return;
         };
@@ -542,17 +674,34 @@ impl Win {
             Report::Done(Gesture::Select(graphics)) => open.selection = graphics,
             Report::Done(gesture) => {
                 let was_trying = std::mem::take(&mut open.trying);
-                let changed =
-                    Self::command_for(canvas, gesture).is_some_and(|change| self.change(&change));
-                if !changed && was_trying {
+                let drew = matches!(gesture, Gesture::AddShape { .. } | Gesture::AddLine { .. });
+                let report = Self::command_for(canvas, shape, gesture)
+                    .and_then(|change| self.carry_out(&change));
+                match report {
+                    // What was drawn is selected, and the tool that drew it
+                    // is put down: the next press chooses and moves.
+                    Some(report) if drew => {
+                        let made = report
+                            .changes
+                            .iter()
+                            .filter(|change| change.property == "created")
+                            .filter_map(|change| change.graphic)
+                            .collect();
+                        if let Some(open) = &mut self.open {
+                            open.selection = made;
+                        }
+                        self.tool = Mode::Select;
+                    }
+                    Some(_) => {}
                     // Nothing came of it: show the document as it is.
-                    self.changed();
+                    None if was_trying => self.changed(),
+                    None => {}
                 }
             }
             Report::Trying(gesture) => {
                 let base = open.session.document().clone();
                 let tried = gesture
-                    .and_then(|gesture| Self::command_for(canvas, gesture))
+                    .and_then(|gesture| Self::command_for(canvas, shape, gesture))
                     .and_then(|change| {
                         let mut scratch = Session::new(Document::clone(&base));
                         scratch.apply(&change).ok()?;
@@ -611,13 +760,30 @@ impl Win {
         }
     }
 
+    /// Asks whether the document's changes are to be saved before the
+    /// window closes, unless that is being asked already.
+    fn ask_before_leaving(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        if self.leaving.is_none() {
+            let name = open.loaded.name.clone();
+            self.leaving = Some(Leaving::Asked);
+            self.send(Request::Ask(Question { name }));
+        }
+    }
+
     /// Does what a menu, a key or a button asked.
     fn run(&mut self, command: Command) {
-        // Whatever is done, the warning about closing is over.
-        if std::mem::take(&mut self.warned) && self.message.as_deref() == Some(UNSAVED) {
-            self.message = None;
-        }
         match command {
+            // The program's affair, not a window's (`App::run`).
+            Command::Quit => {}
+            Command::Select => self.tool = Mode::Select,
+            Command::DrawShape(shape) => {
+                self.tool = Mode::Shape;
+                self.shape = shape;
+            }
+            Command::DrawLine => self.tool = Mode::Line,
             Command::Open => {
                 let dialog = rfd::AsyncFileDialog::new()
                     .set_title("Open a document")
@@ -654,6 +820,38 @@ impl Win {
             Command::Fit => self.ask(ViewCommand::Fit),
             Command::Pan(across, down) => {
                 self.ask(ViewCommand::PanBy(Vec2::new(across, down) * LINE));
+            }
+            Command::Arrow { across, down, long } => {
+                let Some(open) = &self.open else {
+                    return;
+                };
+                if open.selection.is_empty() {
+                    let steps = if long { LONG_STEP } else { 1.0 };
+                    return self.run(Command::Pan(across * steps, down * steps));
+                }
+                // What is selected is moved, all but labels, which go
+                // where their lines go.
+                let canvas = &open.loaded.document.canvases[open.canvas];
+                let is_label = |id: &i64| {
+                    canvas
+                        .find(*id)
+                        .and_then(|graphic| graphic.as_shape())
+                        .is_some_and(|shape| shape.label_of.is_some())
+                };
+                let graphics: Vec<i64> = open
+                    .selection
+                    .iter()
+                    .copied()
+                    .filter(|id| !is_label(id))
+                    .collect();
+                if !graphics.is_empty() {
+                    let far = if long { NUDGE.1 } else { NUDGE.0 };
+                    self.change(&Change::Move {
+                        canvas: open.canvas,
+                        graphics,
+                        by: Vec2::new(across, down) * far,
+                    });
+                }
             }
             Command::Grid => {
                 self.grid = !self.grid;
@@ -718,6 +916,21 @@ impl Win {
     fn heard(&mut self, reply: Reply) {
         match reply {
             Reply::Chosen(_, None) => {}
+            // An answer nobody is waiting for is let go.
+            Reply::Answered(_) if self.leaving != Some(Leaving::Asked) => {}
+            Reply::Answered(Answer::Save) => {
+                self.leaving = Some(Leaving::Saving);
+                self.run(Command::Save);
+                if self.busy != Some("saving") {
+                    // There was nothing to write after all.
+                    self.leaving = Some(Leaving::Gone);
+                }
+            }
+            Reply::Answered(Answer::Discard) => self.leaving = Some(Leaving::Gone),
+            Reply::Answered(Answer::Cancel) => {
+                self.leaving = None;
+                self.stays = true;
+            }
             Reply::Chosen(Purpose::Open, Some(path)) => {
                 self.busy = Some("opening");
                 self.send(Request::Open(path));
@@ -787,8 +1000,19 @@ impl Win {
                             open.saved = written;
                         }
                         self.message = Some("saved".to_owned());
+                        // Saved in order to be closed.
+                        if self.leaving == Some(Leaving::Saving) {
+                            self.leaving = Some(Leaving::Gone);
+                        }
                     }
-                    Err(message) => self.message = Some(format!("not saved: {message}")),
+                    Err(message) => {
+                        self.message = Some(format!("not saved: {message}"));
+                        // It cannot be closed without losing what it was
+                        // asked to save.
+                        if self.leaving.take().is_some() {
+                            self.stays = true;
+                        }
+                    }
                 }
             }
         }
@@ -838,6 +1062,34 @@ impl Win {
                 );
             }
         }
+        // The tools, the one in hand ticked. A letter alone takes one.
+        let mut tools: Vec<Item<Command>> = vec![
+            Entry::new(Command::Select, "Select")
+                .shortcut(Shortcut::plain(KeyName::Character('v')))
+                .checked(self.tool == Mode::Select)
+                .enabled(has_document)
+                .into(),
+            Item::Separator,
+        ];
+        for (index, (title, shape)) in SHAPES.into_iter().enumerate() {
+            let entry = Entry::new(Command::DrawShape(shape), title)
+                .checked(self.tool == Mode::Shape && self.shape == shape)
+                .enabled(has_document);
+            tools.push(match index {
+                0 => entry
+                    .shortcut(Shortcut::plain(KeyName::Character('s')))
+                    .into(),
+                _ => entry.into(),
+            });
+        }
+        tools.extend([
+            Item::Separator,
+            Entry::new(Command::DrawLine, "Line")
+                .shortcut(Shortcut::plain(KeyName::Character('c')))
+                .checked(self.tool == Mode::Line)
+                .enabled(has_document)
+                .into(),
+        ]);
         vec![
             Menu::new(
                 "File",
@@ -874,6 +1126,7 @@ impl Win {
                         .into(),
                 ],
             ),
+            Menu::new("Tools", tools),
             Menu::new(
                 "View",
                 vec![
@@ -911,16 +1164,18 @@ impl Win {
             (KeyName::ArrowUp, 0.0, -1.0),
             (KeyName::ArrowDown, 0.0, 1.0),
         ] {
-            keys.push(Binding {
-                shortcut: Shortcut::plain(key),
-                command: Command::Pan(across, down),
-                enabled: has_document,
-            });
-            keys.push(Binding {
-                shortcut: Shortcut::plain(key).with_shift(),
-                command: Command::Pan(across * LONG_STEP, down * LONG_STEP),
-                enabled: has_document,
-            });
+            for long in [false, true] {
+                let shortcut = Shortcut::plain(key);
+                keys.push(Binding {
+                    shortcut: if long {
+                        shortcut.with_shift()
+                    } else {
+                        shortcut
+                    },
+                    command: Command::Arrow { across, down, long },
+                    enabled: has_document,
+                });
+            }
         }
         // The other key that deletes.
         keys.push(Binding {
@@ -1044,6 +1299,14 @@ fn body(win: &Win) -> impl WidgetView<App> + use<> {
     let button = move |title: &str, command: Command| {
         text_button(title.to_owned(), move |app: &mut App| app.run(id, command))
     };
+    let tool_button = move |title: &str, in_hand: bool, command: Command| {
+        let title = if in_hand {
+            format!("▸ {title}")
+        } else {
+            title.to_owned()
+        };
+        text_button(title, move |app: &mut App| app.run(id, command))
+    };
     let status = win.status();
     let Some(open) = &win.open else {
         // Nothing is open: say so, and offer to open something.
@@ -1062,6 +1325,14 @@ fn body(win: &Win) -> impl WidgetView<App> + use<> {
         button("+", Command::ZoomIn),
         button("Actual size", Command::ActualSize),
         button("Fit", Command::Fit),
+        // The tools, the one in hand marked.
+        tool_button("Select", win.tool == Mode::Select, Command::Select),
+        tool_button(
+            "Shape",
+            win.tool == Mode::Shape,
+            Command::DrawShape(win.shape),
+        ),
+        tool_button("Line", win.tool == Mode::Line, Command::DrawLine),
         label(status),
     ))
     .padding(Length::const_px(6.0));
@@ -1087,6 +1358,7 @@ fn body(win: &Win) -> impl WidgetView<App> + use<> {
             )
             .rulers(rulers)
             .page(open.canvas)
+            .mode(win.tool)
             // The canvas as the picture shows it, so that what is drawn
             // over the picture agrees with it.
             .editing(
@@ -1139,7 +1411,17 @@ async fn menu_events(proxy: MessageProxy<MenuMessage>, events: Option<MenuEvents
 /// The contents of one window.
 fn view(style: MenuStyle, win: &Win) -> impl WidgetView<App> + use<> {
     let id = win.id;
-    let menus = win.menus();
+    let mut menus = win.menus();
+    if style == MenuStyle::InWindow {
+        // Where the system has a menu bar, ending the program is in the
+        // program's own menu there.
+        menus[0].items.extend([
+            Item::Separator,
+            Entry::new(Command::Quit, "Quit")
+                .shortcut(Shortcut::primary('q'))
+                .into(),
+        ]);
+    }
     let keys = win.keys(style, &menus);
     let run = move |app: &mut App, command: Command| app.run(id, command);
     let contents = match style {
@@ -1167,6 +1449,10 @@ fn view(style: MenuStyle, win: &Win) -> impl WidgetView<App> + use<> {
                 MenuMessage::Chosen(index) => {
                     // The menu bar belongs to no window; what is chosen
                     // there is meant for the one in front.
+                    #[cfg(target_os = "macos")]
+                    if index == diagrand_ui_kit::NativeMenus::QUIT {
+                        return app.quit();
+                    }
                     if let Some(command) = app.system_commands.get(index).copied() {
                         app.run(app.front, command);
                     }
@@ -1243,10 +1529,11 @@ fn run(app: App) -> Result<(), EventLoopError> {
     }
     let event_loop = event_loop.build()?;
     let proxy = event_loop.create_proxy();
+    let ended = app.ended.clone();
     let (driver, first) = Xilem::new(app, windows)
         .into_driver_and_windows(move |event| proxy.send_event(event).map_err(|error| error.0));
     // The loop is ours, for what the toolkit's own gets wrong (`host`).
-    host::run(event_loop, first, driver)
+    host::run(event_loop, first, driver, ended)
 }
 
 #[cfg(test)]
@@ -1685,7 +1972,7 @@ mod tests {
         assert!(
             beside_system
                 .iter()
-                .all(|key| matches!(key.command, Command::Pan(..) | Command::Delete))
+                .all(|key| matches!(key.command, Command::Arrow { .. } | Command::Delete))
         );
         // No key is bound twice.
         for (index, key) in in_window.iter().enumerate() {
@@ -1704,14 +1991,6 @@ mod tests {
         let mut bench = Bench::new();
         let copy = bench.open_copy("features/flow.graffle", "edit");
         let before = picture(bench.front()).unwrap().clone();
-        let where_is = |bench: &Bench, id: i64| {
-            let open = bench.front().open.as_ref().unwrap();
-            open.loaded.document.canvases[0]
-                .find(id)
-                .unwrap()
-                .bounds()
-                .unwrap()
-        };
         assert_eq!(where_is(&bench, 3).x, 60.0);
         for command in [Command::Save, Command::Undo, Command::Redo, Command::Delete] {
             assert!(!enabled(&bench, command), "{command:?}");
@@ -1793,19 +2072,84 @@ mod tests {
         bench.run(Command::Undo);
         assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
 
-        // A window with changes unsaved does not close at the first
-        // asking: it says what would be lost. At the second it does.
+        // A window with changes unsaved does not close when it is asked
+        // to: it asks whether to save them, once however often it is told.
         let front = bench.app.front;
+        bench.work();
+        bench.app.close(front);
         bench.app.close(front);
         assert_eq!(bench.app.windows.len(), 1);
-        assert!(bench.front().status().ends_with("close again to lose them"));
-        // Something done between counts as an answer: the warning is over.
-        bench.run(Command::Rulers);
-        assert!(!bench.front().status().contains("close again"));
-        bench.app.close(front);
+        assert_eq!(bench.work(), 1, "one question");
+        // Cancelled, it stays as it was, and can be asked again.
+        bench.heard(Reply::Answered(Answer::Cancel));
+        assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+        assert!(bench.app.running);
+        // An answer nobody is waiting for does nothing.
+        bench.heard(Reply::Answered(Answer::Discard));
         assert_eq!(bench.app.windows.len(), 1);
+        // Told to save, it writes the file, and closes when that is done.
         bench.app.close(front);
-        assert!(bench.app.windows.is_empty());
+        assert_eq!(bench.work(), 1);
+        let before = std::fs::read(&copy).unwrap();
+        bench.app.heard(front, Reply::Answered(Answer::Save));
+        assert_eq!(bench.app.windows.len(), 1, "not before it is written");
+        bench.work();
+        assert!(bench.app.windows.is_empty() && !bench.app.running);
+        assert_ne!(std::fs::read(&copy).unwrap(), before);
+        let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+    }
+
+    #[test]
+    fn quitting_asks_about_each_document_with_changes() {
+        // With nothing to lose the program ends at once.
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "quit-clean");
+        bench.run(Command::Quit);
+        assert!(!bench.app.running);
+        // The event loop is told when the toolkit asks whether to go on,
+        // and not before.
+        assert!(!bench.app.ended.is_set());
+        assert!(!bench.app.keep_running() && bench.app.ended.is_set());
+
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "quit-first");
+        let first = bench.app.front;
+        let copy = bench.open_copy("features/flow.graffle", "quit-second");
+        let second = bench.app.front;
+        let moved = Change::Move {
+            canvas: 0,
+            graphics: vec![3],
+            by: Vec2::new(40.0, 0.0),
+        };
+        for id in [first, second] {
+            assert!(bench.app.win(id).unwrap().change(&moved));
+        }
+        bench.work();
+        let leaving = |bench: &mut Bench, id| bench.app.win(id).unwrap().leaving;
+
+        // The first document with changes is asked about, and its window
+        // is the one the menus now speak for.
+        bench.app.run(second, Command::Quit);
+        assert!(bench.app.running && bench.app.quitting);
+        assert_eq!(bench.app.front, first);
+        assert_eq!(leaving(&mut bench, first), Some(Leaving::Asked));
+        assert_eq!(leaving(&mut bench, second), None, "one at a time");
+        // Not saved: that window goes, and the next is asked about.
+        bench.app.heard(first, Reply::Answered(Answer::Discard));
+        assert_eq!(bench.app.windows.len(), 1);
+        assert_eq!(leaving(&mut bench, second), Some(Leaving::Asked));
+        // Cancelled: the program goes on, with that window as it was.
+        bench.app.heard(second, Reply::Answered(Answer::Cancel));
+        assert!(bench.app.running && !bench.app.quitting);
+        assert_eq!(leaving(&mut bench, second), None);
+        assert_eq!(bench.app.windows.len(), 1);
+        // Closing a window later does not end the program by itself
+        // because it was once asked to: here it is the last, so it does.
+        let before = std::fs::read(&copy).unwrap();
+        bench.app.run(second, Command::Quit);
+        bench.app.heard(second, Reply::Answered(Answer::Discard));
+        assert!(!bench.app.running);
+        assert_eq!(std::fs::read(&copy).unwrap(), before, "nothing was written");
         let _ = std::fs::remove_dir_all(copy.parent().unwrap());
     }
 
@@ -2129,6 +2473,16 @@ mod tests {
         reports
     }
 
+    /// Where a graphic of the first canvas is, in the window in front.
+    fn where_is(bench: &Bench, id: i64) -> diagrand_model::Rect {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[0]
+            .find(id)
+            .unwrap()
+            .bounds()
+            .unwrap()
+    }
+
     /// Whether the menus of the window in front let a command be run.
     fn enabled(bench: &Bench, command: Command) -> bool {
         bench
@@ -2224,6 +2578,208 @@ mod tests {
             "{:?}",
             (top(&system), top(&wide))
         );
+    }
+
+    #[test]
+    fn an_end_of_a_line_dragged_to_another_shape_joins_it() {
+        use diagrand_engine::session::EndPlace;
+
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "line-end");
+        let head_of = |bench: &Bench, id: i64| {
+            let open = bench.front().open.as_ref().unwrap();
+            let line = open.loaded.document.canvases[0].find(id).unwrap();
+            line.as_line()
+                .unwrap()
+                .head
+                .as_ref()
+                .map(|head| head.target)
+        };
+        // #5 runs from the circle #1 to the diamond #2.
+        assert_eq!(head_of(&bench, 5), Some(2));
+        let onto = |to| Gesture::SetEnd {
+            line: 5,
+            head: true,
+            to,
+        };
+        // While its head is dragged the window shows it as it would be,
+        // and the document is not yet changed.
+        bench
+            .front_mut()
+            .pressed(Report::Trying(Some(onto(EndPlace::On(3)))));
+        assert_eq!(head_of(&bench, 5), Some(3));
+        assert!(!bench.front().open.as_ref().unwrap().edited());
+        // Let go over #3, it is attached to it: one step, which undoes.
+        bench
+            .front_mut()
+            .pressed(Report::Done(onto(EndPlace::On(3))));
+        bench.work();
+        assert_eq!(head_of(&bench, 5), Some(3));
+        assert!(bench.front().open.as_ref().unwrap().edited());
+        // Dragged off to nowhere, it is attached to nothing.
+        let nowhere = EndPlace::Free(diagrand_model::Point::new(400.0, 450.0));
+        bench.front_mut().pressed(Report::Done(onto(nowhere)));
+        assert_eq!(head_of(&bench, 5), None);
+        bench.run(Command::Undo);
+        bench.run(Command::Undo);
+        assert_eq!(head_of(&bench, 5), Some(2));
+        assert!(!bench.front().open.as_ref().unwrap().edited());
+        // What cannot be is said, and changes nothing: joined to itself.
+        bench
+            .front_mut()
+            .pressed(Report::Done(onto(EndPlace::On(1))));
+        assert_eq!(head_of(&bench, 5), Some(2));
+        assert!(bench.front().status().contains("itself"));
+    }
+
+    #[test]
+    fn a_tool_draws_once_and_what_it_drew_is_selected() {
+        use diagrand_engine::session::EndPlace;
+
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "tools");
+        let ticked = |bench: &Bench| -> Vec<String> {
+            let menus = bench.front().menus();
+            let tools = menus.iter().find(|menu| menu.title == "Tools").unwrap();
+            tools
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Entry(entry) if entry.checked == Some(true) => Some(entry.label.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(ticked(&bench), ["Select"]);
+        // The shape tool, set to draw circles.
+        bench.run(Command::DrawShape("Circle"));
+        assert_eq!(bench.front().tool, Mode::Shape);
+        assert_eq!(ticked(&bench), ["Circle"]);
+        // As its box is dragged out the shape shows, and is not yet made.
+        let drawn = Gesture::AddShape {
+            bounds: diagrand_model::Rect::new(500.0, 400.0, 90.0, 60.0),
+        };
+        bench
+            .front_mut()
+            .pressed(Report::Trying(Some(drawn.clone())));
+        assert!(!bench.front().open.as_ref().unwrap().edited());
+        bench.front_mut().pressed(Report::Done(drawn));
+        bench.work();
+        // Made, it is selected, and the tool is put down.
+        let open = bench.front().open.as_ref().unwrap();
+        let [made] = open.selection[..] else {
+            panic!("{:?}", open.selection);
+        };
+        let shape = open.loaded.document.canvases[0].find(made).unwrap();
+        assert_eq!(shape.as_shape().unwrap().shape, "Circle");
+        assert_eq!(where_is(&bench, made).width, 90.0);
+        assert_eq!(bench.front().tool, Mode::Select);
+        assert_eq!(ticked(&bench), ["Select"]);
+
+        // The line tool, from the new circle to #3.
+        bench.run(Command::DrawLine);
+        assert_eq!(ticked(&bench), ["Line"]);
+        bench.front_mut().pressed(Report::Done(Gesture::AddLine {
+            tail: EndPlace::On(made),
+            head: EndPlace::On(3),
+        }));
+        let open = bench.front().open.as_ref().unwrap();
+        let [line] = open.selection[..] else {
+            panic!("{:?}", open.selection);
+        };
+        let joins = open.loaded.document.canvases[0].find(line).unwrap();
+        let joins = joins.as_line().unwrap();
+        assert_eq!(joins.tail.as_ref().map(|tail| tail.target), Some(made));
+        assert_eq!(joins.head.as_ref().map(|head| head.target), Some(3));
+        assert_eq!(bench.front().tool, Mode::Select);
+        // Each was one step: undone, neither is there.
+        bench.run(Command::Undo);
+        bench.run(Command::Undo);
+        assert!(!bench.front().open.as_ref().unwrap().edited());
+        // What cannot be drawn is said, and the tool stays in hand.
+        bench.run(Command::DrawLine);
+        bench.front_mut().pressed(Report::Done(Gesture::AddLine {
+            tail: EndPlace::On(1),
+            head: EndPlace::On(9),
+        }));
+        assert_eq!(bench.front().tool, Mode::Line);
+        assert!(
+            bench
+                .front()
+                .status()
+                .contains("not something a line can join")
+        );
+    }
+
+    #[test]
+    fn arrow_keys_move_what_is_selected_or_else_the_view() {
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "arrows");
+        let arrow = |across, down, long| Command::Arrow { across, down, long };
+        // With nothing selected an arrow moves the view over the picture.
+        let before = bench.front().command.0;
+        bench.run(arrow(1.0, 0.0, false));
+        bench.run(arrow(0.0, -1.0, true));
+        assert_eq!(
+            bench.front().command,
+            (
+                before + 2,
+                ViewCommand::PanBy(Vec2::new(0.0, -LINE * LONG_STEP))
+            )
+        );
+        assert!(!bench.front().open.as_ref().unwrap().edited());
+
+        // With something selected it moves that: a point, or ten. The
+        // label #9 among them stays on its line. #3 is at (60,330).
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![3, 9])));
+        bench.run(arrow(1.0, 0.0, false));
+        bench.run(arrow(0.0, -1.0, true));
+        let at = where_is(&bench, 3);
+        assert_eq!((at.x, at.y), (61.0, 320.0));
+        assert_eq!(bench.front().command.0, before + 2, "the view stayed");
+        // Each press is a step to undo.
+        bench.run(Command::Undo);
+        assert_eq!(where_is(&bench, 3).y, 330.0);
+        bench.run(Command::Undo);
+        assert_eq!(where_is(&bench, 3).x, 60.0);
+        // A label alone is not moved by the arrows, and nor is the view.
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![9])));
+        bench.run(arrow(1.0, 0.0, false));
+        assert!(!bench.front().open.as_ref().unwrap().edited());
+        assert_eq!(bench.front().command.0, before + 2);
+    }
+
+    #[test]
+    fn an_arrow_key_pressed_in_the_window_nudges_and_shift_makes_it_far() {
+        use xilem::masonry::core::TextEvent;
+        use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, Modifiers, NamedKey};
+
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "arrow-keys");
+        let front = bench.app.front;
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![3])));
+        let press = |key, modifiers| {
+            TextEvent::Keyboard(KeyboardEvent {
+                state: KeyState::Down,
+                key: Key::Named(key),
+                modifiers,
+                ..KeyboardEvent::default()
+            })
+        };
+        // #3 is at (60,330). The keys go through the window's own views.
+        let right = press(NamedKey::ArrowRight, Modifiers::default());
+        assert_eq!(told(&mut bench, front, right), 1);
+        assert_eq!(where_is(&bench, 3).x, 61.0);
+        let far_down = press(NamedKey::ArrowDown, Modifiers::SHIFT);
+        assert_eq!(told(&mut bench, front, far_down), 1);
+        let at = where_is(&bench, 3);
+        assert_eq!((at.x, at.y), (61.0, 340.0));
     }
 
     #[test]

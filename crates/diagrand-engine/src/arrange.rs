@@ -323,6 +323,114 @@ pub(crate) fn move_line_point(
     Ok((effects, changed))
 }
 
+/// Where an end of a line is put.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EndPlace {
+    /// At a place, attached to nothing.
+    Free(Point),
+    /// On a graphic, by its ID: attached to it, and aimed at its middle.
+    On(i64),
+}
+
+/// The middle of a graphic that a line can be attached to: a shape that is
+/// not a label, a group or a table.
+pub(crate) fn joint(canvas: &Canvas, index: usize, id: i64) -> Result<Point, CommandError> {
+    let graphic = canvas.find(id).ok_or(CommandError::NoSuchGraphic {
+        canvas: index,
+        graphic: id,
+    })?;
+    let is_label = graphic
+        .as_shape()
+        .is_some_and(|shape| shape.label_of.is_some());
+    let joinable = !is_label
+        && matches!(
+            graphic.kind,
+            GraphicKind::Shape(_) | GraphicKind::Group(_) | GraphicKind::Table(_)
+        );
+    let bounds = graphic.bounds().filter(|_| joinable).ok_or_else(|| {
+        CommandError::BadValue(format!(
+            "graphic #{id} is not something a line can join: lines join shapes, groups and \
+             tables"
+        ))
+    })?;
+    Ok(bounds.center())
+}
+
+/// Puts one end of a line somewhere: on a graphic, which it is then
+/// attached to, or at a place, where it is attached to nothing. Returns
+/// what changed, as [`move_graphics`] does.
+pub(crate) fn set_line_end(
+    canvas: &mut Canvas,
+    index: usize,
+    id: i64,
+    head: bool,
+    to: EndPlace,
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    let graphic = movable(canvas, index, id)?;
+    let Some(line) = graphic.as_line().filter(|line| line.points.len() >= 2) else {
+        return Err(CommandError::BadValue(format!(
+            "graphic #{id} is not a line, and has no ends to move"
+        )));
+    };
+    let (this, other) = if head {
+        (&line.head, &line.tail)
+    } else {
+        (&line.tail, &line.head)
+    };
+    let at = if head { line.points.len() - 1 } else { 0 };
+    let before = match this {
+        Some(connection) => format!("#{}", connection.target),
+        None => point_text(line.points[at]),
+    };
+    let (attached, place, after) = match to {
+        EndPlace::Free(point) => {
+            if !(point.x.is_finite() && point.y.is_finite()) {
+                return Err(CommandError::BadValue("a place must be two numbers".into()));
+            }
+            (None, point, point_text(point))
+        }
+        EndPlace::On(target) => {
+            let middle = joint(canvas, index, target)?;
+            if other.as_ref().is_some_and(|far| far.target == target) {
+                return Err(CommandError::BadValue(format!(
+                    "a line cannot join graphic #{target} to itself"
+                )));
+            }
+            // Attached there already, it stays as it is, magnet and all.
+            let kept = this.clone().filter(|now| now.target == target);
+            (
+                Some(kept.unwrap_or_else(|| Connection::to(target))),
+                middle,
+                format!("#{target}"),
+            )
+        }
+    };
+    let mut effects = Vec::new();
+    let mut changed = BTreeSet::new();
+    if before == after {
+        return Ok((effects, changed));
+    }
+    canvas.modify(id, |graphic| {
+        if let GraphicKind::Line(line) = &mut graphic.kind {
+            line.points[at] = place;
+            if head {
+                line.head = attached;
+            } else {
+                line.tail = attached;
+            }
+            line.forget_route();
+        }
+    });
+    changed.insert(id);
+    effects.push(Effect {
+        graphic: id,
+        property: if head { "head" } else { "tail" },
+        before,
+        after,
+    });
+    Ok((effects, changed))
+}
+
 /// Gives a line one more point to pass through, at a place, between the
 /// two of its points that the place lies most nearly between. Returns what
 /// changed, as [`move_graphics`] does.

@@ -16,7 +16,7 @@ use diagrand_model::{
 use diagrand_text::attributed::Alignment;
 use diagrand_text::rtf_write::{PlainStyle, write_plain};
 
-use crate::arrange::{self, Effect};
+use crate::arrange::{self, Effect, EndPlace};
 use crate::session::CommandError;
 
 /// The size of the text of a label.
@@ -213,6 +213,65 @@ pub(crate) fn add_line(
     Ok(id)
 }
 
+/// Draws a line from one place to another, each a graphic for that end to
+/// be attached to or a point for it to lie at, with an arrowhead at its
+/// head: a line as it is drawn by hand. Returns its ID.
+pub(crate) fn draw_line(
+    canvas: &mut Canvas,
+    index: usize,
+    tail: EndPlace,
+    head: EndPlace,
+) -> Result<i64, CommandError> {
+    let mut points = Vec::new();
+    let mut joins = Vec::new();
+    for end in [tail, head] {
+        match end {
+            EndPlace::Free(point) => {
+                if !(point.x.is_finite() && point.y.is_finite()) {
+                    return Err(CommandError::BadValue("a place must be two numbers".into()));
+                }
+                points.push(point);
+                joins.push(None);
+            }
+            EndPlace::On(id) => {
+                points.push(arrange::joint(canvas, index, id)?);
+                joins.push(Some(Connection::to(id)));
+            }
+        }
+    }
+    if let (EndPlace::On(from), EndPlace::On(to)) = (tail, head)
+        && from == to
+    {
+        return Err(CommandError::BadValue(format!(
+            "a line cannot join graphic #{from} to itself"
+        )));
+    }
+    if joins.iter().all(Option::is_none) && points[0] == points[1] {
+        return Err(CommandError::BadValue(
+            "a line needs two points that are not the same".into(),
+        ));
+    }
+    let layer = active_layer(canvas, index)?;
+    let id = next_id(canvas);
+    let head = joins.pop().flatten();
+    let tail = joins.pop().flatten();
+    let mut graphic = Graphic::new(
+        id,
+        GraphicKind::Line(Line {
+            points,
+            tail,
+            head,
+            ..Line::default()
+        }),
+    );
+    graphic.style.fill.draws = false;
+    graphic.style.shadow.draws = false;
+    graphic.style.stroke.head_arrow = Some(DEFAULT_HEAD.to_owned());
+    put(canvas, layer, graphic);
+    arrange::settle(canvas, &BTreeSet::from([id]));
+    Ok(id)
+}
+
 /// Draws a line from one graphic to another, attached at both ends, with an
 /// arrowhead at its head and, if asked, a label at its middle. Returns the
 /// IDs made, the line first, and what followed (nothing, as yet).
@@ -223,28 +282,10 @@ pub(crate) fn connect(
     head: i64,
     label: Option<&str>,
 ) -> Result<(Vec<i64>, Vec<Effect>), CommandError> {
-    let mut centers = Vec::new();
-    for id in [tail, head] {
-        let graphic = canvas.find(id).ok_or(CommandError::NoSuchGraphic {
-            canvas: index,
-            graphic: id,
-        })?;
-        let is_label = graphic
-            .as_shape()
-            .is_some_and(|shape| shape.label_of.is_some());
-        let joinable = !is_label
-            && matches!(
-                graphic.kind,
-                GraphicKind::Shape(_) | GraphicKind::Group(_) | GraphicKind::Table(_)
-            );
-        let bounds = graphic.bounds().filter(|_| joinable).ok_or_else(|| {
-            CommandError::BadValue(format!(
-                "graphic #{id} is not something a line can join: lines join shapes, groups \
-                 and tables"
-            ))
-        })?;
-        centers.push(bounds.center());
-    }
+    let centers = vec![
+        arrange::joint(canvas, index, tail)?,
+        arrange::joint(canvas, index, head)?,
+    ];
     if tail == head {
         return Err(CommandError::BadValue(format!(
             "a line cannot join graphic #{tail} to itself"

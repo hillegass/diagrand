@@ -14,6 +14,16 @@
 //!   widget has asked for to the root of the window, but only in windows
 //!   that were there when the program started. A window made later heard no
 //!   keys, and never heard that it had come to the front.
+//!
+//! And a third thing is mended. **The program ends when it is told to.**
+//! The toolkit notes that the application wants to end and acts on the note
+//! only after the next event from a window. Told to end by something that
+//! is not from a window (Quit in the system's menu bar comes this way), it
+//! went on running until the pointer next moved over a window. The
+//! application sets a flag ([`Ended`]) that is looked at after every event.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use masonry_winit::app::{AppDriver, MasonryState, MasonryUserEvent, NewWindow};
 use xilem::masonry::app::RenderRoot;
@@ -25,11 +35,28 @@ use xilem::winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 use xilem::winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use xilem::winit::window::WindowId;
 
-/// Runs the program until its last window closes.
+/// Whether the application has said that the program is to end. The
+/// application keeps one copy and the event loop another.
+#[derive(Debug, Clone, Default)]
+pub struct Ended(Arc<AtomicBool>);
+
+impl Ended {
+    /// Says that the program is to end.
+    pub fn set(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Runs the program until its last window closes, or `ended` is set.
 pub fn run(
     event_loop: EventLoop<MasonryUserEvent>,
     windows: Vec<NewWindow>,
     driver: impl AppDriver + 'static,
+    ended: Ended,
 ) -> Result<(), EventLoopError> {
     // Whoever set up logging first keeps it.
     let _ = xilem::masonry::app::try_init_tracing();
@@ -41,6 +68,7 @@ pub fn run(
             default_property_set(),
         ),
         driver: Box::new(driver),
+        ended,
     };
     event_loop.run_app(&mut host)
 }
@@ -48,9 +76,18 @@ pub fn run(
 struct Host {
     state: MasonryState,
     driver: Box<dyn AppDriver>,
+    ended: Ended,
 }
 
 impl Host {
+    /// Stops the event loop if the application has said the program is to
+    /// end.
+    fn end_if_told(&self, event_loop: &ActiveEventLoop) {
+        if self.ended.is_set() {
+            event_loop.exit();
+        }
+    }
+
     /// Has each window send the keys nothing wanted to the widget at its
     /// root, as the toolkit does for the windows it starts with.
     fn give_keys(&mut self) {
@@ -99,6 +136,7 @@ impl ApplicationHandler<MasonryUserEvent> for Host {
             );
         }
         self.give_keys();
+        self.end_if_told(event_loop);
     }
 
     fn device_event(&mut self, event_loop: &ActiveEventLoop, device: DeviceId, event: DeviceEvent) {
@@ -112,6 +150,10 @@ impl ApplicationHandler<MasonryUserEvent> for Host {
         // A window is made when the program hears that a document has been
         // read, which comes this way.
         self.give_keys();
+        // And so does what is chosen in the system's menu bar, Quit among
+        // it, which the toolkit would not act on until a window next had
+        // something to say.
+        self.end_if_told(event_loop);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

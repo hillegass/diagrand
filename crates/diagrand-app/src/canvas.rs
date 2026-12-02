@@ -21,10 +21,12 @@ use diagrand_render::DisplayList;
 use kurbo::{Affine, Axis, Line, Point, Rect, Size, Stroke, Vec2};
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::masonry::accesskit::{Node, Role};
+use xilem::masonry::core::keyboard::Key;
 use xilem::masonry::core::{
-    AccessCtx, BrushIndex, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx,
+    AccessCtx, BrushIndex, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx, PointerButton,
     PointerButtonEvent, PointerEvent, PointerGesture, PointerScrollEvent, PointerUpdate,
-    PropertiesMut, PropertiesRef, RegisterCtx, ScrollDelta, Widget, WidgetMut, render_text,
+    PropertiesMut, PropertiesRef, RegisterCtx, ScrollDelta, TextEvent, Widget, WidgetMut,
+    render_text,
 };
 use xilem::masonry::imaging::Painter;
 use xilem::masonry::layout::{LenReq, Length};
@@ -35,7 +37,7 @@ use xilem::{Pod, ViewCtx};
 
 use crate::replay::{Extents, Images, replay};
 use crate::ruler::marks;
-use crate::select::{Down, Gesture, Handle, SelectTool};
+use crate::select::{Down, Gesture, Handle, Mode, SelectTool};
 
 /// The smallest and largest magnification: 5% and 6,400%.
 const ZOOM_RANGE: (f64, f64) = (0.05, 64.0);
@@ -137,6 +139,9 @@ pub struct DiagramWidget {
     tool: SelectTool,
     /// What the window was last told the press in hand would come to.
     trying: Option<Gesture>,
+    /// Whether the space bar is held: a drag then moves the picture,
+    /// whatever is under the pointer.
+    space: bool,
 }
 
 impl DiagramWidget {
@@ -156,6 +161,7 @@ impl DiagramWidget {
             canvas: None,
             tool: SelectTool::default(),
             trying: None,
+            space: false,
         }
     }
 
@@ -164,6 +170,18 @@ impl DiagramWidget {
         self.canvas = Some(canvas);
         self.tool.set_selection(selection);
         self
+    }
+
+    /// Puts a tool in hand.
+    pub fn with_mode(mut self, mode: Mode) -> Self {
+        self.tool.set_mode(mode);
+        self
+    }
+
+    /// Puts another tool in hand.
+    pub fn set_mode(this: &mut WidgetMut<'_, Self>, mode: Mode) {
+        this.widget.tool.set_mode(mode);
+        this.ctx.request_render();
     }
 
     /// Shows rulers along the top and the left, or takes them away.
@@ -423,21 +441,24 @@ impl Widget for DiagramWidget {
         event: &PointerEvent,
     ) {
         match event {
-            PointerEvent::Down(PointerButtonEvent { state, .. }) => {
+            PointerEvent::Down(PointerButtonEvent { state, button, .. }) => {
                 ctx.capture_pointer();
                 ctx.request_focus();
                 let at = ctx.local_position(state.position);
-                // On a graphic, the press is the tool's. On nothing, a
-                // drag moves the picture.
-                let held = self.canvas.clone().is_some_and(|canvas| {
+                // The press is the tool's: on a graphic to choose it and
+                // drag it, on nothing to drag out a box that chooses. With
+                // the space bar held, or by the middle button, or where
+                // there is nothing to choose, a drag moves the picture.
+                let hand = self.space || *button == Some(PointerButton::Auxiliary);
+                let canvas = self.canvas.clone().filter(|_| !hand);
+                let held = canvas.is_some_and(|canvas| {
                     let point = self.view().inverse() * at;
                     let reach = REACH / self.zoom;
                     let extend = state.modifiers.shift();
                     let down = self.tool.down(&canvas, point, reach, extend, state.count);
-                    let (held, selected, asked) = match down {
-                        Down::Held { selected } => (true, selected, None),
-                        Down::Missed { selected } => (false, selected, None),
-                        Down::Asked { gesture, selected } => (true, selected, Some(gesture)),
+                    let (selected, asked) = match down {
+                        Down::Held { selected } => (selected, None),
+                        Down::Asked { gesture, selected } => (selected, Some(gesture)),
                     };
                     if let Some(selected) = selected {
                         ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
@@ -449,7 +470,7 @@ impl Widget for DiagramWidget {
                             gesture,
                         )));
                     }
-                    held
+                    true
                 });
                 self.drag = (!held).then_some((at, self.origin));
                 ctx.request_paint_only();
@@ -462,6 +483,17 @@ impl Widget for DiagramWidget {
                     // proportion.
                     let constrain = current.modifiers.shift();
                     self.tool.drag(self.view().inverse() * now, constrain);
+                    // A box being dragged out chooses as it goes, and an
+                    // end of a line finds what it is over.
+                    let banded = self
+                        .canvas
+                        .as_ref()
+                        .and_then(|canvas| self.tool.follow(canvas));
+                    if let Some(selected) = banded {
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
+                            Gesture::Select(selected),
+                        )));
+                    }
                     let trying = self.tool.trying();
                     if trying != self.trying {
                         self.trying = trying.clone();
@@ -541,6 +573,24 @@ impl Widget for DiagramWidget {
         true
     }
 
+    fn on_text_event(
+        &mut self,
+        _ctx: &mut EventCtx<'_>,
+        _props: &mut PropertiesMut<'_>,
+        event: &TextEvent,
+    ) {
+        // The space bar, held, makes a drag move the picture. The key is
+        // left for whatever else may want it.
+        match event {
+            TextEvent::Keyboard(key) if key.key == Key::Character(" ".into()) => {
+                self.space = key.state.is_down();
+            }
+            // A key let go while another window was in front is not heard.
+            TextEvent::WindowFocusChange(false) => self.space = false,
+            _ => {}
+        }
+    }
+
     fn register_children(&mut self, _ctx: &mut RegisterCtx<'_>) {}
 
     fn measure(
@@ -614,6 +664,17 @@ impl Widget for DiagramWidget {
                 painter.fill_rect(square, Color::WHITE);
                 painter.stroke(square, &Stroke::new(1.0), accent).draw();
             }
+            // What an end of a line being dragged would be attached to.
+            if let Some(target) = &overlay.target {
+                let on_screen = view.transform_rect_bbox(Rect::from(*target));
+                painter.stroke(on_screen, &Stroke::new(3.0), accent).draw();
+            }
+            // The box being dragged out to choose by.
+            if let Some(band) = &overlay.band {
+                let on_screen = view.transform_rect_bbox(Rect::from(*band));
+                painter.fill_rect(on_screen, accent.with_alpha(0.12));
+                painter.stroke(on_screen, &Stroke::new(1.0), accent).draw();
+            }
         }
         if let Some(scale) = self.rulers {
             self.paint_rulers(ctx, painter, scale);
@@ -654,6 +715,7 @@ where
         rulers: None,
         page: 0,
         editing: None,
+        mode: Mode::Select,
         on_gesture: None,
         on_zoom,
         phantom: PhantomData,
@@ -671,6 +733,8 @@ pub struct Diagram<State, Action, F> {
     /// Which picture this is of several: a picture of another page is
     /// fitted to the widget, and another picture of the same one is not.
     page: usize,
+    /// The tool in hand.
+    mode: Mode,
     /// The canvas the picture is of and what is selected on it, if what is
     /// on it may be chosen and moved.
     editing: Option<(Arc<Canvas>, Vec<i64>)>,
@@ -683,6 +747,12 @@ impl<State, Action, F> Diagram<State, Action, F> {
     /// Shows rulers along the top and the left, measuring in a unit.
     pub fn rulers(mut self, rulers: Option<RulerScale>) -> Self {
         self.rulers = rulers;
+        self
+    }
+
+    /// Says which tool is in hand.
+    pub fn mode(mut self, mode: Mode) -> Self {
+        self.mode = mode;
         self
     }
 
@@ -721,7 +791,9 @@ where
     fn build(&self, ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
         (
             ctx.with_action_widget(|ctx| {
-                let mut widget = DiagramWidget::new(self.list.clone()).with_rulers(self.rulers);
+                let mut widget = DiagramWidget::new(self.list.clone())
+                    .with_rulers(self.rulers)
+                    .with_mode(self.mode);
                 if let Some((canvas, selection)) = &self.editing {
                     widget = widget.with_editing(canvas.clone(), selection.clone());
                 }
@@ -741,6 +813,9 @@ where
     ) {
         if prev.rulers != self.rulers {
             DiagramWidget::set_rulers(&mut element, self.rulers);
+        }
+        if prev.mode != self.mode {
+            DiagramWidget::set_mode(&mut element, self.mode);
         }
         if !Arc::ptr_eq(&prev.list, &self.list) {
             DiagramWidget::set_picture(&mut element, self.list.clone(), prev.page != self.page);
@@ -964,14 +1039,112 @@ mod tests {
         assert!(found, "no box was drawn at {edge:?}");
         // The picture itself did not move.
         assert_eq!(view_of(&mut harness).1, view);
+    }
 
-        // A drag that starts on nothing still moves the picture.
-        let empty = view * Point::new(600.0, 500.0);
-        harness.mouse_move(empty);
+    #[test]
+    fn dragging_from_nothing_draws_a_box_and_chooses_what_it_touches() {
+        use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent};
+
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        gestures(&mut harness);
+        // From above and left of the circle #1, at (100,40) 80×80, into
+        // the middle of it.
+        let (from, to) = (Point::new(70.0, 30.0), Point::new(140.0, 115.0));
+        harness.mouse_move(view * from);
         harness.mouse_button_press(None);
-        harness.mouse_move(empty + Vec2::new(30.0, 10.0));
+        harness.mouse_move(view * Point::new(95.0, 60.0));
+        assert_eq!(gestures(&mut harness), [], "it touches nothing yet");
+        harness.mouse_move(view * to);
+        assert_eq!(gestures(&mut harness), [Gesture::Select(vec![1])]);
+        // The box is drawn: its edge shows where no shape is.
+        let picture = harness.render();
+        let edge = view * Point::new(70.0, 110.0);
+        let found = (-1..=1).any(|across| {
+            accented(
+                picture
+                    .get_pixel((edge.x as i32 + across) as u32, edge.y as u32)
+                    .0,
+            )
+        });
+        assert!(found, "no box was drawn at {edge:?}");
         harness.mouse_button_release(None);
-        assert_ne!(view_of(&mut harness).1, view);
+        assert_eq!(gestures(&mut harness), [], "letting go changes nothing");
+        // The picture did not move.
+        assert_eq!(view_of(&mut harness).1, view);
+
+        // By the middle button a drag moves the picture instead.
+        harness.mouse_move(view * from);
+        harness.mouse_button_press(Some(PointerButton::Auxiliary));
+        harness.mouse_move(view * from + Vec2::new(30.0, 10.0));
+        harness.mouse_button_release(Some(PointerButton::Auxiliary));
+        let moved = view_of(&mut harness).1;
+        assert_ne!(moved, view);
+        // And so it does with the space bar held, even from on a shape.
+        let space = |state| {
+            TextEvent::Keyboard(KeyboardEvent {
+                state,
+                key: Key::Character(" ".into()),
+                ..KeyboardEvent::default()
+            })
+        };
+        harness.process_text_event(space(KeyState::Down));
+        let on_start = moved * START_AT;
+        harness.mouse_move(on_start);
+        harness.mouse_button_press(None);
+        harness.mouse_move(on_start + Vec2::new(-20.0, 5.0));
+        harness.mouse_button_release(None);
+        harness.process_text_event(space(KeyState::Up));
+        assert_ne!(view_of(&mut harness).1, moved);
+        assert_eq!(gestures(&mut harness), [], "and chooses nothing");
+        // With the bar let go, the press is the tool's again.
+        let on_start = view_of(&mut harness).1 * START_AT;
+        harness.mouse_move(on_start);
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        assert_eq!(gestures(&mut harness), []);
+    }
+
+    #[test]
+    fn with_a_drawing_tool_in_hand_a_drag_draws() {
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_mode(&mut widget, Mode::Shape);
+        });
+        gestures(&mut harness);
+        // A box dragged out where there is nothing: the canvas snaps to a
+        // grid of 10 points, so its corners are on the grid.
+        harness.mouse_move(view * Point::new(502.0, 398.0));
+        harness.mouse_button_press(None);
+        harness.mouse_move(view * Point::new(588.0, 462.0));
+        harness.mouse_button_release(None);
+        let shape = Gesture::AddShape {
+            bounds: diagrand_model::Rect::new(500.0, 400.0, 90.0, 60.0),
+        };
+        assert_eq!(
+            reports(&mut harness),
+            [Report::Trying(Some(shape.clone())), Report::Done(shape)]
+        );
+        // The picture did not move, and nothing was chosen.
+        assert_eq!(view_of(&mut harness).1, view);
+
+        // The line tool, from on the circle #1 to on the diamond #2.
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_mode(&mut widget, Mode::Line);
+        });
+        harness.mouse_move(view * START_AT);
+        harness.mouse_button_press(None);
+        harness.mouse_move(view * Point::new(140.0, 220.0));
+        harness.mouse_button_release(None);
+        use diagrand_engine::session::EndPlace;
+        assert_eq!(
+            gestures(&mut harness),
+            [Gesture::AddLine {
+                tail: EndPlace::On(1),
+                head: EndPlace::On(2)
+            }]
+        );
     }
 
     #[test]

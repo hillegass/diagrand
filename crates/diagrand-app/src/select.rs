@@ -1,5 +1,5 @@
-//! The selection tool: choosing graphics by pointing at them, moving them
-//! by dragging, resizing one by its handles, moving the points of a line,
+//! The selection tool: choosing graphics by pointing at them or by dragging
+//! a box round them, moving them by dragging, resizing one by its handles, moving the points of a line,
 //! and sliding a label along its line.
 //!
 //! This is plain logic with nothing of the toolkit in it. The canvas widget
@@ -15,7 +15,8 @@
 //! dragged the window gives the canvas as it would be, so the boxes and the
 //! picture agree.
 
-use diagrand_engine::hit::{hit, label_place};
+use diagrand_engine::hit::{hit, hits, label_place, touched};
+use diagrand_engine::session::EndPlace;
 use diagrand_geom::{Frame, route};
 use diagrand_model::{BezPath, Canvas, Graphic, GraphicKind, Point, Rect, Vec2};
 
@@ -33,9 +34,30 @@ pub enum Gesture {
     MovePoint { line: i64, point: usize, to: Point },
     /// A line is to have one more point to pass through, at a place.
     AddPoint { line: i64, at: Point },
+    /// An end of a line, its head or else its tail, was dragged onto a
+    /// graphic, to be attached to it, or to a place where there is none,
+    /// to be attached to nothing.
+    SetEnd { line: i64, head: bool, to: EndPlace },
     /// A label was slid along its line to a place on it: 0 at the line's
     /// tail, 1 at its head.
     SlideLabel { label: i64, position: f64 },
+    /// A shape was drawn: a box dragged out with the shape tool.
+    AddShape { bounds: Rect },
+    /// A line was drawn with the line tool, from one place to another:
+    /// each a graphic to be attached to, or a point.
+    AddLine { tail: EndPlace, head: EndPlace },
+}
+
+/// What the pointer does: which tool is in hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// Choosing, moving and resizing what is there.
+    #[default]
+    Select,
+    /// Drawing a shape, by dragging out its box.
+    Shape,
+    /// Drawing a line, by dragging from where it starts to where it ends.
+    Line,
 }
 
 /// One of the eight places a selected graphic is resized from: which of its
@@ -126,7 +148,15 @@ enum Press {
     Moving {
         graphics: Vec<i64>,
         drop: Option<i64>,
+        /// The top left corner of the graphic that was pointed at, which
+        /// is what lands on the grid where the canvas has things snap.
+        anchor: Option<Point>,
     },
+    /// Dragging out the box of a new shape.
+    Boxing,
+    /// Drawing a new line from a place. `over` is what the pointer is
+    /// over that its head could be attached to.
+    Lining { from: EndPlace, over: Option<i64> },
     /// Sliding a label along its line. `along` is the line as it shows, in
     /// straight pieces, and `was` where on it the label sat.
     Sliding {
@@ -140,20 +170,30 @@ enum Press {
         handle: Handle,
         bounds: Rect,
     },
-    /// Dragging a point of the one line selected.
+    /// Dragging a point of the one line selected that is not an end.
     Pointing { line: i64, point: usize, was: Point },
+    /// Dragging an end of the one line selected: its head, or else its
+    /// tail. `over` is what the pointer is over that the end could be
+    /// attached to.
+    Ending {
+        line: i64,
+        head: bool,
+        over: Option<i64>,
+    },
+    /// Dragging a box out from a place where there was nothing, to choose
+    /// whatever it touches. `had` is what was selected before and is kept:
+    /// nothing, unless the adding key was held.
+    Banding { had: Vec<i64> },
 }
 
 /// What came of the pointer going down.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Down {
-    /// It went down on something, which the tool now holds. `selected` is
-    /// the new selection if that changed it.
+    /// The tool now holds the pointer: it went down on something, or on
+    /// nothing, from where a drag draws a box to choose by. `selected` is
+    /// the new selection if that changed it; on nothing, without the
+    /// adding key, it is empty.
     Held { selected: Option<Vec<i64>> },
-    /// It went down on nothing. `selected` is the new, empty selection if
-    /// there was one to lose. What a drag from here does is not the tool's
-    /// affair.
-    Missed { selected: Option<Vec<i64>> },
     /// It went down a second time on a line, which is to have a point
     /// added where it was pointed at. `selected` is as for `Held`.
     Asked {
@@ -175,6 +215,11 @@ pub struct Overlay {
     pub lines: Vec<BezPath>,
     /// The points of the one line selected that can be dragged.
     pub points: Vec<Point>,
+    /// The box being dragged out to choose by.
+    pub band: Option<Rect>,
+    /// The box of what an end of a line being dragged would be attached
+    /// to if it were let go now.
+    pub target: Option<Rect>,
 }
 
 /// The selection tool.
@@ -189,6 +234,11 @@ pub struct SelectTool {
     constrain: bool,
     /// How far the pointer must go before a press is a drag, in points.
     slack: f64,
+    /// Which tool is in hand.
+    mode: Mode,
+    /// How far apart the lines of the grid are, if the canvas has things
+    /// snap to it: as it was when the pointer went down.
+    grid: Option<f64>,
 }
 
 impl Default for SelectTool {
@@ -200,6 +250,8 @@ impl Default for SelectTool {
             to: Point::ZERO,
             constrain: false,
             slack: 0.0,
+            mode: Mode::Select,
+            grid: None,
         }
     }
 }
@@ -215,21 +267,43 @@ fn sizable(graphic: &Graphic) -> bool {
     }
 }
 
-/// The points of a line that can be dragged, each with its number: the
-/// points it passes through, and an end that is attached to nothing.
-fn vertices(graphic: &Graphic) -> Vec<(usize, Point)> {
+/// The points of a line that can be dragged, each with its number and
+/// where it is caught at: the points it passes through, and its two ends.
+/// An end that is attached is caught where the line meets what it is
+/// attached to, which is where it shows, and not at the middle of that,
+/// where it is aimed.
+fn vertices(graphic: &Graphic, canvas: &Canvas) -> Vec<(usize, Point)> {
     let Some(line) = graphic.as_line() else {
         return Vec::new();
     };
     let last = line.points.len().saturating_sub(1);
+    let shown = route(graphic, canvas).map(|routed| pieces(&routed.between));
+    let shown = shown.as_deref().unwrap_or(&[]);
     line.points
         .iter()
         .copied()
         .enumerate()
-        .filter(|(index, _)| {
-            !((*index == 0 && line.tail.is_some()) || (*index == last && line.head.is_some()))
+        .map(|(index, at)| {
+            let meets = if index == 0 && line.tail.is_some() {
+                shown.first()
+            } else if index == last && line.head.is_some() {
+                shown.last()
+            } else {
+                None
+            };
+            (index, meets.copied().unwrap_or(at))
         })
         .collect()
+}
+
+/// Whether a line can be attached to a graphic: a shape that is not a
+/// label, a group or a table.
+fn joinable(graphic: &Graphic) -> bool {
+    match &graphic.kind {
+        GraphicKind::Shape(shape) => shape.label_of.is_none(),
+        GraphicKind::Group(_) | GraphicKind::Table(_) => true,
+        _ => false,
+    }
 }
 
 fn label_line(graphic: &Graphic) -> Option<i64> {
@@ -270,6 +344,15 @@ fn share_along(along: &[Point], point: Point) -> f64 {
     if total > 0.0 { nearest.1 / total } else { 0.0 }
 }
 
+/// A number brought to the nearest line of a grid, or with no grid to the
+/// nearest whole point.
+fn settled(value: f64, grid: Option<f64>) -> f64 {
+    match grid {
+        Some(spacing) => (value / spacing).round() * spacing,
+        None => value.round(),
+    }
+}
+
 /// A distance in whole points. Things dragged by hand land on whole
 /// numbers, which is where someone would have put them.
 fn whole(by: Vec2) -> Vec2 {
@@ -295,6 +378,28 @@ impl SelectTool {
     /// progress goes on.
     pub fn set_selection(&mut self, selection: Vec<i64>) {
         self.selection = selection;
+    }
+
+    /// Takes another tool in hand. A press in progress is given up.
+    pub fn set_mode(&mut self, mode: Mode) {
+        if mode != self.mode {
+            self.mode = mode;
+            self.press = Press::Idle;
+        }
+    }
+
+    /// A place brought to the grid, if things snap to it, and otherwise to
+    /// whole points.
+    fn snapped(&self, point: Point) -> Point {
+        Point::new(settled(point.x, self.grid), settled(point.y, self.grid))
+    }
+
+    /// What a line could be attached to at a place, if anything: the
+    /// frontmost shape, group or table there, leaving out `but`.
+    fn joint_at(canvas: &Canvas, point: Point, but: &[i64]) -> Option<i64> {
+        hits(canvas, point, 0.0, false)
+            .into_iter()
+            .find(|id| !but.contains(id) && canvas.find(*id).is_some_and(joinable))
     }
 
     /// Whether the tool holds the pointer.
@@ -333,20 +438,54 @@ impl SelectTool {
         self.from = point;
         self.to = point;
         self.constrain = false;
+        self.grid = canvas
+            .grid
+            .snaps
+            .then_some(canvas.grid.spacing)
+            .flatten()
+            .filter(|spacing| spacing.is_finite() && *spacing > 0.0);
+        // A tool that draws takes the press wherever it lands.
+        match self.mode {
+            Mode::Select => {}
+            Mode::Shape => {
+                self.press = Press::Boxing;
+                return Down::Held { selected: None };
+            }
+            Mode::Line => {
+                let from = match Self::joint_at(canvas, point, &[]) {
+                    Some(target) => EndPlace::On(target),
+                    None => EndPlace::Free(self.snapped(point)),
+                };
+                self.press = Press::Lining { from, over: None };
+                return Down::Held { selected: None };
+            }
+        }
         // What lies over the picture comes first: a point of the line
         // selected, or a handle of the shape selected.
         if let Some(line) = self.only(canvas) {
-            let nearest = vertices(line)
+            let points = vertices(line, canvas);
+            let last = points.len().saturating_sub(1);
+            let nearest = points
                 .into_iter()
                 .map(|(index, at)| (at.distance(point), index, at))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((distance, index, was)) = nearest
                 && distance <= reach
             {
-                self.press = Press::Pointing {
-                    line: line.id,
-                    point: index,
-                    was,
+                // An end can be put on a shape, or taken off one; a point
+                // on the way is only moved.
+                self.press = if index == 0 || index == last {
+                    Press::Ending {
+                        line: line.id,
+                        head: index == last,
+                        over: None,
+                    }
+                } else {
+                    Press::Pointing {
+                        line: line.id,
+                        point: index,
+                        was,
+                    }
                 };
                 return Down::Held { selected: None };
             }
@@ -368,12 +507,16 @@ impl SelectTool {
             }
         }
         let Some(id) = hit(canvas, point, reach) else {
-            self.press = Press::Idle;
+            // On nothing: what was selected goes, unless the adding key
+            // is held, and a drag from here draws a box to choose by.
             let selected = (!extend && !self.selection.is_empty()).then(|| {
                 self.selection.clear();
                 Vec::new()
             });
-            return Down::Missed { selected };
+            self.press = Press::Banding {
+                had: self.selection.clone(),
+            };
+            return Down::Held { selected };
         };
         let was = self.selection.clone();
         // A double click on a line gives it a point there, to drag by.
@@ -429,6 +572,10 @@ impl SelectTool {
                 .filter(|other| line_of(*other).is_none())
                 .collect(),
             drop,
+            anchor: canvas
+                .find(id)
+                .and_then(Graphic::bounds)
+                .map(|bounds| Point::new(bounds.x, bounds.y)),
         });
         Down::Held {
             selected: (self.selection != was).then(|| self.selection.clone()),
@@ -444,6 +591,77 @@ impl SelectTool {
         }
     }
 
+    /// The box dragged out so far, if one is being dragged.
+    fn band(&self) -> Option<Rect> {
+        let by = self.dragged()?;
+        matches!(self.press, Press::Banding { .. }).then(|| {
+            Rect::new(
+                self.from.x.min(self.to.x),
+                self.from.y.min(self.to.y),
+                by.x.abs(),
+                by.y.abs(),
+            )
+        })
+    }
+
+    /// Looks at the canvas for what the drag has come to, which is to be
+    /// done after each [`drag`](Self::drag). For an end of a line it finds
+    /// what the pointer is over that the end could be attached to. For a
+    /// box being dragged out it chooses what the box touches, with what
+    /// was kept from before, and returns the selection if that changed it.
+    pub fn follow(&mut self, canvas: &Canvas) -> Option<Vec<i64>> {
+        if let Press::Ending { line, head, .. } = self.press {
+            // Not the line itself, which is under the pointer too, and not
+            // what its other end is on: a line does not join a thing to
+            // itself.
+            let far = canvas
+                .find(line)
+                .and_then(Graphic::as_line)
+                .and_then(|ends| {
+                    let other = if head { &ends.tail } else { &ends.head };
+                    other.as_ref().map(|connection| connection.target)
+                });
+            let but = [Some(line), far].into_iter().flatten().collect::<Vec<_>>();
+            let found = self
+                .dragged()
+                .and_then(|_| Self::joint_at(canvas, self.to, &but));
+            if let Press::Ending { over, .. } = &mut self.press {
+                *over = found;
+            }
+            return None;
+        }
+        if let Press::Lining { from, .. } = self.press {
+            // Not what it starts on: a line does not join a thing to
+            // itself.
+            let but = match from {
+                EndPlace::On(target) => vec![target],
+                EndPlace::Free(_) => Vec::new(),
+            };
+            let found = self
+                .dragged()
+                .and_then(|_| Self::joint_at(canvas, self.to, &but));
+            if let Press::Lining { over, .. } = &mut self.press {
+                *over = found;
+            }
+            return None;
+        }
+        let Press::Banding { had } = &self.press else {
+            return None;
+        };
+        let mut chosen = had.clone();
+        if let Some(band) = self.band() {
+            for id in touched(canvas, &band) {
+                if !chosen.contains(&id) {
+                    chosen.push(id);
+                }
+            }
+        }
+        (chosen != self.selection).then(|| {
+            self.selection = chosen.clone();
+            chosen
+        })
+    }
+
     /// How far the drag has gone, once it has gone far enough to count.
     fn dragged(&self) -> Option<Vec2> {
         let by = self.to - self.from;
@@ -456,10 +674,25 @@ impl SelectTool {
     pub fn trying(&self) -> Option<Gesture> {
         let by = self.dragged()?;
         match &self.press {
-            Press::Idle => None,
-            Press::Moving { graphics, .. } => {
+            // A box chooses; it changes nothing in the document.
+            Press::Idle | Press::Banding { .. } => None,
+            Press::Moving {
+                graphics, anchor, ..
+            } => {
                 // Straight across or straight down, with the key held.
-                let by = whole(if self.constrain { straight(by) } else { by });
+                let by = if self.constrain { straight(by) } else { by };
+                // Where things snap to the grid, what was pointed at lands
+                // on it; the way it is not moving, it stays as it is.
+                let by = match (self.grid, anchor) {
+                    (Some(_), Some(anchor)) => {
+                        let lands = self.snapped(*anchor + by) - *anchor;
+                        Vec2::new(
+                            if by.x == 0.0 { 0.0 } else { lands.x },
+                            if by.y == 0.0 { 0.0 } else { lands.y },
+                        )
+                    }
+                    _ => whole(by),
+                };
                 (by != Vec2::ZERO && !graphics.is_empty()).then(|| Gesture::Move {
                     graphics: graphics.clone(),
                     by,
@@ -480,12 +713,20 @@ impl SelectTool {
                 bounds,
             } => {
                 let pulled = handle.pulled(bounds, by, self.constrain);
-                // To whole points, as a move is.
+                // To whole points, as a move is; or, where things snap to
+                // the grid, the edges that are dragged go to its lines. A
+                // shape kept in proportion cannot have both, and is.
+                let grid = self.grid.filter(|_| !self.constrain);
+                let edge = |value: f64, dragged: bool| settled(value, grid.filter(|_| dragged));
+                let left = edge(pulled.x, handle.across < 0);
+                let top = edge(pulled.y, handle.down < 0);
+                let right = edge(pulled.max_x(), handle.across > 0);
+                let bottom = edge(pulled.max_y(), handle.down > 0);
                 let pulled = Rect::new(
-                    pulled.x.round(),
-                    pulled.y.round(),
-                    pulled.width.round().max(1.0),
-                    pulled.height.round().max(1.0),
+                    left.min(right - 1.0),
+                    top.min(bottom - 1.0),
+                    (right - left).max(1.0),
+                    (bottom - top).max(1.0),
                 );
                 (pulled != *bounds).then_some(Gesture::Resize {
                     graphic: *graphic,
@@ -493,12 +734,44 @@ impl SelectTool {
                 })
             }
             Press::Pointing { line, point, was } => {
-                let by = whole(if self.constrain { straight(by) } else { by });
-                (by != Vec2::ZERO).then(|| Gesture::MovePoint {
+                let by = if self.constrain { straight(by) } else { by };
+                let to = match self.grid {
+                    Some(_) => self.snapped(*was + by),
+                    None => *was + whole(by),
+                };
+                (to != *was).then_some(Gesture::MovePoint {
                     line: *line,
                     point: *point,
-                    to: *was + by,
+                    to,
                 })
+            }
+            // Onto what the pointer is over, or else to where it is.
+            Press::Ending { line, head, over } => Some(Gesture::SetEnd {
+                line: *line,
+                head: *head,
+                to: match over {
+                    Some(target) => EndPlace::On(*target),
+                    None => EndPlace::Free(self.snapped(self.to)),
+                },
+            }),
+            // A box from where the pointer went down to where it is.
+            Press::Boxing => {
+                let (from, to) = (self.snapped(self.from), self.snapped(self.to));
+                let bounds = Rect::new(
+                    from.x.min(to.x),
+                    from.y.min(to.y),
+                    (to.x - from.x).abs(),
+                    (to.y - from.y).abs(),
+                );
+                (bounds.width >= 1.0 && bounds.height >= 1.0)
+                    .then_some(Gesture::AddShape { bounds })
+            }
+            Press::Lining { from, over } => {
+                let head = match over {
+                    Some(target) => EndPlace::On(*target),
+                    None => EndPlace::Free(self.snapped(self.to)),
+                };
+                (head != *from).then_some(Gesture::AddLine { tail: *from, head })
             }
         }
     }
@@ -551,11 +824,27 @@ impl SelectTool {
             }
         }
         if let Some(only) = self.only(canvas) {
-            overlay.points = vertices(only).into_iter().map(|(_, at)| at).collect();
+            overlay.points = vertices(only, canvas)
+                .into_iter()
+                .map(|(_, at)| at)
+                .collect();
         }
         // While it is being moved, a shape has no handles to catch at.
         if !matches!(self.press, Press::Moving { .. }) || self.dragged().is_none() {
             overlay.handles = self.resizable(canvas).map(|(_, bounds)| bounds);
+        }
+        overlay.band = self.band();
+        if let Press::Ending {
+            over: Some(target), ..
+        }
+        | Press::Lining {
+            over: Some(target), ..
+        } = self.press
+        {
+            overlay.target = canvas
+                .find(target)
+                .and_then(Frame::of)
+                .map(|frame| frame.extent());
         }
         overlay
     }
@@ -573,7 +862,19 @@ mod tests {
     /// The first canvas of the flow document: `#1` a circle at (100,40)
     /// 80×80, `#2` a diamond at (80,180) 120×80, `#3` at (60,330) 160×60,
     /// the group `#12` at (300,190), lines `#5` to `#7` and their labels.
+    ///
+    /// The canvas has things snap to its grid of 10 points. That is turned
+    /// off here, so that these tests are of where the pointer went;
+    /// [`snapping`] gives the document as it is.
     fn flow() -> Document {
+        let mut document = snapping();
+        std::sync::Arc::make_mut(&mut document.canvases[0])
+            .grid
+            .snaps = false;
+        document
+    }
+
+    fn snapping() -> Document {
         let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
         Document::from_plist(&file.data).unwrap().document
     }
@@ -627,15 +928,17 @@ mod tests {
         // Nothing there: the selection goes, unless the key is held.
         assert_eq!(
             tool.down(canvas, NOWHERE, 4.0, true, 1),
-            Down::Missed { selected: None }
+            Down::Held { selected: None }
         );
+        assert_eq!(tool.up(), None);
         assert_eq!(tool.selection(), [1]);
         assert_eq!(
             tool.down(canvas, NOWHERE, 4.0, false, 1),
-            Down::Missed {
+            Down::Held {
                 selected: Some(vec![])
             }
         );
+        assert_eq!(tool.up(), None);
         assert!(!tool.is_pressed());
         // A group is chosen whole, and a label is itself.
         tool.down(canvas, Point::new(380.0, 220.0), 4.0, false, 1);
@@ -648,6 +951,205 @@ mod tests {
         tool.down(canvas, on_label, 2.0, false, 1);
         tool.up();
         assert_eq!(tool.selection(), [9]);
+    }
+
+    #[test]
+    fn dragging_from_nothing_draws_a_box_that_chooses_what_it_touches() {
+        let document = flow();
+        let canvas = &document.canvases[0];
+        let mut tool = SelectTool::default();
+        // From above and left of the circle #1, at (100,40) 80×80.
+        tool.down(canvas, Point::new(70.0, 30.0), 4.0, false, 1);
+        assert!(tool.is_pressed());
+        assert_eq!(tool.overlay(canvas).band, None, "no box before a drag");
+        // Not yet as far as the circle, though inside the corner of the
+        // circle's own box: nothing is chosen.
+        tool.drag(Point::new(105.0, 45.0), false);
+        assert_eq!(tool.follow(canvas), None);
+        assert_eq!(
+            tool.overlay(canvas).band,
+            Some(Rect::new(70.0, 30.0, 35.0, 15.0))
+        );
+        // Into the circle, without going round it: it is chosen, and said
+        // once.
+        tool.drag(Point::new(150.0, 100.0), false);
+        assert_eq!(tool.follow(canvas), Some(vec![1]));
+        assert_eq!(tool.follow(canvas), None);
+        // On down into the diamond #2, across the line #5 between them.
+        tool.drag(Point::new(150.0, 200.0), false);
+        assert_eq!(tool.follow(canvas), Some(vec![1, 2, 5]));
+        // Drawn back, what it no longer touches is let go.
+        tool.drag(Point::new(150.0, 100.0), false);
+        assert_eq!(tool.follow(canvas), Some(vec![1]));
+        // A box changes nothing in the document, and is gone when the
+        // pointer is let go; what it chose stays chosen.
+        assert_eq!(tool.trying(), None);
+        assert_eq!(tool.up(), None);
+        assert_eq!(tool.overlay(canvas).band, None);
+        assert_eq!(tool.selection(), [1]);
+
+        // With the adding key, what was chosen before is kept, whichever
+        // way the box is dragged: here up and to the left, into #3.
+        tool.down(canvas, Point::new(230.0, 400.0), 4.0, true, 1);
+        tool.drag(Point::new(210.0, 380.0), true);
+        assert_eq!(tool.follow(canvas), Some(vec![1, 3]));
+        tool.drag(Point::new(232.0, 401.0), true);
+        assert_eq!(tool.follow(canvas), Some(vec![1]));
+        tool.up();
+        assert_eq!(tool.selection(), [1]);
+        // Given up, the press is over.
+        tool.down(canvas, NOWHERE, 4.0, false, 1);
+        tool.cancel();
+        assert!(!tool.is_pressed());
+    }
+
+    #[test]
+    fn where_the_canvas_snaps_what_is_dragged_lands_on_the_grid() {
+        let document = snapping();
+        let canvas = &document.canvases[0];
+        let mut tool = SelectTool::default();
+        // The circle #1 is at (100,40): moved, its corner lands on a line
+        // of the grid, every 10 points.
+        tool.down(canvas, ON_START, 4.0, false, 1);
+        tool.drag(ON_START + Vec2::new(33.0, -13.4), false);
+        let moved = |x, y| {
+            Some(Gesture::Move {
+                graphics: vec![1],
+                by: Vec2::new(x, y),
+            })
+        };
+        assert_eq!(tool.trying(), moved(30.0, -10.0));
+        // Too little to reach the next line, it does not move at all.
+        tool.drag(ON_START + Vec2::new(4.0, 4.9), false);
+        assert_eq!(tool.trying(), None);
+        // Kept straight, it does not shift the other way to find a line.
+        tool.drag(ON_START + Vec2::new(36.0, 9.0), true);
+        assert_eq!(tool.up(), moved(40.0, 0.0));
+
+        // A handle takes its edges to the grid and leaves the others: the
+        // bottom right corner of #3, at (60,330) 160×60.
+        tool.down(canvas, Point::new(140.0, 360.0), 4.0, false, 1);
+        tool.up();
+        tool.down(canvas, Point::new(220.0, 390.0), 4.0, false, 1);
+        tool.drag(Point::new(257.0, 404.0), false);
+        assert_eq!(
+            tool.up(),
+            Some(Gesture::Resize {
+                graphic: 3,
+                bounds: Rect::new(60.0, 330.0, 200.0, 70.0)
+            })
+        );
+        // An end of a line let go where there is nothing lands on the grid
+        // too: the head of #5.
+        tool.down(canvas, Point::new(140.0, 150.0), 4.0, false, 1);
+        tool.up();
+        tool.down(canvas, Point::new(140.0, 180.0), 4.0, false, 1);
+        tool.drag(Point::new(403.0, 447.0), false);
+        tool.follow(canvas);
+        assert_eq!(
+            tool.up(),
+            Some(Gesture::SetEnd {
+                line: 5,
+                head: true,
+                to: EndPlace::Free(Point::new(400.0, 450.0))
+            })
+        );
+    }
+
+    #[test]
+    fn the_shape_tool_drags_out_the_box_of_a_new_shape() {
+        let document = flow();
+        let canvas = &document.canvases[0];
+        let mut tool = SelectTool::default();
+        tool.set_selection(vec![1]);
+        tool.set_mode(Mode::Shape);
+        // Even on a shape, the press draws: it does not choose or move.
+        assert_eq!(
+            tool.down(canvas, ON_START, 4.0, false, 1),
+            Down::Held { selected: None }
+        );
+        assert_eq!(tool.trying(), None);
+        // Up and to the left as well as down and to the right.
+        tool.drag(ON_START + Vec2::new(-60.4, -30.2), false);
+        assert_eq!(
+            tool.trying(),
+            Some(Gesture::AddShape {
+                bounds: Rect::new(80.0, 50.0, 60.0, 30.0)
+            })
+        );
+        tool.drag(ON_START + Vec2::new(100.0, 50.0), false);
+        assert_eq!(
+            tool.up(),
+            Some(Gesture::AddShape {
+                bounds: Rect::new(140.0, 80.0, 100.0, 50.0)
+            })
+        );
+        // A press with no drag draws nothing, and nor does a box with no
+        // width.
+        tool.down(canvas, NOWHERE, 4.0, false, 1);
+        assert_eq!(tool.up(), None);
+        tool.down(canvas, NOWHERE, 4.0, false, 1);
+        tool.drag(NOWHERE + Vec2::new(0.2, 50.0), false);
+        assert_eq!(tool.up(), None);
+        assert_eq!(tool.selection(), [1], "and the selection is left alone");
+
+        // Where the canvas snaps, the box's corners are on the grid.
+        let document = snapping();
+        let canvas = &document.canvases[0];
+        tool.down(canvas, Point::new(502.0, 498.0), 4.0, false, 1);
+        tool.drag(Point::new(588.0, 544.0), false);
+        assert_eq!(
+            tool.up(),
+            Some(Gesture::AddShape {
+                bounds: Rect::new(500.0, 500.0, 90.0, 40.0)
+            })
+        );
+    }
+
+    #[test]
+    fn the_line_tool_draws_from_shape_to_shape_or_place_to_place() {
+        let document = flow();
+        let canvas = &document.canvases[0];
+        let mut tool = SelectTool::default();
+        tool.set_mode(Mode::Line);
+        let line = |tail, head| Some(Gesture::AddLine { tail, head });
+        // From on the circle #1 to on #3: attached at both ends, and #3 is
+        // marked while the pointer is over it.
+        tool.down(canvas, ON_START, 4.0, false, 1);
+        tool.drag(Point::new(100.0, 360.0), false);
+        tool.follow(canvas);
+        assert_eq!(
+            tool.overlay(canvas).target,
+            Some(Rect::new(60.0, 330.0, 160.0, 60.0))
+        );
+        assert_eq!(tool.up(), line(EndPlace::On(1), EndPlace::On(3)));
+        // From a shape to where there is nothing, and from nothing to a
+        // shape.
+        tool.down(canvas, ON_START, 4.0, false, 1);
+        tool.drag(NOWHERE + Vec2::new(0.3, 0.3), false);
+        tool.follow(canvas);
+        assert_eq!(tool.overlay(canvas).target, None);
+        assert_eq!(tool.up(), line(EndPlace::On(1), EndPlace::Free(NOWHERE)));
+        tool.down(canvas, NOWHERE, 4.0, false, 1);
+        tool.drag(ON_CHECK, false);
+        tool.follow(canvas);
+        assert_eq!(tool.up(), line(EndPlace::Free(NOWHERE), EndPlace::On(2)));
+        // Dragged about inside the shape it starts on, it ends there, at
+        // a place: a line does not join a thing to itself.
+        tool.down(canvas, ON_START, 4.0, false, 1);
+        tool.drag(ON_START + Vec2::new(10.0, 10.0), false);
+        tool.follow(canvas);
+        assert_eq!(
+            tool.up(),
+            line(EndPlace::On(1), EndPlace::Free(Point::new(150.0, 90.0)))
+        );
+        // A press with no drag draws nothing.
+        tool.down(canvas, NOWHERE, 4.0, false, 1);
+        assert_eq!(tool.up(), None);
+        // Another tool in hand gives up a press in progress.
+        tool.down(canvas, NOWHERE, 4.0, false, 1);
+        tool.set_mode(Mode::Select);
+        assert!(!tool.is_pressed());
     }
 
     #[test]
@@ -908,14 +1410,88 @@ mod tests {
             })
         );
 
-        // A line attached at both ends has no point to drag: #5 joins the
-        // circle to the diamond.
+        // A line attached at both ends is caught by its ends, where it
+        // meets the shapes: #5 joins the circle to the diamond, and shows
+        // from (140,120) to (140,180).
         tool.down(canvas, Point::new(140.0, 150.0), 4.0, false, 1);
         tool.up();
         assert_eq!(tool.selection(), [5]);
         let overlay = tool.overlay(canvas);
         assert_eq!(overlay.lines.len(), 1);
-        assert!(overlay.points.is_empty() && overlay.boxes.is_empty());
+        assert!(overlay.boxes.is_empty());
+        assert_eq!(overlay.points.len(), 2);
+        assert!(overlay.points[0].distance(Point::new(140.0, 120.0)) < 0.5);
+        assert!(overlay.points[1].distance(Point::new(140.0, 180.0)) < 0.5);
+    }
+
+    #[test]
+    fn an_end_of_a_line_is_dragged_onto_a_shape_or_off_one() {
+        let document = flow();
+        let canvas = &document.canvases[0];
+        let mut tool = SelectTool::default();
+        tool.down(canvas, Point::new(140.0, 150.0), 4.0, false, 1);
+        tool.up();
+        let (tail_at, head_at) = (Point::new(140.0, 120.0), Point::new(140.0, 180.0));
+        let end = |head, to| Some(Gesture::SetEnd { line: 5, head, to });
+
+        // The head of #5, where it meets the diamond, dragged out to where
+        // there is nothing: it is let go there, at a whole point.
+        assert_eq!(
+            tool.down(canvas, head_at, 4.0, false, 1),
+            Down::Held { selected: None }
+        );
+        assert_eq!(tool.trying(), None, "not before it is dragged");
+        tool.drag(Point::new(400.3, 449.6), false);
+        assert_eq!(tool.follow(canvas), None);
+        assert_eq!(
+            tool.trying(),
+            end(true, EndPlace::Free(Point::new(400.0, 450.0)))
+        );
+        assert_eq!(tool.overlay(canvas).target, None);
+        // On over #3, at (60,330) 160×60: it would be attached to it, and
+        // the shape is marked.
+        tool.drag(Point::new(100.0, 360.0), false);
+        tool.follow(canvas);
+        assert_eq!(
+            tool.overlay(canvas).target,
+            Some(Rect::new(60.0, 330.0, 160.0, 60.0))
+        );
+        assert_eq!(tool.up(), end(true, EndPlace::On(3)));
+        assert_eq!(tool.overlay(canvas).target, None);
+
+        // The tail dragged into the diamond the head is on is not attached
+        // to it: a line does not join a thing to itself.
+        tool.down(canvas, tail_at, 4.0, false, 1);
+        tool.drag(Point::new(140.0, 220.0), false);
+        tool.follow(canvas);
+        assert_eq!(
+            tool.up(),
+            end(false, EndPlace::Free(Point::new(140.0, 220.0)))
+        );
+        // Nor is an end attached to a label or to another line: here over
+        // the label #9 on the line #6.
+        let on_label = route(canvas.find(6).unwrap(), canvas)
+            .unwrap()
+            .label_center(0.5, 0.0)
+            .unwrap();
+        tool.down(canvas, tail_at, 4.0, false, 1);
+        tool.drag(on_label, false);
+        tool.follow(canvas);
+        assert!(matches!(
+            tool.up(),
+            Some(Gesture::SetEnd {
+                to: EndPlace::Free(_),
+                ..
+            })
+        ));
+        // Dragged back over the circle it is on, it stays on it.
+        tool.down(canvas, tail_at, 4.0, false, 1);
+        tool.drag(ON_START, false);
+        tool.follow(canvas);
+        assert_eq!(tool.up(), end(false, EndPlace::On(1)));
+        // Pressed and let go, an end does nothing.
+        tool.down(canvas, head_at, 4.0, false, 1);
+        assert_eq!(tool.up(), None);
     }
 
     #[test]

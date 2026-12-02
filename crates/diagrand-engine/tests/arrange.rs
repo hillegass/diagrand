@@ -474,3 +474,84 @@ fn a_moved_document_is_written_without_stale_routes_or_picture() {
             .map(|line| logical_path(line, &session.document().canvases[0]))
     );
 }
+
+#[test]
+fn an_end_of_a_line_is_put_on_a_shape_or_let_go() {
+    use diagrand_engine::session::EndPlace;
+
+    let mut session = session("features/flow.graffle");
+    let line = |session: &Session, id: i64| {
+        session.document().canvases[0]
+            .find(id)
+            .unwrap()
+            .as_line()
+            .unwrap()
+            .clone()
+    };
+    let end = |line: i64, head: bool, to: EndPlace| Command::SetLineEnd {
+        canvas: 0,
+        line,
+        head,
+        to,
+    };
+    // #6 runs from the diamond #2 to #3, with the label #9 half way.
+    let label_before = session.document().canvases[0].find(9).unwrap().bounds();
+
+    // Its head is let go at a place: attached to nothing, and there.
+    let report = session
+        .apply(&end(6, true, EndPlace::Free(Point::new(400.0, 400.0))))
+        .unwrap();
+    assert_eq!(report.changes[0].graphic, Some(6));
+    let now = line(&session, 6);
+    assert!(now.head.is_none() && now.tail.is_some());
+    assert_eq!(now.points.last(), Some(&Point::new(400.0, 400.0)));
+    // The label went with the line.
+    let label_after = session.document().canvases[0].find(9).unwrap().bounds();
+    assert_ne!(label_before, label_after);
+
+    // Put on the circle #1, it is attached to it and aimed at its middle,
+    // and its route stops at the circle's edge.
+    session.apply(&end(6, true, EndPlace::On(1))).unwrap();
+    let now = line(&session, 6);
+    assert_eq!(now.head.as_ref().map(|head| head.target), Some(1));
+    assert_eq!(now.points.last(), Some(&Point::new(140.0, 80.0)));
+    let canvas = &session.document().canvases[0];
+    let routed = diagrand_geom::route(canvas.find(6).unwrap(), canvas).unwrap();
+    let stops = kurbo::Shape::bounding_box(&routed.between);
+    assert!((stops.y0 - 120.0).abs() < 0.5, "{stops:?}");
+    // Put there again, nothing changes; and that is no step to undo.
+    let again = session.apply(&end(6, true, EndPlace::On(1))).unwrap();
+    assert!(again.changes.is_empty());
+
+    // A line does not join a shape to itself, nor join a label or a line.
+    for to in [
+        EndPlace::On(2),
+        EndPlace::On(9),
+        EndPlace::On(5),
+        EndPlace::On(99),
+    ] {
+        assert!(session.apply(&end(6, true, to)).is_err(), "{to:?}");
+    }
+    assert!(session.apply(&end(1, true, EndPlace::On(2))).is_err());
+    assert!(
+        session
+            .apply(&end(6, false, EndPlace::Free(Point::new(f64::NAN, 0.0))))
+            .is_err()
+    );
+    // The tail can be moved the same way.
+    session.apply(&end(6, false, EndPlace::On(3))).unwrap();
+    assert_eq!(
+        line(&session, 6).tail.as_ref().map(|tail| tail.target),
+        Some(3)
+    );
+
+    // Each is a step, and undone the line is as it was.
+    assert!(session.undo() && session.undo() && session.undo());
+    assert!(!session.can_undo());
+    let back = line(&session, 6);
+    assert_eq!(back.head.as_ref().map(|head| head.target), Some(3));
+    assert_eq!(
+        session.document().canvases[0].find(9).unwrap().bounds(),
+        label_before
+    );
+}

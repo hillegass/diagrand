@@ -2,7 +2,7 @@
 //! `tests/arrange.rs` says what is on its first canvas.
 
 use diagrand_corpus::repository_document;
-use diagrand_engine::hit::{hit, hit_within, hits};
+use diagrand_engine::hit::{hit, hit_within, hits, touched};
 use diagrand_engine::session::{Command, Session};
 use diagrand_format::graffle::read_graffle_file;
 use diagrand_model::{Document, Point, Rect};
@@ -107,4 +107,44 @@ fn what_is_in_front_hides_what_is_behind_and_locked_things_are_passed_over() {
     assert_eq!(hits(legend, on_table, 0.0, true), [5]);
     // The star #6 there is turned and mirrored: its middle is still it.
     assert_eq!(hits(legend, Point::new(320.0, 80.0), 0.0, true), [6]);
+}
+
+#[test]
+fn a_box_chooses_whatever_it_touches() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    // Round everything: every top graphic, back to front, a group as one.
+    let all = touched(canvas, &Rect::new(-1000.0, -1000.0, 3000.0, 3000.0));
+    let tops: Vec<i64> = canvas
+        .layers
+        .iter()
+        .rev()
+        .flat_map(|layer| layer.graphics.iter().map(|top| top.id))
+        .collect();
+    assert_eq!(all, tops);
+    assert!(all.contains(&12) && !all.contains(&4), "a group as one");
+    assert!(all.contains(&10), "and a label as itself");
+
+    // #1 is a circle in the box (100,40) 80×80. A box round it has it,
+    // and so has one that only crosses its edge, and one wholly inside
+    // it, since it is filled.
+    assert_eq!(touched(canvas, &Rect::new(90.0, 30.0, 100.0, 85.0)), [1]);
+    assert_eq!(touched(canvas, &Rect::new(90.0, 60.0, 20.0, 20.0)), [1]);
+    assert_eq!(touched(canvas, &Rect::new(130.0, 70.0, 10.0, 10.0)), [1]);
+    // The corner of the circle's own box is not the circle.
+    assert_eq!(touched(canvas, &Rect::new(95.0, 35.0, 10.0, 10.0)), []);
+    // A box across the line #5, which runs down at x = 140 from the
+    // circle to the diamond, has the line and neither shape.
+    assert_eq!(touched(canvas, &Rect::new(130.0, 140.0, 20.0, 10.0)), [5]);
+    // And one beside the line has nothing.
+    assert_eq!(touched(canvas, &Rect::new(150.0, 140.0, 20.0, 10.0)), []);
+    // Reaching the group #12 at (300,190) by one member is reaching it.
+    assert_eq!(touched(canvas, &Rect::new(465.0, 215.0, 30.0, 10.0)), [12]);
+    // A box that is no box chooses nothing.
+    assert_eq!(touched(canvas, &Rect::new(0.0, 0.0, f64::NAN, 10.0)), []);
+
+    // What is on a locked layer is passed over, as it is when pointing:
+    // the second canvas's only layer is locked.
+    let everywhere = Rect::new(-1000.0, -1000.0, 3000.0, 3000.0);
+    assert_eq!(touched(&document.canvases[1], &everywhere), []);
 }

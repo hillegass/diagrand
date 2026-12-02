@@ -22,18 +22,29 @@ pub struct NativeMenus {
     complained: bool,
 }
 
+/// What the row that ends the program is called among the system's rows.
+const QUIT_ID: &str = "quit";
+
 impl NativeMenus {
+    /// The number given when Quit is chosen in the application's own menu.
+    /// The system's own Quit would end the program there and then; this
+    /// one asks the application, which may have documents to save first.
+    pub const QUIT: usize = usize::MAX;
+
     /// `name` is the application's, for its own menu. `on_command` is called
     /// with the number of a command when it is chosen from a menu or by its
-    /// shortcut.
+    /// shortcut, and with [`QUIT`](Self::QUIT) when the program is asked
+    /// to end.
     pub fn new(
         name: impl Into<String>,
         on_command: impl Fn(usize) + Send + Sync + 'static,
     ) -> Self {
         MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
             // Rows that are ours have a number for a name; the system's own
-            // (Quit, Hide and the rest) do not come here at all.
-            if let Ok(index) = event.id.0.parse::<usize>() {
+            // (Hide and the rest) do not come here at all.
+            if event.id.0 == QUIT_ID {
+                on_command(Self::QUIT);
+            } else if let Ok(index) = event.id.0.parse::<usize>() {
                 on_command(index);
             }
         })));
@@ -77,7 +88,12 @@ fn build(name: &str, rows: &[RowMenu]) -> muda::Result<muda::Menu> {
         &PredefinedMenuItem::hide_others(None),
         &PredefinedMenuItem::show_all(None),
         &PredefinedMenuItem::separator(),
-        &PredefinedMenuItem::quit(Some(&format!("Quit {name}"))),
+        &MenuItem::with_id(
+            QUIT_ID,
+            format!("Quit {name}"),
+            true,
+            Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
+        ),
     ])?;
     menu.append(&application)?;
 

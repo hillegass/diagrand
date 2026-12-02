@@ -16,7 +16,7 @@ use std::sync::Arc;
 use diagrand_model::{Canvas, Document, Point, Rect, Vec2};
 
 use crate::arrange::{self, Effect};
-pub use crate::arrange::{Along, Axis};
+pub use crate::arrange::{Along, Axis, EndPlace};
 use crate::create;
 use crate::properties::{self, Value};
 use crate::structure;
@@ -65,6 +65,15 @@ pub enum Command {
     /// line then bends there if the point is moved; an orthogonal line
     /// turns there.
     AddLinePoint { canvas: usize, line: i64, at: Point },
+    /// Puts one end of a line somewhere: its head, or else its tail. On a
+    /// graphic it is attached to it, and goes where that goes from then
+    /// on; at a place it is attached to nothing. Its labels follow.
+    SetLineEnd {
+        canvas: usize,
+        line: i64,
+        head: bool,
+        to: EndPlace,
+    },
     /// Gives a shape, a group or a table new bounds: a new place, a new
     /// size, or both. What is inside a group is moved and scaled with it.
     /// Lines and labels follow as for [`Command::Move`].
@@ -110,6 +119,14 @@ pub enum Command {
         canvas: usize,
         points: Vec<Point>,
         name: Option<String>,
+    },
+    /// Draws a line as it is drawn by hand, from one place to another:
+    /// each a graphic, which that end is attached to, or a point. It has
+    /// an arrowhead at its head.
+    DrawLine {
+        canvas: usize,
+        tail: EndPlace,
+        head: EndPlace,
     },
     /// Lines graphics up with the first of them, which stays where it is.
     /// Lines and labels follow as for [`Command::Move`].
@@ -448,6 +465,22 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
                 .collect();
             record(&mut report, *canvas, moved, followed);
         }
+        Command::SetLineEnd {
+            canvas,
+            line,
+            head,
+            to,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (moved, changed) = arrange::set_line_end(on, *canvas, *line, *head, *to)?;
+            // The line is said once, as having had an end put somewhere.
+            let followed = arrange::settle(on, &changed)
+                .into_iter()
+                .filter(|effect| effect.graphic != *line)
+                .collect();
+            record(&mut report, *canvas, moved, followed);
+        }
         Command::AddLinePoint { canvas, line, at } => {
             canvas_at(document, *canvas)?;
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
@@ -527,6 +560,12 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             canvas_at(document, *canvas)?;
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
             let id = create::add_text(on, *canvas, *at, *size, text, name.as_deref())?;
+            note(&mut report, *canvas, &[id], "created");
+        }
+        Command::DrawLine { canvas, tail, head } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let id = create::draw_line(on, *canvas, *tail, *head)?;
             note(&mut report, *canvas, &[id], "created");
         }
         Command::AddLine {
