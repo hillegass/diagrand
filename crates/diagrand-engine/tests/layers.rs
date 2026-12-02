@@ -1,0 +1,284 @@
+//! Layers and canvases by command. The document is
+//! `corpus/features/flow.graffle`: its first canvas has the layer "Notes"
+//! in front (layer 0 here, 1 to the command line) with the note #11 on it,
+//! and "Flow" behind with everything else; "Notes" is the active one. Its
+//! second canvas has one layer, which is locked.
+
+use diagrand_corpus::repository_document;
+use diagrand_engine::save::file_for;
+use diagrand_engine::session::{Command, LayerSetting, Session};
+use diagrand_format::graffle::read_graffle_file;
+use diagrand_model::{Canvas, Document, Rect};
+
+fn session() -> Session {
+    let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+    Session::new(Document::from_plist(&file.data).unwrap().document)
+}
+
+fn canvas(session: &Session) -> &Canvas {
+    &session.document().canvases[0]
+}
+
+fn names(session: &Session) -> Vec<&str> {
+    canvas(session)
+        .layers
+        .iter()
+        .map(|layer| layer.name.as_str())
+        .collect()
+}
+
+fn on_layer(session: &Session, layer: usize) -> Vec<i64> {
+    canvas(session).layers[layer]
+        .graphics
+        .iter()
+        .map(|graphic| graphic.id)
+        .collect()
+}
+
+#[test]
+fn a_layer_is_added_named_shown_locked_and_moved() {
+    let mut session = session();
+    assert_eq!(names(&session), ["Notes", "Flow"]);
+    assert_eq!(canvas(&session).active_layer, 0);
+
+    // A new layer goes in front, is given a name no other has, and is the
+    // one new graphics are put on.
+    let report = session
+        .apply(&Command::AddLayer {
+            canvas: 0,
+            name: None,
+        })
+        .unwrap();
+    assert_eq!(report.changes[0].property, "layer");
+    assert_eq!(report.changes[0].after.as_deref(), Some("Layer 3"));
+    assert_eq!(names(&session), ["Layer 3", "Notes", "Flow"]);
+    assert_eq!(canvas(&session).active_layer, 0);
+    session
+        .apply(&Command::AddShape {
+            canvas: 0,
+            shape: "Rectangle".to_owned(),
+            bounds: Rect::new(10.0, 10.0, 50.0, 50.0),
+            name: None,
+            text: None,
+        })
+        .unwrap();
+    assert_eq!(on_layer(&session, 0).len(), 1);
+
+    let set = |layer, to| Command::SetLayer {
+        canvas: 0,
+        layer,
+        to,
+    };
+    session
+        .apply(&set(0, LayerSetting::Name(" Sketches ".to_owned())))
+        .unwrap();
+    session
+        .apply(&set(0, LayerSetting::Visible(false)))
+        .unwrap();
+    session.apply(&set(0, LayerSetting::Prints(false))).unwrap();
+    let top = &canvas(&session).layers[0];
+    assert_eq!(top.name, "Sketches");
+    assert!(!top.visible && !top.prints && !top.locked);
+    // What is so already is no change, and no step to undo.
+    let again = session
+        .apply(&set(0, LayerSetting::Visible(false)))
+        .unwrap();
+    assert!(again.changes.is_empty());
+    assert!(
+        session
+            .apply(&set(0, LayerSetting::Name("  ".to_owned())))
+            .is_err()
+    );
+    assert!(session.apply(&set(7, LayerSetting::Locked(true))).is_err());
+
+    // Locked, nothing can be put on it.
+    session.apply(&set(0, LayerSetting::Locked(true))).unwrap();
+    let refused = session.apply(&Command::AddShape {
+        canvas: 0,
+        shape: "Rectangle".to_owned(),
+        bounds: Rect::new(10.0, 10.0, 50.0, 50.0),
+        name: None,
+        text: None,
+    });
+    assert!(refused.is_err());
+    // Another layer is made the active one, and takes what is added.
+    session.apply(&set(2, LayerSetting::Active)).unwrap();
+    assert_eq!(canvas(&session).active_layer, 2);
+
+    // Moved to the back, the layers are in another order, and the active
+    // one is still "Flow", wherever that now is.
+    session
+        .apply(&Command::MoveLayer {
+            canvas: 0,
+            layer: 0,
+            to: 9,
+        })
+        .unwrap();
+    assert_eq!(names(&session), ["Notes", "Flow", "Sketches"]);
+    assert_eq!(canvas(&session).active_layer, 1);
+
+    // It is all written as OmniGraffle writes layers, and read back.
+    let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+    let written = file_for(&file, session.document());
+    let read = Document::from_plist(&written.data).unwrap().document;
+    assert_eq!(read.canvases[0].layers.len(), 3);
+    let back = &read.canvases[0].layers[2];
+    assert_eq!(back.name, "Sketches");
+    assert!(!back.visible && back.locked && !back.prints);
+    assert_eq!(back.graphics.len(), 1);
+    assert_eq!(read.canvases[0].active_layer, 1);
+}
+
+#[test]
+fn a_layer_is_deleted_with_what_is_on_it() {
+    let mut session = session();
+    // The layer "Flow" goes, with all that is on it: the note is left.
+    let report = session
+        .apply(&Command::DeleteLayer {
+            canvas: 0,
+            layer: 1,
+        })
+        .unwrap();
+    assert_eq!(names(&session), ["Notes"]);
+    assert_eq!(on_layer(&session, 0), [11]);
+    assert_eq!(canvas(&session).active_layer, 0);
+    let removed = report
+        .changes
+        .iter()
+        .filter(|change| change.property == "removed")
+        .count();
+    assert!(removed >= 9, "{removed}");
+    // The last layer cannot go, and nor can one that is locked.
+    assert!(
+        session
+            .apply(&Command::DeleteLayer {
+                canvas: 0,
+                layer: 0
+            })
+            .is_err()
+    );
+    assert!(session.undo());
+    assert_eq!(names(&session), ["Notes", "Flow"]);
+    session
+        .apply(&Command::SetLayer {
+            canvas: 0,
+            layer: 0,
+            to: LayerSetting::Locked(true),
+        })
+        .unwrap();
+    assert!(
+        session
+            .apply(&Command::DeleteLayer {
+                canvas: 0,
+                layer: 0
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn graphics_are_moved_from_one_layer_to_another() {
+    let mut session = session();
+    let before = on_layer(&session, 1);
+    // The circle #1 and the line #6, whose label #9 goes with it, to the
+    // layer in front. They keep the order they had among themselves.
+    let report = session
+        .apply(&Command::Relayer {
+            canvas: 0,
+            graphics: vec![6, 1],
+            layer: 0,
+        })
+        .unwrap();
+    assert_eq!(on_layer(&session, 0), [11, 1, 6, 9]);
+    assert_eq!(on_layer(&session, 1).len(), before.len() - 3);
+    assert_eq!(report.changes.len(), 3);
+    assert!(
+        report
+            .changes
+            .iter()
+            .all(|change| change.property == "layer")
+    );
+    // The line is still attached where it was.
+    let line = canvas(&session).find(6).unwrap().as_line().unwrap();
+    assert_eq!(line.head.as_ref().map(|head| head.target), Some(3));
+    // There already, nothing moves.
+    let again = session
+        .apply(&Command::Relayer {
+            canvas: 0,
+            graphics: vec![1],
+            layer: 0,
+        })
+        .unwrap();
+    assert!(again.changes.is_empty());
+    // Not what is in a group, nor onto a locked layer, nor one not there.
+    let relayer = |graphics, layer| Command::Relayer {
+        canvas: 0,
+        graphics,
+        layer,
+    };
+    assert!(session.apply(&relayer(vec![4], 0)).is_err());
+    assert!(session.apply(&relayer(vec![2], 5)).is_err());
+    session
+        .apply(&Command::SetLayer {
+            canvas: 0,
+            layer: 0,
+            to: LayerSetting::Locked(true),
+        })
+        .unwrap();
+    assert!(session.apply(&relayer(vec![2], 0)).is_err());
+}
+
+#[test]
+fn canvases_are_added_and_taken_away() {
+    let mut session = session();
+    assert_eq!(session.document().canvases.len(), 2);
+    // A new canvas goes after the others, with one layer, nothing on it,
+    // a name no other has, and the size and grid of the one it is like.
+    let report = session
+        .apply(&Command::AddCanvas {
+            name: None,
+            like: Some(0),
+        })
+        .unwrap();
+    assert_eq!(report.changes[0].canvas, 2);
+    assert_eq!(report.changes[0].after.as_deref(), Some("Canvas 3"));
+    let document = session.document();
+    let (model, made) = (&document.canvases[0], &document.canvases[2]);
+    assert_eq!(made.name, "Canvas 3");
+    assert_eq!(made.size, model.size);
+    assert_eq!(made.grid.spacing, model.grid.spacing);
+    assert_eq!(made.layers.len(), 1);
+    assert_eq!(made.graphics().count(), 0);
+    assert!(
+        document
+            .canvases
+            .iter()
+            .all(|other| other.id != made.id || std::ptr::eq(&**other, &**made))
+    );
+    // Something can be put on it at once.
+    session
+        .apply(&Command::AddShape {
+            canvas: 2,
+            shape: "Circle".to_owned(),
+            bounds: Rect::new(10.0, 10.0, 50.0, 50.0),
+            name: None,
+            text: None,
+        })
+        .unwrap();
+    // Written and read back, it is there with what is on it.
+    let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+    let written = file_for(&file, session.document());
+    let read = Document::from_plist(&written.data).unwrap().document;
+    assert_eq!(read.canvases.len(), 3);
+    assert_eq!(read.canvases[2].graphics().count(), 1);
+
+    // A canvas is taken away with all that is on it; the last cannot be.
+    session.apply(&Command::DeleteCanvas { canvas: 0 }).unwrap();
+    session.apply(&Command::DeleteCanvas { canvas: 0 }).unwrap();
+    assert_eq!(session.document().canvases.len(), 1);
+    assert_eq!(session.document().canvases[0].name, "Canvas 3");
+    assert!(session.apply(&Command::DeleteCanvas { canvas: 0 }).is_err());
+    assert!(session.apply(&Command::DeleteCanvas { canvas: 4 }).is_err());
+    assert!(session.undo() && session.undo());
+    assert_eq!(session.document().canvases.len(), 3);
+}

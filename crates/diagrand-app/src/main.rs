@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use diagrand_engine::properties;
 use diagrand_engine::session::{
-    Along, Axis, ChangeReport, Clip, Command as Change, Depth, Session,
+    Along, Axis, ChangeReport, Clip, Command as Change, Depth, LayerSetting, Session,
 };
 use diagrand_model::{Document, Graphic, GraphicKind, RulerScale};
 use diagrand_ui_kit::{
@@ -164,6 +164,17 @@ enum Command {
     Align(Along),
     /// Space what is selected evenly, in a row or a column.
     Distribute(Axis),
+    /// Add a layer to the canvas showing, or a canvas to the document; or
+    /// take away the layer in hand, or the canvas showing.
+    AddLayer,
+    DeleteLayer,
+    AddCanvas,
+    DeleteCanvas,
+    /// Do something to a layer of the canvas showing, counting from 0 at
+    /// the front.
+    Layer(usize, LayerDo),
+    /// Move what is selected to a layer.
+    MoveHere(usize),
     /// Show or hide the panel that says how what is selected is drawn.
     Inspector,
     /// Open the colour picker for a property in the inspector, or close
@@ -172,6 +183,19 @@ enum Command {
     /// Give a property of what is selected a value, by the name the
     /// engine's table of properties has for it.
     Set(&'static str, Setting),
+}
+
+/// What can be done to a layer from the sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LayerDo {
+    /// Take it in hand: new graphics go on it.
+    Activate,
+    /// Show what is on it, or hide it.
+    Show(bool),
+    /// Keep what is on it from being changed, or let it be.
+    Lock(bool),
+    /// Put it at a place among the layers, 0 being the front.
+    Place(usize),
 }
 
 /// A value for a property, as the inspector gives one.
@@ -890,9 +914,26 @@ impl Win {
             document,
             ..Loaded::clone(&open.loaded)
         });
-        // What is selected may be gone.
+        // A canvas may have been added or taken away: then no drawing
+        // that was kept is of the canvas it was kept for.
+        let canvases = open.loaded.document.canvases.len();
+        if open.drawn.len() != canvases {
+            open.drawn = vec![None; canvases];
+            open.asked = vec![0; canvases];
+            open.canvas = open.canvas.min(canvases - 1);
+            open.selection.clear();
+        }
+        // What is selected may be gone, or on a layer that has been
+        // hidden or locked, where nothing can be selected.
         let canvas = &open.loaded.document.canvases[open.canvas];
-        open.selection.retain(|id| canvas.find(*id).is_some());
+        let within_reach: Vec<i64> = canvas
+            .layers
+            .iter()
+            .filter(|layer| layer.visible && !layer.locked)
+            .flat_map(|layer| &layer.graphics)
+            .map(|graphic| graphic.id)
+            .collect();
+        open.selection.retain(|id| within_reach.contains(id));
         open.colours = colours_of(&open.loaded.document);
         open.stale_thumbnails = true;
         open.trying = false;
@@ -973,6 +1014,28 @@ impl Win {
     /// Gives a property of what is selected the value that was typed for
     /// it, if that is a value it can have, and says why not if it is not.
     fn set_as_typed(&mut self, name: &'static str, text: &str) {
+        // Two fields are not of what is selected: the name of the canvas
+        // showing, and that of the layer in hand.
+        if let (Some(open), "canvas.name" | "layer.name") = (&self.open, name) {
+            let canvas = open.canvas;
+            let on = &open.loaded.document.canvases[canvas];
+            let change = if name == "canvas.name" {
+                Change::RenameCanvas {
+                    canvas,
+                    name: text.trim().to_owned(),
+                }
+            } else {
+                Change::SetLayer {
+                    canvas,
+                    layer: on.active_layer.min(on.layers.len().saturating_sub(1)),
+                    to: LayerSetting::Name(text.to_owned()),
+                }
+            };
+            if !text.trim().is_empty() {
+                self.change(&change);
+            }
+            return;
+        }
         let Some(property) = properties::find(name) else {
             return;
         };
@@ -1140,6 +1203,63 @@ impl Win {
             self.redraw();
         }
         self.want_drawing();
+    }
+
+    /// Carries out one of the commands for layers and canvases, by the
+    /// engine's command for it.
+    fn layers(&mut self, command: Command) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let canvas = open.canvas;
+        let on = &open.loaded.document.canvases[canvas];
+        let active = on.active_layer.min(on.layers.len().saturating_sub(1));
+        let change = match command {
+            Command::AddLayer => Change::AddLayer { canvas, name: None },
+            Command::DeleteLayer => Change::DeleteLayer {
+                canvas,
+                layer: active,
+            },
+            Command::Layer(layer, what) => match what {
+                LayerDo::Place(to) => Change::MoveLayer { canvas, layer, to },
+                LayerDo::Activate => Change::SetLayer {
+                    canvas,
+                    layer,
+                    to: LayerSetting::Active,
+                },
+                LayerDo::Show(visible) => Change::SetLayer {
+                    canvas,
+                    layer,
+                    to: LayerSetting::Visible(visible),
+                },
+                LayerDo::Lock(locked) => Change::SetLayer {
+                    canvas,
+                    layer,
+                    to: LayerSetting::Locked(locked),
+                },
+            },
+            Command::MoveHere(layer) => Change::Relayer {
+                canvas,
+                graphics: self.chosen(),
+                layer,
+            },
+            // The new canvas is like the one showing: its size, its grid.
+            Command::AddCanvas => Change::AddCanvas {
+                name: None,
+                like: Some(canvas),
+            },
+            Command::DeleteCanvas => Change::DeleteCanvas { canvas },
+            _ => return,
+        };
+        let Some(report) = self.carry_out(&change) else {
+            return;
+        };
+        // A canvas that has just been made is the one to look at.
+        if command == Command::AddCanvas
+            && let Some(made) = report.changes.first()
+        {
+            self.turn_to(made.canvas);
+        }
     }
 
     /// Carries out one of the commands that arrange what is selected, by
@@ -1379,6 +1499,12 @@ impl Win {
             Command::Rulers => self.rulers = !self.rulers,
             Command::Sidebar => self.sidebar = !self.sidebar,
             Command::Inspector => self.inspector = !self.inspector,
+            Command::AddLayer
+            | Command::DeleteLayer
+            | Command::AddCanvas
+            | Command::DeleteCanvas
+            | Command::Layer(..)
+            | Command::MoveHere(_) => self.layers(command),
             Command::Pick(name) => {
                 self.picking = (self.picking != Some(name)).then_some(name);
             }
@@ -1936,8 +2062,54 @@ fn canvas_title(index: usize, name: &str) -> String {
     }
 }
 
-/// The list of canvases and layers down the side.
-fn sidebar(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
+/// A field to type a name or a value into, for whatever `name` stands
+/// for. It shows `now`, or while it is being typed in what has been typed;
+/// Return, or leaving the field, makes of that what the window makes of
+/// the name ([`Win::set_as_typed`]). It is wrapped so that the window knows
+/// when it has the keys, and no key then runs a command by itself.
+fn typed_field(
+    win: &Win,
+    name: &'static str,
+    now: String,
+    width: f64,
+) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    let shown = match &win.field {
+        Some(Field {
+            name: typed_in,
+            draft: Some(draft),
+        }) if *typed_in == name => draft.clone(),
+        _ => now,
+    };
+    let typed = move |app: &mut App, text: String| {
+        if let Some(win) = app.win(id) {
+            win.field_typed(name, text);
+        }
+    };
+    let entered = move |app: &mut App, text: String| {
+        if let Some(win) = app.win(id) {
+            win.field_entered(name, &text);
+        }
+    };
+    let focus = move |app: &mut App, inside: bool| {
+        if let Some(win) = app.win(id) {
+            win.field_focus(name, inside);
+        }
+    };
+    focus_watch(
+        sized_box(text_input(shown, typed).on_enter(entered)).fixed_width(Length::const_px(width)),
+        focus,
+    )
+}
+
+/// The canvases and the layers down the side: which is showing and which
+/// layer new graphics go on, and the means to add them, name them, take
+/// them away, and say how a layer is treated.
+fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    let button = move |title: String, command: Command| {
+        text_button(title, move |app: &mut App| app.run(id, command))
+    };
     let canvases: Vec<_> = open
         .loaded
         .document
@@ -1946,9 +2118,9 @@ fn sidebar(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
         .enumerate()
         .map(|(index, canvas)| {
             let mark = if index == open.canvas { "▸ " } else { "   " };
-            text_button(
+            button(
                 format!("{mark}{}", canvas_title(index, &canvas.name)),
-                move |app: &mut App| app.run(id, Command::Canvas(index)),
+                Command::Canvas(index),
             )
         })
         .collect();
@@ -1957,33 +2129,101 @@ fn sidebar(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
         .as_ref()
         .map(|(_, drawn)| drawn.thumbnails.as_slice())
         .unwrap_or_default();
+    let active = canvas
+        .active_layer
+        .min(canvas.layers.len().saturating_sub(1));
+    let something_selected = !win.chosen().is_empty();
     let layers: Vec<_> = canvas
         .layers
         .iter()
         .enumerate()
         .map(|(index, layer)| {
-            let mut name = layer.name.clone();
-            for (is, note) in [
-                (!layer.visible, " (hidden)"),
-                (layer.locked, " (locked)"),
-                (!layer.prints, " (not printed)"),
-            ] {
-                if is {
-                    name.push_str(note);
-                }
-            }
             let picture = thumbnails.get(index).cloned().flatten().map(|picture| {
                 sized_box(image(picture))
                     .fixed_width(Length::const_px(THUMBNAIL.0 / 2.0))
                     .fixed_height(Length::const_px(THUMBNAIL.1 / 2.0))
             });
-            flex_row((picture, label(name)))
+            // Its name takes it in hand: new graphics go on it.
+            let mark = if index == active { "▸ " } else { "   " };
+            let mut name = format!("{mark}{}", layer.name);
+            if !layer.prints {
+                name.push_str(" (not printed)");
+            }
+            let show = if layer.visible { "Hide" } else { "Show" };
+            let lock = if layer.locked { "Unlock" } else { "Lock" };
+            // What is selected can be moved to any layer but a locked one.
+            let here = (something_selected && !layer.locked)
+                .then(|| button("Move here".to_owned(), Command::MoveHere(index)));
+            flex_col((
+                flex_row((
+                    picture,
+                    button(name, Command::Layer(index, LayerDo::Activate)),
+                )),
+                flex_row((
+                    button(
+                        show.to_owned(),
+                        Command::Layer(index, LayerDo::Show(!layer.visible)),
+                    ),
+                    button(
+                        lock.to_owned(),
+                        Command::Layer(index, LayerDo::Lock(!layer.locked)),
+                    ),
+                    here,
+                ))
+                .gap(Length::const_px(4.0)),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .gap(Length::const_px(2.0))
         })
         .collect();
+    let several_canvases = open.loaded.document.canvases.len() > 1;
+    let several_layers = canvas.layers.len() > 1;
+    let layer_name = canvas
+        .layers
+        .get(active)
+        .map(|layer| layer.name.clone())
+        .unwrap_or_default();
     sized_box(portal(
-        flex_col((label("Canvases"), canvases, label("Layers"), layers))
-            .cross_axis_alignment(CrossAxisAlignment::Start)
-            .padding(Length::const_px(8.0)),
+        flex_col((
+            flex_row((
+                label("Canvases"),
+                button("+".to_owned(), Command::AddCanvas),
+            ))
+            .gap(Length::const_px(6.0)),
+            canvases,
+            // The canvas showing: its name, and the means to be rid of it.
+            flex_row((
+                typed_field(win, "canvas.name", canvas.name.clone(), 130.0),
+                several_canvases.then(|| button("Delete".to_owned(), Command::DeleteCanvas)),
+            ))
+            .gap(Length::const_px(4.0)),
+            flex_row((label("Layers"), button("+".to_owned(), Command::AddLayer)))
+                .gap(Length::const_px(6.0)),
+            layers,
+            // The layer in hand: its name, its place among the others, and
+            // the means to be rid of it.
+            flex_row((
+                typed_field(win, "layer.name", layer_name, 130.0),
+                several_layers.then(|| button("Delete".to_owned(), Command::DeleteLayer)),
+            ))
+            .gap(Length::const_px(4.0)),
+            several_layers.then(|| {
+                flex_row((
+                    button("Top".to_owned(), Command::Layer(active, LayerDo::Place(0))),
+                    button(
+                        "Up".to_owned(),
+                        Command::Layer(active, LayerDo::Place(active.saturating_sub(1))),
+                    ),
+                    button(
+                        "Down".to_owned(),
+                        Command::Layer(active, LayerDo::Place(active + 1)),
+                    ),
+                ))
+                .gap(Length::const_px(4.0))
+            }),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .padding(Length::const_px(8.0)),
     ))
     .fixed_width(Length::const_px(SIDEBAR_WIDTH))
 }
@@ -2026,38 +2266,9 @@ fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
             .collect();
         flex_row(buttons).gap(Length::const_px(4.0))
     };
-    // A field to type a value into. It shows what the property is, or
-    // while it is being typed in, what has been typed; Return, or leaving
-    // the field, sets the property.
+    // A field to type a value into, for a property of what is selected.
     let field = |name: &'static str, width: f64| {
-        let now = read(name).unwrap_or_default();
-        let shown = match &win.field {
-            Some(Field {
-                name: typed_in,
-                draft: Some(draft),
-            }) if *typed_in == name => draft.clone(),
-            _ => now,
-        };
-        let typed = move |app: &mut App, text: String| {
-            if let Some(win) = app.win(id) {
-                win.field_typed(name, text);
-            }
-        };
-        let entered = move |app: &mut App, text: String| {
-            if let Some(win) = app.win(id) {
-                win.field_entered(name, &text);
-            }
-        };
-        let focus = move |app: &mut App, inside: bool| {
-            if let Some(win) = app.win(id) {
-                win.field_focus(name, inside);
-            }
-        };
-        focus_watch(
-            sized_box(text_input(shown, typed).on_enter(entered))
-                .fixed_width(Length::const_px(width)),
-            focus,
-        )
+        typed_field(win, name, read(name).unwrap_or_default(), width)
     };
     // Colours to pick from: the same few always, then those the document
     // uses already, and a field for any other, as #RRGGBB.
@@ -2358,7 +2569,7 @@ fn body(win: &Win) -> impl WidgetView<App> + use<> {
         // Asked for and not yet come.
         None => Either::B(flex_col(label("Drawing…"))),
     };
-    let side = win.sidebar.then(|| sidebar(id, open));
+    let side = win.sidebar.then(|| sidebar(win, open));
     let inspect = win.inspector.then(|| inspector(win, open));
     Either::B(
         flex_col((
@@ -3571,7 +3782,9 @@ mod tests {
         let open = painted(&mut bench, "window-open");
         assert!(open.colours(0..200, 13) > 2, "no menu titles");
         // The page is showing, to the right of the list of canvases.
-        let page = open.along(400, PAGE);
+        // (Along a row that passes under the small pictures of the layers,
+        // which are pages too.)
+        let page = open.along(440, PAGE);
         assert!(page.len() > 300, "the page is {} pixels wide", page.len());
         assert!(
             f64::from(page[0]) > SIDEBAR_WIDTH,
@@ -3582,7 +3795,7 @@ mod tests {
         // Without the list, the page has the width to itself.
         bench.run(Command::Sidebar);
         let wide = painted(&mut bench, "window-no-sidebar");
-        let wider = wide.along(400, PAGE).len();
+        let wider = wide.along(440, PAGE).len();
         assert!(wider > page.len(), "{wider} against {}", page.len());
 
         // With the system's menu bar there is none in the window, and
@@ -4393,6 +4606,109 @@ mod tests {
         assert_eq!(bench.app.windows.len(), 2);
         assert!(bench.app.win(another).unwrap().leaving.is_none());
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn the_sidebar_manages_layers_and_canvases() {
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "layers");
+        let layers = |bench: &Bench| -> Vec<String> {
+            let open = bench.front().open.as_ref().unwrap();
+            let canvas = &open.loaded.document.canvases[open.canvas];
+            canvas
+                .layers
+                .iter()
+                .map(|layer| layer.name.clone())
+                .collect()
+        };
+        let active = |bench: &Bench| {
+            let open = bench.front().open.as_ref().unwrap();
+            open.loaded.document.canvases[open.canvas].active_layer
+        };
+        let selection = |bench: &Bench| bench.front().open.as_ref().unwrap().selection.clone();
+        assert_eq!(layers(&bench), ["Notes", "Flow"]);
+
+        // A layer is added in front and is the one in hand; named by the
+        // field for it; and what is drawn next goes on it.
+        bench.run(Command::AddLayer);
+        assert_eq!(layers(&bench), ["Layer 3", "Notes", "Flow"]);
+        assert_eq!(active(&bench), 0);
+        bench.front_mut().field_focus("layer.name", true);
+        bench.front_mut().field_entered("layer.name", "Sketches");
+        bench.front_mut().field_focus("layer.name", false);
+        assert_eq!(layers(&bench)[0], "Sketches");
+        bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+            bounds: diagrand_model::Rect::new(500.0, 400.0, 90.0, 60.0),
+        }));
+        let [made] = selection(&bench)[..] else {
+            panic!("the new shape is not selected");
+        };
+        let on = |bench: &Bench, layer: usize| -> Vec<i64> {
+            let open = bench.front().open.as_ref().unwrap();
+            let layer = &open.loaded.document.canvases[open.canvas].layers[layer];
+            layer.graphics.iter().map(|graphic| graphic.id).collect()
+        };
+        assert_eq!(on(&bench, 0), [made]);
+
+        // What is selected is moved to another layer.
+        bench.run(Command::MoveHere(1));
+        assert!(on(&bench, 0).is_empty() && on(&bench, 1).contains(&made));
+        // Hidden, a layer's graphics cannot stay selected; locked, the
+        // same; and each is one step to undo.
+        assert_eq!(selection(&bench), [made]);
+        bench.run(Command::Layer(1, LayerDo::Show(false)));
+        assert!(selection(&bench).is_empty());
+        bench.run(Command::Layer(1, LayerDo::Show(true)));
+        bench.run(Command::Layer(1, LayerDo::Lock(true)));
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![made])));
+        bench.run(Command::Layer(1, LayerDo::Lock(false)));
+        // Another is taken in hand, and moved to the front.
+        bench.run(Command::Layer(2, LayerDo::Activate));
+        assert_eq!(active(&bench), 2);
+        bench.run(Command::Layer(2, LayerDo::Place(0)));
+        assert_eq!(layers(&bench), ["Flow", "Sketches", "Notes"]);
+        assert_eq!(active(&bench), 0);
+        // The layer in hand is deleted, with what is on it.
+        bench.run(Command::Layer(1, LayerDo::Activate));
+        bench.run(Command::DeleteLayer);
+        assert_eq!(layers(&bench), ["Flow", "Notes"]);
+        bench.work();
+
+        // A canvas is added, like the one showing, and is the one shown;
+        // it is named by its field; something is drawn on it.
+        assert_eq!(bench.front().open.as_ref().unwrap().canvas, 0);
+        bench.run(Command::AddCanvas);
+        bench.work();
+        let open = bench.front().open.as_ref().unwrap();
+        assert_eq!(open.canvas, 2);
+        assert_eq!(open.loaded.document.canvases.len(), 3);
+        assert_eq!(open.drawn.len(), 3);
+        assert!(picture(bench.front()).is_some(), "the new canvas is drawn");
+        assert_eq!(
+            open.loaded.document.canvases[2].size,
+            open.loaded.document.canvases[0].size
+        );
+        bench.front_mut().field_entered("canvas.name", "Appendix");
+        let open = bench.front().open.as_ref().unwrap();
+        assert_eq!(open.loaded.document.canvases[2].name, "Appendix");
+        bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+            bounds: diagrand_model::Rect::new(10.0, 10.0, 50.0, 50.0),
+        }));
+        bench.work();
+        // Deleted, the window shows a canvas that is still there; undone,
+        // it is back with what was on it.
+        bench.run(Command::DeleteCanvas);
+        bench.work();
+        let open = bench.front().open.as_ref().unwrap();
+        assert_eq!((open.canvas, open.loaded.document.canvases.len()), (1, 2));
+        assert!(picture(bench.front()).is_some());
+        bench.run(Command::Undo);
+        bench.work();
+        let open = bench.front().open.as_ref().unwrap();
+        assert_eq!(open.loaded.document.canvases.len(), 3);
+        assert_eq!(open.loaded.document.canvases[2].graphics().count(), 1);
     }
 
     #[test]

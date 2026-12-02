@@ -18,6 +18,8 @@ use diagrand_model::{Canvas, Document, Point, Rect, Vec2};
 use crate::arrange::{self, Effect};
 pub use crate::arrange::{Along, Axis, EndPlace};
 use crate::create;
+pub use crate::layers::LayerSetting;
+use crate::layers::{self, Did};
 use crate::properties::{self, Value};
 use crate::structure;
 pub use crate::structure::{Clip, Depth};
@@ -120,6 +122,42 @@ pub enum Command {
         points: Vec<Point>,
         name: Option<String>,
     },
+    /// Adds a layer to a canvas, in front of the others, and makes it the
+    /// one new graphics are put on. With no name it is given one.
+    AddLayer { canvas: usize, name: Option<String> },
+    /// Takes a layer away, counting from 0 at the front, with everything
+    /// on it and the lines attached to what was on it. A canvas keeps at
+    /// least one layer.
+    DeleteLayer { canvas: usize, layer: usize },
+    /// Changes one thing about a layer: its name, whether it shows, is
+    /// locked or prints, or that it is the one new graphics are put on.
+    SetLayer {
+        canvas: usize,
+        layer: usize,
+        to: LayerSetting,
+    },
+    /// Moves a layer to another place among the layers, 0 being the front.
+    MoveLayer {
+        canvas: usize,
+        layer: usize,
+        to: usize,
+    },
+    /// Moves graphics to another layer of their canvas, in front of what
+    /// is on it. The labels of a line go with it.
+    Relayer {
+        canvas: usize,
+        graphics: Vec<i64>,
+        layer: usize,
+    },
+    /// Adds a canvas after the others, with one layer and nothing on it.
+    /// With `like`, it has the size and the grid of that canvas.
+    AddCanvas {
+        name: Option<String>,
+        like: Option<usize>,
+    },
+    /// Takes a canvas away, with everything on it. A document keeps at
+    /// least one.
+    DeleteCanvas { canvas: usize },
     /// Puts on a canvas what was copied from one ([`Session::copy`]): on
     /// its active layer, in front, with new IDs, moved by a distance from
     /// where it was copied.
@@ -696,6 +734,62 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             note(&mut report, *canvas, &made, "created");
             record(&mut report, *canvas, Vec::new(), followed);
         }
+        Command::AddLayer { canvas, name } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            said(&mut report, *canvas, layers::add_layer(on, name.as_deref()));
+        }
+        Command::DeleteLayer { canvas, layer } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (did, removed) = layers::delete_layer(on, *canvas, *layer)?;
+            note(&mut report, *canvas, &removed, "removed");
+            said(&mut report, *canvas, did);
+        }
+        Command::SetLayer { canvas, layer, to } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            said(
+                &mut report,
+                *canvas,
+                layers::set_layer(on, *canvas, *layer, to)?,
+            );
+        }
+        Command::MoveLayer { canvas, layer, to } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            said(
+                &mut report,
+                *canvas,
+                layers::move_layer(on, *canvas, *layer, *to)?,
+            );
+        }
+        Command::Relayer {
+            canvas,
+            graphics,
+            layer,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let moved = layers::relayer(on, *canvas, graphics, *layer)?;
+            for id in moved {
+                report.changes.push(Change {
+                    canvas: *canvas,
+                    graphic: Some(id),
+                    property: "layer",
+                    before: None,
+                    after: Some((layer + 1).to_string()),
+                });
+            }
+        }
+        Command::AddCanvas { name, like } => {
+            let (made, did) = layers::add_canvas(document, name.as_deref(), *like);
+            said(&mut report, made, did);
+        }
+        Command::DeleteCanvas { canvas } => {
+            let did = layers::delete_canvas(document, *canvas)?;
+            said(&mut report, *canvas, did);
+        }
         Command::Delete {
             canvas,
             graphics,
@@ -736,6 +830,19 @@ fn note(report: &mut ChangeReport, canvas: usize, ids: &[i64], what: &'static st
             property: what,
             before: None,
             after: None,
+        });
+    }
+}
+
+/// Adds to a report what a command did to a layer or a canvas.
+fn said(report: &mut ChangeReport, canvas: usize, did: Vec<Did>) {
+    for (property, before, after) in did {
+        report.changes.push(Change {
+            canvas,
+            graphic: None,
+            property,
+            before,
+            after,
         });
     }
 }
