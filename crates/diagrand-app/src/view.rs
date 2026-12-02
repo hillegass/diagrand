@@ -24,8 +24,8 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
     };
 
     // Along the top: the panels' switches at the two ends, and between
-    // them the tools, the one in hand dark, and the commonest of the
-    // arranging commands. What opens and saves is in the menus.
+    // them the tools, with a well that shows the one in hand, and the
+    // commonest of the arranging commands. What opens and saves is in the menus.
     // Each says what it does, and the key that does the same if there is
     // one, as the menus have it now.
     let menus = win.menus();
@@ -45,34 +45,55 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
             app.run(id, command)
         })
     };
+    // A tool is taken for one use by a click, and kept by a double click
+    // or a click with Shift; a kept tool's button stays dark. The
+    // selection tool is never put down, so it is dark whenever in hand.
+    let tool = |glyph: &Arc<Glyph>, says: &str, mode: Mode, command: Command| {
+        let kept = win.tool == mode && (mode == Mode::Select || win.tool_kept);
+        press_watch(
+            pictured(glyph, says, kept, command),
+            move |app: &mut App, pressed: Pressed| {
+                if pressed.count >= 2 || pressed.modifiers.shift() {
+                    app.run(id, Command::KeepTool);
+                }
+            },
+        )
+    };
+    let (glyph, name) = match win.tool {
+        Mode::Select => (&icons::SELECT, "Select"),
+        Mode::Shape => (&icons::SHAPE, "Shape"),
+        Mode::Line => (&icons::LINE, "Line"),
+        Mode::Text => (&icons::TEXT, "Text"),
+    };
+    let says = if win.tool_kept && win.tool != Mode::Select {
+        format!("{name} tool, kept")
+    } else {
+        format!("{name} tool")
+    };
+    let well = tooltip(
+        sized_box(icon(Arc::clone(glyph), colors::TEXT, says.clone()))
+            .padding(Length::const_px(4.0))
+            .background_color(colors::PANEL)
+            .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+            .corner_radius(Length::const_px(4.0)),
+        says,
+    )
+    .colors(TooltipColors::LIGHT);
     let toolbar = flex_row((
         pictured(&icons::SIDEBAR, "Sidebar", false, Command::Sidebar),
         xilem::view::FlexSpacer::Fixed(Length::const_px(18.0)),
+        well,
+        xilem::view::FlexSpacer::Fixed(Length::const_px(6.0)),
         flex_row((
-            pictured(
-                &icons::SELECT,
-                "Select",
-                win.tool == Mode::Select,
-                Command::Select,
-            ),
-            pictured(
+            tool(&icons::SELECT, "Select", Mode::Select, Command::Select),
+            tool(
                 &icons::SHAPE,
                 "Shape",
-                win.tool == Mode::Shape,
+                Mode::Shape,
                 Command::DrawShape(win.shape),
             ),
-            pictured(
-                &icons::LINE,
-                "Line",
-                win.tool == Mode::Line,
-                Command::DrawLine,
-            ),
-            pictured(
-                &icons::TEXT,
-                "Text",
-                win.tool == Mode::Text,
-                Command::WriteText,
-            ),
+            tool(&icons::LINE, "Line", Mode::Line, Command::DrawLine),
+            tool(&icons::TEXT, "Text", Mode::Text, Command::WriteText),
         ))
         .gap(Length::const_px(2.0)),
         xilem::view::FlexSpacer::Fixed(Length::const_px(18.0)),

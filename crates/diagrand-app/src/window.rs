@@ -36,6 +36,7 @@ impl Win {
             layout: layout::Settings::default(),
             tool: Mode::Select,
             shape: SHAPES[0].1,
+            tool_kept: false,
             made: false,
             to_size: false,
             settling: None,
@@ -253,10 +254,10 @@ impl Win {
                 property: "text".to_owned(),
                 value: diagrand_engine::properties::Value::Text(text),
             },
-            Gesture::AddText { at, text } => Change::AddText {
+            Gesture::AddText { at, text, size } => Change::AddText {
                 canvas,
                 at,
-                size: None,
+                size,
                 text,
                 name: None,
             },
@@ -341,7 +342,7 @@ impl Win {
                         if let Some(open) = &mut self.open {
                             open.selection = made;
                         }
-                        self.tool = Mode::Select;
+                        self.put_down_tool();
                     }
                     Some(_) => {}
                     // Nothing came of it: show the document as it is.
@@ -349,7 +350,7 @@ impl Win {
                     None => {}
                 }
                 if wrote && self.tool == Mode::Text {
-                    self.tool = Mode::Select;
+                    self.put_down_tool();
                 }
             }
             // Words are being typed on the canvas, or no longer are. (If
@@ -428,6 +429,20 @@ impl Win {
         }
     }
 
+    /// Takes up a tool, for one use.
+    pub(crate) fn take_tool(&mut self, tool: Mode) {
+        self.tool = tool;
+        self.tool_kept = false;
+    }
+
+    /// Puts down the tool that has just been used, and takes up the
+    /// selection tool again, unless the tool is kept.
+    pub(crate) fn put_down_tool(&mut self) {
+        if !self.tool_kept {
+            self.tool = Mode::Select;
+        }
+    }
+
     /// Asks whether the document's changes are to be saved before the
     /// window closes, unless that is being asked already.
     /// The question is shown in the window itself (`question_sheet`), not
@@ -464,13 +479,15 @@ impl Win {
             | Command::Palette(_)
             | Command::Close
             | Command::Answer(_) => {}
-            Command::Select => self.tool = Mode::Select,
+            // A tool chosen is for one use, unless it is then kept.
+            Command::Select => self.take_tool(Mode::Select),
             Command::DrawShape(shape) => {
-                self.tool = Mode::Shape;
+                self.take_tool(Mode::Shape);
                 self.shape = shape;
             }
-            Command::DrawLine => self.tool = Mode::Line,
-            Command::WriteText => self.tool = Mode::Text,
+            Command::DrawLine => self.take_tool(Mode::Line),
+            Command::WriteText => self.take_tool(Mode::Text),
+            Command::KeepTool => self.tool_kept = true,
             Command::Open => {
                 let dialog = rfd::AsyncFileDialog::new()
                     .set_title("Open a document")
@@ -596,7 +613,7 @@ impl Win {
                         .filter(|graphic| !graphic.locked)
                         .map(|graphic| graphic.id)
                         .collect();
-                    self.tool = Mode::Select;
+                    self.take_tool(Mode::Select);
                 }
             }
             Command::Duplicate

@@ -10,14 +10,17 @@
 //! menu bar drawn in the window with the menus that drop from it
 //! ([`MenuBarWidget`], [`MenuPopup`]), a colour picker ([`ColorPicker`]), a
 //! widget that says when the focus comes inside it ([`FocusWatch`]), and an
-//! icon painted from a few paths ([`Icon`], [`Glyph`]), and a few words shown
-//! beside a control while the pointer rests on it ([`Tooltipped`]).
+//! icon painted from a few paths ([`Icon`], [`Glyph`]), a few words shown
+//! beside a control while the pointer rests on it ([`Tooltipped`]), and a
+//! widget that says how a press inside it ended, how many clicks and with
+//! which keys held ([`PressWatch`]).
 
 mod color_picker;
 pub mod command;
 mod focus_watch;
 mod icon;
 mod menu_bar;
+mod press_watch;
 mod shortcuts;
 mod tooltip;
 
@@ -26,5 +29,6 @@ pub use command::{Binding, Entry, Held, Item, KeyName, Menu, Platform, Shortcut,
 pub use focus_watch::{FocusWatch, FocusWithin};
 pub use icon::{Glyph, Icon};
 pub use menu_bar::{BAR_HEIGHT, MenuBarWidget, MenuColors, MenuPopup};
+pub use press_watch::{PressWatch, Pressed};
 pub use shortcuts::{Chosen, RootEvent, ShortcutsWidget};
 pub use tooltip::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};

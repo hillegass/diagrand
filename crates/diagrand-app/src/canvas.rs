@@ -129,6 +129,8 @@ struct Typing {
     down: f64,
     /// The magnification the editor's type was set for.
     zoom: f64,
+    /// How big the words are as the editor last set them, in points.
+    measured: Option<(f64, f64)>,
 }
 
 /// What words being typed belong to.
@@ -574,7 +576,20 @@ impl DiagramWidget {
         };
         let set = set_of(graphic);
         let (room, wraps, down) = match (target, graphic) {
-            (Written::At(at), _) => (diagrand_model::Rect::new(at.x, at.y, 0.0, 0.0), false, 0.0),
+            // New words are set where they will stand: inside the room a
+            // box keeps clear round its words, the box's corner where the
+            // pointer went down. So the caret is about where the pointer
+            // was, and nothing moves when the typing is done.
+            (Written::At(at), _) => {
+                let padding = diagrand_model::Shape::default().text;
+                let corner = diagrand_model::Rect::new(
+                    at.x + padding.side_padding,
+                    at.y + padding.vertical_padding,
+                    0.0,
+                    0.0,
+                );
+                (corner, false, 0.0)
+            }
             (Written::Over(_), Some(graphic)) => {
                 let Some(shape) = graphic.as_shape() else {
                     return;
@@ -605,9 +620,13 @@ impl DiagramWidget {
             }
             (Written::Over(_), None) => return,
         };
-        let across = match set.align {
-            TextAlign::Center => 0.5,
-            TextAlign::Right => 1.0,
+        // New words grow from their left: the box made for them is as wide
+        // as they are, so however they are aligned in it, they begin at its
+        // left.
+        let across = match (target, set.align) {
+            (Written::At(_), _) => 0.0,
+            (_, TextAlign::Center) => 0.5,
+            (_, TextAlign::Right) => 1.0,
             _ => 0.0,
         };
         self.typing = Some(Typing {
@@ -619,6 +638,7 @@ impl DiagramWidget {
             across,
             down,
             zoom: self.zoom,
+            measured: None,
         });
         // The editor's type is in pixels: as big as the words show.
         let size = (set.size * self.zoom) as f32;
@@ -669,10 +689,20 @@ impl DiagramWidget {
             }
             // Nothing was changed: the picture shows the words again.
             Written::Over(_) => Some(Report::Trying(None)),
+            // The box is as big as the words were when last set, with the
+            // room kept clear round them.
             Written::At(at) if !typing.text.trim().is_empty() => {
+                let padding = diagrand_model::Shape::default().text;
+                let size = typing.measured.map(|(width, height)| {
+                    (
+                        (width + 2.0 * padding.side_padding).ceil(),
+                        (height + 2.0 * padding.vertical_padding).ceil(),
+                    )
+                });
                 Some(Report::Done(Gesture::AddText {
                     at,
                     text: typing.text,
+                    size,
                 }))
             }
             Written::At(_) => None,
@@ -961,10 +991,11 @@ impl Widget for DiagramWidget {
         {
             put_away!(self, ctx);
         }
-        if let Some(typing) = &self.typing {
+        let view = self.view();
+        if let Some(typing) = &mut self.typing {
             // The editor is as wide as the words' room, or for words that
             // run on as wide as they are, and as tall as they need.
-            let room = self.view().transform_rect_bbox(Rect::from(typing.room));
+            let room = view.transform_rect_bbox(Rect::from(typing.room));
             let wide = if typing.wraps {
                 LenDef::Fixed(Length::const_px(room.width().max(EDITOR_WIDTHS.1)))
             } else {
@@ -972,8 +1003,16 @@ impl Widget for DiagramWidget {
             };
             let auto = SizeDef::new(wide, LenDef::MaxContent);
             let mut needs = ctx.compute_size(&mut self.editor, auto, size.into());
+            typing.measured = Some((needs.width / typing.zoom, needs.height / typing.zoom));
+            // New words are given no more width than they take, so that
+            // they are set in the editor as they will be in their box; only
+            // room for the caret is added.
+            let least = match typing.target {
+                Written::At(_) => 2.0,
+                Written::Over(_) => EDITOR_WIDTHS.1,
+            };
             if !typing.wraps {
-                needs.width = needs.width.max(EDITOR_WIDTHS.1);
+                needs.width = needs.width.max(least);
             }
             ctx.run_layout(&mut self.editor, needs);
             // Set in the room as the words are: to one side or in the
@@ -1830,16 +1869,41 @@ mod tests {
         assert!(typing(&mut harness));
         assert_eq!(reports(&mut harness), [Report::Typing(true)]);
         harness.keyboard_type_chars("A note");
+        // The words are set where their box will put them: inside its
+        // padding, from its corner at the crossing, and the editor is as
+        // wide as they are. (The owner found new words leaping to the
+        // right when the typing was done: the editor had been centred on
+        // the point, and the box was made from it.)
+        let mut editor = None;
+        harness.inspect_widgets(|widget| {
+            if widget.downcast::<TextArea<true>>().is_some() {
+                editor = Some(widget.ctx().bounding_box());
+            }
+        });
+        let editor = editor.expect("the editor is shown");
+        let words_at = view * Point::new(505.0, 405.0);
+        assert!(
+            (editor.x0 - words_at.x).abs() < 0.5 && (editor.y0 - words_at.y).abs() < 0.5,
+            "{editor:?} against {words_at:?}"
+        );
         harness.process_text_event(escape.clone());
-        assert_eq!(
-            reports(&mut harness),
-            [
-                Report::Done(Gesture::AddText {
-                    at: diagrand_model::Point::new(500.0, 400.0),
-                    text: "A note".to_owned()
-                }),
-                Report::Typing(false)
-            ]
+        let reported = reports(&mut harness);
+        let [
+            Report::Done(Gesture::AddText { at, text, size }),
+            Report::Typing(false),
+        ] = &reported[..]
+        else {
+            panic!("{reported:?}");
+        };
+        assert_eq!(*at, diagrand_model::Point::new(500.0, 400.0));
+        assert_eq!(text, "A note");
+        // The box is as big as the words were set, and its padding.
+        let (width, height) = size.expect("measured as typed");
+        let zoom = view.as_coeffs()[0];
+        assert!(
+            (width - (editor.width() / zoom + 10.0)).abs() <= 1.0
+                && (height - (editor.height() / zoom + 10.0)).abs() <= 1.0,
+            "{size:?} against {editor:?} at {zoom}"
         );
         // With nothing typed, nothing is made.
         harness.mouse_button_press(None);

@@ -41,8 +41,9 @@ use diagrand_engine::session::{
 use diagrand_model::{Document, Graphic, GraphicKind, RulerScale};
 use diagrand_ui_kit::theme::{self, colors};
 use diagrand_ui_kit::{
-    Binding, Entry, Glyph, Item, KeyName, Menu, MenuColors, Platform, Shortcut, TooltipColors,
-    bindings, color_picker, focus_watch, icon, menu_bar, shortcuts, tooltip,
+    Binding, Entry, Glyph, Item, KeyName, Menu, MenuColors, Platform, Pressed, Shortcut,
+    TooltipColors, bindings, color_picker, focus_watch, icon, menu_bar, press_watch, shortcuts,
+    tooltip,
 };
 use kurbo::Vec2;
 use xilem::core::one_of::Either;
@@ -245,6 +246,8 @@ enum Command {
     /// Close the window, asking first if its document has changes not
     /// saved.
     Close,
+    /// Keep the tool in hand for use after use, until another is chosen.
+    KeepTool,
     /// Answer the question put before a window with changes not saved is
     /// closed.
     Answer(Answer),
@@ -517,6 +520,10 @@ struct Win {
     /// draws.
     tool: Mode,
     shape: &'static str,
+    /// Whether the tool in hand is kept for use after use, until another
+    /// is chosen (by a double click on it, or a click with Shift), or
+    /// put down after one use and the selection tool taken up again.
+    tool_kept: bool,
     /// Whether the toolkit has made the window yet. Before, its size can
     /// be said outright; after, it has to be asked for.
     made: bool,

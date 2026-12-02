@@ -584,6 +584,93 @@ fn a_document_is_changed_undone_and_saved() {
 }
 
 #[test]
+fn a_tool_is_kept_by_a_double_click_or_a_click_with_shift() {
+    use xilem::masonry::core::keyboard::Modifiers;
+    use xilem::masonry::core::{
+        PointerButton, PointerButtonEvent, PointerEvent, PointerInfo, PointerState, PointerType,
+    };
+    use xilem::masonry::dpi::PhysicalPosition;
+    // A click on a tool's button, found by its name, which the toolbar
+    // gives as the name and the key ("Shape (s)"); the well's says "tool".
+    fn click(bench: &mut Bench, id: WindowId, tool: &'static str, count: u8, modifiers: Modifiers) {
+        driven(
+            bench,
+            id,
+            vec![Box::new(move |harness| {
+                let mut found = None;
+                harness.inspect_widgets(|widget| {
+                    let icon = widget.downcast::<diagrand_ui_kit::Icon>();
+                    if icon.is_some_and(|icon| {
+                        icon.inner().description().starts_with(&format!("{tool} ("))
+                    }) {
+                        found = Some(widget.ctx().bounding_box().center());
+                    }
+                });
+                let at = found.unwrap_or_else(|| panic!("no button for {tool:?}"));
+                harness.mouse_move(at);
+                let state = PointerState {
+                    position: PhysicalPosition::new(at.x, at.y),
+                    count,
+                    modifiers,
+                    ..PointerState::default()
+                };
+                let event = |state: PointerState| PointerButtonEvent {
+                    button: Some(PointerButton::Primary),
+                    pointer: PointerInfo {
+                        pointer_id: None,
+                        persistent_device_id: None,
+                        pointer_type: PointerType::Mouse,
+                    },
+                    state,
+                };
+                harness.process_pointer_event(PointerEvent::Down(event(state.clone())));
+                harness.process_pointer_event(PointerEvent::Up(event(state)));
+            })],
+        );
+    }
+    let draw = |bench: &mut Bench, x: f64| {
+        bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+            bounds: diagrand_model::Rect::new(x, 400.0, 40.0, 40.0),
+        }));
+        bench.work();
+    };
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "kept-tools");
+    let front = bench.app.front;
+    let none = Modifiers::empty();
+
+    // A click takes the tool for one use.
+    click(&mut bench, front, "Shape", 1, none);
+    assert_eq!(bench.front().tool, Mode::Shape);
+    assert!(!bench.front().tool_kept);
+    painted(&mut bench, "tool-once");
+    draw(&mut bench, 500.0);
+    assert_eq!(bench.front().tool, Mode::Select, "put down after one use");
+
+    // A double click keeps it, use after use.
+    click(&mut bench, front, "Shape", 1, none);
+    click(&mut bench, front, "Shape", 2, none);
+    assert!(bench.front().tool_kept);
+    painted(&mut bench, "tool-kept");
+    draw(&mut bench, 500.0);
+    draw(&mut bench, 560.0);
+    assert_eq!(bench.front().tool, Mode::Shape, "kept after two uses");
+
+    // Another tool chosen, the first is let go; that one is for one use.
+    click(&mut bench, front, "Line", 1, none);
+    assert_eq!(bench.front().tool, Mode::Line);
+    assert!(!bench.front().tool_kept);
+
+    // A click with Shift keeps it too; Select puts it down.
+    click(&mut bench, front, "Text", 1, Modifiers::SHIFT);
+    assert_eq!(bench.front().tool, Mode::Text);
+    assert!(bench.front().tool_kept);
+    click(&mut bench, front, "Select", 1, none);
+    assert_eq!(bench.front().tool, Mode::Select);
+    assert!(!bench.front().tool_kept);
+}
+
+#[test]
 fn the_question_before_closing_is_answered_in_the_window() {
     // Pressing one of the sheet's buttons by its words, as a person would.
     fn press(bench: &mut Bench, id: WindowId, words: &'static str) -> usize {
@@ -1403,6 +1490,7 @@ fn words_typed_on_the_canvas_become_the_shapes_text() {
     bench.front_mut().pressed(Report::Done(Gesture::AddText {
         at: diagrand_model::Point::new(500.0, 400.0),
         text: "A note".to_owned(),
+        size: Some((60.0, 30.0)),
     }));
     let open = bench.front().open.as_ref().unwrap();
     let [made] = open.selection[..] else {
@@ -2677,11 +2765,12 @@ fn an_icon_says_what_it_is_for_when_the_pointer_rests_on_it() {
             boxes.lock().unwrap().push(found);
         })
     };
-    // The tool for shapes is the second of the four in the toolbar; the
-    // glass with a plus is in the bar along the bottom, at the right.
+    // The tool for shapes is the second of the four in the toolbar, after
+    // the well that shows the one in hand; the glass with a plus is in the
+    // bar along the bottom, at the right.
     let (shape, line, zoom_in) = (
-        kurbo::Point::new(109.0, 47.0),
-        kurbo::Point::new(139.0, 47.0),
+        kurbo::Point::new(149.0, 47.0),
+        kurbo::Point::new(179.0, 47.0),
         kurbo::Point::new(742.0, 581.0),
     );
     driven(

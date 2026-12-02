@@ -70,8 +70,14 @@ pub enum Gesture {
     /// The words of a shape or a label were typed over: what they are now.
     /// With none, it has no text.
     SetText { graphic: i64, text: String },
-    /// Words were typed where there was nothing, to stand there alone.
-    AddText { at: Point, text: String },
+    /// Words were typed where there was nothing, to stand there alone:
+    /// their box's top left corner, and its size if the words were
+    /// measured as they were typed.
+    AddText {
+        at: Point,
+        text: String,
+        size: Option<(f64, f64)>,
+    },
 }
 
 /// What the pointer does: which tool is in hand.

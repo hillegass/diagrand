@@ -116,6 +116,11 @@ impl Icon {
         self
     }
 
+    /// What the icon stands for, in words.
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
     /// Shows another picture.
     pub fn set_glyph(this: &mut WidgetMut<'_, Self>, glyph: Arc<Glyph>) {
         this.widget.glyph = glyph;

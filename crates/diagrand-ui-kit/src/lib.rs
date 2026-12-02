@@ -3,7 +3,7 @@
 //! Nothing here knows about diagrams. The widgets themselves are in
 //! `diagrand-masonry-extras`, which depends on Masonry alone; this crate
 //! wraps them as Xilem views ([`menu_bar`], [`shortcuts`], [`focus_watch`],
-//! [`color_picker`]), gives them a light look ([`theme`]) and, on macOS,
+//! [`press_watch`], [`color_picker`]), gives them a light look ([`theme`]) and, on macOS,
 //! gives the same menus to the system's menu bar ([`NativeMenus`]). What the
 //! other crate exports is exported from here too, so that the application
 //! has one place to look.
@@ -14,6 +14,7 @@ mod icon;
 mod menu_bar;
 #[cfg(target_os = "macos")]
 mod native;
+mod press_watch;
 mod shortcuts;
 pub mod theme;
 mod tooltip;
@@ -22,8 +23,8 @@ pub use color_picker::{Picker, color_picker};
 pub use diagrand_masonry_extras::command;
 pub use diagrand_masonry_extras::{
     BAR_HEIGHT, Binding, Chosen, ColorPicker, Entry, FocusWatch, FocusWithin, Glyph, Held, Icon,
-    Item, KeyName, Menu, MenuBarWidget, MenuColors, MenuPopup, Picked, Platform, RootEvent,
-    Shortcut, ShortcutsWidget, bindings,
+    Item, KeyName, Menu, MenuBarWidget, MenuColors, MenuPopup, Picked, Platform, PressWatch,
+    Pressed, RootEvent, Shortcut, ShortcutsWidget, bindings,
 };
 pub use diagrand_masonry_extras::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};
 pub use focus_watch::{Watched, focus_watch};
@@ -31,5 +32,6 @@ pub use icon::{IconView, icon};
 pub use menu_bar::{MenuBar, menu_bar};
 #[cfg(target_os = "macos")]
 pub use native::NativeMenus;
+pub use press_watch::{PressWatched, press_watch};
 pub use shortcuts::{Shortcuts, shortcuts};
 pub use tooltip::{Tipped, tooltip};
