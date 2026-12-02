@@ -12,7 +12,7 @@ use std::path::Path;
 
 use diagrand_engine::properties;
 use diagrand_engine::save::file_for;
-use diagrand_engine::session::{Along, Axis, ChangeReport, Command, Depth, Session};
+use diagrand_engine::session::{Along, Axis, ChangeReport, Command, Depth, LayerSetting, Session};
 use diagrand_format::graffle::{Container, GraffleFile, write_graffle_file};
 use diagrand_model::{Canvas, Graphic, Point, Rect, Vec2};
 use diagrand_text::attributed::AttributedText;
@@ -21,8 +21,10 @@ use diagrand_text::rtf;
 use diagrand_text::shape::setting;
 
 use crate::describe::{one_line, reference};
-use crate::text::{count, handle, number, quote_limited};
-use crate::{Failure, canvas_heading, choose_canvas, display_name, open_document};
+use crate::text::{count, handle, number, quote, quote_limited};
+use crate::{
+    CanvasAction, Failure, LayerAction, canvas_heading, choose_canvas, display_name, open_document,
+};
 
 /// What every editing command is told: which document and canvas, and
 /// where the result goes.
@@ -46,6 +48,11 @@ pub(crate) struct Edit<'a> {
     /// What to suggest when the engine refuses a value, which depends on
     /// what the command was doing.
     on_bad_value: &'static str,
+    /// Where the canvas being edited was in the document as it was opened,
+    /// which need not be where it is now, since a canvas before it may
+    /// have been deleted. None once that canvas itself is deleted: what is
+    /// edited from then on is another, with nothing to compare it to.
+    was: Option<usize>,
 }
 
 impl<'a> Edit<'a> {
@@ -61,6 +68,7 @@ impl<'a> Edit<'a> {
             canvas,
             report: ChangeReport::default(),
             on_bad_value: "give plain numbers, in points",
+            was: Some(canvas),
         })
     }
 
@@ -84,6 +92,7 @@ impl<'a> Edit<'a> {
     /// to write or the command asked for a dry run.
     pub(crate) fn finish(self, summary: &str, out: &mut String) -> Result<(), Failure> {
         let canvas = self.canvas();
+        let was = self.was.map(|at| &*self.before.canvases[at]);
         writeln!(
             out,
             "{} — {}",
@@ -117,11 +126,34 @@ impl<'a> Edit<'a> {
         for change in &self.report.changes {
             // What was made is described as a listing would describe it,
             // and what was taken away as it was.
+            // A layer or a canvas that was made or taken away, by name.
+            if let (None, "layer" | "canvas") = (change.graphic, change.property) {
+                match (&change.before, &change.after) {
+                    (None, Some(name)) => {
+                        writeln!(out, "  + {} {}", change.property, quote(name))?;
+                    }
+                    (Some(name), None) => {
+                        writeln!(out, "  - {} {}", change.property, quote(name))?;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            // A graphic moved to another layer.
+            if let (Some(id), "layer") = (change.graphic, change.property) {
+                let name = canvas.find(id).map_or_else(|| format!("#{id}"), reference);
+                writeln!(
+                    out,
+                    "  ~ {name}  now on layer {}",
+                    change.after.as_deref().unwrap_or("?")
+                )?;
+                continue;
+            }
             if let (Some(id), "created" | "removed") = (change.graphic, change.property) {
-                let (mark, from) = if change.property == "created" {
-                    ("+", canvas)
-                } else {
-                    ("-", &*self.before.canvases[self.canvas])
+                let (mark, from) = match (change.property, was) {
+                    ("removed", Some(was)) => ("-", was),
+                    ("removed", None) => ("-", canvas),
+                    _ => ("+", canvas),
                 };
                 let line = from.find(id).map_or_else(|| format!("#{id}"), one_line);
                 writeln!(out, "  {mark} {line}")?;
@@ -148,10 +180,15 @@ impl<'a> Edit<'a> {
                 writeln!(out, "  ~ {name}  (let go of what was deleted)")?;
                 continue;
             }
-            let name = change
-                .graphic
-                .and_then(|id| canvas.find(id))
-                .map_or_else(|| "the canvas".to_owned(), reference);
+            let name = change.graphic.and_then(|id| canvas.find(id)).map_or_else(
+                // With no graphic, a name is a canvas's title, and
+                // that canvas need not be the one worked on.
+                || match change.property {
+                    "name" => format!("canvas {}", change.canvas + 1),
+                    _ => "the canvas".to_owned(),
+                },
+                reference,
+            );
             let what = match change.property {
                 "route" => "line now runs",
                 "label" => "label at",
@@ -159,12 +196,13 @@ impl<'a> Edit<'a> {
             };
             // What a property holds may be text from the document, or text
             // just given: either way it is shown as data, in quotes.
-            let is_text = properties::find(change.property).is_some_and(|property| {
-                matches!(
-                    property.kind,
-                    properties::Kind::Text | properties::Kind::ShapeName
-                )
-            });
+            let is_text = change.property == "layer.name"
+                || properties::find(change.property).is_some_and(|property| {
+                    matches!(
+                        property.kind,
+                        properties::Kind::Text | properties::Kind::ShapeName
+                    )
+                });
             let show = |value: Option<&str>| match value {
                 None => "nothing".to_owned(),
                 Some(value) if is_text => quote_limited(value, crate::text::DEFAULT_TEXT_LIMIT).0,
@@ -181,14 +219,11 @@ impl<'a> Edit<'a> {
 
         // What the change did to how the diagram looks, as far as can be
         // told without looking: whoever made it cannot see it.
+        // (Not when the canvas that was being edited has been deleted.)
         let to = self.target.output.unwrap_or(self.target.file);
-        crate::check::report_change(
-            to,
-            self.canvas,
-            &self.before.canvases[self.canvas],
-            canvas,
-            out,
-        )?;
+        if let Some(was) = was {
+            crate::check::report_change(to, self.canvas, was, canvas, out)?;
+        }
 
         if self.target.dry_run {
             writeln!(out, "dry run: nothing written")?;
@@ -231,7 +266,9 @@ fn advice(error: &diagrand_engine::session::CommandError) -> String {
             "diagrand describe FILE lists the objects with their #IDs".into()
         }
         E::Locked { layer: true, .. } => {
-            "objects on a locked layer cannot be changed; choose objects on another layer".into()
+            "objects on a locked layer cannot be changed; diagrand layer FILE unlock LAYER \
+             unlocks it"
+                .into()
         }
         E::Locked { .. } => "a locked object cannot be changed; leave it out".into(),
         E::IsLabel { line, .. } => {
@@ -242,7 +279,8 @@ fn advice(error: &diagrand_engine::session::CommandError) -> String {
         }
         E::UnknownKind { .. } => "leave it out; Diagrand keeps it as it is".into(),
         E::LayerLocked { .. } => {
-            "new objects go on the canvas's active layer; diagrand describe FILE shows the layers"
+            "diagrand layer FILE unlock LAYER unlocks it. New objects go on the canvas's active \
+             layer, which diagrand layer FILE activate LAYER chooses"
                 .into()
         }
         E::DoesNotApply { property, .. } => {
@@ -1166,6 +1204,267 @@ pub(crate) fn words(line: &str) -> Result<Vec<String>, String> {
         words.push(word);
     }
     Ok(words)
+}
+
+/// Where `layer move` is told to put a layer.
+pub(crate) struct LayerPlace {
+    pub to: Option<usize>,
+    pub front: bool,
+    pub back: bool,
+}
+
+/// The layer of a canvas that a word names: by its number, 1 being the one
+/// in front, or by its name. Returns its place, counting from 0.
+fn layer_named(canvas: &Canvas, word: &str) -> Result<usize, Failure> {
+    let listing = || {
+        let names: Vec<String> = canvas
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(index, layer)| format!("{} {}", index + 1, quote(&layer.name)))
+            .collect();
+        format!("the layers, from the front, are: {}", names.join(", "))
+    };
+    let named: Vec<usize> = canvas
+        .layers
+        .iter()
+        .enumerate()
+        .filter(|(_, layer)| layer.name == word)
+        .map(|(index, _)| index)
+        .collect();
+    match named.as_slice() {
+        [one] => return Ok(*one),
+        [] => {}
+        _ => {
+            return Err(
+                Failure::new(format!("{} layers are called {}", named.len(), quote(word)))
+                    .hint(format!("name it by its number; {}", listing())),
+            );
+        }
+    }
+    match word.parse::<usize>() {
+        Ok(number) if (1..=canvas.layers.len()).contains(&number) => Ok(number - 1),
+        _ => Err(Failure::new(format!("there is no layer {}", quote(word))).hint(listing())),
+    }
+}
+
+/// A layer as a report names it: its number and its name.
+fn layer_called(canvas: &Canvas, layer: usize) -> String {
+    let name = canvas
+        .layers
+        .get(layer)
+        .map_or_else(String::new, |layer| quote(&layer.name));
+    format!("layer {} {name}", layer + 1)
+}
+
+/// `layer`: add, delete, rename, show, hide, lock, unlock, activate, move.
+pub(crate) fn step_layer(
+    edit: &mut Edit<'_>,
+    action: LayerAction,
+    words: &[String],
+    place: &LayerPlace,
+) -> Result<String, Failure> {
+    let canvas = edit.canvas;
+    edit.on_bad_value = "diagrand describe FILE lists the layers of each canvas";
+    let usage = |what: &str, example: &str| {
+        Failure::new(what.to_owned()).hint(format!("diagrand layer FILE {example}"))
+    };
+    if action != LayerAction::Move && (place.to.is_some() || place.front || place.back) {
+        return Err(usage(
+            "--to, --front and --back say where to move a layer",
+            "move Notes --back",
+        ));
+    }
+    if action == LayerAction::Add {
+        let name = match words {
+            [] => None,
+            [name] => Some(name.clone()),
+            _ => {
+                return Err(usage(
+                    "a new layer is given one name",
+                    "add \"Field notes\"",
+                ));
+            }
+        };
+        edit.apply(&Command::AddLayer { canvas, name })?;
+        return Ok(format!("added {} in front", layer_called(edit.canvas(), 0)));
+    }
+    let Some(first) = words.first() else {
+        return Err(usage("say which layer", "hide 2"));
+    };
+    // How many words there are is looked at before what they name: of
+    // `hide Field notes`, the fault is the missing quotes, not that no
+    // layer is called Field.
+    let rest = &words[1..];
+    if action != LayerAction::Rename && !rest.is_empty() {
+        return Err(usage(
+            "one layer at a time; a name of several words goes in quotes",
+            "hide \"Field notes\"",
+        ));
+    }
+    let layer = layer_named(edit.canvas(), first)?;
+    let called = layer_called(edit.canvas(), layer);
+    if action == LayerAction::Rename {
+        let [name] = rest else {
+            return Err(usage(
+                "say which layer, and what it is to be called",
+                "rename 2 Background",
+            ));
+        };
+        edit.apply(&Command::SetLayer {
+            canvas,
+            layer,
+            to: LayerSetting::Name(name.clone()),
+        })?;
+        return Ok(format!("renamed {called}"));
+    }
+    let set = |to: LayerSetting| Command::SetLayer { canvas, layer, to };
+    let (command, did) = match action {
+        LayerAction::Delete => {
+            let mut on_it = 0;
+            for graphic in &edit.canvas().layers[layer].graphics {
+                graphic.walk(0, &mut |_, _| on_it += 1);
+            }
+            (
+                Command::DeleteLayer { canvas, layer },
+                format!(
+                    "deleted {called} and {} on it",
+                    count(on_it, "object", "objects")
+                ),
+            )
+        }
+        LayerAction::Show => (set(LayerSetting::Visible(true)), format!("showed {called}")),
+        LayerAction::Hide => (set(LayerSetting::Visible(false)), format!("hid {called}")),
+        LayerAction::Lock => (set(LayerSetting::Locked(true)), format!("locked {called}")),
+        LayerAction::Unlock => (
+            set(LayerSetting::Locked(false)),
+            format!("unlocked {called}"),
+        ),
+        LayerAction::Activate => (
+            set(LayerSetting::Active),
+            format!("new objects now go on {called}"),
+        ),
+        LayerAction::Move => {
+            let last = edit.canvas().layers.len() - 1;
+            let to = match (place.to, place.front, place.back) {
+                (Some(to), false, false) if to >= 1 => (to - 1).min(last),
+                (None, true, false) => 0,
+                (None, false, true) => last,
+                _ => {
+                    return Err(usage(
+                        "say where to move it: one of --to, --front and --back",
+                        "move Notes --to 2",
+                    ));
+                }
+            };
+            (
+                Command::MoveLayer { canvas, layer, to },
+                format!("moved {called} to place {} from the front", to + 1),
+            )
+        }
+        LayerAction::Add | LayerAction::Rename => unreachable!("dealt with above"),
+    };
+    edit.apply(&command)?;
+    Ok(did)
+}
+
+/// `relayer`: objects to another layer of their canvas.
+pub(crate) fn step_relayer(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    to: &str,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    let layer = layer_named(edit.canvas(), to)?;
+    edit.on_bad_value = "name objects that stand on a layer themselves, not ones inside a group";
+    edit.apply(&Command::Relayer {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        layer,
+    })?;
+    Ok(format!(
+        "moved {} to {}",
+        count(ids.len(), "object", "objects"),
+        layer_called(edit.canvas(), layer)
+    ))
+}
+
+/// `canvas`: add, delete, rename.
+pub(crate) fn step_canvas(
+    edit: &mut Edit<'_>,
+    action: CanvasAction,
+    words: &[String],
+    like: Option<&str>,
+) -> Result<String, Failure> {
+    edit.on_bad_value = "diagrand info FILE lists the canvases";
+    let usage = |what: &str, example: &str| {
+        Failure::new(what.to_owned()).hint(format!("diagrand canvas FILE {example}"))
+    };
+    let titled = |edit: &Edit<'_>, canvas: usize| {
+        let title = edit
+            .session
+            .document()
+            .canvases
+            .get(canvas)
+            .map_or_else(String::new, |canvas| quote(&canvas.name));
+        format!("canvas {} {title}", canvas + 1)
+    };
+    if action != CanvasAction::Add && like.is_some() {
+        return Err(usage(
+            "--like says what a new canvas is to be like",
+            "add Appendix --like 1",
+        ));
+    }
+    match (action, words) {
+        (CanvasAction::Add, [] | [_]) => {
+            // A new canvas is like the one being worked on, unless told
+            // to be like another: one like nothing has no size or grid.
+            let like = match like {
+                Some(like) => choose_canvas(edit.session.document(), Some(like))?,
+                None => edit.canvas,
+            };
+            edit.apply(&Command::AddCanvas {
+                name: words.first().cloned(),
+                like: Some(like),
+            })?;
+            let made = edit.session.document().canvases.len() - 1;
+            Ok(format!("added {}", titled(edit, made)))
+        }
+        (CanvasAction::Add, _) => Err(usage("a new canvas is given one title", "add \"Page two\"")),
+        (CanvasAction::Delete, [which]) => {
+            let canvas = choose_canvas(edit.session.document(), Some(which))?;
+            let called = titled(edit, canvas);
+            let mut on_it = 0;
+            edit.session.document().canvases[canvas].walk(|_, _| on_it += 1);
+            edit.apply(&Command::DeleteCanvas { canvas })?;
+            // The canvas the rest of a script works on is the one it was,
+            // if that is still there.
+            match canvas.cmp(&edit.canvas) {
+                std::cmp::Ordering::Less => edit.canvas -= 1,
+                std::cmp::Ordering::Equal => edit.was = None,
+                std::cmp::Ordering::Greater => {}
+            }
+            edit.canvas = edit.canvas.min(edit.session.document().canvases.len() - 1);
+            Ok(format!(
+                "deleted {called} and {} on it",
+                count(on_it, "object", "objects")
+            ))
+        }
+        (CanvasAction::Delete, _) => Err(usage("say which canvas", "delete 2")),
+        (CanvasAction::Rename, [which, name]) => {
+            let canvas = choose_canvas(edit.session.document(), Some(which))?;
+            let called = titled(edit, canvas);
+            edit.apply(&Command::RenameCanvas {
+                canvas,
+                name: name.clone(),
+            })?;
+            Ok(format!("renamed {called}"))
+        }
+        (CanvasAction::Rename, _) => Err(usage(
+            "say which canvas, and what it is to be called",
+            "rename 1 Overview",
+        )),
+    }
 }
 
 #[cfg(test)]

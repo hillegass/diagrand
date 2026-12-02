@@ -71,6 +71,25 @@ distribute @start @check @save @mail --down --gap 40
 `diagrand apply FILE -` reads the script from standard input. Add `--dry-run`
 to any changing command to see the report without writing.
 
+## Layers and canvases
+
+A canvas is one drawing; a document may hold several. A canvas has layers,
+which can be hidden or locked together. `describe` lists both.
+
+```sh session
+diagrand layer flow.graffle add Notes
+diagrand add flow.graffle text --text "Draft" --at 300,40 --name draft
+diagrand layer flow.graffle hide Notes
+diagrand layer flow.graffle activate 2
+diagrand canvas flow.graffle add Details
+diagrand add flow.graffle shape --text "More about saving" --at 40,40 --canvas Details
+```
+
+- A layer is named by its **number from the front (1 is the front one)**, as `describe` numbers it, or by its name. A new layer goes in front and becomes the active one: **new objects go on the active layer**, so `activate` another when you are done with it.
+- A hidden layer is not drawn or exported, but its objects are still there and still listed. A locked layer's objects cannot be changed until it is unlocked.
+- A new canvas has the size and grid of the one being worked on (`--like CANVAS` for another's). Every command works on the first canvas unless given `--canvas`; a script works on one canvas throughout.
+- Deleting a layer or a canvas deletes what is on it. The report lists what went.
+
 ## The commands
 
 Reading, which changes nothing:
@@ -103,6 +122,10 @@ Changing:
 | `order FILE OBJECTS --front` (or `--back --forward --backward`) | which is drawn on top |
 | `group FILE OBJECTS [--name N]`, `ungroup FILE GROUP` | groups |
 | `duplicate FILE OBJECTS [--by DX,DY]` | copies |
+| `layer FILE add [NAME]`, `layer FILE delete LAYER`, `rename LAYER NAME`, `show`, `hide`, `lock`, `unlock`, `activate LAYER` | a canvas's layers |
+| `layer FILE move LAYER --front` (or `--back`, `--to N`) | which layer is in front of which |
+| `relayer FILE OBJECTS --to LAYER` | objects to another layer |
+| `canvas FILE add [NAME] [--like CANVAS]`, `canvas FILE delete CANVAS`, `canvas FILE rename CANVAS NAME` | a document's canvases |
 | `delete FILE OBJECTS` | removes them, and the lines attached to them (`--keep-lines` leaves those, let go) |
 
 Every changing command takes `--canvas NAME` for documents with several

@@ -68,6 +68,9 @@ diagrand distribute FILE '#1,#2,#3' --down space objects evenly, or --gap 30 apa
 diagrand order FILE @frame --back          send objects to the back or the front
 diagrand group FILE @a @b --name pair      make a group; ungroup takes one apart
 diagrand duplicate FILE @save --by 200,0   copy objects
+diagrand layer FILE add Notes              a layer; also delete, rename, show, hide, lock, unlock, activate, move
+diagrand relayer FILE @note --to Notes     objects to another layer
+diagrand canvas FILE add Appendix          a canvas; also delete and rename
 diagrand add FILE text --text "Draft" --at 400,40      text with no box round it
 diagrand add FILE line --from 40,300 --to 400,300      a line attached to nothing
 diagrand apply FILE SCRIPT                 many of those at once: one change, one write

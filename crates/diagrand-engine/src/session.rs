@@ -289,7 +289,8 @@ pub enum CommandError {
         graphic: i64,
         class: String,
     },
-    /// New graphics go on the active layer, and it is locked.
+    /// A layer that would have to change is locked: the active one, which
+    /// new graphics go on, or one that was to be deleted or added to.
     LayerLocked {
         canvas: usize,
         layer: String,
@@ -346,7 +347,7 @@ impl fmt::Display for CommandError {
                 "graphic #{graphic} is of a kind Diagrand does not know ({class:?})"
             ),
             Self::LayerLocked { layer, .. } => {
-                write!(f, "new objects go on the layer {layer:?}, which is locked")
+                write!(f, "the layer {layer:?} is locked")
             }
             Self::DoesNotApply {
                 graphic,

@@ -274,6 +274,15 @@ fn text_from_a_document_cannot_act_on_the_reader() {
                 "9,9",
                 "--dry-run",
             ],
+            // Layers and canvases are named in what is said of them, by
+            // the names they had and the names they are given.
+            vec!["layer", path, "rename", "1", "\u{1b}[2Jnew", "--dry-run"],
+            vec!["layer", path, "add", "a\u{202e}b", "--dry-run"],
+            vec!["layer", path, "hide", "1", "--dry-run"],
+            vec!["layer", path, "activate", "1", "--dry-run"],
+            vec!["relayer", path, "#4", "--to", "1", "--dry-run"],
+            vec!["canvas", path, "rename", "1", "a\u{202e}b", "--dry-run"],
+            vec!["canvas", path, "add", "\u{1b}]0;x\u{7}", "--dry-run"],
             // What is found names objects, names and fonts.
             vec!["check", path],
             vec!["relations", path, "#3,#4,#5,#7"],
@@ -1394,7 +1403,7 @@ fn add_connect_and_delete_refuse_what_makes_no_sense() {
         ),
         (
             vec!["add", path, "shape", "--canvas", "2", "--at", "1,1"],
-            "new objects go on the layer \"Layer 1\", which is locked",
+            "the layer \"Layer 1\" is locked",
             "active layer",
         ),
         (
@@ -1559,7 +1568,7 @@ fn a_script_that_fails_anywhere_changes_nothing_and_names_the_line() {
         (
             "describe\n",
             "line 1: that command does not change a document",
-            "a script may use: add, align, connect, delete, distribute, duplicate, group, move",
+            "a script may use: add, align, canvas, connect, delete, distribute, duplicate, group",
         ),
         ("set @save text=\"open\n", "line 1: a \" is not closed", ""),
         (
@@ -2362,6 +2371,389 @@ fn a_script_may_arrange_as_well_as_make() {
 }
 
 #[test]
+fn layers_are_added_named_hidden_locked_reordered_and_deleted() {
+    let directory = scratch("layers");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+
+    // A new layer goes in front and is where new objects go.
+    let report = listing(&["layer", path, "add", "Annotations"]);
+    assert!(
+        report.contains("added layer 1 \"Annotations\" in front\n  + layer \"Annotations\"\n"),
+        "{report}"
+    );
+    listing(&[
+        "add", path, "shape", "--name", "memo", "--at", "20,20", "--width", "60", "--height", "40",
+    ]);
+    let report = listing(&["layer", path, "rename", "Annotations", "Field notes"]);
+    assert!(
+        report.contains("~ the canvas  layer.name \"Annotations\" → \"Field notes\""),
+        "{report}"
+    );
+    let report = listing(&["layer", path, "hide", "Field notes"]);
+    assert!(report.contains("hid layer 1 \"Field notes\""), "{report}");
+    assert!(report.contains("layer.visible yes → no"), "{report}");
+    // Hiding what is hidden already changes nothing, and says so.
+    let report = listing(&["layer", path, "hide", "1"]);
+    assert!(
+        report.contains("nothing to change; nothing written"),
+        "{report}"
+    );
+    listing(&["layer", path, "lock", "1"]);
+    let described = listing(&["describe", path, "--canvas", "1"]);
+    assert!(
+        described.contains(
+            "  layer 1 \"Field notes\"  hidden · locked · prints\n\
+             \x20   #14 @memo  shape Rectangle  (20,20) 60×40"
+        ),
+        "{described}"
+    );
+
+    // A locked layer takes nothing new, gives nothing up and is not
+    // deleted, and each refusal says how to unlock it.
+    for arguments in [
+        vec!["add", path, "shape", "--at", "1,1"],
+        vec!["relayer", path, "#1", "--to", "Field notes"],
+        vec!["layer", path, "delete", "Field notes"],
+    ] {
+        let outcome = run(&arguments);
+        assert_eq!(outcome.status, 1, "{arguments:?}");
+        assert!(
+            outcome
+                .errors
+                .contains("the layer \"Field notes\" is locked"),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+        assert!(outcome.errors.contains("unlock"), "{}", outcome.errors);
+    }
+    listing(&["layer", path, "unlock", "1"]);
+
+    // Layers are counted from the front, as describe numbers them.
+    let report = listing(&["layer", path, "move", "Field notes", "--back"]);
+    assert!(
+        report.contains("moved layer 1 \"Field notes\" to place 3 from the front"),
+        "{report}"
+    );
+    let described = listing(&["describe", path, "--canvas", "1"]);
+    let place = |name: &str| {
+        described
+            .find(name)
+            .unwrap_or_else(|| panic!("{described}"))
+    };
+    assert!(
+        place("layer 3 \"Field notes\"") < place("layer 2 \"Flow\"")
+            && place("layer 2 \"Flow\"") < place("layer 1 \"Notes\""),
+        "{described}"
+    );
+    let report = listing(&["layer", path, "move", "3", "--to", "2"]);
+    assert!(report.contains("to place 2 from the front"), "{report}");
+
+    // Objects go to another layer, in front of what is on it.
+    let report = listing(&["relayer", path, "@start", "#2", "--to", "Notes"]);
+    assert!(
+        report.contains("moved 2 objects to layer 1 \"Notes\""),
+        "{report}"
+    );
+    assert!(report.contains("~ #1 @start  now on layer 1"), "{report}");
+    let described = listing(&["describe", path, "--canvas", "1"]);
+    let notes = &described[described.find("layer 1 \"Notes\"").unwrap()..];
+    assert!(
+        notes.contains("#1 @start") && notes.contains("#2 @check"),
+        "{described}"
+    );
+
+    // New objects go where they are told to.
+    let report = listing(&["layer", path, "activate", "Flow"]);
+    assert!(
+        report.contains("new objects now go on layer 3 \"Flow\""),
+        "{report}"
+    );
+
+    // Deleting a layer deletes what is on it, and says what that was.
+    let report = listing(&["layer", path, "delete", "Field notes"]);
+    assert!(
+        report.contains("deleted layer 2 \"Field notes\" and 1 object on it"),
+        "{report}"
+    );
+    assert!(
+        report.contains("  - #14 @memo  shape Rectangle"),
+        "{report}"
+    );
+    assert!(report.contains("  - layer \"Field notes\""), "{report}");
+    // And leaves nothing naming a layer that is gone: the objects of the
+    // layers behind it are written with their layers' new places.
+    let described = listing(&["describe", path]);
+    assert!(described.ends_with("issues: none\n"), "{described}");
+    assert!(!described.contains("@memo"), "{described}");
+}
+
+#[test]
+fn a_layer_command_that_makes_no_sense_says_what_would() {
+    let directory = scratch("layers-refused");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let before = fs::read(&copy).unwrap();
+    listing(&["layer", path, "add", "Notes", "-o", path]);
+    let twice = fs::read(&copy).unwrap();
+    for (arguments, error, hint) in [
+        (
+            vec!["layer", path, "hide", "Nowhere"],
+            "there is no layer \"Nowhere\"",
+            "the layers, from the front, are: 1 \"Notes\", 2 \"Notes\", 3 \"Flow\"",
+        ),
+        (
+            vec!["layer", path, "hide", "7"],
+            "there is no layer \"7\"",
+            "the layers, from the front, are",
+        ),
+        (
+            vec!["layer", path, "hide", "Notes"],
+            "2 layers are called \"Notes\"",
+            "name it by its number",
+        ),
+        (
+            vec!["layer", path, "hide"],
+            "say which layer",
+            "diagrand layer FILE hide 2",
+        ),
+        (
+            vec!["layer", path, "hide", "Field", "notes"],
+            "one layer at a time",
+            "in quotes",
+        ),
+        (
+            vec!["layer", path, "rename", "1"],
+            "say which layer, and what it is to be called",
+            "diagrand layer FILE rename 2 Background",
+        ),
+        (
+            vec!["layer", path, "move", "1"],
+            "say where to move it",
+            "diagrand layer FILE move Notes --to 2",
+        ),
+        (
+            vec!["layer", path, "move", "1", "--front", "--back"],
+            "say where to move it",
+            "--to 2",
+        ),
+        (
+            vec!["layer", path, "hide", "1", "--back"],
+            "--to, --front and --back say where to move a layer",
+            "diagrand layer FILE move Notes --back",
+        ),
+        (
+            vec!["relayer", path, "#1", "--to", "Nowhere"],
+            "there is no layer \"Nowhere\"",
+            "the layers, from the front, are",
+        ),
+        (vec!["relayer", path, "#99", "--to", "1"], "#99", "describe"),
+        (
+            vec!["layer", path, "delete", "1", "--canvas", "2"],
+            "a canvas must have a layer: this is its last",
+            "describe",
+        ),
+    ] {
+        let outcome = run(&arguments);
+        assert_eq!(outcome.status, 1, "{arguments:?}: {}", outcome.output);
+        assert!(
+            outcome.errors.contains(error),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+        assert!(
+            outcome.errors.contains(hint),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+        assert_eq!(fs::read(&copy).unwrap(), twice, "{arguments:?} wrote");
+    }
+    assert_ne!(before, twice);
+}
+
+#[test]
+fn canvases_are_added_named_and_deleted() {
+    let directory = scratch("canvases");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+
+    // A new canvas has the size and grid of the one being worked on,
+    // unless it is to be like another.
+    let report = listing(&["canvas", path, "add", "Appendix"]);
+    assert!(
+        report.contains("added canvas 3 \"Appendix\"\n  + canvas \"Appendix\"\n"),
+        "{report}"
+    );
+    let report = listing(&["canvas", path, "add", "--like", "Legend"]);
+    assert!(report.contains("added canvas 4 \"Canvas 4\""), "{report}");
+    let info = listing(&["info", path]);
+    assert!(
+        info.contains("3 \"Appendix\"  800×600 fixed · 1 layer · 0 objects"),
+        "{info}"
+    );
+    assert!(info.contains("4 \"Canvas 4\"  400×300 flexible"), "{info}");
+
+    // It is drawn on like any other.
+    listing(&[
+        "add", path, "shape", "Circle", "--canvas", "Appendix", "--at", "40,40", "--text", "More",
+    ]);
+    let report = listing(&["canvas", path, "rename", "Appendix", "Further reading"]);
+    assert!(
+        report.contains(
+            "renamed canvas 3 \"Appendix\"\n  ~ canvas 3  name \"Appendix\" → \"Further reading\""
+        ),
+        "{report}"
+    );
+
+    // Deleting one says how much went with it.
+    let report = listing(&["canvas", path, "delete", "Legend"]);
+    assert!(
+        report.contains("deleted canvas 2 \"Legend\" and 5 objects on it\n  - canvas \"Legend\"\n"),
+        "{report}"
+    );
+    let info = listing(&["info", path]);
+    assert!(info.contains("canvases    3\n"), "{info}");
+    assert!(
+        info.contains("2 \"Further reading\"  800×600 fixed · 1 layer · 1 object"),
+        "{info}"
+    );
+    assert!(info.contains("issues      none"), "{info}");
+
+    // The canvas a command works on may be the one it deletes.
+    let report = listing(&["canvas", path, "delete", "1"]);
+    assert!(
+        report.contains("deleted canvas 1 \"Flow\" and 12 objects on it"),
+        "{report}"
+    );
+    listing(&["canvas", path, "delete", "2"]);
+
+    let last = fs::read(&copy).unwrap();
+    for (arguments, error, hint) in [
+        (
+            vec!["canvas", path, "delete", "1"],
+            "a document must have a canvas: this is its last",
+            "info",
+        ),
+        (
+            vec!["canvas", path, "delete", "Nowhere"],
+            "no canvas is titled \"Nowhere\"",
+            "the canvases are: 1 \"Further reading\"",
+        ),
+        (
+            vec!["canvas", path, "delete"],
+            "say which canvas",
+            "diagrand canvas FILE delete 2",
+        ),
+        (
+            vec!["canvas", path, "rename", "1"],
+            "say which canvas, and what it is to be called",
+            "diagrand canvas FILE rename 1 Overview",
+        ),
+        (
+            vec!["canvas", path, "add", "Page", "two"],
+            "a new canvas is given one title",
+            "add \"Page two\"",
+        ),
+        (
+            vec!["canvas", path, "add", "--like", "9"],
+            "there is no canvas 9",
+            "the canvases are",
+        ),
+        (
+            vec!["canvas", path, "rename", "1", "x", "--like", "1"],
+            "--like says what a new canvas is to be like",
+            "diagrand canvas FILE add Appendix --like 1",
+        ),
+    ] {
+        let outcome = run(&arguments);
+        assert_eq!(outcome.status, 1, "{arguments:?}: {}", outcome.output);
+        assert!(
+            outcome.errors.contains(error),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+        assert!(
+            outcome.errors.contains(hint),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+        assert_eq!(fs::read(&copy).unwrap(), last, "{arguments:?} wrote");
+    }
+}
+
+#[test]
+fn a_script_may_change_layers_and_canvases() {
+    let directory = scratch("apply-layers");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let script = directory.join("script.txt");
+    fs::write(
+        &script,
+        "layer add Annotations\n\
+         add shape --name memo --at 20,20 --width 60 --height 40\n\
+         layer add Scrap\n\
+         layer hide Scrap\n\
+         layer move Scrap --back\n\
+         relayer @start --to Annotations\n\
+         layer delete Notes\n\
+         canvas add Appendix\n\
+         canvas rename Legend Key\n",
+    )
+    .unwrap();
+    let report = listing(&["apply", path, script.to_str().unwrap()]);
+    for line in [
+        "applied 9 commands\n",
+        "  + layer \"Annotations\"\n",
+        "  + #14 @memo  shape Rectangle  (20,20) 60×40",
+        "  ~ #1 @start  now on layer 1\n",
+        // What went with a layer is described as it was, though a canvas
+        // was added in the same script.
+        "  - #11 @note  shape Rectangle  (560,40) 180×40",
+        "  - layer \"Notes\"\n",
+        "  + canvas \"Appendix\"\n",
+        "  ~ canvas 2  name \"Legend\" → \"Key\"\n",
+    ] {
+        assert!(report.contains(line), "{line}{report}");
+    }
+    let described = listing(&["describe", path]);
+    for line in [
+        "  layer 3 \"Scrap\"  hidden · unlocked · prints\n",
+        "  layer 2 \"Flow\"  visible · unlocked · prints\n",
+        "  layer 1 \"Annotations\"  visible · unlocked · prints\n",
+        "canvas 2 \"Key\"",
+        "canvas 3 \"Appendix\"",
+    ] {
+        assert!(described.contains(line), "{line}{described}");
+    }
+    assert!(described.ends_with("issues: none\n"), "{described}");
+
+    // Deleting a canvas before the one a script works on leaves the
+    // script working on the same canvas.
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    fs::write(
+        &script,
+        "canvas delete Flow\n\
+         layer unlock 1\n\
+         add shape --name extra --at 20,200 --width 60 --height 40\n",
+    )
+    .unwrap();
+    let report = listing(&[
+        "apply",
+        path,
+        script.to_str().unwrap(),
+        "--canvas",
+        "Legend",
+    ]);
+    assert!(report.contains("— canvas 1 \"Legend\"\n"), "{report}");
+    let described = listing(&["describe", path]);
+    assert!(
+        described.contains("@extra  shape Rectangle  (20,200) 60×40"),
+        "{described}"
+    );
+}
+
+#[test]
 fn a_document_is_made_from_nothing_and_built_up() {
     let directory = scratch("new");
     let file = directory.join("made.graffle");
@@ -2567,7 +2959,7 @@ fn every_command_in_the_skill_runs() {
             ran += 1;
         }
     }
-    assert!(ran >= 13, "only {ran} commands were found in the skill");
+    assert!(ran >= 19, "only {ran} commands were found in the skill");
 
     // What it builds has nothing wrong with it that does not depend on
     // the machine's fonts, and is the diagram it says it is.
@@ -2583,7 +2975,7 @@ fn every_command_in_the_skill_runs() {
     ]);
     assert!(checked.contains("0 warnings"), "{checked}");
     let graph = listing(&["graph", path]);
-    assert!(graph.contains("5 nodes · 4 edges · 1 component"), "{graph}");
+    assert!(graph.contains("6 nodes · 4 edges · 1 component"), "{graph}");
     assert!(directory.join("flow.png").exists());
 
     // Every command the tool has is in the skill, and the skill names none

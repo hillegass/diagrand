@@ -237,6 +237,28 @@ enum Command {
     /// The labels of a copied line are copied with it. A copied line stays attached to what
     /// the original is attached to, unless that is copied too. Copies have no names.
     Duplicate(Box<DuplicateArgs>),
+    /// Add, delete, rename, show, hide, lock or reorder the layers of a canvas.
+    ///
+    /// A layer is named by its number, 1 being the one in front, or by its name, as
+    /// diagrand describe lists them. A new layer goes in front and is the one new objects
+    /// are put on; activate makes another layer that. Deleting a layer deletes what is on it.
+    ///
+    /// Example: diagrand layer FILE add Notes
+    Layer(Box<LayerArgs>),
+    /// Move objects to another layer of their canvas, in front of what is on it.
+    ///
+    /// The labels of a line go with it. What is inside a group goes where its group goes.
+    ///
+    /// Example: diagrand relayer FILE @note --to Notes
+    Relayer(Box<RelayerArgs>),
+    /// Add, delete or rename the canvases of a document.
+    ///
+    /// A canvas is named by its position, 1 being the first, or by its title. A new canvas
+    /// goes after the others, with one layer and nothing on it; --like gives it the size and
+    /// grid of another. Deleting a canvas deletes everything on it.
+    ///
+    /// Example: diagrand canvas FILE add Appendix --like 1
+    Canvas(Box<CanvasArgs>),
     /// Look a document over for what a person would see as a mistake.
     ///
     /// Shapes that overlap, a line through a shape it is not attached to, a line that stops
@@ -427,6 +449,81 @@ struct UngroupArgs {
     write: WriteOptions,
 }
 
+/// What can be done to a layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum LayerAction {
+    Add,
+    Delete,
+    Rename,
+    Show,
+    Hide,
+    Lock,
+    Unlock,
+    Activate,
+    Move,
+}
+
+/// What `layer` is told.
+#[derive(clap::Args)]
+struct LayerArgs {
+    file: PathBuf,
+    /// What to do: add, delete, rename, show, hide, lock, unlock, activate or move.
+    action: LayerAction,
+    /// The layer, by number (1 is in front) or by name; for rename, the new name after
+    /// it; for add, the new layer's name, if it is to have one.
+    #[arg(value_name = "LAYER")]
+    words: Vec<String>,
+    /// For move: the place to put the layer, 1 being in front.
+    #[arg(long, value_name = "PLACE")]
+    to: Option<usize>,
+    /// For move: in front of every other layer.
+    #[arg(long)]
+    front: bool,
+    /// For move: behind every other layer.
+    #[arg(long)]
+    back: bool,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// What `relayer` is told.
+#[derive(clap::Args)]
+struct RelayerArgs {
+    file: PathBuf,
+    #[arg(required = true, value_name = "OBJECTS")]
+    objects: Vec<String>,
+    /// The layer to move them to, by number (1 is in front) or by name.
+    #[arg(long, value_name = "LAYER")]
+    to: String,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// What can be done to a canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum CanvasAction {
+    Add,
+    Delete,
+    Rename,
+}
+
+/// What `canvas` is told.
+#[derive(clap::Args)]
+struct CanvasArgs {
+    file: PathBuf,
+    /// What to do: add, delete or rename.
+    action: CanvasAction,
+    /// The canvas, by position (1 is the first) or by title; for rename, the new title
+    /// after it; for add, the new canvas's title, if it is to have one.
+    #[arg(value_name = "CANVAS")]
+    words: Vec<String>,
+    /// For add: a canvas whose size and grid the new one is to have.
+    #[arg(long, value_name = "CANVAS")]
+    like: Option<String>,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
 /// What `duplicate` is told.
 #[derive(clap::Args)]
 struct DuplicateArgs {
@@ -600,6 +697,9 @@ fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
         Command::Group(told) => Some((&told.file, &told.write)),
         Command::Ungroup(told) => Some((&told.file, &told.write)),
         Command::Duplicate(told) => Some((&told.file, &told.write)),
+        Command::Layer(told) => Some((&told.file, &told.write)),
+        Command::Relayer(told) => Some((&told.file, &told.write)),
+        Command::Canvas(told) => Some((&told.file, &told.write)),
         Command::Add(add) => Some((&add.file, &add.write)),
         _ => None,
     }
@@ -742,10 +842,22 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
         Command::Group(told) => edit::step_group(edit, &told.objects, told.name.as_deref()),
         Command::Ungroup(told) => edit::step_ungroup(edit, &told.objects),
         Command::Duplicate(told) => edit::step_duplicate(edit, &told.objects, &told.by),
+        Command::Layer(told) => {
+            let place = edit::LayerPlace {
+                to: told.to,
+                front: told.front,
+                back: told.back,
+            };
+            edit::step_layer(edit, told.action, &told.words, &place)
+        }
+        Command::Relayer(told) => edit::step_relayer(edit, &told.objects, &told.to),
+        Command::Canvas(told) => {
+            edit::step_canvas(edit, told.action, &told.words, told.like.as_deref())
+        }
         _ => Err(
             Failure::new("that command does not change a document").hint(
-                "a script may use: add, align, connect, delete, distribute, duplicate, group, \
-             move, order, resize, set, ungroup",
+                "a script may use: add, align, canvas, connect, delete, distribute, duplicate, \
+             group, layer, move, order, relayer, resize, set, ungroup",
             ),
         ),
     }
@@ -927,7 +1039,10 @@ pub fn run(
         | Command::Order(_)
         | Command::Group(_)
         | Command::Ungroup(_)
-        | Command::Duplicate(_)) => match destination(editing) {
+        | Command::Duplicate(_)
+        | Command::Layer(_)
+        | Command::Relayer(_)
+        | Command::Canvas(_)) => match destination(editing) {
             Some((file, write)) => edit::run(&write.target(file), &mut listing, |edit| {
                 step(editing, edit)
             }),

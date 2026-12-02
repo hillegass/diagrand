@@ -64,6 +64,10 @@ pub struct Canvas {
     /// The outlines this canvas defines for its own shapes to name. Read
     /// only: they are written back as they were read.
     custom_shapes: Arc<Vec<CustomShape>>,
+    /// How many layers the file gave it; none for a canvas made here. A
+    /// graphic's `Layer` key that named no layer is written back as it was
+    /// only while this is still how many there are.
+    layers_read: usize,
     source: Source,
 }
 
@@ -209,6 +213,7 @@ impl Canvas {
                 "`Layers` is not a list of layers; it is kept but not read".into(),
             ));
         }
+        canvas.layers_read = canvas.layers.len();
 
         canvas.background = raw::dictionary(dict, "BackgroundGraphic")
             .map(|background| Arc::new(Graphic::read(background, 0, issues)));
@@ -271,6 +276,7 @@ impl Canvas {
                     .filter_map(CustomShape::read)
                     .collect(),
             ),
+            layers_read: 0,
             source,
         }
     }
@@ -328,7 +334,13 @@ impl Canvas {
         for (index, layer) in self.layers.iter().enumerate() {
             for graphic in layer.graphics.iter().rev() {
                 let mut graphic_written = graphic.write();
-                assign_layer(&mut graphic_written, index, count, graphic.is_new());
+                assign_layer(
+                    &mut graphic_written,
+                    index,
+                    count,
+                    graphic.is_new(),
+                    count == self.layers_read,
+                );
                 graphics.push(graphic_written);
             }
         }
@@ -340,11 +352,21 @@ impl Canvas {
 /// Makes a top-level graphic's `Layer` key agree with the layer that holds it.
 ///
 /// The key is left as it was read whenever it already leads to this layer. A
-/// file writes it only when the canvas has more than one layer.
-fn assign_layer(written: &mut Written, index: usize, count: usize, is_new: bool) {
+/// file writes it only when the canvas has more than one layer. One that
+/// named no layer was taken to mean the nearest, and is left alone too
+/// (`as_read`), but only while the canvas has as many layers as the file
+/// gave it: once a layer has been taken away, a key that was right names
+/// none, and must not be mistaken for one that never did.
+fn assign_layer(written: &mut Written, index: usize, count: usize, is_new: bool, as_read: bool) {
     let index = index as i64;
     let stated = raw::integer(&written.dict, "Layer");
-    let leads_to = stated.unwrap_or(0).clamp(0, count as i64 - 1);
+    let last = count as i64 - 1;
+    let leads_to = match stated.unwrap_or(0) {
+        stated if as_read => stated.clamp(0, last),
+        // No layer: whatever the index, it is not this one.
+        stated if !(0..=last).contains(&stated) => -1,
+        stated => stated,
+    };
     let wanted = stated.is_none() && is_new && count > 1;
     if leads_to != index || wanted {
         written.dict.insert("Layer".into(), index.into());
@@ -712,6 +734,37 @@ mod tests {
                 ("GraphicsList", Value::Array(Vec::new())),
             ])
         );
+    }
+
+    #[test]
+    fn a_layer_taken_away_leaves_no_graphic_naming_a_layer_that_is_gone() {
+        let original = dict(&[
+            ("SheetTitle", "Canvas 1".into()),
+            ("UniqueID", 1.into()),
+            (
+                "Layers",
+                Value::Array(vec![
+                    layer("Front", false),
+                    layer("Middle", false),
+                    layer("Back", false),
+                ]),
+            ),
+            ("GraphicsList", Value::Array(vec![shape(2, Some(2))])),
+        ]);
+        let mut issues = Vec::new();
+        let mut canvas = Canvas::read(&original, &mut issues);
+        assert!(issues.is_empty());
+        canvas.layers.remove(0);
+        let written = canvas.write().dict;
+        let graphics = written["GraphicsList"].as_array().unwrap();
+        assert_eq!(
+            graphics[0].as_dictionary().unwrap()["Layer"],
+            1.into(),
+            "the shape is on the back layer, which is now the second"
+        );
+        let mut issues = Vec::new();
+        Canvas::read(&written, &mut issues);
+        assert!(issues.is_empty(), "{issues:?}");
     }
 
     #[test]

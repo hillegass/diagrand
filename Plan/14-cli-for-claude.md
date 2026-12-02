@@ -50,6 +50,8 @@ wrote flow.graffle
 - `order FILE OBJECTS --front|--back|--forward|--backward` sends objects forward or back on their layer or in their group; the labels of a line go with it. The report gives each object's place counted from the back.
 - `group FILE OBJECTS [--name NAME]` makes a group of objects that are on one layer and in no group, where the frontmost of them was; `ungroup` takes groups apart. A group to which a line is itself attached is not taken apart.
 - `duplicate FILE OBJECTS [--by DX,DY]` copies objects, each copy in front and 20,20 from its original unless told otherwise. Labels are copied with their lines. A copied line joins the copies of what it joined where those were copied too, and otherwise stays attached where the original is. Copies have no names: a name finds one object.
+- `layer FILE ACTION` changes the layers of a canvas: `add [NAME]` (in front, and made the active one, where new objects go), `delete`, `rename LAYER NAME`, `show`, `hide`, `lock`, `unlock`, `activate` and `move LAYER --front|--back|--to N`. A layer is named by its number from the front, 1 being the front one, as `describe` numbers it, or by its name where only one has it. Deleting a layer deletes what is on it and the lines elsewhere attached to that, and the report lists each. `relayer FILE OBJECTS --to LAYER` moves objects to another layer, in front of what is on it. A locked layer takes nothing, gives nothing up and is not deleted; the refusal says how to unlock it.
+- `canvas FILE ACTION` changes the canvases of a document: `add [NAME] [--like CANVAS]`, `delete CANVAS`, `rename CANVAS NAME`. A new canvas has the size, the sizing and the grid of the one the command works on, or of the one `--like` names. A script works on one canvas throughout: after `canvas delete` of an earlier one it is still the same canvas, and a second `apply --canvas` is how another is drawn on. (The plan had these as `add layer` and `add canvas`; a command each holds the whole of what can be done to them.)
 - `delete FILE OBJECTS` takes objects away, and with them the lines attached to them and the labels of every line that goes. With `--keep-lines`, a line that was attached to something deleted stays, let go at that end, where it was seen to end, as OmniGraffle leaves it.
 - `apply FILE SCRIPT` runs a script of any of those commands, one to a line and each without its file, on one document as one change and one write; `-` reads the script from standard input. Blank lines and lines beginning with `#` are skipped. Words are split as a shell splits them, and inside double quotes `\n` is a new line, so text of several lines fits on one. A line that fails stops everything, is named by its number, and nothing is written. A test holds that a script and the same commands run one by one write the same bytes.
 - What is made is reported as `+` and the line `describe` would give it; what is deleted as `-` and the line it had.
@@ -150,7 +152,8 @@ catch most problems before an image is needed.
 | Command | Purpose |
 |---|---|
 | `new FILE` | Create a document, optionally from a template. |
-| `add shape\|line\|text\|image\|table\|layer\|canvas` | Create one thing. |
+| `add shape\|line\|text\|image\|table` | Create one thing. *Built for shapes, lines and text.* |
+| `layer`, `canvas` | Add, delete, rename and reorder layers and canvases; hide and lock layers. *Built.* |
 | `connect A B` | Draw a connected line, with `--label`, `--type`, `--head`, `--tail`. |
 | `set SELECTOR key=value …` | Change properties, such as `fill.color=#DAE8FC stroke.width=2 text="Done"`. |
 | `move`, `resize`, `rotate`, `align`, `distribute`, `order` | Arrange. |
