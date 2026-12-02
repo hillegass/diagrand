@@ -28,7 +28,7 @@ use crate::session::CommandError;
 
 /// A point, rounded as a listing shows it: enough to tell that something
 /// moved, without noise in the last digits.
-fn point_text(point: Point) -> String {
+pub(crate) fn point_text(point: Point) -> String {
     format!("({},{})", number(point.x), number(point.y))
 }
 
@@ -37,7 +37,7 @@ fn size_text(rect: &Rect) -> String {
 }
 
 /// A number with at most two decimals and no trailing noughts.
-fn number(value: f64) -> String {
+pub(crate) fn number(value: f64) -> String {
     let rounded = (value * 100.0).round() / 100.0;
     // Nothing is "minus nought".
     let rounded = if rounded == 0.0 { 0.0 } else { rounded };

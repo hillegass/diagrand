@@ -21,7 +21,7 @@ use diagrand_text::rtf;
 use diagrand_text::shape::setting;
 
 use crate::describe::{one_line, reference};
-use crate::text::{count, handle, number, quote, quote_limited};
+use crate::text::{count, handle, number, quote};
 use crate::{
     CanvasAction, Failure, LayerAction, canvas_heading, choose_canvas, display_name, open_document,
 };
@@ -196,17 +196,11 @@ impl<'a> Edit<'a> {
             };
             // What a property holds may be text from the document, or text
             // just given: either way it is shown as data, in quotes.
-            let is_text = change.property == "layer.name"
-                || properties::find(change.property).is_some_and(|property| {
-                    matches!(
-                        property.kind,
-                        properties::Kind::Text | properties::Kind::ShapeName
-                    )
-                });
             let show = |value: Option<&str>| match value {
                 None => "nothing".to_owned(),
-                Some(value) if is_text => quote_limited(value, crate::text::DEFAULT_TEXT_LIMIT).0,
-                Some(value) => value.to_owned(),
+                Some(value) => {
+                    crate::describe::shown(change.property, value, crate::text::DEFAULT_TEXT_LIMIT)
+                }
             };
             let before = show(change.before.as_deref());
             let after = show(change.after.as_deref());

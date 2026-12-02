@@ -1016,6 +1016,21 @@ impl Graphic {
         fields.finish()
     }
 
+    /// Whether this graphic and another would be written to a file alike,
+    /// whichever layer each is on: the test of whether anything about a
+    /// graphic has changed, including what the model keeps without
+    /// understanding. (Comparing the two as values would count the layer
+    /// each was read from, which changes whenever a layer is added in
+    /// front.)
+    pub fn written_alike(&self, other: &Self) -> bool {
+        let written = |graphic: &Self| {
+            let mut dict = graphic.write().dict;
+            dict.remove("Layer");
+            dict
+        };
+        written(self) == written(other)
+    }
+
     pub(crate) fn write(&self) -> Written {
         let mut written = raw::merge(
             &self.source,

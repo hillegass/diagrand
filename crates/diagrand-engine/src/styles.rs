@@ -1,0 +1,126 @@
+//! The graphics of a canvas sorted by how they are drawn, so that the one
+//! box that is not quite like the others can be seen.
+//!
+//! A style is what a person would see of it: a fill's colour counts only
+//! where there is a fill, a stroke's only where there is a stroke, and the
+//! font only where there are words. So two shapes with no fill are drawn
+//! alike whatever colour each would have been filled with.
+
+use diagrand_model::{Canvas, Graphic, GraphicKind};
+
+use crate::properties;
+
+/// One way of being drawn, and what is drawn that way.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Style {
+    /// Properties by name, with their values as `set` would take them, in
+    /// the order of the property table.
+    pub values: Vec<(&'static str, String)>,
+    /// The graphics drawn this way, back to front.
+    pub graphics: Vec<i64>,
+}
+
+/// The styles of one sort of graphic.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sort {
+    /// `shapes`, `lines` or `labels`.
+    pub what: &'static str,
+    /// The styles, the most used first.
+    pub styles: Vec<Style>,
+}
+
+impl Sort {
+    /// How many graphics there are of this sort.
+    pub fn count(&self) -> usize {
+        self.styles.iter().map(|style| style.graphics.len()).sum()
+    }
+
+    /// The values every style of this sort has.
+    pub fn shared(&self) -> Vec<(&'static str, String)> {
+        let Some((first, rest)) = self.styles.split_first() else {
+            return Vec::new();
+        };
+        first
+            .values
+            .iter()
+            .filter(|value| rest.iter().all(|style| style.values.contains(value)))
+            .cloned()
+            .collect()
+    }
+}
+
+/// How one graphic is drawn, and which sort it is. `None` for what has no
+/// style of its own: a group, a table, something unknown.
+fn style_of(graphic: &Graphic) -> Option<(usize, Vec<(&'static str, String)>)> {
+    let read = |name: &str| properties::find(name).and_then(|property| property.read(graphic));
+    let is = |name: &str, value: &str| read(name).as_deref() == Some(value);
+    let fill: &[&str] = match read("fill").as_deref() {
+        None | Some("none") => &["fill"],
+        Some("solid") => &["fill", "fill.color"],
+        Some(_) => &["fill", "fill.color", "fill.color2"],
+    };
+    let stroke: &[&str] = if is("stroke", "none") {
+        &["stroke"]
+    } else {
+        &[
+            "stroke",
+            "stroke.color",
+            "stroke.width",
+            "stroke.dash",
+            "stroke.corner",
+        ]
+    };
+    let shadow: &[&str] = &["shadow"];
+    let words: &[&str] = match read("text").as_deref() {
+        None | Some("") => &[],
+        Some(_) => &["font", "font.size", "text.color"],
+    };
+    let (sort, names): (usize, Vec<&[&str]>) = match &graphic.kind {
+        GraphicKind::Shape(shape) if shape.label_of.is_some() => (2, vec![fill, stroke, words]),
+        GraphicKind::Shape(_) => (0, vec![fill, stroke, shadow, words]),
+        GraphicKind::Line(_) => (1, vec![stroke, &["line.type", "head", "tail"], shadow]),
+        _ => return None,
+    };
+    let values = names
+        .concat()
+        .into_iter()
+        .filter_map(|name| {
+            let property = properties::find(name)?;
+            Some((property.name, property.read(graphic)?))
+        })
+        .collect();
+    Some((sort, values))
+}
+
+/// The styles of everything on a canvas, hidden layers and the insides of
+/// groups and tables included: shapes, then lines, then the labels of
+/// lines, leaving out any sort there is none of.
+pub fn styles(canvas: &Canvas) -> Vec<Sort> {
+    let mut sorts: Vec<Sort> = ["shapes", "lines", "labels"]
+        .into_iter()
+        .map(|what| Sort {
+            what,
+            styles: Vec::new(),
+        })
+        .collect();
+    canvas.walk(|graphic, _| {
+        let Some((sort, values)) = style_of(graphic) else {
+            return;
+        };
+        let styles = &mut sorts[sort].styles;
+        match styles.iter_mut().find(|style| style.values == values) {
+            Some(style) => style.graphics.push(graphic.id),
+            None => styles.push(Style {
+                values,
+                graphics: vec![graphic.id],
+            }),
+        }
+    });
+    for sort in &mut sorts {
+        // A stable sort: styles used as often stay in the order met.
+        sort.styles
+            .sort_by_key(|style| std::cmp::Reverse(style.graphics.len()));
+    }
+    sorts.retain(|sort| !sort.styles.is_empty());
+    sorts
+}

@@ -12,6 +12,7 @@
 
 mod check;
 mod describe;
+mod diff;
 mod discover;
 mod edit;
 mod graph;
@@ -20,6 +21,7 @@ mod new;
 mod raw;
 mod relations;
 mod render;
+mod show;
 mod sketch;
 pub mod text;
 
@@ -278,6 +280,53 @@ enum Command {
         #[arg(long, value_name = "CANVAS")]
         canvas: Option<String>,
         /// Show every object on each side, not only the nearest.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Say everything about objects: where each is, and every property it has.
+    ///
+    /// Each property is given as diagrand set would take it, and text is given whole. A
+    /// shape's magnets are listed with where they are, a line's points, a group's members.
+    ///
+    /// Example: diagrand show FILE @check
+    Show {
+        file: PathBuf,
+        /// The objects, as #ID or @name; several can be joined with commas.
+        #[arg(required = true, value_name = "OBJECT")]
+        objects: Vec<String>,
+        /// The canvas, by position (1 is the first) or by title. The first if not given.
+        #[arg(long, value_name = "CANVAS")]
+        canvas: Option<String>,
+    },
+    /// Sort the objects of a canvas by how they are drawn: which are alike, which stand out.
+    ///
+    /// Shapes, lines and the labels of lines are sorted apart. A style is what shows: a
+    /// fill's colour where there is a fill, a font where there are words. A style used by
+    /// one object among many alike is often a slip.
+    ///
+    /// Example: diagrand styles FILE
+    Styles {
+        file: PathBuf,
+        /// The canvas, by position (1 is the first) or by title. The first if not given.
+        #[arg(long, value_name = "CANVAS")]
+        canvas: Option<String>,
+        /// Name every object of each style, however many.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Say what differs between two versions of a document: what was added, removed,
+    /// moved, restyled, joined to something else.
+    ///
+    /// Objects are matched by their IDs, so this is for a document and a copy of it that
+    /// was changed, not for two documents that only look alike.
+    ///
+    /// Example: diagrand diff before.graffle after.graffle
+    Diff {
+        /// The document as it was.
+        first: PathBuf,
+        /// The document as it is now.
+        second: PathBuf,
+        /// List every difference, however many.
         #[arg(long)]
         all: bool,
     },
@@ -1066,6 +1115,15 @@ pub fn run(
             canvas,
             all,
         } => relations::run(file, objects, canvas.as_deref(), *all, &mut listing),
+        Command::Show {
+            file,
+            objects,
+            canvas,
+        } => show::run(file, objects, canvas.as_deref(), &mut listing),
+        Command::Styles { file, canvas, all } => {
+            show::run_styles(file, canvas.as_deref(), *all, &mut listing)
+        }
+        Command::Diff { first, second, all } => diff::run(first, second, *all, &mut listing),
         Command::At {
             file,
             point,

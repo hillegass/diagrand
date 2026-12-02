@@ -196,6 +196,7 @@ fn listings_are_the_same_every_time() {
 
 #[test]
 fn text_from_a_document_cannot_act_on_the_reader() {
+    let flow = document("features/flow.graffle");
     for path in hostile_documents() {
         let path = path.to_str().unwrap();
         for arguments in [
@@ -283,6 +284,13 @@ fn text_from_a_document_cannot_act_on_the_reader() {
             vec!["relayer", path, "#4", "--to", "1", "--dry-run"],
             vec!["canvas", path, "rename", "1", "a\u{202e}b", "--dry-run"],
             vec!["canvas", path, "add", "\u{1b}]0;x\u{7}", "--dry-run"],
+            // Everything about an object is its text, its name, its font.
+            vec!["show", path, "#3,#4,#5,#6,#7,#8"],
+            vec!["styles", path],
+            vec!["styles", path, "--all"],
+            // What differs is told with what each side had.
+            vec!["diff", path, &flow],
+            vec!["diff", &flow, path, "--all"],
             // What is found names objects, names and fonts.
             vec!["check", path],
             vec!["relations", path, "#3,#4,#5,#7"],
@@ -2751,6 +2759,208 @@ fn a_script_may_change_layers_and_canvases() {
         described.contains("@extra  shape Rectangle  (20,200) 60×40"),
         "{described}"
     );
+}
+
+#[test]
+fn show_says_everything_about_an_object() {
+    let flow = document("features/flow.graffle");
+    let shown = listing(&["show", &flow, "@check", "#7", "@fail", "#4", "#10"]);
+    for part in [
+        // A shape: where it is, and every property as set would take it.
+        "#2 @check  shape Diamond  (80,180) 120×80  fill #FFF2CC  stroke #000000 1  \"Valid?\"\n\
+         \x20 where           on layer 2 \"Flow\" (visible, unlocked)\n\
+         \x20 name            \"check\"\n",
+        "  fill.color      #FFF2CC\n",
+        "  text            \"Valid?\"\n",
+        "  font.size       12\n",
+        // A line: its points.
+        "  line.type       orthogonal\n",
+        "  head            FilledArrow\n",
+        "  points          (200,220) (300,220)\n",
+        // A group: what is in it.
+        "  members         back to front\n\
+         \x20   #4  shape Rectangle  (300,190) 160×60  fill #F8CECC  stroke #000000 1  \"Show error\"\n",
+        // What is in a group says so, and a shape with magnets says
+        // where they are on the canvas.
+        "  where           in #12 @fail, on layer 2 \"Flow\" (visible, unlocked)\n",
+        "  magnets         1 (380,250) · 2 (380,190) · 3 (460,220) · 4 (300,220)\n",
+        // A label: where it is along its line.
+        "  label.position  0.4\n",
+    ] {
+        assert!(shown.contains(part), "{part}{shown}");
+    }
+    // Every property it lists is one set takes back as it is.
+    let directory = scratch("show");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let before = listing(&["show", path, "@save"]);
+    let settings: Vec<String> = before
+        .lines()
+        .skip(3)
+        .filter_map(|line| line.trim_start().split_once(' '))
+        .filter(|(name, _)| !matches!(*name, "where" | "name"))
+        .map(|(name, value)| format!("{name}={}", value.trim().trim_matches('"')))
+        .collect();
+    assert!(settings.len() > 25, "{settings:?}");
+    let mut arguments = vec!["set", path, "@save"];
+    arguments.extend(settings.iter().map(String::as_str));
+    listing(&arguments);
+    assert_eq!(listing(&["show", path, "@save"]), before);
+
+    let outcome = run(&["show", &flow, "@nobody"]);
+    assert_eq!(outcome.status, 1);
+    assert!(outcome.errors.contains("@nobody"), "{}", outcome.errors);
+}
+
+#[test]
+fn styles_sorts_objects_by_how_they_are_drawn() {
+    let directory = scratch("styles");
+    let file = directory.join("boxes.graffle");
+    let path = file.to_str().unwrap();
+    listing(&["new", path, "--force"]);
+    let script = directory.join("script.txt");
+    fs::write(
+        &script,
+        "add shape --name a --at 0,0 --width 60 --height 40\n\
+         add shape --name b --right-of @a\n\
+         add shape --name c --right-of @b\n\
+         add shape --name odd --right-of @c fill.color=#FF0000\n\
+         connect @a @b\n\
+         connect @b @c\n",
+    )
+    .unwrap();
+    listing(&["apply", path, script.to_str().unwrap()]);
+    let sorted = listing(&["styles", path]);
+    for part in [
+        "shapes: 4 in 2 styles\n",
+        // What all have is said once, and each style by what is its own.
+        "  all            fill solid  stroke single  stroke.color #000000  stroke.width 1",
+        "  3 ×            fill.color #FFFFFF\n                 #1 @a #2 @b #3 @c\n",
+        "  1 ×            fill.color #FF0000\n                 #4 @odd\n",
+        "lines: 2 in 1 style\n",
+        "  2 ×            stroke single  stroke.color #000000  stroke.width 1",
+        "a style used once may be a slip",
+    ] {
+        assert!(sorted.contains(part), "{part}{sorted}");
+    }
+    // Made like the others, it is one of them, and nothing is odd.
+    listing(&["set", path, "@odd", "fill.color=#FFFFFF"]);
+    let sorted = listing(&["styles", path]);
+    assert!(sorted.contains("shapes: 4 in 1 style\n"), "{sorted}");
+    assert!(!sorted.contains("slip"), "{sorted}");
+
+    // More of a style than are named says how to have the rest.
+    let flow = document("features/flow.graffle");
+    assert!(listing(&["styles", &flow, "--canvas", "2"]).contains("shapes: 3 in 3 styles"));
+    let empty = directory.join("empty.graffle");
+    listing(&["new", empty.to_str().unwrap(), "--force"]);
+    assert!(listing(&["styles", empty.to_str().unwrap()]).contains("nothing on it has a style"));
+}
+
+#[test]
+fn diff_says_what_was_added_removed_and_changed() {
+    let flow = document("features/flow.graffle");
+    let directory = scratch("diff");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    assert_eq!(
+        listing(&["diff", &flow, path]),
+        "flow.graffle → flow.graffle\n\
+         no differences: the same canvases, layers and objects, each the same\n"
+    );
+
+    let script = directory.join("script.txt");
+    fs::write(
+        &script,
+        "move @check --by 40,0\n\
+         set @save fill.color=#FF0000 text=\"Saved\"\n\
+         add shape Circle --name extra --at 500,400 --width 50 --height 50\n\
+         delete @note\n\
+         order @start --front\n\
+         connect @save @extra\n\
+         layer add Scrap\n\
+         relayer @fail --to Scrap\n\
+         layer rename Flow Main\n",
+    )
+    .unwrap();
+    listing(&["apply", path, script.to_str().unwrap()]);
+    let report = listing(&["diff", &flow, path]);
+    assert_eq!(
+        report,
+        "flow.graffle → flow.graffle\n\
+         + only in the second · - only in the first · ~ in both, and not the same\n\
+         canvas 1 \"Flow\"\n\
+         \x20 + layer \"Scrap\"\n\
+         \x20 ~ layer 3 \"Main\"  name \"Flow\" → \"Main\"\n\
+         \x20 - #11 @note  shape Rectangle  (560,40) 180×40  fill none  stroke none  \"Reviewed\\nin November\"\n\
+         \x20 + #14 @extra  shape Circle  (500,400) 50×50  fill #FFFFFF  stroke #000000 1\n\
+         \x20 + #15  line straight  #3 → #14  stroke #000000 1  arrow none→FilledArrow\n\
+         \x20 ~ #2 @check  position (80,180) → (120,180)\n\
+         \x20 ~ #3 @save  fill.color #DAE8FC → #FF0000\n\
+         \x20 ~ #3 @save  text \"Save record\" → \"Saved\"\n\
+         \x20 ~ #12 @fail  layer \"Flow\" → \"Scrap\"\n\
+         \x20 ~ #1 @start  order: now just in front of #9\n\
+         \x20 also not the same, in ways with no name here (a route that followed a shape, a note, data): #7 #6 #5 #10 #9\n\
+         canvas 2 \"Legend\": the same\n\
+         objects in all: 2 added, 1 removed, 4 changed\n"
+    );
+    // The other way about, what was added is what is gone.
+    let back = listing(&["diff", path, &flow]);
+    assert!(back.contains("  - #14 @extra  shape Circle"), "{back}");
+    assert!(back.contains("  + #11 @note  shape Rectangle"), "{back}");
+    assert!(back.contains("  - layer \"Scrap\"\n"), "{back}");
+    assert!(
+        back.contains("objects in all: 1 added, 2 removed, 4 changed"),
+        "{back}"
+    );
+
+    // A line's ends, and the canvases themselves.
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    listing(&["delete", path, "@save", "--keep-lines"]);
+    listing(&["canvas", path, "add", "Extra"]);
+    listing(&["canvas", path, "delete", "Legend"]);
+    let report = listing(&["diff", &flow, path]);
+    assert!(
+        report.contains("  ~ #6  head at #3 → (140,329)\n"),
+        "{report}"
+    );
+    assert!(
+        report.contains("+ canvas 2 \"Extra\"  with 0 objects\n"),
+        "{report}"
+    );
+    assert!(
+        report.contains("- canvas 2 \"Legend\"  with 5 objects\n"),
+        "{report}"
+    );
+
+    // Many changes are cut short, and say how to see them all.
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    for (name, value) in [
+        ("stroke.width", "3"),
+        ("stroke.color", "#112233"),
+        ("stroke.dash", "2"),
+        ("shadow", "yes"),
+        ("shadow.blur", "9"),
+        ("shadow.x", "4"),
+        ("shadow.y", "5"),
+        ("stroke.cap", "butt"),
+    ] {
+        let setting = format!("{name}={value}");
+        listing(&["set", path, "#1,#2,#3,#4,#13,#5,#6,#7", &setting]);
+    }
+    let report = listing(&["diff", &flow, path]);
+    assert!(
+        report.contains("  and 4 more (--all lists them)\n"),
+        "{report}"
+    );
+    let whole = listing(&["diff", &flow, path, "--all"]);
+    assert!(!whole.contains("more ("), "{whole}");
+    assert_eq!(whole.lines().count(), report.lines().count() + 3, "{whole}");
+
+    let outcome = run(&["diff", &flow, "/nowhere/at/all.graffle"]);
+    assert_eq!(outcome.status, 1);
 }
 
 #[test]

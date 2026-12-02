@@ -368,6 +368,20 @@ pub(crate) fn reference(graphic: &Graphic) -> String {
     }
 }
 
+/// The value of a property as a report shows it. Text from the document
+/// is in quotes, cut to `limit` characters (0 for all of it); the name of
+/// an arrowhead is bare if it is a plain word, as the built-in ones are.
+/// A number, a colour, a choice from a list are as they are.
+pub(crate) fn shown(property: &str, value: &str, limit: usize) -> String {
+    use diagrand_engine::properties::{Kind, find};
+    match find(property).map(|property| property.kind) {
+        Some(Kind::Text | Kind::ShapeName) => quote_limited(value, limit).0,
+        Some(Kind::ArrowName) => shape_name(value),
+        None if property == "layer.name" => quote_limited(value, limit).0,
+        _ => value.to_owned(),
+    }
+}
+
 /// The name of a shape or an arrowhead. Built-in names are single words and
 /// are written bare; anything else is document text and is quoted.
 fn shape_name(name: &str) -> String {

@@ -74,6 +74,9 @@ diagrand canvas FILE add Appendix          a canvas; also delete and rename
 diagrand add FILE text --text "Draft" --at 400,40      text with no box round it
 diagrand add FILE line --from 40,300 --to 400,300      a line attached to nothing
 diagrand apply FILE SCRIPT                 many of those at once: one change, one write
+diagrand show FILE @save                   everything about an object: every property, its text, its magnets
+diagrand styles FILE                       which objects are drawn alike, and which stand out
+diagrand diff BEFORE AFTER                 what differs between two versions of a document
 diagrand check FILE [--strict]             what would look like a mistake, and the fix for each
 diagrand relations FILE @save              what is beside an object, how far, and what it is joined to
 diagrand sketch FILE [--cols 80]           the canvas drawn roughly, in characters

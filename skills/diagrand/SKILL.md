@@ -36,6 +36,8 @@ diagrand connect flow.graffle @check @save --label yes
 diagrand connect flow.graffle @check @fail --label no
 diagrand describe flow.graffle
 diagrand check flow.graffle
+diagrand show flow.graffle @check
+diagrand styles flow.graffle
 diagrand sketch flow.graffle
 diagrand render flow.graffle -o flow.png --scale 2
 ```
@@ -98,6 +100,9 @@ Reading, which changes nothing:
 |---|---|
 | `describe FILE` | every canvas, layer and object |
 | `graph FILE` | the diagram as a graph: nodes, edges, roots, leaves (`--dot` for Graphviz) |
+| `show FILE @name` | everything about one object: every property as `set` takes it, text in full, where its magnets are |
+| `styles FILE` | which objects are drawn alike and which stand out; a style used once among many alike is often a slip |
+| `diff BEFORE AFTER` | what differs between two versions of a document: added, removed, moved, restyled, rejoined |
 | `relations FILE @name` | what is above, below, left and right of an object, the gaps, whether they line up, its lines |
 | `at FILE X,Y` | what is at a point, the frontmost first |
 | `check FILE` | what would look like a mistake, with the command that fixes each (`check --list` explains the checks) |
@@ -155,6 +160,8 @@ right.
 ## Habits that work
 
 - Describe before you edit a document you did not make.
+- Before a risky change, write to a copy (`-o next.graffle`) and `diff` the two: it says what really changed, which is the check that you changed only what you meant to.
+- When the diagram should look uniform, run `styles`: every object ought to fall into a few styles.
 - Build top to bottom or left to right with `--below` and `--right-of`, then `align` and `distribute` to tidy.
 - After building, run `check`. Warnings are worth fixing. Notes (`near-miss`, `crossing`, `isolated`) are worth a look.
 - Lines are listed with what they join (`#1 → #2`); a line shown with coordinates instead is attached to nothing.

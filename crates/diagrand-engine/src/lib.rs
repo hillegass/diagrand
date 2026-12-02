@@ -7,10 +7,12 @@
 //!   depend on them follow.
 //! - [`check`] looks a canvas over for what a person would see as mistakes.
 //! - `create` makes shapes and connections, and takes graphics away.
+//! - [`diff`] says what differs between two documents.
 //! - [`hit`] finds what is at a point of a canvas.
 //! - [`properties`] is the table of what can be set by name, and how.
 //! - [`relations`] says where a graphic is among the others.
 //! - [`save`] turns an edited document back into a file.
+//! - [`styles`] sorts what is on a canvas by how it is drawn.
 //!
 //! Like everything below the front ends, this crate has no window system
 //! behind it.
@@ -18,6 +20,7 @@
 mod arrange;
 pub mod check;
 mod create;
+pub mod diff;
 pub mod graph;
 pub mod hit;
 mod layers;
@@ -26,3 +29,4 @@ pub mod relations;
 pub mod save;
 pub mod session;
 mod structure;
+pub mod styles;
