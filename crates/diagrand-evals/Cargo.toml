@@ -1,0 +1,10 @@
+[package]
+name = "diagrand-evals"
+description = "Tasks for Claude with the command-line tool alone, and their scoring: for evaluation only"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+diagrand-cli.workspace = true

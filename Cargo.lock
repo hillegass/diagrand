@@ -951,6 +951,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "diagrand-evals"
+version = "0.1.0"
+dependencies = [
+ "diagrand-cli",
+]
+
+[[package]]
 name = "diagrand-format"
 version = "0.1.0"
 dependencies = [

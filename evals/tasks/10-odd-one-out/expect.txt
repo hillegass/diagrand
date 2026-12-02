@@ -1,0 +1,7 @@
+check
+count shape 6
+count 'shape[fill.color=#DAE8FC][stroke.width=1][font.size=12]' 6
+edges 5
+untouched '@a,@b,@d,@f'
+count 'shape[text="Gamma"]' 1
+count 'shape[text="Epsilon"]' 1

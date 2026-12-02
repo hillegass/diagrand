@@ -1,0 +1,12 @@
+check
+count shape 5
+edges 4
+edge "Order" -> "Payment"
+edge "Payment" -> "Warehouse"
+edge "Warehouse" -> "Courier"
+edge "Courier" -> "Customer"
+count 'shape[text="Order"]' 1
+count 'shape[text="Payment"]' 1
+count 'shape[text="Warehouse"]' 1
+count 'shape[text="Courier"]' 1
+count 'shape[text="Customer"]' 1

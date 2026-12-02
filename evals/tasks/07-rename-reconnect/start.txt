@@ -1,0 +1,7 @@
+new FILE --title "Publishing"
+add FILE shape --text "Draft" --at 60,60 --width 120 --height 60 --name draft
+add FILE shape --text "Review" --at 260,60 --width 120 --height 60 --name review
+add FILE shape --text "Publish" --at 460,60 --width 120 --height 60 --name publish
+add FILE shape --text "Archive" --at 460,220 --width 120 --height 60 --name archive
+connect FILE @draft @review
+connect FILE @review @publish

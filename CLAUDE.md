@@ -76,6 +76,7 @@ These are the owner's decisions. Do not reopen them.
 | `crates/diagrand-ui-kit` | Those widgets as Xilem views (`menu_bar`, `shortcuts`, `focus_watch`, `color_picker`), and `native` (the same menus in the system's menu bar on macOS, through `muda`). It exports what the other crate does, so the application imports from here. |
 | `crates/diagrand-app` | The window, on Xilem `main` at a pinned commit: `replay` (display list to the toolkit's painter), `canvas` (the Masonry widget that owns pan and zoom and paints the rulers and the selection, and its Xilem view), `tool` (the tools, as plain logic, one file to a tool), `ruler` (where a ruler's marks fall), `work` (reading, drawing, exporting, saving and waiting on file dialogs, away from the window), `host` (the event loop, run by us), and the window itself in several files: `main` (what there is: the commands, a window's state `Win`, an open document `Open`, the program `App`, and nothing that does anything), `app` (the program: its windows, the clipboard, ending), `window` (one window: showing and drawing a document, running commands, taking in work that comes back), `editing` (what the menus, the inspector and the sidebar do to the document), `palettes` (the palettes the program has, which is in use, and the folder the user's are kept in), `menus`, `sidebar`, `inspector`, `rows` (the rows both panels are built of), `view` (a window's contents as views), and `tests`. With `diagrand-ui-kit` and `diagrand-masonry-extras`, the only crates that may depend on Xilem, Masonry, winit or wgpu. |
 | `crates/diagrand-corpus` | Test-only: finds the test documents. |
+| `crates/diagrand-evals`, `evals/` | The evaluation tasks: ten things for Claude to do with the command line alone (`evals/tasks/`, each a prompt, the commands that make its starting document, what must be true afterwards, and a solution nobody is shown), and the crate that sets a task up and scores what came of it by running the tool's own commands. `evals/README.md` says how a run is made. **It runs no model, and a run is made only when the owner says**, since it spends usage. |
 | `skills/diagrand/SKILL.md` | The Claude Code skill that teaches the tool. A test runs every command in its `sh session` blocks and holds that it mentions every command the tool has: when a command is added or changed, change the skill. |
 | `corpus/` | Our own test documents. See `corpus/README.md`. |
 | `Plan/` | The plan, kept in step with the code. Update it when the code departs from it. |
@@ -92,6 +93,7 @@ cargo run -p diagrand-app -- FILE       # the window
 cargo clippy --workspace --all-targets # kept at zero warnings
 cargo fmt --all
 DIAGRAND_BLESS=1 cargo test -p diagrand-cli   # rewrite the CLI snapshots, then review the diff
+target/debug/diagrand-evals list            # the evaluation tasks; prepare, prompt, score (evals/README.md)
 cargo run -p diagrand-cli --example showcase -- examples/showcase.graffle
                                             # a document with a bit of everything, for the owner to play with
 python3 corpus/make_fixtures.py             # rewrite the documents OmniGraffle did not write
@@ -257,6 +259,7 @@ fails until it is.
 - **Objects are found by `edit::resolve`, and by nothing else**: `#ID`, `@name` or a selector (`select.rs`), so a command that takes objects takes all three without knowing it. A selector's parts narrow one after another (`shape:Diamond[fill.color=#FFF2CC]:layer(2)`); several words or commas mean all of them, as they always did. The labels of lines are matched only by `label`, and a property counts only where it shows (`styles::shows`). One that matches nothing is an error. **A word with an `=` in it is a setting only if what is before the `=` is a plain name** (`step_set`): `shape[fill=none]` is a selector.
 - **A property's value is printed through `describe::shown`**, which knows from the property table what is document text (quoted) and what is not. A report that prints a value any other way will one day print a font's or an arrowhead's name bare.
 - **In `diff`, the ends of a line are `tail at` and `head at`**, because `tail` and `head` are properties: the arrowheads. `diff` compares what has a name (place, size, every property, ends, layer, group, order) and then, for what seemed the same, what would be written to the file (`Graphic::written_alike`), and lists what differs only there without saying how. Comparing two graphics as values will not do for that: each remembers the `Layer` key it was read with, which changes when a layer is added in front.
+- **A new evaluation task is a folder in `evals/tasks/`**, and `cargo test -p diagrand-evals` holds that its solution does it, that its starting document does not, and that its solution less the last command does not either. Give every size and place outright in a starting document and a solution, so that they score the same whatever the machine's fonts. When a command's output changes, the scorer may need to change with it: it reads what `graph`, `describe`, `check`, `info` and `diff` print (`crates/diagrand-evals/src/lib.rs`).
 - `sketch` prints document text unquoted inside its drawing, so it replaces anything unsafe with `?` (`tame`) and every row begins with the rule down the side, never with text.
 
 ## Pitfalls
@@ -304,7 +307,7 @@ Tier 0 and tier 1 are built, and tier 2 is well under way: `diagrand add`
 `distribute`, `order`, `group`, `ungroup`, `duplicate`, `layer`, `relayer`,
 `canvas` and `apply`, on commands that settle lines and labels, with a table of 38 properties; and
 `check` (17 checks, with fixes), `relations`, `sketch`, `show`, `styles` and
-`diff`, which stand in for looking. As of 2 December 2026, on the Mac: 569 tests pass, clippy and
+`diff`, which stand in for looking. As of 2 December 2026, on the Mac: 574 tests pass, clippy and
 rustfmt are clean, and the workspace type-checks for Linux. `new` makes a
 document from nothing, and `skills/diagrand/SKILL.md` teaches the tool.
 Editing in the window has begun: select by pointing or by a box, drag to
@@ -326,8 +329,8 @@ keeping wide-gamut colours; vector images other than PDF.
 What comes next is in `Plan/17-roadmap.md`, "What to do next", settled with
 the owner on 2 December 2026: open the window on Linux; the flowchart test (a
 person draws a flowchart in the window, saves it, and OmniGraffle opens it
-looking the same); a small evaluation suite, run only when the owner says,
-since a run spends usage; one layout engine and `build` from DOT; four more
+looking the same); a run of the evaluation tasks, which are built and wait
+for the owner's word, since a run spends usage; one layout engine and `build` from DOT; four more
 checks; then the window, as use directs.
 
 ## What comes next

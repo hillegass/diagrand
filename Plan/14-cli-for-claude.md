@@ -437,8 +437,22 @@ wrapper, because commands and results are already typed and serialisable.
 
 ## The evaluation suite
 
-Not built; next after the window has been seen on Linux
-([17-roadmap.md](17-roadmap.md), "What to do next"). It is to start small.
+**The tasks and the scoring are built** (2 December 2026): ten tasks in
+`evals/tasks/`, and `crates/diagrand-evals`, which sets one up, prints what
+Claude is to be given, and scores what came of it (`evals/README.md`). **No
+run has been made**: a run spends usage, and waits for the owner's word. What
+is held without one, by tests, is that every task can be done by its own
+solution, that none is done before it is begun, and that a solution less its
+last step is not a solution.
+
+Writing the tasks was itself a first use of the tool by someone with a job
+to do, and found three things, none yet mended:
+
+- **Two lines that lie exactly on one another are not noticed by `check`.** A step that leads to a decision, and the decision's "no" leading back, are two straight lines between the same two shapes: one line to the eye, with an arrowhead at each end. (`01-flow`.)
+- **A joined line cannot be bent from the command line.** The window adds a point to a line by a double click; `connect` has no `--via`, and there is no command to add a point afterwards. So the loop above cannot be drawn clear of the line it doubles.
+- **A selector cannot begin with a name and go on to narrow**: `'@disk[x=500]'` is read as a name with brackets in it. `group[x=500]` serves, but the other is what one writes first.
+
+As first planned, and as built:
 
 - **A task** is a folder: the words given to Claude, a document to start from if the task has one, and what must be true of the result.
 - **What must be true is asked of the tool itself**, so the scorer needs no judgment: `check` finds no warnings; `graph` has the nodes and edges wanted, told by their text and not by their IDs; a selector matches so many objects (`describe FILE 'shape[fill.color=#F8CECC]'`); `diff` against the starting document shows nothing changed but what was asked.
@@ -452,7 +466,7 @@ Not built; next after the window has been seen on Linux
 2. `render` to PNG: needs shapes, lines and text rendering.
 3. `add`, `connect`, `set`, `apply`, relative placement: needs the command layer. *Built*, with the arranging commands, layers, canvases and selectors.
 4. `check`, `relations`, `sketch`. *Built*, and `show`, `styles` and `diff`.
-5. The evaluation suite, small.
+5. The evaluation suite, small. *The tasks and the scoring are built; no run has been made.*
 6. `build` from DOT, `layout`.
 7. `--live`, then MCP.
 

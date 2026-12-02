@@ -1,0 +1,10 @@
+check
+count 'shape:Circle[text="Start"]' 1
+count 'shape[text="Enter password"]' 1
+count 'shape:Diamond[text="Correct?"]' 1
+count 'shape[text="Welcome"]' 1
+edges 4
+edge "Start" -> "Enter password"
+edge "Enter password" -> "Correct?"
+edge "Correct?" -> "Welcome" label "yes"
+edge "Correct?" -> "Enter password" label "no"

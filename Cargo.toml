@@ -29,6 +29,7 @@ diagrand-render = { path = "crates/diagrand-render" }
 diagrand-ui-kit = { path = "crates/diagrand-ui-kit" }
 diagrand-masonry-extras = { path = "crates/diagrand-masonry-extras" }
 diagrand-engine = { path = "crates/diagrand-engine" }
+diagrand-cli = { path = "crates/diagrand-cli" }
 diagrand-corpus = { path = "crates/diagrand-corpus" }
 
 plist = { version = "1.10.5", default-features = false }

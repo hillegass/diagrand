@@ -1,0 +1,7 @@
+new FILE --title "Storage"
+add FILE shape --text "Program" --at 60,90 --width 140 --height 60 --name program
+add FILE shape --text "Read" --at 300,40 --width 140 --height 60 --name read
+add FILE shape --text "Write" --at 300,140 --width 140 --height 60 --name write
+connect FILE @program @read
+connect FILE @program @write
+group FILE @read @write --name disk

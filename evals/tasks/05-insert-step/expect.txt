@@ -1,0 +1,10 @@
+check
+count shape 3
+edges 2
+edge "Receive order" -> "Pack order"
+edge "Pack order" -> "Ship order"
+no edge "Receive order" -> "Ship order"
+# Like the others, and between them.
+count 'shape[text="Pack order"][fill.color=#DAE8FC][width=140][height=60]' 1
+count 'shape[text="Pack order"][x>200][x<320][y=60]' 1
+untouched 'shape'

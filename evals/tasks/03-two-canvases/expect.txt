@@ -1,0 +1,11 @@
+canvases 2
+check
+canvas Overview
+count shape 2
+edges 1
+edge "Client" -> "Server"
+canvas Server
+count shape 3
+edges 2
+edge "Web" -> "Queue"
+edge "Queue" -> "Database"

@@ -226,7 +226,7 @@ In this order:
 
 1. **Open the window on Linux.** It is the one spike never run: Wayland and X11, the menu bar in the window, the file dialogs through the portal, the question before changes are lost, fonts through fontconfig, Control where the Mac has Command. Everything short of a real window passes in CI; expect faults of the kind the first Linux test run found, which the Mac had hidden.
 2. **The flowchart test**, which is M6's exit: a person draws a flowchart from nothing in the window, saves it, and OmniGraffle opens it looking the same. Nobody has tried. Most of what the window does has been tried only by tests (the list is in `CLAUDE.md`, "Where things stand"), and this one sitting will say more about what the window lacks than any plan. The drawing and saving can be done on Linux; the opening is one of the saved-up questions.
-3. **A small evaluation suite** ([14-cli-for-claude.md](14-cli-for-claude.md), "The evaluation suite"): about ten tasks Claude attempts with the command line alone, scored by the tool's own commands. The tasks and the scoring are built first. Running them spends usage, so they are run when the owner says.
+3. **A small evaluation suite** ([14-cli-for-claude.md](14-cli-for-claude.md), "The evaluation suite"): ten tasks Claude attempts with the command line alone, scored by the tool's own commands. *The tasks and the scoring are built* (`evals/`, `crates/diagrand-evals`), and tests hold that each task can be done. Running them spends usage, so they are run when the owner says; no run has been made. Writing them found three gaps in the tool, listed there.
 4. **Layout and `build`**: M4 as it now stands, above.
 5. **Four more checks**: uneven gaps in a row or column, one odd size among like shapes, text too small to read, text too like its background.
 6. **The window**, as the flowchart test and use direct. Known to be missing: the system's clipboard; a label typed onto a line; a shape that grows as it is typed in; more of the inspector; rotating by hand; guides; submenus and context menus; print; a question when the program is ended from outside.
@@ -249,7 +249,7 @@ Two things are measured, and a third was dropped.
 | Measure | Source |
 |---|---|
 | **Fidelity**: our routes against the routes OmniGraffle saved, and our pictures of the probes against its own | `crates/diagrand-geom/tests/routes.rs` and `crates/diagrand-render/tests/fidelity.rs`. The owner's rule is that pictures be close, not identical, so these are floors against going backward and not targets. |
-| **Agent success**: share of evaluation tasks Claude completes through the CLI | The evaluation suite, once it exists ([14-cli-for-claude.md](14-cli-for-claude.md)) |
+| **Agent success**: share of evaluation tasks Claude completes through the CLI | The evaluation suite (`evals/README.md`). No run yet. |
 
 The plan once promised a third number, the share of OmniGraffle's roughly 250
 commands that is built. It was never worked out and would say little: what

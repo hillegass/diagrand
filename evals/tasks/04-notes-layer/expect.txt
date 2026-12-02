@@ -1,0 +1,8 @@
+check
+layer "Review" hidden
+count ':layer(Review)' 1
+count ':layer(Review)[text="Check with legal"]' 1
+untouched all
+edges 1
+# New objects go on the original layer again: the front one is not active.
+count ':layer(2)' 3

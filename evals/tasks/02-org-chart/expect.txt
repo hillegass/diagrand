@@ -1,0 +1,12 @@
+check
+count shape 6
+edges 5
+edge "Director" -> "Engineering"
+edge "Director" -> "Sales"
+edge "Director" -> "Support"
+edge "Engineering" -> "Frontend"
+edge "Engineering" -> "Backend"
+# All the same size, and each level in a row.
+count 'shape[width=140][height=50]' 6
+count 'shape[y=140]' 3
+count 'shape[y=240]' 2

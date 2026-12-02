@@ -1,0 +1,4 @@
+new FILE --title "Orders"
+add FILE shape --text "Receive order" --at 60,60 --width 140 --height 60 --name receive fill.color=#DAE8FC
+add FILE shape --text "Ship order" --at 460,60 --width 140 --height 60 --name ship fill.color=#DAE8FC
+connect FILE @receive @ship

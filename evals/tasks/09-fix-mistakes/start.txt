@@ -1,0 +1,10 @@
+new FILE --title "Delivery"
+add FILE shape --text "Order" --at 60,60 --width 140 --height 60 --name order
+add FILE shape --text "Payment" --at 250,60 --width 140 --height 60 --name payment
+add FILE shape --text "Warehouse" --at 340,90 --width 140 --height 60 --name warehouse
+add FILE shape --text "Courier" --at 440,200 --width 140 --height 60 --name courier
+add FILE shape --text "Customer" --at 500,230 --width 140 --height 60 --name customer
+connect FILE @order @payment
+connect FILE @payment @warehouse
+connect FILE @warehouse @courier
+connect FILE @courier @customer

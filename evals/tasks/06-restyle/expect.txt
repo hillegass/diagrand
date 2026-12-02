@@ -1,0 +1,13 @@
+check
+count 'shape:Diamond' 3
+count 'shape:Rectangle' 3
+count 'shape:Diamond[fill.color=#FFF2CC]' 3
+count 'shape:Rectangle[fill.color=#DAE8FC][stroke.width=2]' 3
+count 'shape:Diamond[stroke.width=1]' 3
+count 'line[stroke.width=1]' 4
+edges 4
+edge "Paid?" -> "Send receipt"
+edge "In stock?" -> "Pack"
+count 'shape[font.size=12]' 6
+count 'shape[x=60]' 3
+count 'shape[x=300]' 3

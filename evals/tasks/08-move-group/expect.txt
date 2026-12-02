@@ -1,0 +1,9 @@
+check
+count group 1
+count 'group[x=500][y=40]' 1
+count 'shape[text="Read"][x=500][y=40]' 1
+count 'shape[text="Write"][x=500][y=140]' 1
+count 'shape[text="Program"][x=60][y=90]' 1
+edges 2
+edge "Program" -> "Read"
+edge "Program" -> "Write"

@@ -1,0 +1,11 @@
+new FILE --title "Checks"
+add FILE shape Diamond --text "Paid?" --at 60,40 --width 160 --height 80 --name paid fill.color=#F8CECC font.size=12
+add FILE shape Diamond --text "In stock?" --at 60,180 --width 160 --height 80 --name stock fill.color=#FFFFFF font.size=12
+add FILE shape Diamond --text "Fragile?" --at 60,320 --width 160 --height 80 --name fragile fill.color=#D5E8D4 font.size=12
+add FILE shape --text "Send receipt" --at 300,50 --width 160 --height 60 --name receipt fill.color=#FFFFFF font.size=12
+add FILE shape --text "Pack" --at 300,190 --width 160 --height 60 --name pack fill.color=#E1D5E7 font.size=12
+add FILE shape --text "Add padding" --at 300,330 --width 160 --height 60 --name padding fill.color=#FFE6CC font.size=12
+connect FILE @paid @receipt
+connect FILE @stock @pack
+connect FILE @fragile @padding
+connect FILE @paid @stock

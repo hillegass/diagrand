@@ -1,0 +1,12 @@
+new FILE --title "Stages"
+add FILE shape --text "Alpha" --at 40,60 --width 110 --height 50 --name a fill.color=#DAE8FC font.size=12
+add FILE shape --text "Beta" --at 190,60 --width 110 --height 50 --name b fill.color=#DAE8FC font.size=12
+add FILE shape --text "Gamma" --at 340,60 --width 110 --height 50 --name c fill.color=#D6E4F8 font.size=12
+add FILE shape --text "Delta" --at 490,60 --width 110 --height 50 --name d fill.color=#DAE8FC font.size=12
+add FILE shape --text "Epsilon" --at 640,60 --width 110 --height 50 --name e fill.color=#DAE8FC font.size=11 stroke.width=1.5
+add FILE shape --text "Zeta" --at 790,60 --width 110 --height 50 --name f fill.color=#DAE8FC font.size=12
+connect FILE @a @b
+connect FILE @b @c
+connect FILE @c @d
+connect FILE @d @e
+connect FILE @e @f

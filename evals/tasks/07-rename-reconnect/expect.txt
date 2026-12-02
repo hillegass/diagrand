@@ -1,0 +1,9 @@
+check
+count shape 4
+count 'shape[text="Approve"]' 1
+count 'shape[text="Review"]' 0
+edges 3
+edge "Draft" -> "Approve"
+edge "Approve" -> "Publish"
+edge "Publish" -> "Archive"
+untouched 'shape[text~="Draft"],shape[text~="Publish"],shape[text~="Archive"]'
