@@ -155,6 +155,9 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         .exporting
         .as_ref()
         .map(|sheet| export_sheet(win, open, sheet));
+    let question = win
+        .asking()
+        .then(|| question_sheet(win.id, &open.loaded.name));
     Either::B(xilem::view::zstack((
         flex_col((
             toolbar,
@@ -169,7 +172,53 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(Length::const_px(0.0)),
         sheet,
+        question,
     )))
+}
+
+/// The question put before a window with changes not saved is closed,
+/// over a veil, as the export sheet is: whether to save them first. It is
+/// asked here and not in a dialog of the system's, which on Linux needed
+/// another program to be installed.
+pub(crate) fn question_sheet(id: WindowId, name: &str) -> impl WidgetView<App> + use<> {
+    let answer = move |answer: Answer| move |app: &mut App| app.run(id, Command::Answer(answer));
+    let save = xilem::view::button(label("Save").color(colors::ON_STRONG), answer(Answer::Save))
+        .background_color(colors::ACCENT);
+    let whole = sized_box(
+        flex_col((
+            heading(&format!("Do you want to save the changes made to {name}?")),
+            label("Your changes will be lost if you don’t save them."),
+            flex_row((
+                text_button("Don’t Save", answer(Answer::Discard)),
+                xilem::view::FlexSpacer::Flex(1.0),
+                text_button("Cancel", answer(Answer::Cancel)),
+                save,
+            )),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(12.0)),
+    )
+    .fixed_width(Length::const_px(QUESTION_WIDTH))
+    .padding(Length::const_px(16.0))
+    .background_color(colors::BAR)
+    .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+    .corner_radius(Length::const_px(10.0));
+    on_veil(whole)
+}
+
+/// How wide the question before closing is.
+const QUESTION_WIDTH: f64 = 420.0;
+
+/// A sheet in the middle of the window, over a veil that keeps the pointer
+/// off everything else in it.
+fn on_veil<V: WidgetView<App>>(sheet: V) -> impl WidgetView<App> + use<V> {
+    let veil = flex_col(flex_row(xilem::view::FlexSpacer::Flex(1.0)).flex(1.0))
+        .background_color(xilem::Color::from_rgba8(0, 0, 0, 0x40));
+    // Room round the sheet takes up what the sheet does not need, so
+    // that it is as tall as what is in it and no taller.
+    let room = || xilem::view::FlexSpacer::Flex(1.0);
+    let middle = flex_col((room(), flex_row((room(), sheet, room())), room()));
+    xilem::view::zstack((veil, middle))
 }
 
 /// The sheet pictures of the document are exported from, over a veil that
@@ -360,14 +409,7 @@ pub(crate) fn export_sheet(
     .background_color(colors::BAR)
     .border(colors::CONTROL_EDGE, Length::const_px(1.0))
     .corner_radius(Length::const_px(10.0));
-    // The veil, over all of the window; and the sheet in its middle.
-    let veil = flex_col(flex_row(xilem::view::FlexSpacer::Flex(1.0)).flex(1.0))
-        .background_color(xilem::Color::from_rgba8(0, 0, 0, 0x40));
-    // Room round the sheet takes up what the sheet does not need, so
-    // that it is as tall as what is in it and no taller.
-    let room = || xilem::view::FlexSpacer::Flex(1.0);
-    let middle = flex_col((room(), flex_row((room(), whole, room())), room()));
-    xilem::view::zstack((veil, middle))
+    on_veil(whole)
 }
 
 /// Waits on the system's menu bar and passes on what is chosen there. Each
@@ -396,10 +438,13 @@ pub(crate) fn view(style: MenuStyle, win: &Win) -> impl WidgetView<App> + use<> 
     let id = win.id;
     let mut menus = win.menus();
     if style == MenuStyle::InWindow {
-        // Where the system has a menu bar, ending the program is in the
-        // program's own menu there.
+        // Where the system has a menu bar, closing a window is in its
+        // Window menu and ending the program in the program's own.
         menus[0].items.extend([
             Item::Separator,
+            Entry::new(Command::Close, "Close")
+                .shortcut(Shortcut::primary('w'))
+                .into(),
             Entry::new(Command::Quit, "Quit")
                 .shortcut(Shortcut::primary('q'))
                 .into(),

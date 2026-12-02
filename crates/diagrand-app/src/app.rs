@@ -92,8 +92,21 @@ impl App {
         if sheet_up && !matches!(command, Command::Exporting(_) | Command::Quit) {
             return;
         }
+        // Nor does one asking whether to save, until it is answered.
+        let asking = self.win(id).is_some_and(|win| win.asking());
+        if asking && !matches!(command, Command::Answer(_) | Command::Quit) {
+            return;
+        }
         match command {
             Command::Quit => self.quit(),
+            Command::Close => self.close(id),
+            Command::Answer(answer) => {
+                if let Some(win) = self.win(id) {
+                    win.answered(answer);
+                }
+                self.leave();
+                self.settle();
+            }
             Command::New => {
                 // An empty window takes the new document; one with a
                 // document keeps it, and the new one gets its own.

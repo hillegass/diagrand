@@ -12,7 +12,7 @@ still exact. A suggestion is not ready to send just because it is here.
 
 - **Seen at** says which version: for Xilem, Masonry, `masonry_winit` and `masonry_testing`, the commit pinned in the workspace `Cargo.toml` (`0703de27`, pinned 30 November 2026); for the others, the released version named.
 - **None of these has been checked against the projects' `main` branches or their issue trackers.** Each may be mended, planned or reported already. Check before sending one: against `main`, and against the open issues.
-- Everything here was seen **on macOS**, unless it says otherwise. Linux will add its own from 2 December 2026, when the work moves there.
+- Everything here was seen **on macOS**, unless it says otherwise. Linux adds its own from 2 December 2026, when the work moved there; those say **on Linux**.
 - **Where** points at our code or our test, which is the evidence and usually the smallest thing that shows it.
 - We are one application, built in a hurry by people new to the toolkit. Some of these are surely our misunderstanding; they are still worth sending, as a report that the documentation let us misunderstand.
 
@@ -77,6 +77,28 @@ answered, with how).
 | **Where** | `crates/diagrand-render/src/lower.rs`, where the test `the_quick_shadow_is_the_shadow_the_renderer_makes` holds the two pictures alike |
 | **State** | to check |
 
+### On Linux: what other crates log is lost
+
+| | |
+|---|---|
+| **Seen at** | Masonry at the pin, on Linux (COSMIC, Wayland), 2 December 2026 |
+| **What happens** | `try_init_tracing` sets up a `tracing` subscriber, and nothing passes on what crates write through the `log` crate. `rfd` reported through `log` that it could not start the program it shows its message dialog with, and `wgpu` says through `log` which GPU it chose; neither reached the terminal or the full log file. We found the first by reading `rfd`'s source, after a window would not close. |
+| **What we do** | Nothing yet. |
+| **Suggestion** | Bridge `log` into the subscriber (`tracing-log`'s `LogTracer`), at least at warnings and above. A dependency failing quietly is exactly what the log is for. |
+| **Where** | `host.rs`, which calls `try_init_tracing` |
+| **State** | to check |
+
+### On Linux: with two GPUs, the window is drawn on the lesser
+
+| | |
+|---|---|
+| **Seen at** | `masonry_winit` at the pin, on Linux, 2 December 2026, a laptop with an Intel and an NVIDIA GPU |
+| **What happens** | The renderer asks wgpu for an adapter with `initialize_adapter_from_env_or_default`, giving no preference, and wgpu took the Intel one: no process of ours was on the NVIDIA card. For drawing diagrams that is no loss, and it saves the battery. |
+| **What we do** | Nothing. `WGPU_POWER_PREF=high` asks for the other, because the environment is honoured. |
+| **Suggestion** | Say in the documentation which GPU is chosen and how to change it, and perhaps let the application state a preference. |
+| **Where** | `masonry_winit/src/vello_util.rs` at the pin |
+| **State** | to check |
+
 ## Things that are missing
 
 Listed in the order they cost us. Each is something we built, and would
@@ -92,9 +114,9 @@ rather have used. Those marked *ours to offer* are written to be given
 | **An icon from paths** | `Icon` and `Glyph`: a few paths written as SVG path data, scaled to any size and painted in one colour, with a description for accessibility. Masonry shows bitmaps (`Image`) and, in Xilem, SVG through another crate; for the dozen monochrome icons a toolbar needs, paths in one colour that follow the button's state are lighter and sharper. *Ours to offer.* | to check |
 | **Tooltips that stay while the pointer is on the control** | `Tooltipped`: a wrapper that waits half a second, shows a few words under the control (or over it at the foot of the window), keeps them inside the window, and shows the next control's at once while the pointer moves along a row. Masonry's own `Tooltip` subwindow is only the box, and takes itself down on any movement of the pointer, which suits a tooltip at the pointer but not the words of a button. Two things made ours harder than it need be: a widget cannot ask how big the window is, so the box learns it from the context size it is measured with and then moves itself (`reposition_subwindow` from a deferred change in `layout`); and what is shared between tooltips (that one has just shown) had to go in a thread-local, there being nowhere in the window to keep it. *Ours to offer.* | to check |
 | **A colour picker** | `ColorPicker`: saturation and brightness, hue, opacity, reporting as the pointer moves. *Ours to offer.* | to check |
-| **Changing a window's size after it is made, from Xilem** | Xilem states a window's size once. We wrap its driver and ask winit ourselves after each thing the driver does. | to check |
+| **Changing a window's size after it is made, from Xilem** | Xilem states a window's size once. We wrap its driver and ask winit ourselves after each thing the driver does. On Linux Xilem also warns, each time a window is asked to change size: "attempted to change inner_size attribute after window creation, this is not supported". | to check |
 | **The system's clipboard for anything but plain text** | Not attempted yet: our clipboard is within the program. | to check |
-| **Modal dialogs and sheets** | For files, the system's, through `rfd`, shown from a worker thread. For our own export sheet, a `zstack` of the window, a veil and the sheet: the veil keeps the pointer off what is under it, but nothing keeps the keys off, so the application has to drop every command itself while the sheet is up. A modal layer that takes the keys as well as the pointer would be the thing. Two smaller points met on the way: a child of a `zstack` is given the whole of the stack to fill, so a sheet meant to be as tall as its contents has to be wrapped in spacers; and `sized_box` can fix a size but cannot say "as large as there is room for", so a veil is a column of a row of a spacer. | to check |
+| **Modal dialogs and sheets** | For files, the system's, through `rfd`, shown from a worker thread. For our own export sheet, a `zstack` of the window, a veil and the sheet: the veil keeps the pointer off what is under it, but nothing keeps the keys off, so the application has to drop every command itself while the sheet is up. A modal layer that takes the keys as well as the pointer would be the thing. On Linux the question about saving is now a sheet of ours as well: `rfd` asks such a question there by starting zenity, which is often not installed, and then answers Cancel without showing anything. Two smaller points met on the way: a child of a `zstack` is given the whole of the stack to fill, so a sheet meant to be as tall as its contents has to be wrapped in spacers; and `sized_box` can fix a size but cannot say "as large as there is room for", so a veil is a column of a row of a spacer. | to check |
 | **Tabs, a tree view, context menus, submenus, popovers, drag and drop, cursors of our own** | Not built yet; done without. | to check |
 | **Xilem views for Masonry widgets that have none** (number field with stepper, dropdown, tooltip, when we looked on 30 November 2026) | Done without. | to check |
 
@@ -205,6 +227,7 @@ Worth saying, since it is why we are still here.
 - **Kurbo.** Every outline, route and hit test we have is built on it, and it has never been the problem.
 - **Fallback to a font that has the glyph**, in Parley and Fontique, with enough said about what was chosen that we can report it to the user.
 - **One painter interface under the screen and under the tests**, so that what the tests render is what the window shows.
+- **On Linux it came up the first time.** Built on a Mac for a month and never run on Linux, the window opened on Wayland (COSMIC) on the first try on 2 December 2026, drew correctly, and ran several windows; every test passed at once. Neither fault found that day was the toolkit's.
 
 ## Sent, and what came of it
 

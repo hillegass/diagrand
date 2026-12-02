@@ -42,6 +42,17 @@ impl Bench {
         }
     }
 
+    /// Gives every window back the bench's worker. Building a window's
+    /// views in a test starts a worker of the toolkit's, which takes the
+    /// bench's place, and what was asked of it then went nowhere.
+    fn rehire(&mut self) {
+        for (id, sender, _) in &self.workers {
+            if let Some(win) = self.app.windows.iter_mut().find(|win| win.id == *id) {
+                win.employ(sender.clone());
+            }
+        }
+    }
+
     /// Carries out everything asked for so far, and whatever that leads
     /// to. Returns how many requests there were.
     fn work(&mut self) -> usize {
@@ -549,23 +560,117 @@ fn a_document_is_changed_undone_and_saved() {
     bench.app.close(front);
     bench.app.close(front);
     assert_eq!(bench.app.windows.len(), 1);
-    assert_eq!(bench.work(), 1, "one question");
+    assert!(bench.front().asking());
+    // While it asks, it does nothing else.
+    bench.run(Command::SelectAll);
+    assert!(bench.front().open.as_ref().unwrap().selection.is_empty());
     // Cancelled, it stays as it was, and can be asked again.
-    bench.heard(Reply::Answered(Answer::Cancel));
+    bench.run(Command::Answer(Answer::Cancel));
     assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
     assert!(bench.app.running);
     // An answer nobody is waiting for does nothing.
-    bench.heard(Reply::Answered(Answer::Discard));
+    bench.run(Command::Answer(Answer::Discard));
     assert_eq!(bench.app.windows.len(), 1);
     // Told to save, it writes the file, and closes when that is done.
     bench.app.close(front);
-    assert_eq!(bench.work(), 1);
+    assert!(bench.front().asking());
     let before = std::fs::read(&copy).unwrap();
-    bench.app.heard(front, Reply::Answered(Answer::Save));
+    bench.app.run(front, Command::Answer(Answer::Save));
     assert_eq!(bench.app.windows.len(), 1, "not before it is written");
     bench.work();
     assert!(bench.app.windows.is_empty() && !bench.app.running);
     assert_ne!(std::fs::read(&copy).unwrap(), before);
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
+#[test]
+fn the_question_before_closing_is_answered_in_the_window() {
+    // Pressing one of the sheet's buttons by its words, as a person would.
+    fn press(bench: &mut Bench, id: WindowId, words: &'static str) -> usize {
+        driven(
+            bench,
+            id,
+            vec![Box::new(move |harness| {
+                let mut found = None;
+                harness.inspect_widgets(|widget| {
+                    let label = widget.downcast::<xilem::masonry::widgets::Label>();
+                    if label.is_some_and(|label| label.inner().text().as_ref() == words) {
+                        found = Some(widget.ctx().bounding_box().center());
+                    }
+                });
+                let at = found.unwrap_or_else(|| panic!("no button says {words:?}"));
+                harness.mouse_move(at);
+                harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+                harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+            })],
+        )
+    }
+    let mut bench = Bench::new();
+    let copy = bench.open_copy("features/flow.graffle", "question-sheet");
+    let front = bench.app.front;
+    let moved = Change::Move {
+        canvas: 0,
+        graphics: vec![3],
+        by: Vec2::new(40.0, 0.0),
+    };
+    assert!(bench.front_mut().change(&moved));
+    bench.work();
+    bench.app.close(front);
+    assert!(bench.front().asking());
+    painted(&mut bench, "question");
+    // Cancel: the window stays as it was, and asks nothing.
+    assert_eq!(press(&mut bench, front, "Cancel"), 1);
+    assert!(!bench.front().asking());
+    assert_eq!(bench.app.windows.len(), 1);
+    // Asked again and told to save: it writes, and goes.
+    let before = std::fs::read(&copy).unwrap();
+    bench.app.close(front);
+    assert_eq!(press(&mut bench, front, "Save"), 1);
+    bench.work();
+    assert!(bench.app.windows.is_empty() && !bench.app.running);
+    assert_ne!(std::fs::read(&copy).unwrap(), before);
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
+#[test]
+fn the_primary_key_and_w_close_the_window() {
+    use xilem::masonry::core::TextEvent;
+    use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, Modifiers};
+    let close = || {
+        TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Character("w".into()),
+            modifiers: if cfg!(target_os = "macos") {
+                Modifiers::META
+            } else {
+                Modifiers::CONTROL
+            },
+            ..KeyboardEvent::default()
+        })
+    };
+    // Where the menu bar is the window's own, as on Linux, Close is in
+    // it, with its key. (On a Mac the system's Window menu has it.)
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "close-key");
+    let front = bench.app.front;
+    // With changes, it asks first.
+    let moved = Change::Move {
+        canvas: 0,
+        graphics: vec![3],
+        by: Vec2::new(40.0, 0.0),
+    };
+    assert!(bench.front_mut().change(&moved));
+    bench.work();
+    assert_eq!(told(&mut bench, front, close()), 1);
+    assert!(bench.front().asking());
+    bench.run(Command::Answer(Answer::Discard));
+    assert!(bench.app.windows.is_empty() && !bench.app.running);
+    // With none, it goes at once.
+    let mut bench = Bench::new();
+    let copy = bench.open_copy("features/flow.graffle", "close-key");
+    let front = bench.app.front;
+    assert_eq!(told(&mut bench, front, close()), 1);
+    assert!(bench.app.windows.is_empty() && !bench.app.running);
     let _ = std::fs::remove_dir_all(copy.parent().unwrap());
 }
 
@@ -605,11 +710,11 @@ fn quitting_asks_about_each_document_with_changes() {
     assert_eq!(leaving(&mut bench, first), Some(Leaving::Asked));
     assert_eq!(leaving(&mut bench, second), None, "one at a time");
     // Not saved: that window goes, and the next is asked about.
-    bench.app.heard(first, Reply::Answered(Answer::Discard));
+    bench.app.run(first, Command::Answer(Answer::Discard));
     assert_eq!(bench.app.windows.len(), 1);
     assert_eq!(leaving(&mut bench, second), Some(Leaving::Asked));
     // Cancelled: the program goes on, with that window as it was.
-    bench.app.heard(second, Reply::Answered(Answer::Cancel));
+    bench.app.run(second, Command::Answer(Answer::Cancel));
     assert!(bench.app.running && !bench.app.quitting);
     assert_eq!(leaving(&mut bench, second), None);
     assert_eq!(bench.app.windows.len(), 1);
@@ -617,7 +722,7 @@ fn quitting_asks_about_each_document_with_changes() {
     // because it was once asked to: here it is the last, so it does.
     let before = std::fs::read(&copy).unwrap();
     bench.app.run(second, Command::Quit);
-    bench.app.heard(second, Reply::Answered(Answer::Discard));
+    bench.app.run(second, Command::Answer(Answer::Discard));
     assert!(!bench.app.running);
     assert_eq!(std::fs::read(&copy).unwrap(), before, "nothing was written");
     let _ = std::fs::remove_dir_all(copy.parent().unwrap());
@@ -864,6 +969,7 @@ fn painted(bench: &mut Bench, name: &str) -> Painted {
     let mut ctx = xilem::ViewCtx::new(Arc::new(Nowhere), runtime);
     let contents = view(bench.app.menus, bench.front());
     let (pod, _state) = contents.build(&mut ctx, &mut bench.app);
+    bench.rehire();
     let mut harness = TestHarness::create_with(
         theme::properties(),
         Passthrough::new(pod.new_widget)
@@ -932,6 +1038,7 @@ fn driven(bench: &mut Bench, id: WindowId, steps: Vec<Step>) -> usize {
     let mut ctx = xilem::ViewCtx::new(Arc::new(Nowhere), runtime);
     let contents = view(bench.app.menus, bench.app.win(id).unwrap());
     let (pod, mut state) = contents.build(&mut ctx, &mut bench.app);
+    bench.rehire();
     let mut harness = TestHarness::create_with(
         theme::properties(),
         Passthrough::new(pod.new_widget)
@@ -2005,7 +2112,7 @@ fn a_new_document_is_made_and_saved_where_it_is_told() {
     bench.work();
     bench.app.close(untitled);
     bench.work();
-    bench.app.heard(untitled, Reply::Answered(Answer::Save));
+    bench.app.run(untitled, Command::Answer(Answer::Save));
     bench.work();
     assert_eq!(bench.app.windows.len(), 2, "it waits to be told where");
     let third = directory.join("third.graffle");
@@ -2024,7 +2131,7 @@ fn a_new_document_is_made_and_saved_where_it_is_told() {
         bounds: diagrand_model::Rect::new(10.0, 10.0, 50.0, 50.0),
     }));
     bench.app.close(another);
-    bench.app.heard(another, Reply::Answered(Answer::Save));
+    bench.app.run(another, Command::Answer(Answer::Save));
     bench
         .app
         .heard(another, Reply::Chosen(Purpose::SaveAs, None));

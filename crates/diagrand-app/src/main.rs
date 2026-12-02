@@ -77,9 +77,7 @@ use crate::tool::{Gesture, Mode};
 #[cfg(test)]
 use crate::view::view;
 use crate::view::windows;
-use crate::work::{
-    Answer, Drawn, Exporting, Format, Loaded, Preview, Purpose, Question, Reply, Request, THUMBNAIL,
-};
+use crate::work::{Drawn, Exporting, Format, Loaded, Preview, Purpose, Reply, Request, THUMBNAIL};
 
 /// The name of the program, as its menus and windows give it.
 const NAME: &str = "Diagrand";
@@ -244,6 +242,24 @@ enum Command {
     /// Lay the canvas out by its lines: what is selected, if two or more
     /// things are, and otherwise everything.
     LayOut,
+    /// Close the window, asking first if its document has changes not
+    /// saved.
+    Close,
+    /// Answer the question put before a window with changes not saved is
+    /// closed.
+    Answer(Answer),
+}
+
+/// What is answered when a window with changes not saved is to close:
+/// whether to save them first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// Save the changes, and then let the document go.
+    Save,
+    /// Let it go, changes and all.
+    Discard,
+    /// Keep it open after all.
+    Cancel,
 }
 
 /// What is done on the export sheet.

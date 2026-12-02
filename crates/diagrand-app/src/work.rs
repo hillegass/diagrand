@@ -567,56 +567,6 @@ pub enum Purpose {
     SavePalette,
 }
 
-/// What is asked before a document with changes that are not saved is let
-/// go: whether to save them first.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Question {
-    /// The document's name, to ask about it by.
-    pub name: String,
-}
-
-/// What was answered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Answer {
-    /// Save the changes, and then let the document go.
-    Save,
-    /// Let it go, changes and all.
-    Discard,
-    /// Keep it open after all.
-    Cancel,
-}
-
-/// Puts the question to whoever is at the screen, and waits for the answer.
-/// The system's own dialog asks it, wherever this is called from.
-async fn ask(question: Question) -> Answer {
-    const SAVE: &str = "Save";
-    const DISCARD: &str = "Don’t Save";
-    const CANCEL: &str = "Cancel";
-    let answer = rfd::AsyncMessageDialog::new()
-        .set_level(rfd::MessageLevel::Warning)
-        .set_title(format!(
-            "Do you want to save the changes made to {}?",
-            question.name
-        ))
-        .set_description("Your changes will be lost if you don’t save them.")
-        .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
-            SAVE.to_owned(),
-            DISCARD.to_owned(),
-            CANCEL.to_owned(),
-        ))
-        .show()
-        .await;
-    // Some systems answer with the words on the button, some with which
-    // of the three it was. A dialog that is dismissed cancels.
-    match answer {
-        rfd::MessageDialogResult::Yes => Answer::Save,
-        rfd::MessageDialogResult::No => Answer::Discard,
-        rfd::MessageDialogResult::Custom(words) if words == SAVE => Answer::Save,
-        rfd::MessageDialogResult::Custom(words) if words == DISCARD => Answer::Discard,
-        _ => Answer::Cancel,
-    }
-}
-
 /// A file dialog that is open: it ends with the file chosen, or with none.
 pub type Dialog = Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>;
 
@@ -624,9 +574,6 @@ pub type Dialog = Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>;
 pub enum Request {
     /// Wait for a file dialog to be answered.
     Choose(Purpose, Dialog),
-    /// Ask whether a document's changes are to be saved, and wait for the
-    /// answer.
-    Ask(Question),
     /// Ask where a document is to be saved, suggesting a name, and wait
     /// for the answer, which comes back as [`Reply::Chosen`] for
     /// [`Purpose::SaveAs`].
@@ -664,7 +611,6 @@ pub enum Request {
 /// What came of a request.
 pub enum Reply {
     Chosen(Purpose, Option<PathBuf>),
-    Answered(Answer),
     Opened(Result<Box<Loaded>, String>),
     Drawn {
         serial: u64,
@@ -687,7 +633,6 @@ impl fmt::Debug for Reply {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Chosen(purpose, path) => write!(formatter, "Chosen({purpose:?}, {path:?})"),
-            Self::Answered(answer) => write!(formatter, "Answered({answer:?})"),
             Self::Opened(Ok(loaded)) => write!(formatter, "Opened({:?})", loaded.path),
             Self::Opened(Err(message)) => write!(formatter, "Opened(Err({message:?}))"),
             Self::Drawn { serial, canvas, .. } => write!(formatter, "Drawn({serial}, {canvas})"),
@@ -726,7 +671,7 @@ impl Type {
 /// Carries out one request that is work and not waiting.
 pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
     Some(match request {
-        Request::Choose(..) | Request::Ask(..) | Request::AskWhere(..) => return None,
+        Request::Choose(..) | Request::AskWhere(..) => return None,
         Request::Open(path) => Reply::Opened(read(&path).map(Box::new)),
         Request::Draw {
             document,
@@ -779,13 +724,6 @@ pub async fn run(proxy: MessageProxy<Reply>, mut requests: UnboundedReceiver<Req
                 xilem::tokio::spawn(async move {
                     let chosen = ask_where(suggested).await;
                     let _ = proxy.message(Reply::Chosen(Purpose::SaveAs, chosen));
-                });
-                continue;
-            }
-            Request::Ask(question) => {
-                let proxy = proxy.clone();
-                xilem::tokio::spawn(async move {
-                    let _ = proxy.message(Reply::Answered(ask(question).await));
                 });
                 continue;
             }

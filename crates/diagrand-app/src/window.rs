@@ -430,15 +430,19 @@ impl Win {
 
     /// Asks whether the document's changes are to be saved before the
     /// window closes, unless that is being asked already.
+    /// The question is shown in the window itself (`question_sheet`), not
+    /// in a dialog of the system's: on Linux that needed another program,
+    /// and where it was missing the window could not be closed.
     pub(crate) fn ask_before_leaving(&mut self) {
-        let Some(open) = &self.open else {
-            return;
-        };
-        if self.leaving.is_none() {
-            let name = open.loaded.name.clone();
+        if self.open.is_some() && self.leaving.is_none() {
             self.leaving = Some(Leaving::Asked);
-            self.send(Request::Ask(Question { name }));
         }
+    }
+
+    /// Whether the window is asking if its changes are to be saved, and
+    /// waiting for the answer.
+    pub(crate) fn asking(&self) -> bool {
+        self.leaving == Some(Leaving::Asked)
     }
 
     /// Does what a menu, a key or a button asked.
@@ -447,10 +451,19 @@ impl Win {
         if self.exporting.is_some() && !matches!(command, Command::Exporting(_)) {
             return;
         }
+        // While it asks whether to save, it waits for the answer.
+        if self.asking() && !matches!(command, Command::Answer(_)) {
+            return;
+        }
         match command {
             // The program's affair, not a window's (`App::run`).
-            Command::Quit | Command::Cut | Command::Copy | Command::Paste | Command::Palette(_) => {
-            }
+            Command::Quit
+            | Command::Cut
+            | Command::Copy
+            | Command::Paste
+            | Command::Palette(_)
+            | Command::Close
+            | Command::Answer(_) => {}
             Command::Select => self.tool = Mode::Select,
             Command::DrawShape(shape) => {
                 self.tool = Mode::Shape;
@@ -718,12 +731,12 @@ impl Win {
         }
     }
 
-    /// Takes in what came of some work.
-    pub(crate) fn heard(&mut self, reply: Reply) {
-        match reply {
+    /// Takes the answer to the question put before the window closes.
+    pub(crate) fn answered(&mut self, answer: Answer) {
+        match answer {
             // An answer nobody is waiting for is let go.
-            Reply::Answered(_) if self.leaving != Some(Leaving::Asked) => {}
-            Reply::Answered(Answer::Save) => {
+            _ if self.leaving != Some(Leaving::Asked) => {}
+            Answer::Save => {
                 self.leaving = Some(Leaving::Saving);
                 self.run(Command::Save);
                 let untitled = self
@@ -737,11 +750,17 @@ impl Win {
                     self.leaving = Some(Leaving::Gone);
                 }
             }
-            Reply::Answered(Answer::Discard) => self.leaving = Some(Leaving::Gone),
-            Reply::Answered(Answer::Cancel) => {
+            Answer::Discard => self.leaving = Some(Leaving::Gone),
+            Answer::Cancel => {
                 self.leaving = None;
                 self.stays = true;
             }
+        }
+    }
+
+    /// Takes in what came of some work.
+    pub(crate) fn heard(&mut self, reply: Reply) {
+        match reply {
             // The dialog asking where to save was dismissed. If the
             // document was being saved in order to be closed, it stays.
             Reply::Chosen(Purpose::SaveAs, None) => {
