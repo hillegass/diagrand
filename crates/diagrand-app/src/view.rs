@@ -65,17 +65,25 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         Mode::Line => (&icons::LINE, "Line"),
         Mode::Text => (&icons::TEXT, "Text"),
     };
-    let says = if win.tool_kept && win.tool != Mode::Select {
-        format!("{name} tool, kept")
-    } else {
-        format!("{name} tool")
+    let says = match (win.tool, win.tool_kept) {
+        (Mode::Select, _) => format!("{name} tool"),
+        (_, true) => format!("{name} tool, kept: its styles"),
+        (_, false) => format!("{name} tool: its styles"),
     };
+    // Pressed, the well opens the panel of the drawing tool's styles.
     let well = tooltip(
-        sized_box(icon(Arc::clone(glyph), colors::TEXT, says.clone()))
-            .padding(Length::const_px(4.0))
-            .background_color(colors::PANEL)
-            .border(colors::CONTROL_EDGE, Length::const_px(1.0))
-            .corner_radius(Length::const_px(4.0)),
+        xilem::view::button(
+            icon(Arc::clone(glyph), colors::TEXT, says.clone()),
+            move |app: &mut App| app.run(id, Command::Styles),
+        )
+        .padding(Length::const_px(4.0))
+        .background_color(if win.styles.is_some() {
+            colors::PRESSED
+        } else {
+            colors::PANEL
+        })
+        .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+        .corner_radius(Length::const_px(4.0)),
         says,
     )
     .colors(TooltipColors::LIGHT);
@@ -193,10 +201,114 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(Length::const_px(0.0)),
+        styles_panel(win),
         sheet,
         question,
     )))
 }
+
+/// The panel that hangs from the well showing the tool in hand: the style
+/// the tool draws in, and the styles of what it makes on the canvas, each
+/// with a small picture, to choose from.
+fn styles_panel(win: &Win) -> Option<impl WidgetView<App> + use<>> {
+    let panel = win.styles.as_ref()?;
+    let id = win.id;
+    let picture = |index: usize| {
+        let shown = panel.pictures.get(index).cloned().flatten().map(|picture| {
+            sized_box(image(picture))
+                .fixed_width(Length::const_px(THUMBNAIL.0 / 3.0))
+                .fixed_height(Length::const_px(THUMBNAIL.1 / 3.0))
+        });
+        sized_box(flex_row(shown))
+            .fixed_width(Length::const_px(THUMBNAIL.0 / 3.0 + 4.0))
+            .fixed_height(Length::const_px(THUMBNAIL.1 / 3.0 + 4.0))
+            .padding(Length::const_px(1.0))
+            .background_color(colors::BAR)
+            .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+            .corner_radius(Length::const_px(3.0))
+    };
+    let row = |index: usize, words: String, chosen: bool, command: Command| {
+        xilem::view::button(
+            // The words are given the room the picture leaves, and wrap in
+            // it: a button left to measure them takes them at their length.
+            flex_row((
+                picture(index),
+                sized_box(
+                    label(words)
+                        .line_break_mode(xilem::masonry::properties::LineBreaking::WordWrap),
+                )
+                .fixed_width(Length::const_px(STYLES_WORDS)),
+            ))
+            .gap(Length::const_px(8.0)),
+            move |app: &mut App| app.run(id, command),
+        )
+        .background_color(if chosen { colors::CHOSEN } else { colors::BAR })
+        .border_color(xilem::Color::TRANSPARENT)
+        .padding(Length::const_px(3.0))
+    };
+    let choices: Vec<_> = panel
+        .choices
+        .iter()
+        .enumerate()
+        .map(|(at, (graphic, words))| {
+            row(at + 1, words.clone(), false, Command::TakeStyle(*graphic))
+        })
+        .collect();
+    let none = panel
+        .choices
+        .is_empty()
+        .then(|| label("Nothing on this canvas is made by this tool").color(colors::DIM));
+    let more =
+        (panel.more > 0).then(|| label(format!("and {} more", panel.more)).color(colors::DIM));
+    let whole = sized_box(
+        flex_col((
+            heading("Current Style"),
+            row(0, panel.current.clone(), true, Command::Styles),
+            edge_across(),
+            heading("Canvas Styles"),
+            none,
+            choices,
+            more,
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(4.0)),
+    )
+    .fixed_width(Length::const_px(STYLES_WIDTH))
+    .padding(Length::const_px(10.0))
+    .background_color(colors::BAR)
+    .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+    .corner_radius(Length::const_px(8.0));
+    let whole = press_watch(whole, move |app: &mut App, _| {
+        app.run(id, Command::StylesPress { inside: true });
+    });
+    // Below the well, which is at the left of the toolbar after the
+    // sidebar's switch. The layer that places it covers the whole window,
+    // and a press anywhere on it but the panel, the well included, puts
+    // the panel away: what is under it hears nothing of that press.
+    Some(press_watch(
+        flex_col((
+            xilem::view::FlexSpacer::Fixed(Length::const_px(STYLES_AT.1)),
+            flex_row((
+                xilem::view::FlexSpacer::Fixed(Length::const_px(STYLES_AT.0)),
+                whole,
+                xilem::view::FlexSpacer::Flex(1.0),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Start),
+            xilem::view::FlexSpacer::Flex(1.0),
+        )),
+        move |app: &mut App, _| app.run(id, Command::StylesPress { inside: false }),
+    ))
+}
+
+/// How wide the panel of styles is.
+const STYLES_WIDTH: f64 = 340.0;
+
+/// How wide the words of one of its rows are: what is left of the panel
+/// once its padding, a row's padding, the picture and the gap are taken.
+const STYLES_WORDS: f64 = STYLES_WIDTH - 2.0 * 10.0 - 2.0 * 4.0 - (THUMBNAIL.0 / 3.0 + 8.0) - 8.0;
+
+/// Where its top left corner is in the window's contents, under the well.
+const STYLES_AT: (f64, f64) = (48.0, 44.0);
 
 /// The question put before a window with changes not saved is closed,
 /// over a veil, as the export sheet is: whether to save them first. It is

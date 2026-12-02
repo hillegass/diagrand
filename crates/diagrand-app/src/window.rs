@@ -39,6 +39,8 @@ impl Win {
             tool_kept: false,
             kept_made: (0, Vec::new()),
             templates: Templates::new(),
+            styles: None,
+            swatches_asked: 0,
             made: false,
             to_size: false,
             settling: None,
@@ -308,6 +310,8 @@ impl Win {
     /// that. The session is not touched until the pointer is let go, when
     /// the command is carried out once, as one step to undo.
     pub(crate) fn pressed(&mut self, report: Report) {
+        // A press on the canvas puts the panel of styles away.
+        self.styles = None;
         let shape = self.shape;
         // What a tool draws is made in its style.
         let templates = self.templates.clone();
@@ -438,6 +442,62 @@ impl Win {
         }
     }
 
+    /// What the tool in hand would draw in the style of a graphic, with the
+    /// outline the shape tool draws.
+    fn sample(&self, graphic: &Graphic) -> Option<Arc<Graphic>> {
+        let mut made = self.templates.like(self.tool, graphic)?;
+        if let GraphicKind::Shape(shape) = &mut made.kind
+            && self.tool == Mode::Shape
+        {
+            shape.shape = match graphic.as_shape() {
+                Some(other) if other.label_of.is_none() => other.shape.clone(),
+                _ => self.shape.to_owned(),
+            };
+        }
+        Some(Arc::new(made))
+    }
+
+    /// Opens the panel of styles for the drawing tool in hand, and asks for
+    /// small pictures of them.
+    pub(crate) fn show_styles(&mut self) {
+        let (Some(template), Some(open)) = (self.template(), &self.open) else {
+            return;
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let mut current = Graphic::clone(template);
+        if let GraphicKind::Shape(shape) = &mut current.kind
+            && self.tool == Mode::Shape
+        {
+            shape.shape = self.shape.to_owned();
+        }
+        let on_canvas = Templates::on_canvas(self.tool, canvas);
+        let more = on_canvas.len().saturating_sub(MOST_STYLES);
+        let mut samples = vec![Arc::new(current.clone())];
+        let mut choices = Vec::new();
+        for graphic in on_canvas.iter().take(MOST_STYLES) {
+            if let Some(sample) = self.sample(graphic) {
+                choices.push((graphic.id, Templates::describe(self.tool, &sample)));
+                samples.push(sample);
+            }
+        }
+        self.swatches_asked += 1;
+        let serial = self.swatches_asked;
+        let document = open.loaded.clone();
+        self.styles = Some(StylesPanel {
+            current: Templates::describe(self.tool, &current),
+            choices,
+            more,
+            pictures: Vec::new(),
+            serial,
+            pressed_inside: false,
+        });
+        self.send(Request::Swatches {
+            document,
+            graphics: samples,
+            serial,
+        });
+    }
+
     /// Takes up a tool, for one use.
     pub(crate) fn take_tool(&mut self, tool: Mode) {
         self.tool = tool;
@@ -483,6 +543,13 @@ impl Win {
         if self.asking() && !matches!(command, Command::Answer(_)) {
             return;
         }
+        // Anything else done puts the panel of styles away.
+        if !matches!(
+            command,
+            Command::Styles | Command::TakeStyle(_) | Command::StylesPress { .. }
+        ) {
+            self.styles = None;
+        }
         match command {
             // The program's affair, not a window's (`App::run`).
             Command::Quit
@@ -517,6 +584,43 @@ impl Win {
             }
             Command::DrawLine => self.take_tool(Mode::Line),
             Command::WriteText => self.take_tool(Mode::Text),
+            Command::Styles => {
+                if self.styles.take().is_none() {
+                    self.show_styles();
+                }
+            }
+            // The panel hears a press on itself first, then the layer round
+            // it hears the same press: only one that was not on the panel
+            // puts it away.
+            Command::StylesPress { inside } => {
+                if let Some(panel) = &mut self.styles {
+                    if inside {
+                        panel.pressed_inside = true;
+                    } else if !std::mem::take(&mut panel.pressed_inside) {
+                        self.styles = None;
+                    }
+                }
+            }
+            Command::TakeStyle(id) => {
+                self.styles = None;
+                let Some(open) = &self.open else {
+                    return;
+                };
+                let Some(graphic) = open.loaded.document.canvases[open.canvas].find(id) else {
+                    return;
+                };
+                let graphic = graphic.clone();
+                self.templates.take(self.tool, &graphic);
+                // For the shape tool, its outline too, if it is one the
+                // tool draws.
+                if self.tool == Mode::Shape
+                    && let Some(shape) = graphic.as_shape()
+                    && let Some((_, outline)) =
+                        SHAPES.iter().find(|(_, outline)| *outline == shape.shape)
+                {
+                    self.shape = outline;
+                }
+            }
             Command::KeepTool => {
                 self.tool_kept = true;
                 let on = self.open.as_ref().map_or(0, |open| open.canvas);
@@ -812,6 +916,13 @@ impl Win {
     /// Takes in what came of some work.
     pub(crate) fn heard(&mut self, reply: Reply) {
         match reply {
+            Reply::Swatches { serial, pictures } => {
+                if let Some(panel) = &mut self.styles
+                    && panel.serial == serial
+                {
+                    panel.pictures = pictures;
+                }
+            }
             // The dialog asking where to save was dismissed. If the
             // document was being saved in order to be closed, it stays.
             Reply::Chosen(Purpose::SaveAs, None) => {

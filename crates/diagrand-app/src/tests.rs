@@ -770,6 +770,159 @@ fn a_drawing_tool_draws_in_the_style_set_while_it_is_in_hand() {
 }
 
 #[test]
+fn a_style_on_the_canvas_is_taken_from_the_panel_under_the_well() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "styles-panel");
+    let read = |bench: &Bench, id: i64, name: &str| -> Option<String> {
+        let canvas = &bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0];
+        properties::find(name)?.read(canvas.find(id)?)
+    };
+    // Only a drawing tool has styles to show.
+    bench.run(Command::Styles);
+    assert!(bench.front().styles.is_none());
+
+    // The shape tool's: its own, and the six of the canvas's shapes.
+    bench.run(Command::DrawShape("Rectangle"));
+    bench.run(Command::Styles);
+    let panel = bench.front().styles.as_ref().expect("open");
+    assert_eq!(panel.current, "Rectangle");
+    assert_eq!(panel.choices.len(), 6, "{:?}", panel.choices);
+    // The style last drawn in first: by the newest graphic of each.
+    let ids: Vec<i64> = panel.choices.iter().map(|(id, _)| *id).collect();
+    assert!(ids.windows(2).all(|pair| pair[0] > pair[1]), "{ids:?}");
+    // #3, the dashed box, is described by how it differs.
+    let (_, said) = panel.choices.iter().find(|(id, _)| *id == 3).unwrap();
+    assert!(
+        said.contains("dash 1") && said.contains("fill Light Blue, to White"),
+        "{said}"
+    );
+    // Its pictures come from the worker: one for the style in use and one
+    // for each choice.
+    assert_eq!(bench.work(), 1);
+    let panel = bench.front().styles.as_ref().unwrap();
+    assert_eq!(panel.pictures.len(), 7);
+    assert!(panel.pictures.iter().all(Option::is_some));
+    painted(&mut bench, "styles-panel");
+
+    // Chosen, it is how the tool draws from then on, outline and all, and
+    // the panel goes.
+    let outline = read(&bench, 3, "shape").unwrap();
+    bench.run(Command::TakeStyle(3));
+    assert!(bench.front().styles.is_none());
+    bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(500.0, 500.0, 80.0, 40.0),
+    }));
+    bench.work();
+    let made = bench.front().open.as_ref().unwrap().selection[0];
+    for name in ["fill.color", "stroke.dash", "stroke.width", "shape"] {
+        assert_eq!(read(&bench, made, name), read(&bench, 3, name), "{name}");
+    }
+    assert_eq!(read(&bench, made, "shape"), Some(outline));
+    // That style is now the one last drawn in, and comes first.
+    bench.run(Command::DrawShape("Rectangle"));
+    bench.run(Command::Styles);
+    let panel = bench.front().styles.as_ref().unwrap();
+    assert_eq!(panel.choices[0].0, made, "{:?}", panel.choices);
+    assert_eq!(panel.choices.len(), 6, "still six styles");
+
+    // The line tool's: #7 is the red orthogonal one.
+    bench.run(Command::DrawLine);
+    bench.run(Command::Styles);
+    let panel = bench.front().styles.as_ref().unwrap();
+    assert_eq!(panel.choices.len(), 2, "{:?}", panel.choices);
+    // Anything else done puts it away.
+    bench.run(Command::Fit);
+    assert!(bench.front().styles.is_none());
+    bench.run(Command::Styles);
+    bench.run(Command::TakeStyle(7));
+    bench.front_mut().pressed(Report::Done(Gesture::AddLine {
+        tail: EndPlace::Free(diagrand_model::Point::new(500.0, 600.0)),
+        head: EndPlace::Free(diagrand_model::Point::new(600.0, 640.0)),
+    }));
+    bench.work();
+    let made = bench.front().open.as_ref().unwrap().selection[0];
+    for name in ["stroke.color", "line.type", "head"] {
+        assert_eq!(read(&bench, made, name), read(&bench, 7, name), "{name}");
+    }
+}
+
+#[test]
+fn a_press_anywhere_but_on_the_styles_panel_puts_it_away() {
+    // A press let go where some words are, or at a place.
+    fn press_at(
+        bench: &mut Bench,
+        id: WindowId,
+        at: impl Fn(&mut Shown) -> kurbo::Point + 'static,
+    ) {
+        driven(
+            bench,
+            id,
+            vec![Box::new(move |harness| {
+                let at = at(harness);
+                harness.mouse_move(at);
+                harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+                harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+            })],
+        );
+    }
+    fn words(text: &'static str) -> impl Fn(&mut Shown) -> kurbo::Point {
+        move |harness| {
+            let mut found = None;
+            harness.inspect_widgets(|widget| {
+                let label = widget.downcast::<xilem::masonry::widgets::Label>();
+                if label.is_some_and(|label| label.inner().text().starts_with(text)) {
+                    found = Some(widget.ctx().bounding_box().center());
+                }
+            });
+            found.unwrap_or_else(|| panic!("no words {text:?}"))
+        }
+    }
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "styles-away");
+    let front = bench.app.front;
+    let open = |bench: &mut Bench| {
+        bench.run(Command::DrawShape("Rectangle"));
+        bench.run(Command::Styles);
+        bench.work();
+        assert!(bench.front().styles.is_some());
+    };
+    open(&mut bench);
+    // On the panel, but on no row: it stays.
+    press_at(&mut bench, front, words("Canvas Styles"));
+    assert!(bench.front().styles.is_some(), "a press on the panel");
+    // On the canvas: it goes, and the canvas hears nothing of the press.
+    let selection = bench.front().open.as_ref().unwrap().selection.clone();
+    press_at(&mut bench, front, |_| kurbo::Point::new(450.0, 500.0));
+    assert!(bench.front().styles.is_none(), "a press on the canvas");
+    assert_eq!(bench.front().open.as_ref().unwrap().selection, selection);
+    // On the well: it goes, and does not come back.
+    open(&mut bench);
+    press_at(&mut bench, front, |harness| {
+        let mut found = None;
+        harness.inspect_widgets(|widget| {
+            let icon = widget.downcast::<diagrand_ui_kit::Icon>();
+            if icon.is_some_and(|icon| icon.inner().description().contains("its styles")) {
+                found = Some(widget.ctx().bounding_box().center());
+            }
+        });
+        found.expect("the well")
+    });
+    assert!(bench.front().styles.is_none(), "a press on the well");
+    // On a row: its style is taken, and it goes.
+    open(&mut bench);
+    press_at(&mut bench, front, words("Diamond"));
+    assert!(bench.front().styles.is_none());
+    assert_eq!(bench.front().shape, "Diamond");
+}
+
+#[test]
 fn the_question_before_closing_is_answered_in_the_window() {
     // Pressing one of the sheet's buttons by its words, as a person would.
     fn press(bench: &mut Bench, id: WindowId, words: &'static str) -> usize {

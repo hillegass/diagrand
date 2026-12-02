@@ -142,18 +142,17 @@ a screenshot that is not kept:
   with a small picture and a name (the shape and how it differs, its
   stroke's colour say). Choosing one makes it the current style.
 
-**Built on 2 December 2026**, but for the panel: each tool holds a template,
+**Built on 2 December 2026**, the panel too (below): each tool holds a template,
 a graphic that is on no canvas (`crates/diagrand-app/src/templates.rs`);
 the inspector, which sets properties by name on any graphic, is pointed at
 it while a drawing tool is in hand, with no new rows; changing it is not an
 undo step and does not mark the document edited; what the tool makes is
 made by the engine's `Like`, which makes a graphic and gives it another's
-style; and the command line has `--like OBJECT` on `add` and `connect`. To
-build: the panel, whose canvas styles would come from
-`diagrand_engine::styles`, narrowed to what the tool makes, named with the
-palette's names for colours where it has them; it needs a pop-up with
-pictures in its rows, which the kit has not got (the menu bar's pop-up is
-the nearest). A shape tool's template keeps its words' font only for shapes
+style; and the command line has `--like OBJECT` on `add` and `connect`. The
+panel hangs from the well as a layer of the window's own, as the export
+sheet is, with no veil: its canvas styles are the window's own listing of
+what the tool makes (`Templates::on_canvas`), each with a picture the
+worker draws; colours are said by an everyday name (`palette::colour_name`). A shape tool's template keeps its words' font only for shapes
 made with words, since the style is not given to words that are not there. Not yet known: with a drawing
 tool in hand and something selected, which the inspector shows; and
 whether a tool's style is kept with the document or only while the

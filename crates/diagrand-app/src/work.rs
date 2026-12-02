@@ -606,6 +606,14 @@ pub enum Request {
     },
     /// Write a document back to its file.
     Save { document: Arc<Loaded> },
+    /// Make a small picture of each of some graphics, drawn alone, as a
+    /// document's colours and images are drawn. `serial` comes back with
+    /// them.
+    Swatches {
+        document: Arc<Loaded>,
+        graphics: Vec<Arc<diagrand_model::Graphic>>,
+        serial: u64,
+    },
 }
 
 /// What came of a request.
@@ -625,6 +633,11 @@ pub enum Reply {
     },
     /// The document that was written, as it stood when it was.
     Saved(Result<Arc<Document>, String>),
+    /// A small picture of each graphic asked about, in the same order.
+    Swatches {
+        serial: u64,
+        pictures: Vec<Option<ImageBrush>>,
+    },
 }
 
 impl fmt::Debug for Reply {
@@ -642,6 +655,9 @@ impl fmt::Debug for Reply {
             }
             Self::Saved(Ok(_)) => write!(formatter, "Saved"),
             Self::Saved(Err(message)) => write!(formatter, "Saved(Err({message:?}))"),
+            Self::Swatches { serial, pictures } => {
+                write!(formatter, "Swatches({serial}, {})", pictures.len())
+            }
         }
     }
 }
@@ -702,7 +718,55 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
         Request::Save { document } => {
             Reply::Saved(save(&document).map(|()| document.document.clone()))
         }
+        Request::Swatches {
+            document,
+            graphics,
+            serial,
+        } => Reply::Swatches {
+            serial,
+            pictures: text.with(|text| {
+                graphics
+                    .iter()
+                    .map(|graphic| swatch(&document, graphic, text))
+                    .collect()
+            }),
+        },
     })
+}
+
+/// A small picture of one graphic, drawn alone on a canvas of its own, as
+/// large as fits the size of a layer's picture with a little room round
+/// it for a stroke, an arrowhead or a shadow. `None` for one that draws
+/// nothing.
+fn swatch(
+    loaded: &Loaded,
+    graphic: &diagrand_model::Graphic,
+    text: &mut ShapeText,
+) -> Option<ImageBrush> {
+    let mut canvas = Canvas::clone(&fresh().document.canvases[0]);
+    canvas.size = None;
+    Arc::make_mut(canvas.layers.first_mut()?)
+        .graphics
+        .push(Arc::new(graphic.clone()));
+    let bounds = graphic.bounds()?;
+    let room = 8.0;
+    let area = kurbo::Rect::new(
+        bounds.x - room,
+        bounds.y - room,
+        bounds.x + bounds.width + room,
+        bounds.y + bounds.height + room,
+    );
+    let options = Options {
+        area: Some(area),
+        ..options(loaded)
+    };
+    let list = list(loaded, &canvas, &options, text);
+    let area = list.area;
+    if area.is_zero_area() {
+        return None;
+    }
+    let scale = (THUMBNAIL.0 / area.width()).min(THUMBNAIL.1 / area.height());
+    paint(&list, scale).ok().map(|picture| brush(&picture))
 }
 
 /// Takes requests until the window is gone, and sends back what came of

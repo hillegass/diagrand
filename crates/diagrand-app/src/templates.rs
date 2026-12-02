@@ -8,6 +8,7 @@
 //! wider after it was drawn leaves the tool as it was.
 
 use super::*;
+use diagrand_engine::styles::{DRAWN, shows};
 
 /// One template to a drawing tool.
 #[derive(Clone)]
@@ -98,6 +99,131 @@ impl Templates {
         *graphic != before
     }
 
+    /// What a tool would draw in the style of a graphic: its template, with
+    /// each property of how the graphic is drawn ([`DRAWN`]) that the
+    /// template has. The template's words keep their own, empty or not.
+    pub(crate) fn like(&self, tool: Mode, graphic: &Graphic) -> Option<Graphic> {
+        let mut made = Graphic::clone(self.of(tool)?);
+        let has_words = |graphic: &Graphic| {
+            properties::find("text")
+                .and_then(|text| text.read(graphic))
+                .is_some_and(|text| !text.is_empty())
+        };
+        let words = has_words(&made) && has_words(graphic);
+        for &name in DRAWN {
+            if !words && matches!(name, "font" | "font.size" | "text.color") {
+                continue;
+            }
+            let Some(property) = properties::find(name) else {
+                continue;
+            };
+            let Some(value) = property
+                .read(graphic)
+                .and_then(|text| property.parse(&text).ok())
+            else {
+                continue;
+            };
+            properties::set_on(&mut made, property, &value);
+        }
+        Some(made)
+    }
+
+    /// Has a tool draw in the style of a graphic from now on.
+    pub(crate) fn take(&mut self, tool: Mode, graphic: &Graphic) {
+        if let Some(made) = self.like(tool, graphic)
+            && let Some(template) = self.of_mut(tool)
+        {
+            *template = Arc::new(made);
+        }
+    }
+
+    /// Each different style of the things a tool makes on a canvas, the one
+    /// last drawn in first (the owner's wish, 2 December 2026), as the
+    /// graphic last drawn that way: for the shape tool its outline counts
+    /// as well. Labels, groups and tables are made by no tool, and are left
+    /// out. Which was drawn last is told by the IDs, since each new graphic
+    /// is given the next after the largest on its canvas, here and in
+    /// OmniGraffle.
+    pub(crate) fn on_canvas(tool: Mode, canvas: &diagrand_model::Canvas) -> Vec<Arc<Graphic>> {
+        let mut seen: Vec<(Vec<String>, Arc<Graphic>)> = Vec::new();
+        canvas.walk(|graphic, _| {
+            if made_by(graphic) != Some(tool) {
+                return;
+            }
+            // How words are set is the text tool's whole style, and no part
+            // of the others': a shape with words is not of another style
+            // than the same shape without.
+            let words = |name: &&&str| matches!(**name, "font" | "font.size" | "text.color");
+            let mut key: Vec<String> = DRAWN
+                .iter()
+                .filter(|name| tool == Mode::Text || !words(name))
+                .filter(|name| shows(graphic, name))
+                .filter_map(|name| properties::find(name)?.read(graphic))
+                .collect();
+            if let Some(shape) = graphic.as_shape() {
+                key.push(shape.shape.clone());
+            }
+            match seen.iter_mut().find(|(seen, _)| *seen == key) {
+                Some((_, newest)) if newest.id < graphic.id => *newest = Arc::new(graphic.clone()),
+                Some(_) => {}
+                None => seen.push((key, Arc::new(graphic.clone()))),
+            }
+        });
+        seen.sort_by_key(|(_, newest)| std::cmp::Reverse(newest.id));
+        seen.into_iter().map(|(_, graphic)| graphic).collect()
+    }
+
+    /// A few words on how a graphic is drawn, as a tool would draw it: what
+    /// it is, then what differs from a tool's style that nobody has
+    /// touched. Values from a document are shown as `diagrand` shows them.
+    pub(crate) fn describe(tool: Mode, graphic: &Graphic) -> String {
+        let fresh = Self::new();
+        let Some(plain) = fresh.of(tool) else {
+            return String::new();
+        };
+        let mut words = vec![match (&graphic.kind, tool) {
+            (GraphicKind::Line(_), _) => "Line".to_owned(),
+            (_, Mode::Text) => "Text".to_owned(),
+            (GraphicKind::Shape(shape), _) => shape.shape.clone(),
+            _ => String::new(),
+        }];
+        let read = |graphic: &Graphic, name: &str| properties::find(name)?.read(graphic);
+        for &name in DRAWN {
+            if !shows(graphic, name) {
+                continue;
+            }
+            let (Some(value), was) = (read(graphic, name), read(plain, name)) else {
+                continue;
+            };
+            if was.as_deref() == Some(value.as_str()) {
+                continue;
+            }
+            let said = match (name, value.as_str()) {
+                ("fill" | "stroke", "none") => format!("no {name}"),
+                ("shadow", "no") => "no shadow".to_owned(),
+                ("shadow", "yes") => "shadow".to_owned(),
+                // A fill or stroke turned on is said by its colour.
+                ("fill" | "stroke", _) => continue,
+                // A colour by its everyday name, which is what a person
+                // would call it.
+                (_, colour) if name.ends_with("color") || name.ends_with("color2") => {
+                    match rgba(colour) {
+                        Some([red, green, blue, _]) => format!(
+                            "{} {}",
+                            said_as(name),
+                            diagrand_engine::palette::colour_name([red, green, blue])
+                        ),
+                        None => format!("{} {}", said_as(name), value),
+                    }
+                }
+                _ => format!("{} {}", said_as(name), value),
+            };
+            words.push(said);
+        }
+        words.retain(|word| !word.is_empty());
+        tidy(&words.join(", "))
+    }
+
     /// The command that makes what a gesture drew, made in the style of
     /// the tool that drew it. Any other command is left as it is.
     pub(crate) fn styled(&self, change: Change) -> Change {
@@ -111,5 +237,61 @@ impl Templates {
             made: Box::new(change),
             like: like.clone(),
         }
+    }
+}
+
+/// Which tool makes such a graphic: a line the line tool, words with no
+/// box the text tool, any other shape the shape tool. A label, a group or
+/// a table no tool makes.
+fn made_by(graphic: &Graphic) -> Option<Mode> {
+    match &graphic.kind {
+        GraphicKind::Line(_) => Some(Mode::Line),
+        GraphicKind::Shape(shape) if shape.label_of.is_some() => None,
+        GraphicKind::Shape(shape) => Some(
+            if shape.text_fit == diagrand_model::TextFit::ResizeBoth
+                && !graphic.style.fill.draws
+                && !graphic.style.stroke.draws
+            {
+                Mode::Text
+            } else {
+                Mode::Shape
+            },
+        ),
+        _ => None,
+    }
+}
+
+/// How a property is said in a style's description.
+fn said_as(name: &str) -> &str {
+    match name {
+        "fill.color" => "fill",
+        "fill.color2" => "to",
+        "fill.angle" => "angle",
+        "stroke.color" => "stroke",
+        "stroke.width" => "width",
+        "stroke.dash" => "dash",
+        "stroke.corner" => "corner",
+        "line.type" => "line",
+        "font.size" => "size",
+        "text.color" => "text",
+        other => other,
+    }
+}
+
+/// Words that may hold names from a document (an outline, a font), made
+/// fit to show: cut short, and with nothing in them that is not for
+/// showing, no control characters and none that turn the direction of the
+/// text round them.
+fn tidy(words: &str) -> String {
+    const LONGEST: usize = 80;
+    let shown: String = words
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        })
+        .collect();
+    match shown.char_indices().nth(LONGEST) {
+        Some((at, _)) => format!("{}…", &shown[..at]),
+        None => shown,
     }
 }

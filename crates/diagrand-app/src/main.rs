@@ -251,10 +251,43 @@ enum Command {
     Close,
     /// Keep the tool in hand for use after use, until another is chosen.
     KeepTool,
+    /// Open the panel of styles for the tool in hand, or close it.
+    Styles,
+    /// Have the tool in hand draw as a graphic of the canvas showing is
+    /// drawn, by its ID.
+    TakeStyle(i64),
+    /// A press was let go while the panel of styles is open: on the panel
+    /// itself, or anywhere else in the window, which puts it away.
+    StylesPress {
+        inside: bool,
+    },
     /// Answer the question put before a window with changes not saved is
     /// closed.
     Answer(Answer),
 }
+
+/// The panel of styles a drawing tool can draw in.
+struct StylesPanel {
+    /// How the tool draws now, in a few words.
+    current: String,
+    /// The styles on the canvas, each as a graphic drawn so (by its ID on
+    /// the canvas showing) and in a few words.
+    choices: Vec<(i64, String)>,
+    /// How many more there were than are offered.
+    more: usize,
+    /// A small picture of the tool's style and of each choice, in that
+    /// order, once they have been drawn.
+    pictures: Vec<Option<xilem::masonry::peniko::ImageBrush>>,
+    /// Which asking the pictures answer.
+    serial: u64,
+    /// Whether the press being heard began on the panel itself, so that
+    /// the layer round it, which hears every press after the panel, leaves
+    /// it open.
+    pressed_inside: bool,
+}
+
+/// The most styles the panel offers.
+const MOST_STYLES: usize = 16;
 
 /// What is answered when a window with changes not saved is to close:
 /// whether to save them first.
@@ -533,6 +566,12 @@ struct Win {
     kept_made: (usize, Vec<i64>),
     /// The style each drawing tool draws in (`templates.rs`).
     templates: Templates,
+    /// The panel that hangs from the well showing the tool in hand, if it
+    /// is open: the tool's style and the styles on the canvas to choose.
+    styles: Option<StylesPanel>,
+    /// How many times small pictures of styles have been asked for, so
+    /// that a late answer is known.
+    swatches_asked: u64,
     /// Whether the toolkit has made the window yet. Before, its size can
     /// be said outright; after, it has to be asked for.
     made: bool,
