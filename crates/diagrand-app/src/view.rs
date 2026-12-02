@@ -8,14 +8,6 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
     let button = move |title: &str, command: Command| {
         text_button(title.to_owned(), move |app: &mut App| app.run(id, command))
     };
-    let tool_button = move |title: &str, in_hand: bool, command: Command| {
-        let title = if in_hand {
-            format!("▸ {title}")
-        } else {
-            title.to_owned()
-        };
-        text_button(title, move |app: &mut App| app.run(id, command))
-    };
     let status = win.status();
     let Some(open) = &win.open else {
         // Nothing is open: say so, and offer to open something.
@@ -31,25 +23,92 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         )));
     };
 
+    // Along the top: the panels' switches at the two ends, and between
+    // them the tools, the one in hand dark, and the commonest of the
+    // arranging commands. What opens and saves is in the menus.
+    // Each says what it does, and the key that does the same if there is
+    // one, as the menus have it now.
+    let menus = win.menus();
+    let pictured = move |glyph: &Arc<Glyph>, says: &str, chosen: bool, command: Command| {
+        let key = menus
+            .iter()
+            .flat_map(|menu| menu.items.iter())
+            .find_map(|item| match item {
+                Item::Entry(entry) if entry.command == command => entry.shortcut,
+                _ => None,
+            });
+        let says = match key {
+            Some(key) => format!("{says} ({})", key.label(Platform::here())),
+            None => says.to_owned(),
+        };
+        icon_button(glyph, &says, chosen, move |app: &mut App| {
+            app.run(id, command)
+        })
+    };
     let toolbar = flex_row((
-        button("Open…", Command::Open),
-        button("Export…", Command::Export),
-        button("−", Command::ZoomOut),
-        button("+", Command::ZoomIn),
-        button("Actual size", Command::ActualSize),
-        button("Fit", Command::Fit),
-        // The tools, the one in hand marked.
-        tool_button("Select", win.tool == Mode::Select, Command::Select),
-        tool_button(
-            "Shape",
-            win.tool == Mode::Shape,
-            Command::DrawShape(win.shape),
+        pictured(&icons::SIDEBAR, "Sidebar", false, Command::Sidebar),
+        xilem::view::FlexSpacer::Fixed(Length::const_px(18.0)),
+        flex_row((
+            pictured(
+                &icons::SELECT,
+                "Select",
+                win.tool == Mode::Select,
+                Command::Select,
+            ),
+            pictured(
+                &icons::SHAPE,
+                "Shape",
+                win.tool == Mode::Shape,
+                Command::DrawShape(win.shape),
+            ),
+            pictured(
+                &icons::LINE,
+                "Line",
+                win.tool == Mode::Line,
+                Command::DrawLine,
+            ),
+            pictured(
+                &icons::TEXT,
+                "Text",
+                win.tool == Mode::Text,
+                Command::WriteText,
+            ),
+        ))
+        .gap(Length::const_px(2.0)),
+        xilem::view::FlexSpacer::Fixed(Length::const_px(18.0)),
+        pictured(
+            &icons::FRONT,
+            "Bring to Front",
+            false,
+            Command::Order(Depth::Front),
         ),
-        tool_button("Line", win.tool == Mode::Line, Command::DrawLine),
-        tool_button("Text", win.tool == Mode::Text, Command::WriteText),
-        label(status),
+        pictured(
+            &icons::BACK,
+            "Send to Back",
+            false,
+            Command::Order(Depth::Back),
+        ),
+        pictured(&icons::GROUP, "Group", false, Command::Group),
+        xilem::view::FlexSpacer::Flex(1.0),
+        pictured(&icons::INSPECTOR, "Inspector", false, Command::Inspector),
     ))
-    .padding(Length::const_px(6.0));
+    .padding(Length::const_px(7.0))
+    .background_color(colors::BAR);
+
+    // Along the bottom: what is selected, and how large the picture is
+    // shown, with the means to change that.
+    let footer = flex_row((
+        xilem::view::FlexSpacer::Flex(1.0),
+        label(win.said()).color(colors::DIM),
+        xilem::view::FlexSpacer::Flex(1.0),
+        pictured(&icons::ZOOM_OUT, "Zoom Out", false, Command::ZoomOut),
+        label(format!("{:.0}%", win.zoom * 100.0)),
+        pictured(&icons::ZOOM_IN, "Zoom In", false, Command::ZoomIn),
+        pictured(&icons::ACTUAL, "Actual Size", false, Command::ActualSize),
+        button("Fit in Window", Command::Fit),
+    ))
+    .padding(Length::const_px(5.0))
+    .background_color(colors::PANEL);
 
     let canvas = &open.loaded.document.canvases[open.canvas];
     let rulers = win.rulers.then(|| {
@@ -89,14 +148,19 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         // Asked for and not yet come.
         None => Either::B(flex_col(label("Drawing…"))),
     };
-    let side = win.sidebar.then(|| sidebar(win, open));
-    let inspect = win.inspector.then(|| inspector(win, open));
+    // A panel at each side, with a line between it and the picture.
+    let side = win.sidebar.then(|| (sidebar(win, open), edge_down()));
+    let inspect = win.inspector.then(|| (edge_down(), inspector(win, open)));
     Either::B(
         flex_col((
             toolbar,
+            edge_across(),
             flex_row((side, picture.flex(1.0), inspect))
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .gap(Length::const_px(0.0))
                 .flex(1.0),
+            edge_across(),
+            footer,
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(Length::const_px(0.0)),
@@ -142,9 +206,12 @@ pub(crate) fn view(style: MenuStyle, win: &Win) -> impl WidgetView<App> + use<> 
     let run = move |app: &mut App, command: Command| app.run(id, command);
     let contents = match style {
         MenuStyle::InWindow => Either::A(
-            flex_col((menu_bar(&menus, run), body(win).flex(1.0)))
-                .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .gap(Length::const_px(0.0)),
+            flex_col((
+                menu_bar(&menus, run).colors(MenuColors::LIGHT),
+                body(win).flex(1.0),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(Length::const_px(0.0)),
         ),
         MenuStyle::System => Either::B(body(win)),
     };
@@ -207,14 +274,16 @@ pub(crate) fn windows(app: &mut App) -> std::vec::IntoIter<WindowView<App>> {
         sizes.push(wanted.filter(|_| !win.made));
         win.made = true;
     }
-    let all: Vec<_> =
-        app.windows
-            .iter()
-            .zip(sizes)
-            .map(|(win, size)| {
-                let id = win.id;
-                let position = win.position();
-                window(id, win.title(), view(style, win)).with_options(move |options| {
+    let all: Vec<_> = app
+        .windows
+        .iter()
+        .zip(sizes)
+        .map(|(win, size)| {
+            let id = win.id;
+            let position = win.position();
+            window(id, win.title(), view(style, win))
+                .with_base_color(theme::WINDOW)
+                .with_options(move |options| {
                     let options = options.on_close(move |app: &mut App| app.close(id));
                     let options = match size {
                         Some((width, height)) => options
@@ -226,7 +295,7 @@ pub(crate) fn windows(app: &mut App) -> std::vec::IntoIter<WindowView<App>> {
                         None => options,
                     }
                 })
-            })
-            .collect();
+        })
+        .collect();
     all.into_iter()
 }

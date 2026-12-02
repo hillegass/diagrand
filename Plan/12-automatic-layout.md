@@ -6,6 +6,23 @@ serves three users: the Diagram Layout inspector, the outline-driven workflow
 which let Claude describe a graph and receive a tidy picture
 ([14-cli-for-claude.md](14-cli-for-claude.md)).
 
+## What is built
+
+The hierarchical engine, the command that applies it, `diagrand layout` and
+`diagrand build` (2 December 2026). It is our own and plain; Graphviz is left
+out on purpose ([18-risks-and-open-questions.md](18-risks-and-open-questions.md)).
+
+- **`crates/diagrand-engine/src/layout.rs`** is the engine: pure, with no notion of a document. Nodes with sizes and edges go in; the middle of each node comes out, and for each edge the points its line is to pass through. It is the layered method at its plainest: lines that would make a ring are turned round for the working out; a node's rank is one beyond the furthest of what leads to it; a line across several ranks is given a place in each; each rank is sorted by the average place of its neighbours, sweeping down and up and keeping the order that crosses fewest lines; each node is then drawn toward its neighbours as far as the others leave room, ending with an upward pass so that a node stands over the middle of what it leads to. Parts joined by no line are laid out apart and stood side by side, the largest first, and nodes joined to nothing come last in a row. It runs down, up, right or left.
+- **Three things it does that "where shapes go, and nothing else" did not foresee**, each because the result otherwise fails `check`:
+  - A line across several ranks that would run through a shape is bent through the places kept for it, straight past each rank it crosses and turning only in the gaps between ranks. (Turning at the middle of a rank clipped the corner of the next shape along; the test of `build` found that.)
+  - Of two lines between the same two shapes, the second is bent out to one side, so that a step and the line back to it do not lie on one another.
+  - Two ranks joined by a line with a label are set as far apart as the label needs.
+- **`Command::Layout`** (`arrange::lay_out`) applies it to a canvas: everything that can be moved, or only what is named. What is placed is what stands on a layer by itself, a group or a table as one thing; what is locked or on a locked or hidden layer stays and is left out. The whole keeps its top left corner, and places are whole points. Each shape is moved as a drag would move it, so lines and labels follow; a line between two things laid out loses the points it had and is given the layout's. One undo step.
+- **`diagrand layout FILE [OBJECTS] [--direction down|up|right|left] [--rank-gap N] [--gap N]`**, on the command line and in a script.
+- **`diagrand build GRAPH.dot -o FILE`** reads a graph in DOT ([13-import-export.md](13-import-export.md)), makes its shapes and lines by the steps `add` and `connect` take, and lays it out. A DOT file of an order process, with a loop back and a line across four ranks, comes out passing `check` with no warnings: M4's exit.
+
+Not built: the other three engines; rank constraints (`rank=same`); laying out inside a group; auto layout after every change; layout in the window (it is one command away: an entry in the Arrange menu that issues `Command::Layout`); and, of quality, a chain of single steps is not always drawn dead straight, which a fuller method for the last step (Brandes and Köpf's) would mend.
+
 ## What OmniGraffle offers
 
 | Layout type | Stored engine name | Parameters stored per canvas |

@@ -33,6 +33,7 @@ Objects can also be chosen by what they are, wherever a command takes objects.
 | `'shape:Diamond'` | shapes with that outline |
 | `'[fill.color=#F8CECC]'`, `'[font.size<10]'`, `'[text~=error]'` | by a property: `=`, `!=`; for numbers `<` `<=` `>` `>=`; for text `~=` (has it in it) |
 | `':layer(Notes)'`, `':in(@group)'`, `':within(X,Y,W,H)'` | on a layer, inside a group, wholly inside a box |
+| `'@save[fill.color=#DAE8FC]'`, `'#3:layer(Notes)'` | one object, if that is so of it: a way to ask |
 | `':connected(@a)'`, `':from(@a)'`, `':to(@a)'` | the lines on an object and what they join it to; leaving it; arriving |
 
 Put one after another and each narrows the last: `'line:from(@check)[stroke.width>1]'`.
@@ -66,6 +67,37 @@ Things to notice:
 - A shape given no `--width` and `--height` is 120 by 60, or the size of the object it is beside, **and grows to hold its text**. Give both to fix the size.
 - `connect FROM TO` draws a line that stays attached when either end moves. The arrowhead is at TO.
 - `name=value` words set properties as the object is made.
+- A line runs straight between its two shapes. To send it another way, give it a point to pass through: `connect FILE @check @enter --label no --via 300,190`, or for a line already there `diagrand bend FILE '#9' --via 300,190` (`--straight` undoes it). **Two lines between the same two shapes lie on one another** unless one of them is bent this way; `check` says so (`doubled-line`) and gives the command.
+
+## From a description to a diagram
+
+When you know what joins what, do not work out where things go. Say it as a
+graph in DOT and let the tool lay it out:
+
+```
+digraph orders {
+    node [shape=box, style="rounded,filled", fillcolor="#DAE8FC"];
+    receive [label="Receive order"];
+    paid    [label="Paid?", shape=diamond, fillcolor="#FFF2CC"];
+    receive -> paid;
+    paid -> pack   [label="yes"];
+    paid -> remind [label="no"];
+    remind -> paid;
+}
+```
+
+`diagrand build orders.dot -o orders.graffle` makes a shape for each node and
+a line for each edge, joined, and lays the whole out in ranks. Each node's
+name becomes its shape's `@name`, so you can go on with `set`, `move` and the
+rest. It reports anything in the graph it did not use.
+
+- DOT draws an ellipse unless told: say `node [shape=box]` for boxes. `diamond`, `circle`, `hexagon`, `cylinder`, `note` and others are understood.
+- `rankdir=LR` in the graph, or `--direction right` on the command, runs it across instead of down.
+- For a diagram that is already there, `diagrand layout FILE` does the same placing by its lines (`--direction`, `--gap`, `--rank-gap`); name objects to lay out only those. After adding to a diagram, `layout` again puts everything in order.
+
+```sh session
+diagrand layout flow.graffle --dry-run
+```
 
 ## Many changes at once
 
@@ -136,7 +168,8 @@ Changing:
 | `add FILE shape [OUTLINE]` | a shape; `diagrand shapes` lists the outlines |
 | `add FILE text --text WORDS` | words with no box |
 | `add FILE line --from X,Y --to X,Y` | a line attached to nothing |
-| `connect FILE FROM TO [--label WORDS]` | a line attached at both ends |
+| `connect FILE FROM TO [--label WORDS] [--via X,Y]` | a line attached at both ends, by way of a point if one is given |
+| `bend FILE LINE --via X,Y` (or `--straight`) | the points a line passes through |
 | `set FILE OBJECTS name=value …` | properties; `diagrand properties` lists them |
 | `move FILE OBJECTS --by DX,DY` or `--to X,Y` | moves; attached lines and their labels follow |
 | `resize FILE OBJECTS --width W --height H` | a new size |
@@ -149,6 +182,8 @@ Changing:
 | `layer FILE move LAYER --front` (or `--back`, `--to N`) | which layer is in front of which |
 | `relayer FILE OBJECTS --to LAYER` | objects to another layer |
 | `canvas FILE add [NAME] [--like CANVAS]`, `canvas FILE delete CANVAS`, `canvas FILE rename CANVAS NAME` | a document's canvases |
+| `layout FILE [OBJECTS]` | shapes placed in ranks by the lines between them |
+| `build GRAPH.dot -o FILE` | a new document from a graph in DOT, laid out |
 | `delete FILE OBJECTS` | removes them, and the lines attached to them (`--keep-lines` leaves those, let go) |
 
 Every changing command takes `--canvas NAME` for documents with several
@@ -180,7 +215,7 @@ right.
 - Describe before you edit a document you did not make.
 - Before a risky change, write to a copy (`-o next.graffle`) and `diff` the two: it says what really changed, which is the check that you changed only what you meant to.
 - When the diagram should look uniform, run `styles`: every object ought to fall into a few styles.
-- Build top to bottom or left to right with `--below` and `--right-of`, then `align` and `distribute` to tidy.
+- For more than a few shapes, describe the graph in DOT and `build` it, or `connect` everything and run `layout`: it is quicker and neater than placing by hand. Place by hand (`--below`, `--right-of`, then `align` and `distribute`) when the arrangement itself means something.
 - After building, run `check`. Warnings are worth fixing. Notes (`near-miss`, `crossing`, `isolated`) are worth a look.
 - Lines are listed with what they join (`#1 → #2`); a line shown with coordinates instead is attached to nothing.
 - To restyle many objects, one `set` with several objects and several `name=value` words.

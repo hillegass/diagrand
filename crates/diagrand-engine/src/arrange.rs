@@ -18,7 +18,7 @@
 //! its route begins on the outline. The route OmniGraffle saved with a line is a cache of
 //! that, and is dropped whenever the line is aimed again.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use diagrand_geom::{Frame, logical_path, magnet_place, route};
@@ -482,6 +482,232 @@ pub(crate) fn add_line_point(
         property: "points",
         before: count.to_string(),
         after: (count + 1).to_string(),
+    }];
+    Ok((effects, BTreeSet::from([id])))
+}
+
+/// Lays graphics out by the lines between them ([`crate::layout`]): all
+/// that can be moved, or only those named. What is moved is what stands on
+/// a layer by itself, a group or a table as one thing; a line attached to
+/// something inside a group counts as attached to the group. What is
+/// locked, or on a layer that is locked or hidden, stays where it is and is
+/// left out. The whole keeps its top left corner where it was.
+///
+/// A line between two things laid out loses the points it passed through,
+/// which made sense only where things were, and is given new ones where
+/// the layout needs it bent. Returns what changed, as [`move_graphics`]
+/// does.
+pub(crate) fn lay_out(
+    canvas: &mut Canvas,
+    index: usize,
+    only: &[i64],
+    settings: &crate::layout::Settings,
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    use crate::layout::{Edge, Node, hierarchical};
+
+    for wanted in [settings.rank_gap, settings.gap] {
+        if !(wanted.is_finite() && (0.0..=10_000.0).contains(&wanted)) {
+            return Err(CommandError::BadValue(
+                "a gap is a number of points, nought or more".into(),
+            ));
+        }
+    }
+    for id in only {
+        editable(canvas, index, *id)?;
+    }
+    // What stands on a layer by itself, for everything: itself, or the
+    // group it is in.
+    let mut top_of: HashMap<i64, i64> = HashMap::new();
+    let mut tops: Vec<(i64, Rect)> = Vec::new();
+    for layer in canvas.layers.iter().rev() {
+        for graphic in &layer.graphics {
+            graphic.walk(0, &mut |inner, _| {
+                top_of.entry(inner.id).or_insert(graphic.id);
+            });
+            let is_label = graphic
+                .as_shape()
+                .is_some_and(|shape| shape.label_of.is_some());
+            let stays = layer.locked || !layer.visible || graphic.locked;
+            if let (false, false, false, Some(bounds)) = (
+                stays,
+                is_label,
+                graphic.as_line().is_some(),
+                graphic.bounds(),
+            ) {
+                tops.push((graphic.id, bounds));
+            }
+        }
+    }
+    if !only.is_empty() {
+        let wanted: BTreeSet<i64> = only
+            .iter()
+            .filter_map(|id| top_of.get(id).copied())
+            .collect();
+        tops.retain(|(id, _)| wanted.contains(id));
+    }
+    let placed: BTreeSet<i64> = tops.iter().map(|(id, _)| *id).collect();
+    // The lines between them, each with whether it can be bent.
+    let mut edges: Vec<Edge> = Vec::new();
+    let mut lines: Vec<(i64, Vec<Point>)> = Vec::new();
+    canvas.walk(|graphic, _| {
+        let Some(line) = graphic.as_line() else {
+            return;
+        };
+        let end = |end: &Option<diagrand_model::Connection>| -> Option<i64> {
+            let top = *top_of.get(&end.as_ref()?.target)?;
+            placed.contains(&top).then_some(top)
+        };
+        if let (Some(tail), Some(head)) = (end(&line.tail), end(&line.head))
+            && tail != head
+        {
+            edges.push(Edge {
+                tail,
+                head,
+                room: 0.0,
+            });
+            let via = line.points.get(1..line.points.len().saturating_sub(1));
+            lines.push((graphic.id, via.unwrap_or_default().to_vec()));
+        }
+    });
+    if edges.is_empty() {
+        return Err(CommandError::BadValue(
+            "no line joins any two of these objects, so there is nothing to lay them out by".into(),
+        ));
+    }
+    // Room between ranks for the labels of the lines that join them.
+    let across = matches!(
+        settings.direction,
+        crate::layout::Direction::Right | crate::layout::Direction::Left
+    );
+    canvas.walk(|graphic, _| {
+        let Some(shape) = graphic.as_shape() else {
+            return;
+        };
+        let (Some(label), Some(bounds)) = (&shape.label_of, graphic.bounds()) else {
+            return;
+        };
+        if let Some(at) = lines.iter().position(|(line, _)| *line == label.line) {
+            let room = if across { bounds.width } else { bounds.height };
+            edges[at].room = edges[at].room.max(room);
+        }
+    });
+    let nodes: Vec<Node> = tops
+        .iter()
+        .map(|(id, bounds)| Node {
+            id: *id,
+            width: bounds.width,
+            height: bounds.height,
+        })
+        .collect();
+    let placement = hierarchical(&nodes, &edges, settings);
+
+    // The corner the whole had is the corner it keeps. Places are whole
+    // points: a layout is not so exact that a third of a point means
+    // anything, and whole numbers are easier to read and to line up with.
+    let corner = Point::new(
+        tops.iter()
+            .map(|(_, bounds)| bounds.x)
+            .fold(f64::INFINITY, f64::min),
+        tops.iter()
+            .map(|(_, bounds)| bounds.y)
+            .fold(f64::INFINITY, f64::min),
+    );
+    let (mut effects, mut changed) = (Vec::new(), BTreeSet::new());
+    for (id, centre) in &placement.centres {
+        let Some((_, bounds)) = tops.iter().find(|(top, _)| top == id) else {
+            continue;
+        };
+        let to = Point::new(
+            (corner.x + centre.x - bounds.width / 2.0).round(),
+            (corner.y + centre.y - bounds.height / 2.0).round(),
+        );
+        let by = Vec2::new(to.x - bounds.x, to.y - bounds.y);
+        if by.x != 0.0 || by.y != 0.0 {
+            let (moved, touched) = move_graphics(canvas, index, &[*id], by)?;
+            effects.extend(moved);
+            changed.extend(touched);
+        }
+    }
+    for ((line, had), bends) in lines.iter().zip(&placement.bends) {
+        let via: Vec<Point> = bends
+            .iter()
+            .map(|bend| Point::new((corner.x + bend.x).round(), (corner.y + bend.y).round()))
+            .collect();
+        // A line that cannot be bent (a curve drawn by hand, one that is
+        // locked) is left as it is, and follows its ends as it can.
+        if *had != via
+            && let Ok((bent, touched)) = set_line_via(canvas, index, *line, &via)
+        {
+            effects.extend(bent);
+            changed.extend(touched);
+        }
+    }
+    Ok((effects, changed))
+}
+
+/// The most points a line is given to pass through by one command.
+const MOST_VIA: usize = 64;
+
+/// Gives a line the points it passes through between its ends, in order
+/// from its tail, in place of any it had: none makes it run straight from
+/// end to end again. This is how a line is bent, here as in OmniGraffle.
+/// Returns what changed, as [`move_graphics`] does.
+pub(crate) fn set_line_via(
+    canvas: &mut Canvas,
+    index: usize,
+    id: i64,
+    via: &[Point],
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    if via.iter().any(|at| !(at.x.is_finite() && at.y.is_finite())) {
+        return Err(CommandError::BadValue("a place must be two numbers".into()));
+    }
+    if via.len() > MOST_VIA {
+        return Err(CommandError::BadValue(format!(
+            "a line passes through no more than {MOST_VIA} points"
+        )));
+    }
+    let graphic = movable(canvas, index, id)?;
+    let Some(line) = graphic.as_line() else {
+        return Err(CommandError::BadValue(format!(
+            "graphic #{id} is not a line, and cannot be bent"
+        )));
+    };
+    if !line.control_points.is_empty() {
+        return Err(CommandError::BadValue(format!(
+            "line #{id} is a curve drawn by hand, with handles of its own at each point; \
+             Diagrand cannot bend one yet"
+        )));
+    }
+    let (Some(first), Some(last)) = (line.points.first(), line.points.last()) else {
+        return Err(CommandError::BadValue(format!("line #{id} has no ends")));
+    };
+    let (first, last) = (*first, *last);
+    let had = line.points.get(1..line.points.len().saturating_sub(1));
+    let had = had.unwrap_or_default().to_vec();
+    if had == via {
+        return Ok((Vec::new(), BTreeSet::new()));
+    }
+    let said = |points: &[Point]| match points {
+        [] => "none".to_owned(),
+        points => {
+            let points: Vec<String> = points.iter().map(|at| point_text(*at)).collect();
+            points.join(" ")
+        }
+    };
+    canvas.modify(id, |graphic| {
+        if let GraphicKind::Line(line) = &mut graphic.kind {
+            line.points = std::iter::once(first)
+                .chain(via.iter().copied())
+                .chain(std::iter::once(last))
+                .collect();
+            line.forget_route();
+        }
+    });
+    let effects = vec![Effect {
+        graphic: id,
+        property: "via",
+        before: said(&had),
+        after: said(via),
     }];
     Ok((effects, BTreeSet::from([id])))
 }

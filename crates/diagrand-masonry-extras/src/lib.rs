@@ -8,16 +8,23 @@
 //! So far: commands and menus as data ([`command`]), a widget that turns
 //! the keys nothing else wanted into commands ([`ShortcutsWidget`]), and a
 //! menu bar drawn in the window with the menus that drop from it
-//! ([`MenuBarWidget`], [`MenuPopup`]).
+//! ([`MenuBarWidget`], [`MenuPopup`]), a colour picker ([`ColorPicker`]), a
+//! widget that says when the focus comes inside it ([`FocusWatch`]), and an
+//! icon painted from a few paths ([`Icon`], [`Glyph`]), and a few words shown
+//! beside a control while the pointer rests on it ([`Tooltipped`]).
 
 mod color_picker;
 pub mod command;
 mod focus_watch;
+mod icon;
 mod menu_bar;
 mod shortcuts;
+mod tooltip;
 
 pub use color_picker::{ColorPicker, Picked};
 pub use command::{Binding, Entry, Held, Item, KeyName, Menu, Platform, Shortcut, bindings};
 pub use focus_watch::{FocusWatch, FocusWithin};
-pub use menu_bar::{BAR_HEIGHT, MenuBarWidget, MenuPopup};
+pub use icon::{Glyph, Icon};
+pub use menu_bar::{BAR_HEIGHT, MenuBarWidget, MenuColors, MenuPopup};
 pub use shortcuts::{Chosen, RootEvent, ShortcutsWidget};
+pub use tooltip::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};

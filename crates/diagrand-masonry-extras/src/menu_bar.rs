@@ -45,12 +45,58 @@ const SHORTCUT_GAP: f64 = 28.0;
 const SIDE_PAD: f64 = 12.0;
 const MIN_MENU_WIDTH: f64 = 150.0;
 
-const BAR_COLOR: Color = theme::ZYNC_800;
-const MENU_COLOR: Color = theme::ZYNC_800;
-const EDGE_COLOR: Color = theme::ZYNC_600;
-const TEXT_COLOR: Color = theme::TEXT_COLOR;
-const DIM_COLOR: Color = theme::ZYNC_500;
-const HIGHLIGHT_COLOR: Color = theme::ACCENT_COLOR;
+/// The colours a menu bar and its menus are drawn in.
+///
+/// Masonry's own theme is dark, and [`MenuColors::DARK`] goes with it. An
+/// application with a look of its own gives the bar colours to match
+/// ([`MenuBarWidget::with_colors`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MenuColors {
+    /// Behind the titles along the bar.
+    pub bar: Color,
+    /// Behind the rows of an open menu.
+    pub menu: Color,
+    /// The line under the bar and round a menu, and the rules between
+    /// rows.
+    pub edge: Color,
+    pub text: Color,
+    /// The text of a row that cannot be chosen now, and of a shortcut.
+    pub dim: Color,
+    /// Behind the title of the open menu and the row the pointer is on.
+    pub highlight: Color,
+    /// The text on the highlight.
+    pub highlighted_text: Color,
+}
+
+impl MenuColors {
+    /// To go with Masonry's own theme.
+    pub const DARK: Self = Self {
+        bar: theme::ZYNC_800,
+        menu: theme::ZYNC_800,
+        edge: theme::ZYNC_600,
+        text: theme::TEXT_COLOR,
+        dim: theme::ZYNC_500,
+        highlight: theme::ACCENT_COLOR,
+        highlighted_text: theme::TEXT_COLOR,
+    };
+
+    /// Dark text on pale grey, as menus are on most desktops by day.
+    pub const LIGHT: Self = Self {
+        bar: Color::from_rgb8(0xF6, 0xF6, 0xF6),
+        menu: Color::from_rgb8(0xFB, 0xFB, 0xFB),
+        edge: Color::from_rgb8(0xC8, 0xC8, 0xC8),
+        text: Color::from_rgb8(0x26, 0x26, 0x26),
+        dim: Color::from_rgb8(0x9A, 0x9A, 0x9A),
+        highlight: Color::from_rgb8(0x3D, 0x86, 0xF7),
+        highlighted_text: Color::WHITE,
+    };
+}
+
+impl Default for MenuColors {
+    fn default() -> Self {
+        Self::DARK
+    }
+}
 
 /// Sets one line of text in the system's interface font.
 fn set_text(
@@ -105,11 +151,19 @@ pub struct MenuBarWidget {
     /// The row of the open menu that the keys have reached.
     highlight: Option<usize>,
     platform: Platform,
+    colors: MenuColors,
 }
 
 impl MenuBarWidget {
+    /// The same bar in other colours than Masonry's own dark ones.
+    pub fn with_colors(mut self, colors: MenuColors) -> Self {
+        self.colors = colors;
+        self
+    }
+
     pub fn new(menus: Vec<RowMenu>) -> Self {
         Self {
+            colors: MenuColors::default(),
             menus,
             titles: Vec::new(),
             spans: Vec::new(),
@@ -217,6 +271,7 @@ impl MenuBarWidget {
             self.menus[index].rows.clone(),
             bar,
             self.platform,
+            self.colors,
         ));
         self.popup = Some(popup.id());
         self.open = Some(index);
@@ -378,17 +433,28 @@ impl Widget for MenuBarWidget {
         _props: &PropertiesRef<'_>,
         painter: &mut Painter<'_>,
     ) {
-        painter.fill_rect(Rect::new(0.0, 0.0, self.size.width, BAR_HEIGHT), BAR_COLOR);
+        painter.fill_rect(
+            Rect::new(0.0, 0.0, self.size.width, BAR_HEIGHT),
+            self.colors.bar,
+        );
         for (index, (title, &(left, right))) in self.titles.iter().zip(&self.spans).enumerate() {
             if self.open == Some(index) {
-                painter.fill_rect(Rect::new(left, 0.0, right, BAR_HEIGHT), HIGHLIGHT_COLOR);
+                painter.fill_rect(
+                    Rect::new(left, 0.0, right, BAR_HEIGHT),
+                    self.colors.highlight,
+                );
             }
             let down = (BAR_HEIGHT - f64::from(title.height())) / 2.0;
+            let color = if self.open == Some(index) {
+                self.colors.highlighted_text
+            } else {
+                self.colors.text
+            };
             render_text(
                 painter,
                 Affine::translate((left + TITLE_PAD, down)),
                 title,
-                &[TEXT_COLOR.into()],
+                &[color.into()],
                 true,
             );
         }
@@ -397,7 +463,7 @@ impl Widget for MenuBarWidget {
             .stroke(
                 Line::new((0.0, bottom), (self.size.width, bottom)),
                 &Stroke::new(1.0),
-                EDGE_COLOR,
+                self.colors.edge,
             )
             .draw();
     }
@@ -442,11 +508,19 @@ pub struct MenuPopup {
     /// The row the pointer is over, or that the keys have reached.
     highlight: Option<usize>,
     platform: Platform,
+    colors: MenuColors,
 }
 
 impl MenuPopup {
-    fn new(bar: WidgetId, rows: Vec<Row>, bar_box: Rect, platform: Platform) -> Self {
+    fn new(
+        bar: WidgetId,
+        rows: Vec<Row>,
+        bar_box: Rect,
+        platform: Platform,
+        colors: MenuColors,
+    ) -> Self {
         Self {
+            colors,
             bar,
             rows,
             bar_box,
@@ -613,9 +687,9 @@ impl Widget for MenuPopup {
         painter: &mut Painter<'_>,
     ) {
         let whole = self.size.to_rect();
-        painter.fill_rect(whole, MENU_COLOR);
+        painter.fill_rect(whole, self.colors.menu);
         painter
-            .stroke(whole.inset(-0.5), &Stroke::new(1.0), EDGE_COLOR)
+            .stroke(whole.inset(-0.5), &Stroke::new(1.0), self.colors.edge)
             .draw();
         for (index, (row, text)) in self.rows.iter().zip(&self.texts).enumerate() {
             let top = self.tops[index];
@@ -631,7 +705,7 @@ impl Widget for MenuPopup {
                     .stroke(
                         Line::new((0.0, middle), (self.size.width, middle)),
                         &Stroke::new(1.0),
-                        EDGE_COLOR,
+                        self.colors.edge,
                     )
                     .draw();
                 continue;
@@ -639,10 +713,15 @@ impl Widget for MenuPopup {
             if self.highlight == Some(index) && *enabled {
                 painter.fill_rect(
                     Rect::new(1.0, top, self.size.width - 1.0, top + ROW_HEIGHT),
-                    HIGHLIGHT_COLOR,
+                    self.colors.highlight,
                 );
             }
-            let color = if *enabled { TEXT_COLOR } else { DIM_COLOR };
+            let lit = self.highlight == Some(index) && *enabled;
+            let color = match (lit, *enabled) {
+                (true, _) => self.colors.highlighted_text,
+                (false, true) => self.colors.text,
+                (false, false) => self.colors.dim,
+            };
             if *checked == Some(true) {
                 let mut mark = BezPath::new();
                 mark.move_to((8.0, top + 12.5));
@@ -660,10 +739,10 @@ impl Widget for MenuPopup {
             );
             if let Some(shortcut) = &text.shortcut {
                 let left = self.size.width - SIDE_PAD - f64::from(shortcut.width());
-                let shortcut_color = if self.highlight == Some(index) && *enabled {
-                    TEXT_COLOR
+                let shortcut_color = if lit {
+                    self.colors.highlighted_text
                 } else {
-                    DIM_COLOR
+                    self.colors.dim
                 };
                 render_text(
                     painter,

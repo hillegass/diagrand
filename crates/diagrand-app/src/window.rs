@@ -777,6 +777,34 @@ impl Win {
     }
 
     /// The line of news beside the buttons.
+    /// What the bar along the bottom says: how much is selected of how
+    /// much there is, and then what is being done or what came of it.
+    pub(crate) fn said(&self) -> String {
+        let mut said = String::new();
+        if let Some(open) = &self.open {
+            let mut all = 0;
+            open.shown().canvases[open.canvas].walk(|_, _| all += 1);
+            let objects = if all == 1 { "object" } else { "objects" };
+            said = match open.selection.len() {
+                0 => format!("{all} {objects}"),
+                selected => format!("{selected} of {all} {objects} selected"),
+            };
+            if let Some((_, drawn)) = &open.drawn[open.canvas] {
+                let left_out = drawn.picture.omissions.count();
+                if left_out > 0 {
+                    said.push_str(&format!(" — {left_out} not drawn as the document asks"));
+                }
+            }
+        }
+        for news in [self.busy, self.message.as_deref()].into_iter().flatten() {
+            if !said.is_empty() {
+                said.push_str(" — ");
+            }
+            said.push_str(news);
+        }
+        said
+    }
+
     pub(crate) fn status(&self) -> String {
         let mut status = String::new();
         if let Some(open) = &self.open {

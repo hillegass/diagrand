@@ -93,6 +93,25 @@ file.
 
 ### Graphviz DOT (tier 2)
 
+**Import is built** (2 December 2026): `crates/diagrand-engine/src/dot.rs`
+reads the language whole (nodes, edges, defaults that hold from where they
+are said and only inside their subgraph, subgraphs as the ends of edges,
+strings quoted and joined, labels written as HTML taken as their text,
+comments, ports passed over), with caps on how much is read and errors that
+name the line. `diagrand build` ([12-automatic-layout.md](12-automatic-layout.md))
+makes the document. Understood of a node or an edge: `label` (with `\n`,
+`\l`, `\r` and `\N`), `shape` (25 of Graphviz's names, to the nearest
+outline of ours; an ellipse where none is said, as in Graphviz), `color`,
+`fillcolor`, `fontcolor`, `fontsize`, `penwidth`, `width` and `height`
+(inches there, points here, and only where both are given), `style`
+(`filled`, `rounded`, `dashed`, `dotted`, `bold`, `invis`), `arrowhead`,
+`arrowtail` and `dir`; of the graph, `rankdir`, `ranksep`, `nodesep` and
+`label`, which titles the canvas. Colours are `#RRGGBB` or one of some sixty
+of Graphviz's names. **Whatever else the graph says is listed as not used**,
+with how often, and a line from a node to itself is left out and said to be.
+Not built: `rank`, clusters as groups, `URL`, records, `fontname`, export to
+DOT, and comparing with what OmniGraffle makes of the same file.
+
 OmniGraffle imports a subset of DOT, and so does Diagrand. It matters doubly
 here because DOT is the first input format of `diagrand build`, the quickest way
 for Claude to create a diagram ([14-cli-for-claude.md](14-cli-for-claude.md)).

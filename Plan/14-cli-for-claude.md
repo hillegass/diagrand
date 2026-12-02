@@ -55,6 +55,8 @@ wrote flow.graffle
 - `show FILE OBJECTS` says everything about each object: the line `describe` gives it, the layer and groups it is in, every property it has as `set` would take it back (a test sets them all back and holds that nothing changed), its text whole, a line's points, a shape's magnets with where each is on the canvas, a group's members, and its note. Not yet: its text as laid out line by line, and its outline.
 - `styles FILE` sorts shapes, lines and labels by how they are drawn (`crates/diagrand-engine/src/styles.rs`). A style is what shows: a fill's colour only where there is a fill, a stroke's only where there is a stroke, a font only where there are words. What every style of a sort has is said once, and each style by what is its own, with how many objects have it and which. A style used once beside one used three times or more is pointed out as a likely slip.
 - `diff FIRST SECOND` says what differs between two versions of a document (`crates/diagrand-engine/src/diff.rs`). Canvases are paired by their IDs, layers by name (one renamed is known by the objects still on it), objects by ID. It tells what was added and removed, as `describe` would list each; for what stayed, its place, its size, every property, a line's ends and middle points, its layer and its group; and what was moved in the order, which is only what is not part of the longest run that kept its order, so bringing one thing to the front is one line and not a line for everything it passed. An object that differs in no way that has a name (a line that followed a shape, a note, data the model keeps without understanding) is listed at the end as differing, by comparing what would be written to the file, so that "the same" is never said of two things that are not. More than 60 differences on a canvas are cut short (`--all`).
+- `bend FILE LINE --via X,Y` gives a line the points it passes through between its ends, in order from its tail and in place of any it had; `--straight` takes them all away. `connect` takes the same `--via` for a line as it is drawn. The line's ends stay on what they are attached to, and its labels follow. This is how a second line between two shapes is kept from lying on the first.
+- `layout FILE [OBJECTS]` places shapes in ranks by the lines between them, and `build GRAPH.dot -o FILE` makes a laid-out document from a graph written in DOT ([12-automatic-layout.md](12-automatic-layout.md), "What is built"). With these a diagram can be made from what joins what, with no coordinates worked out at all.
 - `delete FILE OBJECTS` takes objects away, and with them the lines attached to them and the labels of every line that goes. With `--keep-lines`, a line that was attached to something deleted stays, let go at that end, where it was seen to end, as OmniGraffle leaves it.
 - `apply FILE SCRIPT` runs a script of any of those commands, one to a line and each without its file, on one document as one change and one write; `-` reads the script from standard input. Blank lines and lines beginning with `#` are skipped. Words are split as a shell splits them, and inside double quotes `\n` is a new line, so text of several lines fits on one. A line that fails stops everything, is named by its number, and nothing is written. A test holds that a script and the same commands run one by one write the same bytes.
 - What is made is reported as `+` and the line `describe` would give it; what is deleted as `-` and the line it had.
@@ -302,7 +304,7 @@ canvas 1 "Flow"
 diagrand check --list says what each check looks for
 ```
 
-- Seventeen checks (`crates/diagrand-engine/src/check.rs`), each with a name that does not change, a severity (warning or note) and a sentence saying what it finds; `check --list` prints the table. Warnings: `text-overflow`, `overlap`, `covered`, `line-through-shape`, `hidden-line`, `loose-end`, `stray-label`, `label-overlap`, `off-canvas`, `dangling`, `duplicate-id`. Notes: `duplicate-name`, `crossing`, `near-miss`, `isolated`, `invisible`, `font-missing`.
+- Eighteen checks (`crates/diagrand-engine/src/check.rs`), each with a name that does not change, a severity (warning or note) and a sentence saying what it finds; `check --list` prints the table. Warnings: `text-overflow`, `overlap`, `covered`, `line-through-shape`, `hidden-line`, `loose-end`, `stray-label`, `label-overlap`, `off-canvas`, `dangling`, `duplicate-id`. Notes: `duplicate-name`, `crossing`, `near-miss`, `isolated`, `invisible`, `font-missing`.
 - A finding names the objects it is about as a listing names them, says what is wrong in a sentence with the numbers in it, and gives the command that would put it right wherever one command would. A test builds a document with one mistake of each kind that has a fix, runs every fix as printed, and asks that the finding be gone.
 - `--disable NAME` leaves a check out (more than once for more), `--strict` makes any warning exit with status 1, `--canvas` checks one canvas. No more than 12 findings of a kind are printed; a last line says how many more there are.
 - Text is measured with the fonts of the machine, as `render` draws it, so `text-overflow` and `font-missing` can differ from one machine to the next, and the listing says so. Text counts as too long when it passes the edge of its shape's text area, not when it merely runs into the padding. The fix is a size that holds the text with its padding: for text that wraps, the smallest of the shape's own proportions; for text that does not, as much wider or taller as it needs. Text that follows its shape's outline, text that makes its shape grow, and text with no box round it are not measured.
@@ -446,11 +448,11 @@ solution, that none is done before it is begun, and that a solution less its
 last step is not a solution.
 
 Writing the tasks was itself a first use of the tool by someone with a job
-to do, and found three things, none yet mended:
+to do, and found three things, all mended the same day:
 
-- **Two lines that lie exactly on one another are not noticed by `check`.** A step that leads to a decision, and the decision's "no" leading back, are two straight lines between the same two shapes: one line to the eye, with an arrowhead at each end. (`01-flow`.)
-- **A joined line cannot be bent from the command line.** The window adds a point to a line by a double click; `connect` has no `--via`, and there is no command to add a point afterwards. So the loop above cannot be drawn clear of the line it doubles.
-- **A selector cannot begin with a name and go on to narrow**: `'@disk[x=500]'` is read as a name with brackets in it. `group[x=500]` serves, but the other is what one writes first.
+- **Two lines that lie exactly on one another were not noticed by `check`.** A step that leads to a decision, and the decision's "no" leading back, are two straight lines between the same two shapes: one line to the eye, with an arrowhead at each end (`01-flow`). There is now a warning for it, `doubled-line`, which fires when two lines run together for twelve points or more and gives the command that parts them.
+- **A joined line could not be bent from the command line**, so that loop could not be drawn clear of the line it doubles. `connect` now takes `--via X,Y`, as often as wanted, and `bend FILE LINE --via X,Y` gives a line that is there already the points it is to pass through (`--straight` takes them away). Both are the engine's `SetLineVia`.
+- **A selector could not begin with a name and go on to narrow.** `'@disk[x=500]'` and `'#3:layer(Notes)'` are now one object if that is so of it, and nothing if it is not: a way to ask a question of one thing.
 
 As first planned, and as built:
 
@@ -467,7 +469,7 @@ As first planned, and as built:
 3. `add`, `connect`, `set`, `apply`, relative placement: needs the command layer. *Built*, with the arranging commands, layers, canvases and selectors.
 4. `check`, `relations`, `sketch`. *Built*, and `show`, `styles` and `diff`.
 5. The evaluation suite, small. *The tasks and the scoring are built; no run has been made.*
-6. `build` from DOT, `layout`.
+6. `build` from DOT, `layout`. *Built*, with one engine.
 7. `--live`, then MCP.
 
 Steps 1 and 2 come before any GUI work. They make the tool useful early and

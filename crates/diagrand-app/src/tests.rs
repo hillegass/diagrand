@@ -865,11 +865,13 @@ fn painted(bench: &mut Bench, name: &str) -> Painted {
     let contents = view(bench.app.menus, bench.front());
     let (pod, _state) = contents.build(&mut ctx, &mut bench.app);
     let mut harness = TestHarness::create_with(
-        xilem::masonry::theme::default_property_set(),
+        theme::properties(),
         Passthrough::new(pod.new_widget)
             .prepare()
             .with_props(Dimensions::MAX),
-        TestHarnessParams::default().with_size((900, 600)),
+        TestHarnessParams::default()
+            .with_size((900, 600))
+            .with_background(theme::WINDOW),
     );
     let picture = harness.render();
     if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
@@ -931,11 +933,13 @@ fn driven(bench: &mut Bench, id: WindowId, steps: Vec<Step>) -> usize {
     let contents = view(bench.app.menus, bench.app.win(id).unwrap());
     let (pod, mut state) = contents.build(&mut ctx, &mut bench.app);
     let mut harness = TestHarness::create_with(
-        xilem::masonry::theme::default_property_set(),
+        theme::properties(),
         Passthrough::new(pod.new_widget)
             .prepare()
             .with_props(Dimensions::MAX),
-        TestHarnessParams::default().with_size((900, 600)),
+        TestHarnessParams::default()
+            .with_size((900, 600))
+            .with_background(theme::WINDOW),
     );
     host::give_keys(harness.render_root());
     // What laying the window out reported (the canvas, its
@@ -1659,11 +1663,11 @@ fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1])));
     assert_eq!(where_is(&bench, 1).x, 100.0);
-    // The field for X is at the top of the inspector, on the right of
+    // The field for X is near the top of the inspector, on the right of
     // a window 900 pixels wide. Pressed, it has the keys, and the
     // window knows it; a digit typed and Return pressed, the circle
     // has another place.
-    let in_x = kurbo::Point::new(665.0, 124.0);
+    let in_x = kurbo::Point::new(665.0, 140.0);
     let return_key = TextEvent::Keyboard(KeyboardEvent {
         state: KeyState::Down,
         key: Key::Named(NamedKey::Enter),
@@ -2483,4 +2487,129 @@ fn several_shapes_are_stretched_together_by_one_handle() {
     assert_eq!(where_is(&bench, 1).width, 80.0);
     assert_eq!(where_is(&bench, 2).width, 120.0);
     assert!(!bench.front().open.as_ref().unwrap().edited());
+}
+
+#[test]
+fn the_icons_are_drawn() {
+    use diagrand_ui_kit::Icon;
+    use masonry_testing::{TestHarness, TestHarnessParams};
+    use xilem::masonry::core::NewWidget;
+
+    // Each by itself, large, dark on white: something is drawn of every
+    // one, none fills its square, and no two are the same picture.
+    let mut seen: Vec<(&str, Vec<bool>)> = Vec::new();
+    for (name, glyph) in icons::all() {
+        assert!(!glyph.is_empty(), "{name} has no paths that could be read");
+        let mut harness = TestHarness::create_with(
+            theme::properties(),
+            NewWidget::new(Icon::new(glyph, colors::TEXT).with_side(96.0)),
+            TestHarnessParams::default()
+                .with_size((96, 96))
+                .with_background(xilem::Color::WHITE),
+        );
+        let picture = harness.render();
+        if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+            let file = format!("icon-{}.png", name.replace(' ', "-"));
+            picture.save(Path::new(&directory).join(file)).unwrap();
+        }
+        let inked: Vec<bool> = picture.pixels().map(|pixel| pixel.0[0] < 128).collect();
+        let ink = inked.iter().filter(|dark| **dark).count();
+        assert!(ink > 200, "{name} is nearly nothing: {ink} pixels");
+        assert!(ink < 96 * 96 / 2, "{name} is nearly all ink: {ink} pixels");
+        // It keeps within its square, with a little room round it.
+        let edge = (0..96_usize)
+            .flat_map(|at| [at, 95 * 96 + at, at * 96, at * 96 + 95])
+            .filter(|at| inked[*at])
+            .count();
+        assert_eq!(edge, 0, "{name} runs off the edge of its square");
+        for (other, picture) in &seen {
+            let unlike = picture.iter().zip(&inked).filter(|(a, b)| a != b).count();
+            assert!(unlike > 60, "{name} and {other} are the same picture");
+        }
+        seen.push((name, inked));
+    }
+    assert!(seen.len() >= 13);
+}
+
+#[test]
+fn an_icon_says_what_it_is_for_when_the_pointer_rests_on_it() {
+    use diagrand_ui_kit::TOOLTIP_DELAY;
+    use std::sync::Mutex;
+
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "tooltips");
+    let front = bench.app.front;
+    // How much of the window is the pale grey of the words' box, and
+    // where it begins.
+    type Corner = Option<(u32, u32)>;
+    let boxes: Arc<Mutex<Vec<Corner>>> = Arc::default();
+    let look = |name: &'static str| -> Step {
+        let boxes = boxes.clone();
+        Box::new(move |harness| {
+            let picture = harness.render();
+            if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+                picture
+                    .save(Path::new(&directory).join(format!("{name}.png")))
+                    .unwrap();
+            }
+            // The box is the one place with a run of its own grey: the
+            // first row that has twenty such pixels is its top, and the
+            // first of them its left.
+            let found = (0..picture.height()).find_map(|y| {
+                let pale: Vec<u32> = (0..picture.width())
+                    .filter(|x| picture.get_pixel(*x, y).0 == [0xF4, 0xF4, 0xF4, 0xFF])
+                    .collect();
+                (pale.len() >= 20).then(|| (pale[0], y))
+            });
+            boxes.lock().unwrap().push(found);
+        })
+    };
+    // The tool for shapes is the second of the four in the toolbar; the
+    // glass with a plus is in the bar along the bottom, at the right.
+    let (shape, line, zoom_in) = (
+        kurbo::Point::new(109.0, 47.0),
+        kurbo::Point::new(139.0, 47.0),
+        kurbo::Point::new(742.0, 581.0),
+    );
+    driven(
+        &mut bench,
+        front,
+        vec![
+            Box::new(move |harness| harness.mouse_move(shape)),
+            look("tooltip-not-yet"),
+            Box::new(|harness| harness.advance_time(TOOLTIP_DELAY * 2)),
+            look("tooltip-shape"),
+            // Along to the next: its words are up at once.
+            Box::new(move |harness| harness.mouse_move(line)),
+            look("tooltip-line"),
+            // Away, and they are gone.
+            Box::new(|harness| harness.mouse_move(kurbo::Point::new(450.0, 300.0))),
+            look("tooltip-gone"),
+            // At the foot of the window they go over the control.
+            Box::new(|harness| harness.advance_time(std::time::Duration::from_secs(3))),
+            Box::new(move |harness| harness.mouse_move(zoom_in)),
+            Box::new(|harness| harness.advance_time(TOOLTIP_DELAY * 2)),
+            look("tooltip-above"),
+        ],
+    );
+    let boxes = boxes.lock().unwrap().clone();
+    assert_eq!(boxes[0], None, "not before the pointer has rested");
+    let (shape_x, shape_y) = boxes[1].expect("the words for the shape tool");
+    assert!(shape_y > 55, "under the toolbar's button: {shape_y}");
+    let (line_x, _) = boxes[2].expect("the words for the line tool, at once");
+    assert!(line_x > shape_x, "{line_x} against {shape_x}");
+    assert_eq!(boxes[3], None, "gone when the pointer is");
+    let (_, above) = boxes[4].expect("the words for zooming in");
+    assert!(above < 565, "over the button at the foot: {above}");
+
+    // The words are the command's name, and its key where it has one.
+    let menus = bench.front().menus();
+    let key = menus
+        .iter()
+        .flat_map(|menu| menu.items.iter())
+        .find_map(|item| match item {
+            Item::Entry(entry) if entry.command == Command::Select => entry.shortcut,
+            _ => None,
+        });
+    assert!(key.is_some(), "choosing has a key, which its words give");
 }

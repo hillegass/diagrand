@@ -6,7 +6,7 @@
 use std::marker::PhantomData;
 
 use diagrand_masonry_extras::command::{Menu, RowMenu, number};
-use diagrand_masonry_extras::{Chosen, MenuBarWidget};
+use diagrand_masonry_extras::{Chosen, MenuBarWidget, MenuColors};
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::{Pod, ViewCtx};
 
@@ -22,7 +22,17 @@ where
         rows,
         commands,
         on_command,
+        colors: MenuColors::default(),
         phantom: PhantomData,
+    }
+}
+
+impl<State, C, F> MenuBar<State, C, F> {
+    /// The bar in other colours than the toolkit's own dark ones. They are
+    /// taken when the bar is made, and are the bar's from then on.
+    pub fn colors(mut self, colors: MenuColors) -> Self {
+        self.colors = colors;
+        self
     }
 }
 
@@ -31,6 +41,7 @@ pub struct MenuBar<State, C, F> {
     rows: Vec<RowMenu>,
     commands: Vec<C>,
     on_command: F,
+    colors: MenuColors,
     phantom: PhantomData<fn() -> State>,
 }
 
@@ -47,7 +58,9 @@ where
 
     fn build(&self, ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
         (
-            ctx.with_action_widget(|ctx| ctx.create_pod(MenuBarWidget::new(self.rows.clone()))),
+            ctx.with_action_widget(|ctx| {
+                ctx.create_pod(MenuBarWidget::new(self.rows.clone()).with_colors(self.colors))
+            }),
             (),
         )
     }

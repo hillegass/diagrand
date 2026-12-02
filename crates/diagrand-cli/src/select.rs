@@ -512,6 +512,10 @@ pub(crate) fn list(out: &mut String) -> Result<(), Failure> {
             ":within(100,100,400,300)",
             "what is wholly inside a box, given as X,Y,WIDTH,HEIGHT",
         ),
+        (
+            "@save[fill.color=#DAE8FC]",
+            "one object, by name or #ID, if that is so of it: nothing, if it is not",
+        ),
     ] {
         writeln!(out, "  {form:<34} {meaning}")?;
     }

@@ -133,6 +133,35 @@ AppState
 - Every control emits a `Command` (or a view-state change); nothing edits the document directly.
 - File dialogs, saving, export and layout run away from the window, in a Xilem `worker` (`work.rs`): *built* for opening, drawing and export.
 
+## Looking like OmniGraffle
+
+The owner asked on 2 December 2026 that the window look more like
+OmniGraffle's, and gave three screenshots to go by: the main window with the
+Object inspector, the same with the Canvas inspector, and the export sheet.
+(They are kept out of the repository, in `examples/`.) The standing decision
+holds: its arrangement and manner, none of its artwork. Icons are to be our
+own drawings of the same ideas.
+
+What the screenshots show, and where we stand:
+
+| Part | OmniGraffle | Diagrand |
+|---|---|---|
+| Colours | White toolbar, panels of pale grey (`#F6F6F6`), a mid-grey desk (`#BFBFBF`), dark text, one blue | *Done*: `diagrand_ui_kit::theme`, sampled from the screenshot |
+| Density | Text of 13 points, small controls set close | *Done*: every label and button goes through `rows.rs` |
+| Toolbar | Sidebar switch at the left; a palette of tools as icons, the one in hand dark; front, back, lock, group; stencils and inspector switches at the right | *Done* for what we have: icons of our own drawing (`crates/diagrand-app/src/icons.rs`) for the two switches, the four tools, front, back and group, and along the bottom for zooming, each with a few words that show when the pointer rests on it. No style well |
+| Bottom bar | A search field; "1 of 41 objects selected"; zoom out, a percentage, zoom in, Fit in Window; the style tray under the inspector | *Done* but for the search field and the style tray |
+| Selection | Small white squares with a dark edge | *Done* |
+| Left sidebar | Tabs as icons (layers, guides, outline, selection); canvases as rows with a thumbnail and a disclosure triangle; layers under them with a pencil for the one in hand and eye, printer and lock toggles | Rows chosen by a grey band, but still buttons for hide and lock. Step 4 |
+| Inspector | Tabs as icons (Object, Properties, Canvas, Document); titled sections that fold, each with a drag handle; pop-up menus, colour wells, steppers, segmented controls | Titled sections with lines between. Folding, tabs and the denser controls are step 3 |
+| Canvas inspector | Canvas Size (fixed, flexible, infinite), Canvas Fill, Background Image, Units, Grid, Diagram Layout and Style with **Lay Out Now** | Not built. `Command::Layout` is there for the last |
+| Export | A sheet: formats as tabs across the top, options at the left (transparent background, area, resolution, sizes), a preview with its size at the right | The system's file dialog. Needs a sheet, which the kit lacks |
+
+The steps, in order: (1) theme and density, *done*; (2) the toolbar's
+icons, *done*: `Icon` in `diagrand-masonry-extras` paints a `Glyph` of a few
+paths in one colour, and the drawings are ours, thirteen so far;
+(3) the inspector's folding sections, then its tabs, then the Canvas tab;
+(4) the sidebar as a list with toggles; and after those the export sheet.
+
 ## Window layout
 
 The window follows OmniGraffle's four regions.

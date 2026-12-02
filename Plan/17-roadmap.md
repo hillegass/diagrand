@@ -119,14 +119,14 @@ with every failure explained.
 - The writer: sparse defaults, regenerated caches, previews; the RTF writer. *The RTF writer is done for text in one style* (`diagrand-text/src/rtf_write.rs`); text of several styles, regenerated caches and previews are to do.
 - The property table. *Done*, with 38 properties (`crates/diagrand-engine/src/properties.rs`): each has a name, the kind of value it takes, what it applies to, and how it is read and set. `set`, `properties` and, later, the inspectors are driven by it. A test holds that every property takes back what it gives, on every graphic of four documents.
 - CLI: `new`, `add`, `connect`, `set`, `move`, `resize`, `align`, `distribute`, `order`, `group`, `delete`, `duplicate`, `apply`, with relative placement and selectors. *Done*, and `layer`, `relayer` and `canvas` besides, with `-o` and `--dry-run`.
-- CLI: `check`, `relations`, `diff`, `styles`, `show`, `properties`. *Done.* `check` has seventeen checks; four more are wanted ([14-cli-for-claude.md](14-cli-for-claude.md)).
+- CLI: `check`, `relations`, `diff`, `styles`, `show`, `properties`. *Done.* `check` has eighteen checks; four more are wanted ([14-cli-for-claude.md](14-cli-for-claude.md)).
 - The Claude Code skill (*done*) and the first agent evaluation tasks (*to do, and next*: "What to do next").
 
 **Done when** documents written by Diagrand open correctly in OmniGraffle, every
 command undoes exactly, and Claude can complete the basic evaluation tasks
 using only the CLI.
 
-### M4 — Arrange (L)
+### M4 — Arrange (L) (done, as it now stands)
 
 *Go from a description to a finished diagram.*
 
@@ -134,13 +134,15 @@ Brought forward, by the owner's decision of 2 December 2026, because it is
 the most that can still be done for Claude: a description in, a finished
 diagram out.
 
-- One layout engine, hierarchical, as a command of the engine and `diagrand layout` ([12-automatic-layout.md](12-automatic-layout.md)). It is our own: Graphviz is left out for now ([18-risks-and-open-questions.md](18-risks-and-open-questions.md)).
-- DOT import, and `diagrand build`, which makes a document from a DOT file and lays it out.
+- One layout engine, hierarchical, as a command of the engine and `diagrand layout` ([12-automatic-layout.md](12-automatic-layout.md)). It is our own: Graphviz is left out for now ([18-risks-and-open-questions.md](18-risks-and-open-questions.md)). *Done.*
+- DOT import, and `diagrand build`, which makes a document from a DOT file and lays it out. *Done.*
 
 **Done when** `diagrand build` turns a DOT file into a styled diagram that
-passes `check` with no warnings.
+passes `check` with no warnings. *It does*, for a flowchart with a loop back
+and a line across several ranks; a test holds it.
 
-Later, each by demand: the other three engines; DOT export; the Mermaid subset; data variables. The stencil and
+Later, each by demand: the other three engines; rank constraints; layout in
+the window; DOT export; the Mermaid subset; data variables. The stencil and
 template library has moved to M7: OmniGraffle's cannot be reused, so it means
 drawing a library of our own, which is work with no end and nothing waiting
 on it.
@@ -226,14 +228,14 @@ In this order:
 
 1. **Open the window on Linux.** It is the one spike never run: Wayland and X11, the menu bar in the window, the file dialogs through the portal, the question before changes are lost, fonts through fontconfig, Control where the Mac has Command. Everything short of a real window passes in CI; expect faults of the kind the first Linux test run found, which the Mac had hidden.
 2. **The flowchart test**, which is M6's exit: a person draws a flowchart from nothing in the window, saves it, and OmniGraffle opens it looking the same. Nobody has tried. Most of what the window does has been tried only by tests (the list is in `CLAUDE.md`, "Where things stand"), and this one sitting will say more about what the window lacks than any plan. The drawing and saving can be done on Linux; the opening is one of the saved-up questions.
-3. **A small evaluation suite** ([14-cli-for-claude.md](14-cli-for-claude.md), "The evaluation suite"): ten tasks Claude attempts with the command line alone, scored by the tool's own commands. *The tasks and the scoring are built* (`evals/`, `crates/diagrand-evals`), and tests hold that each task can be done. Running them spends usage, so they are run when the owner says; no run has been made. Writing them found three gaps in the tool, listed there.
-4. **Layout and `build`**: M4 as it now stands, above.
+3. **A small evaluation suite** ([14-cli-for-claude.md](14-cli-for-claude.md), "The evaluation suite"): ten tasks Claude attempts with the command line alone, scored by the tool's own commands. *The tasks and the scoring are built* (`evals/`, `crates/diagrand-evals`), and tests hold that each task can be done. Running them spends usage, so they are run when the owner says; no run has been made. Writing them found three gaps in the tool, listed there and since mended.
+4. **Layout and `build`**: M4 as it now stands, above. *Done.*
 5. **Four more checks**: uneven gaps in a row or column, one odd size among like shapes, text too small to read, text too like its background.
 6. **The window**, as the flowchart test and use direct. Known to be missing: the system's clipboard; a label typed onto a line; a shape that grows as it is typed in; more of the inspector; rotating by hand; guides; submenus and context menus; print; a question when the program is ended from outside.
 
 Saved up for OmniGraffle, for the next sitting at the Mac:
 
-- A picture of a canvas with shadows, exported, to compare with ours: the previews it saves leave shadows out.
+- A picture of a canvas with shadows, exported, to compare with ours: the previews it saves leave shadows out. *The owner's screenshots of 2 December 2026 show OmniGraffle drawing the showcase document's shadows (a default one, a soft blue one, a sharp one): kept out of the repository in `examples/`, and not yet compared with ours.*
 - The same for a colour that names no space.
 - The flowchart drawn in Diagrand's window (2, above).
 - Whether a key it does not know survives being opened and saved.

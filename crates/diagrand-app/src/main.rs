@@ -16,6 +16,7 @@ mod app;
 mod canvas;
 mod editing;
 mod host;
+mod icons;
 mod inspector;
 mod menus;
 mod palettes;
@@ -37,9 +38,10 @@ use diagrand_engine::session::{
     Along, Axis, ChangeReport, Clip, Command as Change, Depth, LayerSetting, Session,
 };
 use diagrand_model::{Document, Graphic, GraphicKind, RulerScale};
+use diagrand_ui_kit::theme::{self, colors};
 use diagrand_ui_kit::{
-    Binding, Entry, Item, KeyName, Menu, Shortcut, bindings, color_picker, focus_watch, menu_bar,
-    shortcuts,
+    Binding, Entry, Glyph, Item, KeyName, Menu, MenuColors, Platform, Shortcut, TooltipColors,
+    bindings, color_picker, focus_watch, icon, menu_bar, shortcuts, tooltip,
 };
 use kurbo::Vec2;
 use xilem::core::one_of::Either;
@@ -51,8 +53,7 @@ use xilem::style::Style as _;
 use xilem::tokio::sync::Mutex;
 use xilem::tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use xilem::view::{
-    FlexExt as _, flex_col, flex_row, image, label, portal, sized_box, task, text_button,
-    text_input, worker,
+    FlexExt as _, flex_col, flex_row, image, portal, sized_box, task, text_input, worker,
 };
 use xilem::winit::error::EventLoopError;
 use xilem::{AppState, EventLoop, WidgetView, WindowId, WindowView, Xilem, window};
@@ -65,6 +66,10 @@ use crate::inspector::{colours_of, inspector};
 use crate::rows::SQUARES_ACROSS;
 use crate::rows::{
     choice, command_button, group, named, panel, row, sharing, squares, typed_field,
+};
+use crate::rows::{
+    chosen_button, edge_across, edge_down, heading, icon_button, label, list_row, section,
+    text_button, titled,
 };
 use crate::sidebar::{canvas_title, sidebar};
 use crate::tool::{Gesture, Mode};

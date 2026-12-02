@@ -101,9 +101,14 @@ impl Shortcut {
     }
 
     /// How the shortcut is written beside its command in a menu.
+    ///
+    /// A letter is written as it is typed: small, unless Shift is part of
+    /// the shortcut. A capital says "hold Shift" to whoever reads it, and
+    /// a key that takes a tool by itself is `s`, not `S`.
     pub fn label(&self, platform: Platform) -> String {
         let key = match self.key {
-            KeyName::Character(character) => character.to_uppercase().to_string(),
+            KeyName::Character(character) if self.shift => character.to_uppercase().to_string(),
+            KeyName::Character(character) => character.to_lowercase().to_string(),
             KeyName::ArrowLeft => "←".to_owned(),
             KeyName::ArrowRight => "→".to_owned(),
             KeyName::ArrowUp => "↑".to_owned(),
@@ -337,6 +342,13 @@ mod tests {
         assert_eq!(export.label(Platform::Mac), "⇧⌘E");
         assert_eq!(export.label(Platform::Other), "Ctrl+Shift+E");
         assert_eq!(Shortcut::primary('=').label(Platform::Other), "Ctrl+=");
+        // A letter is a capital only where Shift is held with it.
+        let save = Shortcut::primary('S');
+        assert_eq!(save.label(Platform::Mac), "⌘s");
+        assert_eq!(save.label(Platform::Other), "Ctrl+s");
+        let tool = Shortcut::plain(KeyName::Character('s'));
+        assert_eq!(tool.label(Platform::Mac), "s");
+        assert_eq!(tool.label(Platform::Other), "s");
         assert_eq!(
             Shortcut::plain(KeyName::ArrowUp).label(Platform::Other),
             "↑"

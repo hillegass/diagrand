@@ -62,13 +62,14 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                 command_button(id, keep, Command::Palette(PaletteDo::Keep(name))),
             ))
         });
-        let mark = if open_here { "▸ " } else { "" };
         group((
             squares(id, name, &palette.colours),
             used,
             row((
                 field(name, 110.0),
-                command_button(id, &format!("{mark}Pick…"), Command::Pick(name)),
+                chosen_button("Pick…", open_here, move |app: &mut App| {
+                    app.run(id, Command::Pick(name))
+                }),
             )),
             picker,
         ))
@@ -111,14 +112,15 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         several => format!("{} objects", several.len()),
     };
     let place = has("width").then(|| {
-        group((
+        section((
+            heading("Geometry"),
             pair(("X", "x"), ("Y", "y")),
             pair(("W", "width"), ("H", "height")),
         ))
     });
     let fill = has("fill").then(|| {
-        group((
-            named(
+        section((
+            titled(
                 "Fill",
                 one_of("fill", &[("None", "none"), ("Solid", "solid")]),
             ),
@@ -126,8 +128,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         ))
     });
     let stroke = has("stroke").then(|| {
-        group((
-            named(
+        section((
+            titled(
                 "Stroke",
                 one_of("stroke", &[("None", "none"), ("Line", "single")]),
             ),
@@ -137,8 +139,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     });
     let line = has("line.type").then(|| {
         let arrows = [("None", "none"), ("Arrow", "FilledArrow")];
-        group((
-            label("Line"),
+        section((
+            heading("Line"),
             one_of(
                 "line.type",
                 &[
@@ -152,8 +154,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         ))
     });
     let text = has("font.size").then(|| {
-        group((
-            label("Text"),
+        section((
+            heading("Text"),
             number("Size", "font.size", 1.0),
             one_of(
                 "text.align",
@@ -162,8 +164,12 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             colours("text.color"),
         ))
     });
-    let shadow =
-        has("shadow").then(|| named("Shadow", one_of("shadow", &[("On", "yes"), ("Off", "no")])));
+    let shadow = has("shadow").then(|| {
+        section(titled(
+            "Shadow",
+            one_of("shadow", &[("On", "yes"), ("Off", "no")]),
+        ))
+    });
     // The palettes: which is in use, and the means to bring one in, to
     // save the one in use under another name, and to put one that came
     // with the program back as it came.
@@ -173,11 +179,10 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             .iter()
             .enumerate()
             .map(|(index, name)| {
-                let mark = if index == palette.current { "▸ " } else { "" };
-                command_button(
-                    id,
-                    &format!("{mark}{name}"),
-                    Command::Palette(PaletteDo::Choose(index)),
+                chosen_button(
+                    name.clone(),
+                    index == palette.current,
+                    move |app: &mut App| app.run(id, Command::Palette(PaletteDo::Choose(index))),
                 )
             })
             .collect();
@@ -193,8 +198,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         let restore = palette
             .restorable
             .then(|| command_button(id, "Restore", Command::Palette(PaletteDo::Restore)));
-        group((
-            label("Palette"),
+        section((
+            heading("Palette"),
             group(rows),
             row((
                 command_button(id, "Load…", Command::Palette(PaletteDo::Load)),
@@ -205,7 +210,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     };
     panel(
         (
-            label(what),
+            heading(&what),
             place,
             fill,
             stroke,

@@ -67,6 +67,25 @@ pub enum Command {
     /// line then bends there if the point is moved; an orthogonal line
     /// turns there.
     AddLinePoint { canvas: usize, line: i64, at: Point },
+    /// Lays graphics out by the lines between them, in ranks
+    /// ([`crate::layout`]): those named, or with none named everything
+    /// that can be moved. Lines and labels follow as for
+    /// [`Command::Move`]; a line between two things laid out is bent anew
+    /// where the layout needs it bent, and is otherwise made straight.
+    Layout {
+        canvas: usize,
+        graphics: Vec<i64>,
+        settings: crate::layout::Settings,
+    },
+    /// Gives a line the points it passes through between its ends, in
+    /// order from its tail, in place of any it had. None makes it run
+    /// straight from end to end. Its ends stay where they are held, and
+    /// its labels follow.
+    SetLineVia {
+        canvas: usize,
+        line: i64,
+        via: Vec<Point>,
+    },
     /// Puts one end of a line somewhere: its head, or else its tail. On a
     /// graphic it is attached to it, and goes where that goes from then
     /// on; at a place it is attached to nothing. Its labels follow.
@@ -568,6 +587,37 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
                 .filter(|effect| effect.graphic != *line)
                 .collect();
             record(&mut report, *canvas, moved, followed);
+        }
+        Command::Layout {
+            canvas,
+            graphics,
+            settings,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (moved, changed) = arrange::lay_out(on, *canvas, graphics, settings)?;
+            // A line that was bent is said once, as bent.
+            let bent: std::collections::BTreeSet<i64> = moved
+                .iter()
+                .filter(|effect| effect.property == "via")
+                .map(|effect| effect.graphic)
+                .collect();
+            let followed = arrange::settle(on, &changed)
+                .into_iter()
+                .filter(|effect| !bent.contains(&effect.graphic))
+                .collect();
+            record(&mut report, *canvas, moved, followed);
+        }
+        Command::SetLineVia { canvas, line, via } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (bent, changed) = arrange::set_line_via(on, *canvas, *line, via)?;
+            // The line is said once, as passing through other points.
+            let followed = arrange::settle(on, &changed)
+                .into_iter()
+                .filter(|effect| effect.graphic != *line)
+                .collect();
+            record(&mut report, *canvas, bent, followed);
         }
         Command::AddLinePoint { canvas, line, at } => {
             canvas_at(document, *canvas)?;

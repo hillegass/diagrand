@@ -10,6 +10,7 @@
 //!
 //! [`run`] is the whole program, so tests can call it without a process.
 
+mod build;
 mod check;
 mod describe;
 mod diff;
@@ -53,6 +54,21 @@ enum Command {
     ///
     /// Example: diagrand new flow.graffle --title "Sign-up flow"
     New(Box<NewArgs>),
+    /// Build a document from a graph written in DOT, and lay it out.
+    ///
+    /// Each node becomes a shape and each edge a line that stays attached, as add and
+    /// connect would make them; then the whole is laid out as layout would. A node's name
+    /// is its shape's @name. DOT is a short way to say what joins what:
+    ///
+    ///   digraph { node [shape=box]; start -> check; check -> done [label="yes"]; }
+    ///
+    /// Understood: label, shape, color, fillcolor, fontcolor, fontsize, penwidth, width and
+    /// height, style (filled, rounded, dashed, dotted, bold), arrowhead, arrowtail and
+    /// dir, and of the graph rankdir, ranksep, nodesep and label. Whatever else the graph
+    /// says is listed as not used.
+    ///
+    /// Example: diagrand build flow.dot -o flow.graffle
+    Build(Box<BuildArgs>),
     /// Summarise a document on one screen: format, canvases, object counts, fonts, problems.
     Info {
         /// A .graffle, .gstencil or .gtemplate file or package.
@@ -182,6 +198,12 @@ enum Command {
     ///
     /// The line has an arrowhead at TO. It follows the objects when they move. Properties
     /// of the line can be set in the same breath, as name=value: line.type=orthogonal.
+    ///
+    /// With --via, the line passes through a point on its way, or several in turn: the way
+    /// to draw a line back to a shape that already has one coming from it, so that the two
+    /// do not lie on one another.
+    ///
+    /// Example: diagrand connect FILE @check @enter --label no --via 300,190
     Connect {
         file: PathBuf,
         /// The object the line starts from: '#ID' or @name.
@@ -194,9 +216,29 @@ enum Command {
         /// Text for a label at the middle of the line.
         #[arg(long)]
         label: Option<String>,
+        /// A point for the line to pass through, as X,Y; more than once for several.
+        #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
+        via: Vec<String>,
         #[command(flatten)]
         write: WriteOptions,
     },
+    /// Bend a line: give it points to pass through, or take them away.
+    ///
+    /// The points are passed through in the order given, from the line's tail, and take
+    /// the place of any it had. Its ends stay on what they are attached to, and its labels
+    /// follow. --straight takes every point away, so that it runs from end to end.
+    ///
+    /// Example: diagrand bend FILE '#9' --via 300,190
+    Bend(Box<BendArgs>),
+    /// Lay a diagram out by its lines: what each line runs from above what it runs to.
+    ///
+    /// Shapes are put in ranks, in the order that crosses fewest lines, the whole keeping
+    /// its top left corner. Lines stay attached and follow. A line between two shapes that
+    /// are laid out is made straight, or bent where it would otherwise run through a shape
+    /// or lie on another line. Name objects to lay out only those; a group is one thing.
+    ///
+    /// Example: diagrand layout FILE --direction right
+    Layout(Box<LayoutArgs>),
     /// Delete objects, the lines attached to them, and the labels of deleted lines.
     ///
     /// With --keep-lines, a line that was attached to a deleted object stays, let go at that
@@ -560,6 +602,85 @@ struct LayerArgs {
     write: WriteOptions,
 }
 
+/// What `build` is told.
+#[derive(clap::Args)]
+struct BuildArgs {
+    /// The graph, in DOT; or - to read it from standard input.
+    #[arg(value_name = "GRAPH")]
+    input: PathBuf,
+    /// The document to make.
+    #[arg(short, long, value_name = "FILE")]
+    output: PathBuf,
+    /// The title of its canvas. The graph's own name, if not given.
+    #[arg(long)]
+    title: Option<String>,
+    /// Which way lines are to run. The graph's rankdir, or down, if not given.
+    #[arg(long, value_enum)]
+    direction: Option<Way>,
+    /// Write over the document if it is there already.
+    #[arg(long)]
+    force: bool,
+    /// Say what would be made, and write nothing.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+/// Which way a layout runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum Way {
+    Down,
+    Up,
+    Right,
+    Left,
+}
+
+/// What `layout` is told.
+#[derive(clap::Args)]
+struct LayoutArgs {
+    file: PathBuf,
+    /// Lay out only these: '#ID', @name or a selector. Everything, if none are given.
+    #[arg(value_name = "OBJECTS")]
+    objects: Vec<String>,
+    /// Which way lines are to run, from what they leave to what they reach.
+    #[arg(long, value_enum, default_value_t = Way::Down)]
+    direction: Way,
+    /// The clear space between one rank and the next, in points.
+    #[arg(
+        long,
+        value_name = "POINTS",
+        default_value_t = 60.0,
+        allow_negative_numbers = true
+    )]
+    rank_gap: f64,
+    /// The clear space between neighbours in a rank, in points.
+    #[arg(
+        long,
+        value_name = "POINTS",
+        default_value_t = 40.0,
+        allow_negative_numbers = true
+    )]
+    gap: f64,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// What `bend` is told.
+#[derive(clap::Args)]
+struct BendArgs {
+    file: PathBuf,
+    /// The line: '#ID' or @name. Quote # in a shell.
+    #[arg(value_name = "LINE")]
+    line: String,
+    /// A point for the line to pass through, as X,Y; more than once for several.
+    #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
+    via: Vec<String>,
+    /// Take away every point the line passes through.
+    #[arg(long)]
+    straight: bool,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
 /// What `relayer` is told.
 #[derive(clap::Args)]
 struct RelayerArgs {
@@ -753,6 +874,7 @@ impl WriteOptions {
             canvas: self.canvas.as_deref(),
             output: self.output.as_deref(),
             dry_run: self.dry_run,
+            scratch: false,
         }
     }
 }
@@ -773,6 +895,8 @@ fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
         Command::Duplicate(told) => Some((&told.file, &told.write)),
         Command::Layer(told) => Some((&told.file, &told.write)),
         Command::Relayer(told) => Some((&told.file, &told.write)),
+        Command::Bend(told) => Some((&told.file, &told.write)),
+        Command::Layout(told) => Some((&told.file, &told.write)),
         Command::Canvas(told) => Some((&told.file, &told.write)),
         Command::Add(add) => Some((&add.file, &add.write)),
         _ => None,
@@ -865,8 +989,13 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             to,
             settings,
             label,
+            via,
             ..
-        } => edit::step_connect(edit, from, to, label.as_deref(), settings),
+        } => edit::step_connect(edit, from, to, label.as_deref(), via, settings),
+        Command::Bend(told) => edit::step_bend(edit, &told.line, &told.via, told.straight),
+        Command::Layout(told) => {
+            edit::step_layout(edit, &told.objects, told.direction, told.rank_gap, told.gap)
+        }
         Command::Delete {
             objects,
             keep_lines,
@@ -930,8 +1059,8 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
         }
         _ => Err(
             Failure::new("that command does not change a document").hint(
-                "a script may use: add, align, canvas, connect, delete, distribute, duplicate, \
-             group, layer, move, order, relayer, resize, set, ungroup",
+                "a script may use: add, align, bend, canvas, connect, delete, distribute, \
+             duplicate, group, layer, layout, move, order, relayer, resize, set, ungroup",
             ),
         ),
     }
@@ -1069,6 +1198,17 @@ pub fn run(
             told.force,
             &mut listing,
         ),
+        Command::Build(told) => build::run(
+            &build::Request {
+                input: &told.input,
+                output: &told.output,
+                title: told.title.as_deref(),
+                direction: told.direction,
+                force: told.force,
+                dry_run: told.dry_run,
+            },
+            &mut listing,
+        ),
         Command::Info { file } => info::run(file, &mut listing),
         Command::Describe {
             file,
@@ -1131,6 +1271,8 @@ pub fn run(
         | Command::Duplicate(_)
         | Command::Layer(_)
         | Command::Relayer(_)
+        | Command::Bend(_)
+        | Command::Layout(_)
         | Command::Canvas(_)) => match destination(editing) {
             Some((file, write)) => edit::run(&write.target(file), &mut listing, |edit| {
                 step(editing, edit)

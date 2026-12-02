@@ -65,6 +65,7 @@ diagrand resize FILE '#3' --width 200      give shapes or groups a new size
 diagrand set FILE '#3' fill.color=#DAE8FC text="Done"   set properties
 diagrand add FILE shape Diamond --text "Sure?" --below @save --name sure
 diagrand connect FILE @save @sure --label yes   a line that stays attached
+diagrand bend FILE '#9' --via 300,190      send a line by way of a point; --straight undoes it
 diagrand delete FILE '#7'                  delete objects
 diagrand align FILE @start @save --center  line objects up with the first one named
 diagrand distribute FILE '#1,#2,#3' --down space objects evenly, or --gap 30 apart
@@ -76,6 +77,8 @@ diagrand relayer FILE @note --to Notes     objects to another layer
 diagrand canvas FILE add Appendix          a canvas; also delete and rename
 diagrand add FILE text --text "Draft" --at 400,40      text with no box round it
 diagrand add FILE line --from 40,300 --to 400,300      a line attached to nothing
+diagrand layout FILE [--direction right]   place shapes in ranks by the lines between them
+diagrand build GRAPH.dot -o FILE           a new document from a graph written in DOT, laid out
 diagrand apply FILE SCRIPT                 many of those at once: one change, one write
 diagrand show FILE @save                   everything about an object: every property, its text, its magnets
 diagrand styles FILE                       which objects are drawn alike, and which stand out

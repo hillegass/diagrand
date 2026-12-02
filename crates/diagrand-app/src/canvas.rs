@@ -20,6 +20,7 @@ use diagrand_engine::hit::label_place;
 use diagrand_geom::outline;
 use diagrand_model::{Canvas, RulerScale};
 use diagrand_render::DisplayList;
+use diagrand_ui_kit::theme::colors;
 use kurbo::{Affine, Axis, Line, Point, Rect, Size, Stroke, Vec2};
 use xilem::TextAlign;
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
@@ -40,7 +41,6 @@ use xilem::masonry::layout::{LenReq, Length};
 use xilem::masonry::parley::FontFamily;
 use xilem::masonry::parley::{GenericFamily, Layout, StyleProperty};
 use xilem::masonry::properties::{CaretColor, ContentColor};
-use xilem::masonry::theme;
 use xilem::masonry::widgets::{InsertNewline, TextAction, TextArea};
 use xilem::peniko::Color;
 use xilem::{Pod, ViewCtx};
@@ -466,9 +466,9 @@ impl DiagramWidget {
         painter: &mut Painter<'_>,
         scale: RulerScale,
     ) {
-        const PAPER: Color = theme::ZYNC_800;
-        const INK: Color = theme::ZYNC_500;
-        const NUMBERS: Color = theme::TEXT_COLOR;
+        const PAPER: Color = colors::PANEL;
+        const INK: Color = Color::from_rgb8(0xA8, 0xA8, 0xA8);
+        const NUMBERS: Color = Color::from_rgb8(0x6A, 0x6A, 0x6A);
         let size = self.size;
         let stroke = Stroke::new(1.0);
         painter.fill_rect(Rect::new(0.0, 0.0, size.width, RULER), PAPER);
@@ -994,7 +994,7 @@ impl Widget for DiagramWidget {
         painter: &mut Painter<'_>,
     ) {
         // The desk the canvas lies on.
-        painter.fill_rect(self.size.to_rect(), Color::from_rgb8(0x8E, 0x8E, 0x93));
+        painter.fill_rect(self.size.to_rect(), colors::DESK);
         let view = self.view();
         // The part of the canvas the widget shows.
         let showing = kurbo::Rect::from_origin_size(self.origin, self.size / self.zoom);
@@ -1012,7 +1012,7 @@ impl Widget for DiagramWidget {
         // one line. These are drawn in pixels, so that they are as thin
         // and as small at any magnification.
         if let Some(canvas) = &self.canvas {
-            let accent = Color::from_rgb8(0x0A, 0x84, 0xFF);
+            let accent = colors::ACCENT;
             let overlay = self.tool.overlay(canvas);
             for place in &overlay.boxes {
                 let on_screen = view.transform_rect_bbox(Rect::from(*place));
@@ -1034,9 +1034,13 @@ impl Widget for DiagramWidget {
                 .iter()
                 .flat_map(|place| Handle::ALL.map(|handle| handle.place(place)));
             for at in handles.chain(overlay.points.iter().copied()) {
+                // Small white squares with a dark edge, which show on any
+                // colour.
                 let square = Rect::from_center_size(view * at, (HANDLE, HANDLE));
                 painter.fill_rect(square, Color::WHITE);
-                painter.stroke(square, &Stroke::new(1.0), accent).draw();
+                painter
+                    .stroke(square, &Stroke::new(1.0), colors::TEXT)
+                    .draw();
             }
             // What an end of a line being dragged would be attached to.
             if let Some(target) = &overlay.target {
@@ -1258,7 +1262,7 @@ mod tests {
 
     use super::*;
 
-    const DESK: [u8; 4] = [0x8E, 0x8E, 0x93, 0xFF];
+    const DESK: [u8; 4] = [0xBF, 0xBF, 0xBF, 0xFF];
     const PAGE: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
     /// The fill of the circle named `start` in the flow document.
     const START: [u8; 4] = [0xD5, 0xE8, 0xD4, 0xFF];
@@ -1322,7 +1326,9 @@ mod tests {
 
     /// Whether a pixel is the colour selections are drawn in.
     fn accented(pixel: [u8; 4]) -> bool {
-        pixel[2] > 200 && pixel[0] < 120
+        // The blue the selection is drawn in, or that blue thinned over
+        // the grey of the desk at the edge of a line.
+        pixel[2] > 200 && pixel[0] < 170 && pixel[2] > pixel[0] + 40
     }
 
     #[test]

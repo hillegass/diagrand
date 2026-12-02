@@ -33,6 +33,9 @@ pub(crate) struct Target<'a> {
     pub canvas: Option<&'a str>,
     pub output: Option<&'a Path>,
     pub dry_run: bool,
+    /// Whether `file` is only a blank made to build on, and no document
+    /// of anyone's: nothing is then said of its being left unchanged.
+    pub scratch: bool,
 }
 
 /// A document open for editing.
@@ -74,6 +77,26 @@ impl<'a> Edit<'a> {
 
     fn canvas(&self) -> &Canvas {
         &self.session.document().canvases[self.canvas]
+    }
+
+    /// Where the account of what has been done now stands: a mark to ask
+    /// [`Edit::made_since`] from.
+    pub(crate) fn mark(&self) -> usize {
+        self.report.changes.len()
+    }
+
+    /// The graphics made since a mark, in the order they were made.
+    pub(crate) fn made_since(&self, mark: usize) -> Vec<i64> {
+        created(&self.report, mark)
+    }
+
+    /// Leaves in the account only that things were made: for a command
+    /// that makes a great many and then moves them all, of which the
+    /// making is the news.
+    pub(crate) fn keep_only_what_was_made(&mut self) {
+        self.report
+            .changes
+            .retain(|change| change.property == "created");
     }
 
     fn apply(&mut self, command: &Command) -> Result<(), Failure> {
@@ -239,6 +262,7 @@ impl<'a> Edit<'a> {
         write_graffle_file(&file, to)
             .map_err(|error| Failure::new(format!("cannot write {}: {error}", to.display())))?;
         match self.target.output {
+            Some(_) if self.target.scratch => writeln!(out, "wrote {}{note}", display_name(to))?,
             Some(_) => writeln!(
                 out,
                 "wrote {}{note}; {} is unchanged",
@@ -363,6 +387,39 @@ pub(crate) fn resolve(canvas: &Canvas, objects: &[String]) -> Result<Vec<i64>, F
             continue;
         }
         for token in crate::select::split(argument) {
+            // One object, and then something that must be true of it:
+            // `@disk[x=500]`, `#3:layer(Notes)`. A name may have such
+            // marks in it, so a name that is all of the token comes first.
+            let whole_name = token
+                .strip_prefix('@')
+                .is_some_and(|name| named.iter().any(|(_, candidate)| *candidate == name));
+            let narrowed = token
+                .char_indices()
+                .skip(1)
+                .find(|(_, c)| matches!(c, '[' | ':'))
+                .map(|(at, _)| token.split_at(at))
+                .filter(|_| token.starts_with(['#', '@']) && !whole_name);
+            if let Some((which, narrowing)) = narrowed {
+                let [id] = resolve(canvas, &[which.to_owned()])?[..] else {
+                    continue;
+                };
+                // A label is matched only when labels are asked for.
+                let mut held = crate::select::select(canvas, narrowing)?;
+                held.extend(crate::select::select(canvas, &format!("label{narrowing}"))?);
+                if !held.contains(&id) {
+                    return Err(Failure::new(format!(
+                        "{} matches nothing on this canvas",
+                        crate::text::quote(token)
+                    ))
+                    .hint(format!(
+                        "{which} is there, and {} is not so of it; diagrand show FILE '{which}' \
+                         says what is",
+                        crate::text::quote(narrowing)
+                    )));
+                }
+                add(id);
+                continue;
+            }
             if let Some(digits) = token.strip_prefix('#') {
                 let id: i64 = digits.parse().map_err(|_| {
                     Failure::new(format!(
@@ -1089,8 +1146,10 @@ pub(crate) fn step_connect(
     from: &str,
     to: &str,
     label: Option<&str>,
+    via: &[String],
     settings: &[String],
 ) -> Result<String, Failure> {
+    let via = places(via)?;
     let one = |object: &str, edit: &Edit<'_>| -> Result<i64, Failure> {
         match resolve(edit.canvas(), &[object.to_owned()])?.as_slice() {
             [id] => Ok(*id),
@@ -1113,6 +1172,14 @@ pub(crate) fn step_connect(
     let made = created(&edit.report, before);
     // Settings are for the line; its label keeps its own look.
     apply_settings(edit, &made[..1.min(made.len())], settings)?;
+    // By way of what it was told to pass through: its label goes with it.
+    if let (Some(line), false) = (made.first(), via.is_empty()) {
+        edit.apply(&Command::SetLineVia {
+            canvas: edit.canvas,
+            line: *line,
+            via,
+        })?;
+    }
     only_what_was_made(&mut edit.report, &made);
     let summary = if made.len() > 1 {
         "added 1 line and its label"
@@ -1120,6 +1187,96 @@ pub(crate) fn step_connect(
         "added 1 line"
     };
     Ok(summary.to_owned())
+}
+
+/// Reads the points a line is to pass through, each written `X,Y`.
+fn places(via: &[String]) -> Result<Vec<Point>, Failure> {
+    via.iter()
+        .map(|place| {
+            pair(place, "a point for the line to pass through").map(|(x, y)| Point::new(x, y))
+        })
+        .collect()
+}
+
+/// `layout`: objects placed by the lines between them.
+pub(crate) fn step_layout(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    direction: crate::Way,
+    rank_gap: f64,
+    gap: f64,
+) -> Result<String, Failure> {
+    use diagrand_engine::layout::{Direction, Settings};
+
+    let graphics = if objects.is_empty() {
+        Vec::new()
+    } else {
+        resolve(edit.canvas(), objects)?
+    };
+    let (direction, way) = match direction {
+        crate::Way::Down => (Direction::Down, "down"),
+        crate::Way::Up => (Direction::Up, "up"),
+        crate::Way::Right => (Direction::Right, "to the right"),
+        crate::Way::Left => (Direction::Left, "to the left"),
+    };
+    edit.on_bad_value = "layout goes by lines that join objects: diagrand graph FILE lists them, \
+                         and diagrand connect FILE FROM TO draws one";
+    let before = edit.report.changes.len();
+    edit.apply(&Command::Layout {
+        canvas: edit.canvas,
+        graphics,
+        settings: Settings {
+            direction,
+            rank_gap,
+            gap,
+        },
+    })?;
+    let moved = edit.report.changes[before..]
+        .iter()
+        .filter(|change| change.property == "position")
+        .count();
+    Ok(format!(
+        "laid out to run {way}: {} moved",
+        count(moved, "object", "objects")
+    ))
+}
+
+/// `bend`: the points a line passes through.
+pub(crate) fn step_bend(
+    edit: &mut Edit<'_>,
+    line: &str,
+    via: &[String],
+    straight: bool,
+) -> Result<String, Failure> {
+    let example = "diagrand bend FILE '#9' --via 300,190, or --straight to take its points away";
+    let via = places(via)?;
+    if straight != via.is_empty() {
+        return Err(Failure::new(if straight {
+            "--straight takes a line's points away, and --via gives it some: choose one"
+        } else {
+            "say where the line is to pass, or that it is to run straight"
+        })
+        .hint(example));
+    }
+    let ids = resolve(edit.canvas(), &[line.to_owned()])?;
+    let [id] = ids[..] else {
+        return Err(Failure::new(format!(
+            "{} names more than one object",
+            crate::text::quote(line)
+        ))
+        .hint("one line is bent at a time"));
+    };
+    edit.on_bad_value =
+        "diagrand describe FILE line lists the lines; a line's label is not bent, its line is";
+    edit.apply(&Command::SetLineVia {
+        canvas: edit.canvas,
+        line: id,
+        via: via.clone(),
+    })?;
+    Ok(match via.len() {
+        0 => "made 1 line straight".to_owned(),
+        points => format!("bent 1 line by way of {}", count(points, "point", "points")),
+    })
 }
 
 /// `delete`: objects, with the lines attached to them unless those are to

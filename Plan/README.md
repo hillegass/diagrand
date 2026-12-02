@@ -104,6 +104,7 @@ person and what only by tests.
 | The window: viewing | Done on the Mac (`crates/diagrand-app`). Never opened on Linux. |
 | The window: editing | Well begun: select, move, resize, draw, type, arrange, inspect, layers and canvases, save. Mostly tried by tests alone. |
 | Opening in OmniGraffle what Diagrand wrote | Done eight times, by hand ([research/reverse-oracle.md](research/reverse-oracle.md)). It keeps what Diagrand's commands write. |
-| Layout, DOT, stencils, templates, rich text, the Outline tab, live mode | Not started |
+| Layout and building from DOT | Done with one engine, hierarchical, of our own: `diagrand layout` and `diagrand build` |
+| Stencils, templates, rich text, the Outline tab, live mode | Not started |
 | Decisions made | Xilem `main`; no reuse of OmniGraffle's outlines or bundled documents; MIT licence; private repository; improvements on OmniGraffle allowed; pictures close, not identical; the application itself not inspected; Graphviz left out for now; development on Linux from here ([18](18-risks-and-open-questions.md)) |
 | Decisions still open | None. One loose end, in [18](18-risks-and-open-questions.md) |

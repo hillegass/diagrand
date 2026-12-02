@@ -633,3 +633,246 @@ fn several_graphics_are_stretched_together() {
     );
     assert!(session.apply(&bad(vec![99], to)).is_err());
 }
+
+#[test]
+fn a_line_is_given_points_to_pass_through_and_made_straight_again() {
+    let mut session = session("features/flow.graffle");
+    let points = |session: &Session, id: i64| -> Vec<Point> {
+        let line = session.document().canvases[0].find(id).unwrap();
+        line.as_line().unwrap().points.clone()
+    };
+    let label = |session: &Session| bounds(session, 9);
+    let before = points(&session, 6);
+    let was = label(&session);
+    assert_eq!(before.len(), 2);
+
+    // Line #6 runs from the diamond to the rounded rectangle, with a
+    // label. Bent out to the right, it still ends on both, and its label
+    // has gone with it.
+    let report = session
+        .apply(&Command::SetLineVia {
+            canvas: 0,
+            line: 6,
+            via: vec![Point::new(300.0, 250.0), Point::new(300.0, 320.0)],
+        })
+        .unwrap();
+    let bent = points(&session, 6);
+    assert_eq!(bent.len(), 4);
+    assert_eq!(
+        bent[1..3],
+        [Point::new(300.0, 250.0), Point::new(300.0, 320.0)]
+    );
+    let changed = &report.changes[0];
+    assert_eq!((changed.graphic, changed.property), (Some(6), "via"));
+    assert_eq!(changed.before.as_deref(), Some("none"));
+    assert_eq!(changed.after.as_deref(), Some("(300,250) (300,320)"));
+    assert!(label(&session).x > was.x + 50.0, "{:?}", label(&session));
+    let line = session.document().canvases[0].find(6).unwrap();
+    let (tail, head) = {
+        let line = line.as_line().unwrap();
+        (
+            line.tail.as_ref().unwrap().target,
+            line.head.as_ref().unwrap().target,
+        )
+    };
+    assert_eq!((tail, head), (2, 3), "its ends are where they were held");
+    // What is drawn goes by way of both points.
+    let drawn = route(line, &session.document().canvases[0]).unwrap();
+    let passes = |at: Point| {
+        drawn
+            .path
+            .segments()
+            .any(|piece| kurbo::ParamCurveNearest::nearest(&piece, at, 0.1).distance_sq < 0.01)
+    };
+    assert!(passes(Point::new(300.0, 250.0)) && passes(Point::new(300.0, 320.0)));
+
+    // The same again changes nothing, and is no step to undo.
+    let again = session
+        .apply(&Command::SetLineVia {
+            canvas: 0,
+            line: 6,
+            via: vec![Point::new(300.0, 250.0), Point::new(300.0, 320.0)],
+        })
+        .unwrap();
+    assert!(again.changes.is_empty());
+
+    // Straight again, it is as it was, label and all; and so it is undone.
+    session
+        .apply(&Command::SetLineVia {
+            canvas: 0,
+            line: 6,
+            via: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(points(&session, 6).len(), 2);
+    // (The file's own place for the label is a little off where a label
+    // at the middle of this line goes, so it is not quite where it began.)
+    let back = label(&session);
+    assert!(back.x == was.x && (back.y - was.y).abs() < 10.0, "{back:?}");
+    assert!(session.undo());
+    assert_eq!(points(&session, 6).len(), 4);
+    assert!(session.undo());
+    assert_eq!(points(&session, 6), before);
+
+    // What is not a line is not bent, nor a line's label, nor anything to
+    // a place that is no place.
+    for (line, via) in [
+        (2, vec![Point::new(1.0, 1.0)]),
+        (9, vec![Point::new(1.0, 1.0)]),
+        (6, vec![Point::new(f64::NAN, 1.0)]),
+        (6, vec![Point::new(1.0, 1.0); 65]),
+        (404, vec![Point::new(1.0, 1.0)]),
+    ] {
+        assert!(
+            session
+                .apply(&Command::SetLineVia {
+                    canvas: 0,
+                    line,
+                    via
+                })
+                .is_err(),
+            "{line}"
+        );
+    }
+    assert_eq!(points(&session, 6), before);
+}
+
+#[test]
+fn a_diagram_is_laid_out_by_its_lines_and_keeps_its_corner() {
+    use diagrand_engine::layout::{Direction, Settings};
+
+    let mut session = session("features/flow.graffle");
+    let layout = |graphics: Vec<i64>, direction| Command::Layout {
+        canvas: 0,
+        graphics,
+        settings: Settings {
+            direction,
+            ..Settings::default()
+        },
+    };
+    let corner = |session: &Session| {
+        let all = [1, 2, 3, 12, 11].map(|id| bounds(session, id));
+        (
+            all.iter().map(|b| b.x).fold(f64::INFINITY, f64::min),
+            all.iter().map(|b| b.y).fold(f64::INFINITY, f64::min),
+        )
+    };
+    let was = corner(&session);
+    let inside = bounds(&session, 13).x - bounds(&session, 12).x;
+    // Line #6 is bent first, to see that a layout straightens it.
+    session
+        .apply(&Command::SetLineVia {
+            canvas: 0,
+            line: 6,
+            via: vec![Point::new(20.0, 300.0)],
+        })
+        .unwrap();
+
+    let report = session.apply(&layout(Vec::new(), Direction::Down)).unwrap();
+    // The circle leads to the diamond, which leads to the rounded box and
+    // to the group: three ranks, the last two side by side.
+    let (start, check, save, fail) = (
+        bounds(&session, 1),
+        bounds(&session, 2),
+        bounds(&session, 3),
+        bounds(&session, 12),
+    );
+    assert!(start.y + start.height < check.y && check.y + check.height < save.y);
+    assert_eq!(save.y, fail.y);
+    assert!(save.x + save.width <= fail.x || fail.x + fail.width <= save.x);
+    // The whole is where it was, and the group went as one thing.
+    assert_eq!(corner(&session), was);
+    assert_eq!(bounds(&session, 13).x - bounds(&session, 12).x, inside);
+    // The note is joined to nothing, and stands to one side.
+    assert!(bounds(&session, 11).x > fail.x.max(save.x));
+    // The line that was bent runs straight again, and every line is still
+    // joined to what it joined.
+    let line = |id: i64| {
+        let graphic = session.document().canvases[0].find(id).unwrap();
+        graphic.as_line().unwrap().clone()
+    };
+    assert_eq!(line(6).points.len(), 2);
+    assert_eq!(
+        (line(6).tail.unwrap().target, line(6).head.unwrap().target),
+        (2, 3)
+    );
+    assert_eq!(
+        line(7).head.unwrap().target,
+        4,
+        "to the box inside the group"
+    );
+    assert!(
+        report
+            .changes
+            .iter()
+            .any(|c| c.graphic == Some(6) && c.property == "via")
+    );
+    // Places are whole points.
+    for id in [1, 2, 3, 12, 11] {
+        let b = bounds(&session, id);
+        assert!(b.x.fract() == 0.0 && b.y.fract() == 0.0, "{b:?}");
+    }
+
+    // Laid out again it does not move: and that is no step to undo.
+    let again = session.apply(&layout(Vec::new(), Direction::Down)).unwrap();
+    assert!(again.changes.is_empty(), "{:?}", again.changes);
+    // Sideways, the same ranks run left to right.
+    session
+        .apply(&layout(Vec::new(), Direction::Right))
+        .unwrap();
+    let (start, check, save) = (
+        bounds(&session, 1),
+        bounds(&session, 2),
+        bounds(&session, 3),
+    );
+    assert!(start.x + start.width < check.x && check.x + check.width < save.x);
+    assert_eq!(corner(&session), was);
+    // One step back is the layout that ran down; another, the bent line.
+    assert!(session.undo());
+    assert_eq!(bounds(&session, 3).y, bounds(&session, 12).y);
+    assert!(session.undo());
+    assert_eq!(line_points(&session, 6), 3);
+
+    // Only what is named is moved: here two of the three in the chain.
+    let mut session = self::session("features/flow.graffle");
+    let before = bounds(&session, 3);
+    session
+        .apply(&Command::Move {
+            canvas: 0,
+            graphics: vec![2],
+            by: Vec2::new(300.0, -100.0),
+        })
+        .unwrap();
+    session.apply(&layout(vec![1, 2], Direction::Down)).unwrap();
+    assert_eq!(bounds(&session, 3), before);
+    assert_eq!(
+        bounds(&session, 1).x + bounds(&session, 1).width / 2.0,
+        bounds(&session, 2).x + bounds(&session, 2).width / 2.0,
+        "one over the other"
+    );
+
+    // With no line between what is named, or on a layer that is locked,
+    // there is nothing to go by; and what is not there is not laid out.
+    for (canvas, graphics) in [(0, vec![1, 11]), (1, Vec::new()), (0, vec![404])] {
+        let refused = session.apply(&Command::Layout {
+            canvas,
+            graphics,
+            settings: Settings::default(),
+        });
+        assert!(refused.is_err());
+    }
+    let refused = session.apply(&Command::Layout {
+        canvas: 0,
+        graphics: Vec::new(),
+        settings: Settings {
+            gap: f64::NAN,
+            ..Settings::default()
+        },
+    });
+    assert!(matches!(refused, Err(CommandError::BadValue(_))));
+}
+
+fn line_points(session: &Session, id: i64) -> usize {
+    let graphic = session.document().canvases[0].find(id).unwrap();
+    graphic.as_line().unwrap().points.len()
+}

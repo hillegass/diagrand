@@ -1,5 +1,6 @@
 //! Queries and edits on a document: the API both front ends call.
 //!
+//! - [`dot`] reads a graph written in Graphviz's DOT language.
 //! - [`graph`] reads a canvas as a graph of connected shapes.
 //! - [`session`] holds an open document, applies [`session::Command`]s to it
 //!   and undoes them.
@@ -9,6 +10,7 @@
 //! - `create` makes shapes and connections, and takes graphics away.
 //! - [`diff`] says what differs between two documents.
 //! - [`hit`] finds what is at a point of a canvas.
+//! - [`layout`] works out where shapes go from the lines between them.
 //! - [`palette`] is a named set of colours to draw with, and the file one is kept in.
 //! - [`properties`] is the table of what can be set by name, and how.
 //! - [`relations`] says where a graphic is among the others.
@@ -22,9 +24,11 @@ mod arrange;
 pub mod check;
 mod create;
 pub mod diff;
+pub mod dot;
 pub mod graph;
 pub mod hit;
 mod layers;
+pub mod layout;
 pub mod palette;
 pub mod properties;
 pub mod relations;

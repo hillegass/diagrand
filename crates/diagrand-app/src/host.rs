@@ -34,7 +34,6 @@ use masonry_winit::app::{
 use xilem::dpi::LogicalSize;
 use xilem::masonry::app::RenderRoot;
 use xilem::masonry::core::{ErasedAction, WidgetId};
-use xilem::masonry::theme::default_property_set;
 use xilem::masonry::widgets::Passthrough;
 use xilem::winit::application::ApplicationHandler;
 use xilem::winit::error::EventLoopError;
@@ -157,7 +156,8 @@ pub fn run(
             event_loop.create_proxy(),
             event_loop.owned_display_handle(),
             windows,
-            default_property_set(),
+            // The light look, for every window.
+            diagrand_ui_kit::theme::properties(),
         ),
         driver: Box::new(Sizing { driver, resizes }),
         ended,

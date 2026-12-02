@@ -97,6 +97,10 @@ pub static CHECKS: &[Check] = &[
         "Nothing of a line shows: it has no length, or the shapes it joins overlap.",
     ),
     warning(
+        "doubled-line",
+        "Two lines lie on one another for part of their way, and read as one line.",
+    ),
+    warning(
         "loose-end",
         "A line ends at or near a shape without being attached to it.",
     ),
@@ -557,6 +561,7 @@ pub fn check(canvas: &Canvas, fonts: Option<&mut Fonts>) -> Vec<Finding> {
     covered(&scene, &mut all);
     line_through_shape(&scene, &mut all);
     hidden_line(&scene, &mut all);
+    doubled_line(&scene, &mut all);
     loose_end(&scene, &mut all);
     stray_label(&scene, &mut all);
     label_overlap(&scene, &mut all);
@@ -1200,6 +1205,91 @@ fn crossing(scene: &Scene<'_>, all: &mut Vec<Finding>) {
                     None,
                 );
             }
+        }
+    }
+}
+
+/// How far two lines must lie on one another to be taken for one, in
+/// points: more than an arrowhead is long, so that lines which only meet
+/// at a shape are not caught.
+const DOUBLED: f64 = 12.0;
+
+/// How far apart two lines may be and still be on one another: less than
+/// can be seen between them.
+const ON_TOP: f64 = 0.75;
+
+fn doubled_line(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("doubled-line", all);
+    let drawn: Vec<(i64, Vec<kurbo::Line>, kurbo::Rect)> = scene
+        .lines
+        .iter()
+        .filter_map(|(line, routed)| {
+            let path = &routed.as_ref()?.path;
+            let pieces = pieces(path);
+            (!pieces.is_empty()).then(|| (line.id, pieces, kurbo::Shape::bounding_box(path)))
+        })
+        .collect();
+    // How much of one straight piece lies on another, and the middle of
+    // that much.
+    let shared = |a: kurbo::Line, b: kurbo::Line| -> Option<(f64, Point)> {
+        let along = a.p1 - a.p0;
+        let length = along.hypot();
+        if length < 1e-6 {
+            return None;
+        }
+        let unit = along / length;
+        let off = |point: Point| (point - a.p0).cross(unit).abs();
+        if off(b.p0) > ON_TOP || off(b.p1) > ON_TOP {
+            return None;
+        }
+        let place = |point: Point| (point - a.p0).dot(unit);
+        let (low, high) = (place(b.p0).min(place(b.p1)), place(b.p0).max(place(b.p1)));
+        let (from, to) = (low.max(0.0), high.min(length));
+        (to > from).then(|| (to - from, a.p0 + unit * ((from + to) / 2.0)))
+    };
+    for (index, (a, a_pieces, a_box)) in drawn.iter().enumerate() {
+        for (b, b_pieces, b_box) in &drawn[index + 1..] {
+            let apart = a_box.x1 + ON_TOP < b_box.x0
+                || b_box.x1 + ON_TOP < a_box.x0
+                || a_box.y1 + ON_TOP < b_box.y0
+                || b_box.y1 + ON_TOP < a_box.y0;
+            if apart {
+                continue;
+            }
+            let mut together = 0.0;
+            let mut longest: Option<(f64, Point, kurbo::Line)> = None;
+            for a_piece in a_pieces {
+                for b_piece in b_pieces {
+                    if let Some((length, middle)) = shared(*a_piece, *b_piece) {
+                        together += length;
+                        if longest.is_none_or(|(most, ..)| length > most) {
+                            longest = Some((length, middle, *a_piece));
+                        }
+                    }
+                }
+            }
+            let Some((_, middle, piece)) = longest.filter(|_| together >= DOUBLED) else {
+                continue;
+            };
+            // To part them, the second is bent out to one side of where
+            // they run together, as far as a label is tall and more.
+            let along = piece.p1 - piece.p0;
+            let aside = kurbo::Vec2::new(-along.y, along.x) / along.hypot().max(1e-6) * 40.0;
+            let by_way_of = middle + aside;
+            found.add(
+                vec![*b, *a],
+                format!(
+                    "lines #{a} and #{b} lie on one another for {} points, and read as one \
+                     line",
+                    number(together)
+                ),
+                Some(vec![
+                    "bend".into(),
+                    format!("#{b}"),
+                    "--via".into(),
+                    format!("{},{}", number(by_way_of.x), number(by_way_of.y)),
+                ]),
+            );
         }
     }
 }

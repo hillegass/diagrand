@@ -6,6 +6,8 @@
 //! rows of things at their own widths, in a column that let them be as
 //! wide as they liked.
 
+use xilem::masonry::core::ArcStr;
+use xilem::masonry::widgets::Button;
 use xilem::view::FlexSequence;
 
 use super::*;
@@ -26,6 +28,134 @@ const NAMED: f64 = 56.0;
 /// How many squares of colour go across a row.
 pub(crate) const SQUARES_ACROSS: usize = 11;
 
+/// How big words are in the window: smaller than the toolkit has them,
+/// as a program with many controls to a panel wants them.
+pub(crate) const TEXT: f32 = 13.0;
+
+/// Words, at the size the window has them. Every label in the window is
+/// one of these, so that all are of a size.
+pub(crate) fn label(text: impl Into<ArcStr>) -> xilem::view::Label {
+    xilem::view::label(text).text_size(TEXT)
+}
+
+/// The title of a part of a panel: its words in bold.
+pub(crate) fn heading(text: &str) -> xilem::view::Label {
+    label(text.to_owned()).weight(xilem::FontWeight::BOLD)
+}
+
+/// A button with words on it, at the window's size.
+pub(crate) fn text_button<T, F>(
+    text: T,
+    callback: F,
+) -> impl WidgetView<App, Widget = Button> + use<T, F>
+where
+    T: Into<ArcStr>,
+    F: Fn(&mut App) + Send + Sync + 'static,
+{
+    xilem::view::button(label(text), callback)
+}
+
+/// A button that is one of several, and is the one in force if `chosen`:
+/// it is then dark with light words, where the others are light with dark.
+pub(crate) fn chosen_button<T, F>(
+    text: T,
+    chosen: bool,
+    callback: F,
+) -> impl WidgetView<App> + use<T, F>
+where
+    T: Into<ArcStr>,
+    F: Fn(&mut App) + Send + Sync + 'static,
+{
+    let (words, behind) = if chosen {
+        (colors::ON_STRONG, colors::STRONG)
+    } else {
+        (colors::TEXT, colors::CONTROL)
+    };
+    xilem::view::button(label(text).color(words), callback).background_color(behind)
+}
+
+/// A button with a picture on it and no words. `says` is what it does:
+/// shown beside it while the pointer rests there, and told to whoever
+/// cannot see the picture. One that is the one of several in force is
+/// dark, with its picture light.
+pub(crate) fn icon_button<F>(
+    glyph: &std::sync::Arc<Glyph>,
+    says: &str,
+    chosen: bool,
+    callback: F,
+) -> impl WidgetView<App> + use<F>
+where
+    F: Fn(&mut App) + Send + Sync + 'static,
+{
+    let (ink, behind) = if chosen {
+        (colors::ON_STRONG, colors::STRONG)
+    } else {
+        (colors::TEXT, colors::CONTROL)
+    };
+    tooltip(
+        xilem::view::button(icon(glyph.clone(), ink, says), callback)
+            .background_color(behind)
+            .padding(Length::const_px(4.0)),
+        says,
+    )
+    .colors(TooltipColors::LIGHT)
+}
+
+/// A row of a list that can be chosen: flat, and when it is the one
+/// chosen, on a band of grey.
+pub(crate) fn list_row<T, F>(text: T, chosen: bool, callback: F) -> impl WidgetView<App> + use<T, F>
+where
+    T: Into<ArcStr>,
+    F: Fn(&mut App) + Send + Sync + 'static,
+{
+    let behind = if chosen {
+        colors::CHOSEN
+    } else {
+        colors::PANEL
+    };
+    xilem::view::button(label(text), callback)
+        .background_color(behind)
+        .border_color(xilem::Color::TRANSPARENT)
+}
+
+/// A part of a panel, with a line above it to part it from the last: a
+/// title, usually, and the rows that go under it.
+pub(crate) fn section<Seq>(rows: Seq) -> impl WidgetView<App> + use<Seq>
+where
+    Seq: FlexSequence<App, ()>,
+{
+    flex_col((edge_across(), group(rows)))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(BETWEEN / 2.0))
+}
+
+/// A row that begins with the title of its part of the panel, in bold,
+/// and gives what follows the rest of the row.
+pub(crate) fn titled<V>(title: &str, control: V) -> impl WidgetView<App> + use<V>
+where
+    V: WidgetView<App>,
+{
+    flex_row((
+        sized_box(heading(title)).fixed_width(Length::const_px(NAMED)),
+        control.flex(1.0),
+    ))
+    .gap(Length::const_px(GAP))
+}
+
+/// A line across, a pixel thick, between two parts of the window.
+pub(crate) fn edge_across() -> impl WidgetView<App> + use<> {
+    sized_box(flex_row(()))
+        .fixed_height(Length::const_px(1.0))
+        .background_color(colors::EDGE)
+}
+
+/// A line down, a pixel thick, between two parts of the window.
+pub(crate) fn edge_down() -> impl WidgetView<App> + use<> {
+    sized_box(flex_col(()))
+        .fixed_width(Length::const_px(1.0))
+        .background_color(colors::EDGE)
+}
+
 /// A panel so many pixels wide: rows one under another, each as wide as
 /// the panel, scrolling up and down when there are too many to show.
 pub(crate) fn panel<Seq>(rows: Seq, width: f64) -> impl WidgetView<App> + use<Seq>
@@ -42,7 +172,9 @@ where
     )
     .fixed_width(Length::const_px(width - 2.0 * EDGE))
     .padding(Length::const_px(EDGE));
-    sized_box(portal(column).constrain_horizontal(true)).fixed_width(Length::const_px(width))
+    sized_box(portal(column).constrain_horizontal(true))
+        .fixed_width(Length::const_px(width))
+        .background_color(colors::PANEL)
 }
 
 /// Rows that belong together, close under one another.
@@ -96,7 +228,7 @@ pub(crate) fn command_button(
 }
 
 /// One of several values of a property: a button for each, sharing the
-/// row, the one that is so now marked.
+/// row, the one that is so now dark.
 pub(crate) fn choice(
     id: WindowId,
     name: &'static str,
@@ -106,11 +238,11 @@ pub(crate) fn choice(
     let buttons: Vec<_> = options
         .iter()
         .map(|(title, value)| {
-            let mark = if now == Some(*value) { "▸ " } else { "" };
-            command_button(
-                id,
-                &format!("{mark}{title}"),
-                Command::Set(name, Setting::To(value)),
+            let command = Command::Set(name, Setting::To(value));
+            chosen_button(
+                (*title).to_owned(),
+                now == Some(*value),
+                move |app: &mut App| app.run(id, command),
             )
         })
         .collect();
@@ -183,7 +315,8 @@ pub(crate) fn typed_field(
         }
     };
     focus_watch(
-        sized_box(text_input(shown, typed).on_enter(entered)).fixed_width(Length::const_px(width)),
+        sized_box(text_input(shown, typed).text_size(TEXT).on_enter(entered))
+            .fixed_width(Length::const_px(width)),
         focus,
     )
 }

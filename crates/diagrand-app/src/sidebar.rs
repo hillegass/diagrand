@@ -26,10 +26,11 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
         .iter()
         .enumerate()
         .map(|(index, canvas)| {
-            let mark = if index == open.canvas { "▸ " } else { "   " };
-            button(
-                format!("{mark}{}", canvas_title(index, &canvas.name)),
-                Command::Canvas(index),
+            let command = Command::Canvas(index);
+            list_row(
+                canvas_title(index, &canvas.name),
+                index == open.canvas,
+                move |app: &mut App| app.run(id, command),
             )
         })
         .collect();
@@ -53,8 +54,7 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                     .fixed_height(Length::const_px(THUMBNAIL.1 / 2.0))
             });
             // Its name takes it in hand: new graphics go on it.
-            let mark = if index == active { "▸ " } else { "   " };
-            let mut name = format!("{mark}{}", layer.name);
+            let mut name = layer.name.clone();
             if !layer.prints {
                 name.push_str(" (not printed)");
             }
@@ -77,7 +77,9 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
             group((
                 row((
                     picture,
-                    button(name, Command::Layer(index, LayerDo::Activate)),
+                    list_row(name, index == active, move |app: &mut App| {
+                        app.run(id, Command::Layer(index, LayerDo::Activate))
+                    }),
                 )),
                 sharing(treat),
             ))
@@ -94,8 +96,10 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
         (
             group((
                 row((
-                    label("Canvases"),
-                    button("+".to_owned(), Command::AddCanvas),
+                    heading("Canvases"),
+                    icon_button(&icons::ADD, "Add a Canvas", false, move |app: &mut App| {
+                        app.run(id, Command::AddCanvas)
+                    }),
                 )),
                 canvases,
                 // The canvas showing: its name, and the means to be rid of it.
@@ -105,7 +109,12 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                 )),
             )),
             group((
-                row((label("Layers"), button("+".to_owned(), Command::AddLayer))),
+                row((
+                    heading("Layers"),
+                    icon_button(&icons::ADD, "Add a Layer", false, move |app: &mut App| {
+                        app.run(id, Command::AddLayer)
+                    }),
+                )),
                 layers,
                 // The layer in hand: its name, its place among the others,
                 // and the means to be rid of it.
