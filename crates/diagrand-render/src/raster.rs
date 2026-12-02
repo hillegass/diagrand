@@ -48,7 +48,7 @@ impl fmt::Display for RasterError {
 impl std::error::Error for RasterError {}
 
 /// A painted picture: rows of pixels from the top, four bytes each, with
-/// colour multiplied by alpha.
+/// color multiplied by alpha.
 pub struct Picture {
     pixmap: Pixmap,
 }
@@ -62,7 +62,7 @@ impl Picture {
         u32::from(self.pixmap.height())
     }
 
-    /// The pixels: red, green, blue and alpha, colour multiplied by alpha.
+    /// The pixels: red, green, blue and alpha, color multiplied by alpha.
     pub fn premultiplied_rgba(&self) -> &[u8] {
         self.pixmap.data_as_u8_slice()
     }

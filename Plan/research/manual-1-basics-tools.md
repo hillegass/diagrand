@@ -162,7 +162,7 @@ Row contents:
   - slashed pencil = the selected layer is locked; nothing can be added or changed
   - pencil inside a box = an object is selected on this editable layer
   - Clicking just to the left of a layer preview makes that layer the active one (L1729).
-- Layer type colouring: empty Shared layers have an orangish-brown row background and their objects use the same colour as highlight; empty Artboard layers have a red background and their objects a red highlight. The previews get an orange / red tint (L1917, L1920, L2119, L2305).
+- Layer type coloring: empty Shared layers have an orangish-brown row background and their objects use the same color as highlight; empty Artboard layers have a red background and their objects a red highlight. The previews get an orange / red tint (L1917, L1920, L2119, L2305).
 - Object rows: default names come from the shape type (e.g. "Rectangle") (L2009, L2302).
 
 Operations:
@@ -181,7 +181,7 @@ Operations:
 #### Guides tab (L2017-2059)
 
 - Lists only Ruler Guides (Smart Guides cannot be managed here) (L2019). Inferred from the screenshots and the cross-canvas drag: guides are listed per canvas.
-- Each guide row has a colour pop-up at the right that opens the system Colors window to recolour that guide (L2029).
+- Each guide row has a color pop-up at the right that opens the system Colors window to recolor that guide (L2029).
 - Action menu: New Horizontal Guide, New Vertical Guide (L2026).
 - Select a guide and press Delete to remove it (L2057).
 - Drag a guide from one canvas onto another canvas in the sidebar to put it on that canvas at the same position (L2051). AMBIGUOUS: the heading says "Copying" but the text does not say whether the original stays.
@@ -223,13 +223,13 @@ Inspectors named in this range and what the text says about them:
 
 | Tab | Inspector | Stated contents |
 |---|---|---|
-| Object | Fill | Fill Type pop-up (types named: Linear Gradient, No Fill; others outside range); colour swatches; Fill Color menu; for gradient, Beginning and Ending colour menus (L1314, L1648-1654, L1788) |
-| Object | Stroke | Stroke width (pt), colour (L1319, L1660, L1762) |
+| Object | Fill | Fill Type pop-up (types named: Linear Gradient, No Fill; others outside range); color swatches; Fill Color menu; for gradient, Beginning and Ending color menus (L1314, L1648-1654, L1788) |
+| Object | Stroke | Stroke width (pt), color (L1319, L1660, L1762) |
 | Object | Shadow | Named only (L747, L2488) |
 | Object | Shape | Shape Selection button opening a popover of shapes (rectangle top-left; includes an "iOS App Icon" shape); Corner radius (pt). Single click changes the selected object's shape; double-click with a drawing tool active sets the tool's shape (L1183, L1666, L2253-2259, L2307) |
 | Object | Line | Line type (Straight, Curved, Orthogonal, Bezier); Line Tail and Line Head pop-ups; a scale (%) field under each; Line Hops pop-up (L1360-1366, L1626, L2600) |
 | Object | Image | Size, scaling, opacity of an image in a shape (L1737) |
-| Object | Font | Font, colour well (L1675) |
+| Object | Font | Font, color well (L1675) |
 | Object | Text Position | Named only (L1833, L2488) |
 | Object | Geometry | Top row: x and y position relative to the canvas origin; middle row: width and height; bottom row: rotation, flip horizontal, flip vertical. For line labels: a position slider along the line and an orientation setting (L1195, L1797-1810) |
 | Object | Alignment | Align buttons (e.g. Align Vertical Centers, Align Horizontal Centers) and spacing between objects vertically/horizontally (L1208, L2333) |
@@ -237,10 +237,10 @@ Inspectors named in this range and what the text says about them:
 | Properties | Notes / Object Data [PRO] | Notes and key-value metadata (L556, L973) |
 | Properties | Action [PRO] | Assign actions to objects (L556, L2818) |
 | Canvas | Canvas Size | Canvas Mode (Fixed/Flexible/Infinite) and printing options for the canvas (L640) |
-| Canvas | Canvas Fill | Fill colour or pattern for the canvas (L648) |
+| Canvas | Canvas Fill | Fill color or pattern for the canvas (L648) |
 | Canvas | Background Image | An image used as canvas background (L652) |
 | Canvas | Units | Ruler Units, Scale, Origin (L661, L692, L729) |
-| Canvas | Grid | Major and minor grid spacing ("Major Grid Steps" is named), grid colour, snap to grid (L665, L682) |
+| Canvas | Grid | Major and minor grid spacing ("Major Grid Steps" is named), grid color, snap to grid (L665, L682) |
 | Canvas | Diagram Layout and Style | Auto layout on/off, how connected objects flow, apply diagram styles; "Hierarchical" is the default style named (L669, L1397) |
 | Canvas | Canvas Data | Canvas name, descriptive note, key-value metadata (L675) |
 | Document | (save settings) | How the file is saved (L562) |
@@ -336,7 +336,7 @@ Ruler Guides (L543, L2019-2059):
 
 - Created by dragging from the top or left ruler onto the canvas, or via the Guides tab Action menu (New Horizontal Guide / New Vertical Guide).
 - No limit on count.
-- Default colour bright pink; colour is per guide (Guides tab) and the default colour is set in Appearance preferences.
+- Default color bright pink; color is per guide (Guides tab) and the default color is set in Appearance preferences.
 - Per canvas. A newly added canvas copies the Ruler Guides of the previously selected canvas (L2044). Guides can afterwards differ per canvas (L2047).
 - Hide/show all: click one of the rulers (toggle) (L2040); ruler context menu also has a show/hide Guides item (L731).
 - Delete: drag the guide back to the ruler (on an Infinite canvas it must go all the way to the ruler), or select it in the Guides tab and press Delete (L2057).
@@ -348,20 +348,20 @@ Smart Guides (L545, L1205, L1258, L2552, L2565):
 - Also appear while resizing to help size objects equally, and while dragging magnets with the Magnet tool (when the object has more than one magnet) (L2565, L2767).
 - Toggled in Arrange > Guides > Smart Alignment Guides / Smart Distance Guides (L2552).
 - Holding Command after starting a drag (move or resize) temporarily inverts the enabled/disabled state (L2552, L2565).
-- Default colour light blue; changeable in Appearance preferences (L547).
+- Default color light blue; changeable in Appearance preferences (L547).
 - Snap tolerances are NOT STATED.
 
 Origin Guides: the pair of guides dragged out from the origin corner (section 4.2).
 
 ### 4.6 Grid (Grid inspector) (L665, L682)
 
-- Major (thicker) grid lines and minor (thinner) grid lines, each with a spacing; grid colour; snap-to-grid toggle for shapes being moved.
+- Major (thicker) grid lines and minor (thinner) grid lines, each with a spacing; grid color; snap-to-grid toggle for shapes being moved.
 - Example: Major Grid Steps set to 1 px gives a 1 px x 1 px grid for pixel art.
 - Canvas context menu has grid controls (L734). Defaults and limits are NOT STATED in this range.
 
 ### 4.7 Canvas fill and background image (L648-658)
 
-- Canvas Fill: colour or pattern.
+- Canvas Fill: color or pattern.
 - Background Image: an image covering the whole canvas (as opposed to an image dropped on a layer) (L1733).
 - Draw order: Background Image is above Canvas Fill (L656).
 - Both are included in image export only when "Transparent background" is unchecked in the Export panel (L658).
@@ -695,7 +695,7 @@ Semantics:
 
 - Always persistent once selected (L2449).
 - Standard: works on lines drawn with the Line tool and shapes drawn with the Pen tool. [PRO]: works on any shape, including Shape-tool shapes (L2636, L2673).
-- Display: vector points appear as small blue diamonds along the path; bounding-box handles are hidden. Selected points are solid blue. Bezier control handles are red (colour and point size configurable in Appearance preferences) (L2641-2651, L1055).
+- Display: vector points appear as small blue diamonds along the path; bounding-box handles are hidden. Selected points are solid blue. Bezier control handles are red (color and point size configurable in Appearance preferences) (L2641-2651, L1055).
 
 | Gesture | Result |
 |---|---|
@@ -791,7 +791,7 @@ Zoom limits are NOT STATED.
 - Midpoints: added during creation (clicks) or afterwards (double-click on the line, subject to the Line Editing preference); draggable (L1349).
 - Orthogonal lines: when selected, show a handle drawn as a block of four squares on the path; dragging it shifts the segment so the line can route around objects (L1565-1578, L1613). The routing algorithm is NOT STATED.
 - End points: draggable; dropping on an object or magnet connects, dropping elsewhere disconnects (L1345, L1608).
-- Stroke: width (pt) and colour via the Stroke inspector (L1357, L1762).
+- Stroke: width (pt) and color via the Stroke inspector (L1357, L1762).
 - Line ends: Line Tail and Line Head pop-ups (circles, squares, various arrows, ...). Line ends scale with stroke width. A scale field (percentage) under each pop-up resizes that end independently; the manual says the fields accept positive and negative numbers (L1360-1366).
 - Line hops: per-line setting in the Line inspector's Line Hops pop-up; options make the line hop **over** or pass **under** crossing lines ("tiny bridges or tunnels"). The option names are NOT STATED in this range (L1619-1631).
 - Line labels: created with the Text tool (click the line), by double-click (preference), or by dropping a text object on the line. A label is an ordinary text shape attached to the line (L2611, L2622).
@@ -885,15 +885,15 @@ Defaults for these are NOT STATED.
 
 ### 12.5 Appearance (L1053-1058)
 
-- Default colour of Ruler Guides.
-- Colour of Smart Guides.
-- Colour of Bezier control handles.
+- Default color of Ruler Guides.
+- Color of Smart Guides.
+- Color of Bezier control handles.
 - Size of Bezier control points (visual only).
 
 ### 12.6 Presentation [PRO] (L1060-1071)
 
 - Highlight Behavior: highlight an object on hover, on click, or never. Option to show a badge on objects that have actions.
-- Highlight Appearance: highlight colour (colour well) and thickness (slider).
+- Highlight Appearance: highlight color (color well) and thickness (slider).
 
 ### 12.7 Update (L1074-1083)
 
@@ -986,7 +986,7 @@ Everything below is inferred from the behaviours above; the manual does not desc
 
 ### 16.1 Application-level state (not in the document)
 
-- Preferences from section 12 (startup, new-document behaviour and default template, help tags, object ID display, full-screen toolbar, inspector hiding, stroke-width units, stencil browser location, sidebar name-editing, keep-tool-active mode, line creation mode, line editing mode, Return/Tab behaviour, click-through, change-active-layer, alignment anchor, multi-touch, haptics, guide colours, Bezier handle colour and point size, presentation highlight behaviour/colour/thickness/action badge).
+- Preferences from section 12 (startup, new-document behaviour and default template, help tags, object ID display, full-screen toolbar, inspector hiding, stroke-width units, stencil browser location, sidebar name-editing, keep-tool-active mode, line creation mode, line editing mode, Return/Tab behaviour, click-through, change-active-layer, alignment anchor, multi-touch, haptics, guide colors, Bezier handle color and point size, presentation highlight behaviour/color/thickness/action badge).
 - Tool Palette order and divider position; palette expanded/collapsed state.
 - Toolbar button configuration.
 - Keyboard shortcut sets: named sets, each mapping tools to a single key and menu commands to key combinations; the active set.
@@ -1011,10 +1011,10 @@ Everything below is inferred from the behaviours above; the manual does not desc
 - Printing options attached to the Canvas Size inspector.
 - Origin (x, y), possibly negative; previous origin for the click-to-toggle behaviour (may be view state).
 - Ruler units (one of twelve); scale (canvas amount and unit equals represented amount and unit).
-- Grid: major spacing, minor steps, colour, snap flag, visibility.
-- Canvas fill (colour/pattern/gradient style); background image (with its own settings).
+- Grid: major spacing, minor steps, color, snap flag, visibility.
+- Canvas fill (color/pattern/gradient style); background image (with its own settings).
 - Diagram layout: auto-layout flag, layout type (e.g. Hierarchical), flow direction, applied diagram style.
-- Ruler guides: list of (orientation, position, colour); guides-visible flag.
+- Ruler guides: list of (orientation, position, color); guides-visible flag.
 - Ordered layer stack: entries are either owned layers or references to shared layers.
 - Active layer; view state (zoom level, fit-in-window flag, scroll position); rulers-visible, magnets-visible, movement-handles-visible flags (possibly window state rather than document state).
 
@@ -1029,7 +1029,7 @@ Everything below is inferred from the behaviours above; the manual does not desc
 - Stable numeric ID (displayed for scripting in Pro).
 - Name (defaults to the shape type name).
 - Geometry: x, y (relative to canvas origin), width, height, rotation, flip horizontal, flip vertical.
-- Style, separable into per-inspector bundles so that swatches, the Style Brush and the Selection tab can compare, copy and apply them independently: fill (type, colours, gradient stops), stroke (width, colour, pattern), shadow, shape (type, corner radius), line (type, ends, end scales, hops), image (scaling, opacity), font (family, size, colour), text position, geometry-related style.
+- Style, separable into per-inspector bundles so that swatches, the Style Brush and the Selection tab can compare, copy and apply them independently: fill (type, colors, gradient stops), stroke (width, color, pattern), shadow, shape (type, corner radius), line (type, ends, end scales, hops), image (scaling, opacity), font (family, size, color), text position, geometry-related style.
 - Text content (rich text) and text-fitting settings (auto-expand horizontally versus fixed width).
 - Notes and key-value data (Pro); action (Pro).
 - Magnets: list of positions relative to the shape.

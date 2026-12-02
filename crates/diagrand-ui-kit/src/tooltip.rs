@@ -37,7 +37,7 @@ pub struct Tipped<State, Action, V> {
 }
 
 impl<State, Action, V> Tipped<State, Action, V> {
-    /// The words in other colours than the toolkit's own dark ones. They
+    /// The words in other colors than the toolkit's own dark ones. They
     /// are taken when the view is made.
     pub fn colors(mut self, colors: TooltipColors) -> Self {
         self.colors = colors;

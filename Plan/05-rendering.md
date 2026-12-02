@@ -26,7 +26,7 @@ things differ from the design below:
 
 ```
 Canvas snapshot
-   │  resolve    geometry: outlines, routed lines, text layout, colours
+   │  resolve    geometry: outlines, routed lines, text layout, colors
    ▼
 Display list     ours: paths, brushes, glyph runs, images, clips, groups
    │
@@ -95,7 +95,7 @@ shapes.
 | Fill | Method | Tier |
 |---|---|---|
 | Solid | Brush | 1 |
-| Linear, radial, with two or three colours and a movable midpoint | Gradient brush; angle and centre mapped into the shape's frame | 1 |
+| Linear, radial, with two or three colors and a movable midpoint | Gradient brush; angle and centre mapped into the shape's frame | 1 |
 | Image: stretch, tile, natural size with offset and scale | Image brush clipped to the outline | 1 |
 | Stipple, marker, squiggle | Generated geometry clipped to the outline, seeded so that output is stable | 4 |
 | Plastic | Gradients and highlights approximating the effect | 4 |
@@ -106,9 +106,9 @@ shapes.
 
 | Stroke | Method | Tier |
 |---|---|---|
-| Single: width, colour, 25 dash patterns, three caps, three joins | Kurbo stroke | 1 |
+| Single: width, color, 25 dash patterns, three caps, three joins | Kurbo stroke | 1 |
 | Inner, outer | Stroke at double width, clipped to the inside or the outside of the outline | 2 |
-| Double | Two strokes, or one stroke with the gap drawn over it in the gap colour | 2 |
+| Double | Two strokes, or one stroke with the gap drawn over it in the gap color | 2 |
 | Freehand | Outline perturbed by seeded noise before stroking | 4 |
 | Plastic | Layered strokes with a highlight | 4 |
 
@@ -131,11 +131,11 @@ made in `lower.rs` by an algorithm of our own:
 1. The silhouette is painted with nothing done to it, at a resolution chosen by the blur: two pixels to its standard deviation, never fewer than half a pixel to the point, and for a shadow with no blur as many as were asked for (three to the point on the screen). A shadow is soft, and needs no more pixels than show its softness.
 2. Only how much of each pixel is covered is kept: one number where the renderer keeps four.
 3. That is blurred by three passes of a box, across and then down, each a running sum that costs the same however wide the box. Three boxes of the right widths come within a level or two in 255 of the bell curve a shadow should have.
-4. The shadow's colour is put in, and the bitmap is placed where the silhouette was, moved by the shadow's offset.
+4. The shadow's color is put in, and the bitmap is placed where the silhouette was, moved by the shadow's offset.
 
 Before this the silhouette went through the CPU renderer's drop-shadow filter at three pixels to the point, which was right and slow: nearly all of the time to draw a canvas with shadows was that filter. Measured in the build the owner runs, on the worst canvases of the documents installed with OmniGraffle, the shadows of one canvas took 472, 258 and 130 milliseconds; they now take 14, 4 and 5. About a third of that gain is from compiling the drawing crate optimised in debug builds, and the rest is the algorithm. `diagrand render` to PNG still uses the filter, and a test holds the two kinds of shadow together.
 
-Still to do, if it is ever needed: the exact shadow of a rectangle or a rounded rectangle, which needs no bitmap; keeping a shadow's bitmap from one drawing to the next, since a shape that has only moved casts the same one; and drawing a shadow with no blur as the silhouette itself, in the shadow's colour, which needs a group that is painted as one before it is made translucent.
+Still to do, if it is ever needed: the exact shadow of a rectangle or a rounded rectangle, which needs no bitmap; keeping a shadow's bitmap from one drawing to the next, since a shape that has only moved casts the same one; and drawing a shadow with no blur as the silhouette itself, in the shadow's color, which needs a group that is painted as one before it is made translucent.
 
 ## Lines
 
@@ -155,31 +155,31 @@ In SVG and PDF, text is written as real text with embedded or referenced fonts
 where possible, so that it stays selectable and searchable, with an option to
 convert it to outlines for exact appearance.
 
-## Colour
+## Color
 
-Built: an image inside a document is converted to sRGB from the colour
+Built: an image inside a document is converted to sRGB from the color
 profile embedded in its file (`moxcms`), when it is decoded. Without that, a
-photograph from a phone, which is in a wide or HDR colour space, looks grey
+photograph from a phone, which is in a wide or HDR color space, looks grey
 and washed out.
 
-The colours of fills, gradients, strokes, shadows and the canvas are
+The colors of fills, gradients, strokes, shadows and the canvas are
 converted to sRGB as the display list is built (`color.rs`), from the space
 each names: a profile in the document's `ColorProfiles` through `moxcms`; the
 named spaces (`srgb`, `drgb`, `gg22`, `grgb`, `argb`) by rule; CMYK without a
-profile by the plain rule. Text colours come from the RTF and were converted
-already. **Unconfirmed:** a colour that names no space is taken as Generic
-RGB or generic grey (gamma 1.8), which is what such colours meant in old
-documents. OmniGraffle keeps such a colour as it is when it saves, which fits,
+profile by the plain rule. Text colors come from the RTF and were converted
+already. **Unconfirmed:** a color that names no space is taken as Generic
+RGB or generic grey (gamma 1.8), which is what such colors meant in old
+documents. OmniGraffle keeps such a color as it is when it saves, which fits,
 but no picture of one has been compared. None of the documents installed
 with OmniGraffle has such a fill or stroke.
 
 
-Colours are converted to sRGB for display, using the document's ICC profiles
-where a colour refers to one (`moxcms`). Vello renders in sRGB, and no
-colour-managed output path exists in the stack, so:
+Colors are converted to sRGB for display, using the document's ICC profiles
+where a color refers to one (`moxcms`). Vello renders in sRGB, and no
+color-managed output path exists in the stack, so:
 
-- wide-gamut colours are clipped on screen and in PNG;
-- PDF export could keep the original colour values and attach the profile; it does not yet, and writes the converted ones;
+- wide-gamut colors are clipped on screen and in PNG;
+- PDF export could keep the original color values and attach the profile; it does not yet, and writes the converted ones;
 - the model keeps the original values either way, so nothing is lost on save.
 
 ## Back ends

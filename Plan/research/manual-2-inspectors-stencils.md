@@ -40,7 +40,7 @@ Conventions used here:
 - Conversion fact stated: 2 cm = 56.6929 px, i.e. 1 px = 1 pt = 1/72 inch. (L3253)
 - Commit is on Tab or Return. (L3253)
 - Multiple selection with differing values: the field shows two hyphens `--`. (L3248, L3251)
-- Colour drag and drop: any colour swatch in the Colors window can be dragged onto an object on the canvas or onto an inspector colour control. When dropped on an object the drop target can be the object's fill, stroke, or text (label) colour. (L2885)
+- Color drag and drop: any color swatch in the Colors window can be dragged onto an object on the canvas or onto an inspector color control. When dropped on an object the drop target can be the object's fill, stroke, or text (label) color. (L2885)
 - Rotation dials: click and spin; after clicking, dragging the pointer further from the dial gives finer precision. (L2875)
 - Multi-Touch (preference OmniGraffle > Preferences > Multi-Touch): two-finger rotate gesture rotates the selected object; a blue angle indicator is drawn inside the object and a small popover shows the angle in degrees. (L2878-2882)
 
@@ -57,15 +57,15 @@ Applies to: the inside of selected shapes. The inspector's controls change with 
 | Control | Options / range | Default | Effect |
 |---|---|---|---|
 | Fill Type (pop-up) | "nine fill types": **Solid, Linear Gradient, Radial Gradient, Double Linear Gradient, Double Radial Gradient, Stipple, Marker, Squiggle, Plastic**; plus **No Fill** (a tenth menu entry, for transparency) | NOT STATED | Chooses how the shape interior is painted |
-| Fill Color (colour well + pop-up arrows) | Arrows give one of **12 preset colours**; clicking the well opens the system Colors palette (arbitrary colour, including alpha presumably; alpha NOT STATED here) | NOT STATED | Primary fill colour |
-| Default swatch rows (Solid only) | Larger swatches along the top running black to white through greys; smaller colour swatches underneath | fixed default palette | Click to apply |
-| Color Swatches palette | Click, or drag onto canvas objects or any colour target. Customisable: drag a colour from a colour well (or another colour drag source such as the style well in the bottom toolbar) onto a palette slot. Context menu on a slot: **Restore Default Color** | default palette | Quick colour application; palette is user state, not document state (inferred; NOT STATED where it is stored) |
-| Gradient colour wells | Two or three wells, depending on gradient type ("two or three color wells become available"). Inference: plain Linear/Radial = 2 colours, Double Linear/Double Radial = 3 colours | NOT STATED | Colours blended |
-| Swap button | Between the colour wells, available for Linear Gradient and Radial Gradient | - | Exchanges the two colours |
-| Gradient Midpoint slider | Next to the colour wells; range NOT STATED | NOT STATED | Moves the blend midpoint |
+| Fill Color (color well + pop-up arrows) | Arrows give one of **12 preset colors**; clicking the well opens the system Colors palette (arbitrary color, including alpha presumably; alpha NOT STATED here) | NOT STATED | Primary fill color |
+| Default swatch rows (Solid only) | Larger swatches along the top running black to white through greys; smaller color swatches underneath | fixed default palette | Click to apply |
+| Color Swatches palette | Click, or drag onto canvas objects or any color target. Customisable: drag a color from a color well (or another color drag source such as the style well in the bottom toolbar) onto a palette slot. Context menu on a slot: **Restore Default Color** | default palette | Quick color application; palette is user state, not document state (inferred; NOT STATED where it is stored) |
+| Gradient color wells | Two or three wells, depending on gradient type ("two or three color wells become available"). Inference: plain Linear/Radial = 2 colors, Double Linear/Double Radial = 3 colors | NOT STATED | Colors blended |
+| Swap button | Between the color wells, available for Linear Gradient and Radial Gradient | - | Exchanges the two colors |
+| Gradient Midpoint slider | Next to the color wells; range NOT STATED | NOT STATED | Moves the blend midpoint |
 | Gradient rotation | Degrees field plus circular dial. Active for "one of the Linear Gradient fills" (Linear and Double Linear) | NOT STATED | Angle of the gradient |
 | Blend position (crosshair control) | Active for radial gradients; drag crosshair | NOT STATED | Moves the centre of the radial gradient |
-| Pattern fill | In the Colors window opened from the Fill Color well, the right-hand tab "Pattern Palette" offers patterns | - | A pattern can be used as the fill "colour". The set of patterns is NOT STATED |
+| Pattern fill | In the Colors window opened from the Fill Color well, the right-hand tab "Pattern Palette" offers patterns | - | A pattern can be used as the fill "color". The set of patterns is NOT STATED |
 | **[PRO]** Blending Mode pop-up (also called "Fill Blend Type") | Default **No Effect**. Other modes NOT STATED (not enumerated) | No Effect | How this object's fill blends with objects on the same canvas |
 | **[PRO]** Distortion Effect Type pop-up | **Blur, Pixelate, Magnify** (plus, implicitly, none) | NOT STATED (implicitly none) | Filters what is behind the object, e.g. Magnify over an image acts as a magnifying glass. Effect strength parameters NOT STATED |
 
@@ -80,7 +80,7 @@ Applies to: selected connection lines, and the outline of selected shapes.
 | Control | Options / range | Effect |
 |---|---|---|
 | Stroke type (drop-down) | **No Stroke, Single Stroke, Double Stroke, Freehand Stroke, Plastic Stroke, Inner Stroke, Outer Stroke** | Kind of stroke. Inner/Outer presumably draw wholly inside/outside the path (semantics NOT STATED) |
-| Colour well | any colour | Stroke colour |
+| Color well | any color | Stroke color |
 | Thickness (field, arrow keys) | number; range and unit NOT STATED | Stroke width |
 | Stroke Pattern (pop-up, left) | **25 patterns** "ranging from solid, to dashed, to dotted, and everything in between". Individual dash arrays NOT STATED | Dash pattern. Not available for Plastic Stroke |
 | Corner style (centre segmented control) | **Miter** (sharp), **Round** (soft), **Bevel** (cut-off) | Line join. Not available for Plastic Stroke |
@@ -90,8 +90,8 @@ Plastic Stroke replaces the pattern/join/cap row with:
 
 | Control | Effect |
 |---|---|
-| Stroke colour well | base colour |
-| Highlight colour well | highlight colour |
+| Stroke color well | base color |
+| Highlight color well | highlight color |
 | Highlight angle wheel (left) | "lighting" angle of the highlight |
 | Slider (right) | flatter vs more height |
 
@@ -103,7 +103,7 @@ Defaults for all of the above NOT STATED. Freehand Stroke and Double Stroke para
 |---|---|---|
 | Shadow mode (pop-up) | Four states described (exact menu wording NOT STATED): no shadow; shadow **in front of** objects on the same layer; shadow **behind** objects on the same layer; **inner shadow** | "In front of" mode: the shadow is drawn in normal z-order, so it falls on objects lower in the stack and stacking order matters. "Behind" mode: shadow drawn beneath all objects on the same layer |
 | Blur (field, arrow keys) | number; range/unit NOT STATED | Sharp vs blurry |
-| Colour well | any colour; "partially transparent black tends to work best" | Shadow colour, with alpha |
+| Color well | any color; "partially transparent black tends to work best" | Shadow color, with alpha |
 | Offset (crosshair control plus offset fields) | two numbers (x and y; inferred from "offset fields", plural) | Distance the shadow falls from the object |
 
 Applies to "selected objects" (so shapes and lines; groups NOT STATED).
@@ -146,7 +146,7 @@ Line hop semantics (L3048-3065):
 - AMBIGUOUS: the manual's pronoun use is muddled ("Line 5 hops over Line 3 because it is lower in the stack"). Reading intended: "over" styles draw the hop on the line that is higher in z-order; "under" styles draw it on the line that is lower. Whether a hop is drawn when only one of the two crossing lines has the setting is NOT STATED ("crosses (or is crossed by)" suggests a single line's setting is enough).
 - Z-order is changed with Arrange > Bring to Front (Shift-Command-F), Bring Forward (Option-Command-F), Send to Back (Shift-Command-B), Send Backward (Option-Command-B).
 
-The Stroke inspector (2.2) supplies colour, thickness, dash, join and cap for lines. Line labels: see Geometry (2.9) and Connections (3.1).
+The Stroke inspector (2.2) supplies color, thickness, dash, join and cap for lines. Line labels: see Geometry (2.9) and Connections (3.1).
 
 ### 2.6 Image inspector [STD] (L3073-3155)
 
@@ -183,7 +183,7 @@ Read-only metadata list at the bottom: **Kind** (file type), **Image Size** (ori
 | Font Family (menu) | any installed font; also an entry to open the system Fonts panel | NOT STATED | Font family |
 | Size (field) | point size | NOT STATED | Text size |
 | Typeface (menu) | the faces available in the chosen family (e.g. regular/bold/italic) | - | Face/style |
-| Colour well | any colour | NOT STATED | Text colour |
+| Color well | any color | NOT STATED | Text color |
 | Kerning | number (space between characters); range NOT STATED | - | Kerning |
 | Auto-kern (checkbox) | on/off | **on** | Use the font's automatic kerning |
 | Leading | number (space between lines); range NOT STATED | - | Line spacing |
@@ -275,7 +275,7 @@ Not present in this inspector according to this range: "make same size" and "siz
 - A row of Style Swatches ("chits") summarising the styles of the current selection, left to right: **Summary (All Styles), Fill, Stroke, Image, Shadow, Shape, Font, Text Position**.
 - Drag a swatch onto an object on the canvas to apply that style facet (or all of them for Summary).
 - Swatches can also be dropped on items in the left sidebar's Outline or Layers tabs.
-- Elsewhere called "the style well in the bottom toolbar" and usable as a colour drag source for the swatch palette. (L2921)
+- Elsewhere called "the style well in the bottom toolbar" and usable as a color drag source for the swatch palette. (L2921)
 - Implication: object style must be decomposable into exactly these seven independently copyable facets.
 
 ---
@@ -330,7 +330,7 @@ Objects with an action show an "Action badge"/link badge in Presentation Mode (p
 | Control | Type | Effect |
 |---|---|---|
 | Name field | plain text | Object name. Mentioned at L4102 ("name stencils in the Object Data inspector's Name field"). Used as the stencil name in the Stencil Browser |
-| Notes field (large text area) | **Rich Text** (font styles and colours) | Note text for the object; used as the stencil description. Shown in a help tag (tooltip) when the pointer hovers over the object on the canvas |
+| Notes field (large text area) | **Rich Text** (font styles and colors) | Note text for the object; used as the stencil description. Shown in a help tag (tooltip) when the pointer hovers over the object on the canvas |
 | Custom data table | rows of **Data Key / Data Value** (strings). Add: click the placeholder row or the plus button. Delete: the 'x' button on the row | Arbitrary user key/value pairs; no effect on behaviour. Displayed as optional metadata in the Stencil Browser list view |
 
 All of it is exposed to macOS Spotlight (i.e. should be indexable/searchable). Although editing is PRO, the data model must hold name, note and key/value data for every object.
@@ -395,9 +395,9 @@ Per-canvas settings ("the type of measurement units you'd like to use for the cu
 | Control | Type | Default | Effect |
 |---|---|---|---|
 | Major Grid Spacing | length field | NOT STATED | Size of each major grid square |
-| Major grid colour | colour well | NOT STATED | Colour of major lines |
+| Major grid color | color well | NOT STATED | Color of major lines |
 | Minor Grid Steps | integer field | NOT STATED | Number of minor squares across one major square (major 100 px with 10 steps gives 10 px minor squares) |
-| Minor grid colour | colour well | NOT STATED | Colour of minor lines |
+| Minor grid color | color well | NOT STATED | Color of minor lines |
 | Snap to grid | checkbox | NOT STATED | Objects snap to the grid as they are created or moved (does not move existing objects) |
 | Show grid lines | checkbox | NOT STATED | Shows the minor grid lines |
 | Show major | checkbox (sub-option of Show grid lines) | NOT STATED | Also shows the heavier major grid lines |
@@ -628,7 +628,7 @@ The whole chapter is labelled PRO.
 | Highlight behaviour | **Highlight objects by pointing** (highlight on mouse-over); **Highlight objects by clicking**; **Don't highlight objects** | NOT STATED |
 | Width (slider) | width of the highlight border; range NOT STATED | NOT STATED |
 | Show link badge when highlighted (checkbox) | on/off; applies to objects that have an Action: their Action badge is shown (drawn at the object's upper-right corner in the figure) | **on** |
-| Highlight colour (colour well, under "Highlight Appearance") | any colour, including a dynamic system colour (selectedControlColor) so that it tracks the OS highlight colour | NOT STATED |
+| Highlight color (color well, under "Highlight Appearance") | any color, including a dynamic system color (selectedControlColor) so that it tracks the OS highlight color | NOT STATED |
 
 These are application preferences, not document data.
 
@@ -653,7 +653,7 @@ Consolidated list of what must be stored for these inspectors to work. Items edi
   - RunAutomationAction { plugin, action } (Omni Automation JavaScript plug-in)
   - JumpTo { HighlightObject { canvas, object } | CenterOnPoint { canvas, point } | ZoomToRect { canvas, rect } | PreviousCanvas | NextCanvas | SpecificCanvas { canvas } }
   - ShowHideLayers { list of (layer, Show | Hide | Toggle) } on the current canvas
-- Shadow: mode (None | InFrontOfSameLayerObjects | BehindSameLayerObjects | Inner), blur, colour with alpha, offset (dx, dy).
+- Shadow: mode (None | InFrontOfSameLayerObjects | BehindSameLayerObjects | Inner), blur, color with alpha, offset (dx, dy).
 - Allow connections from lines (bool).
 - Layout rank: Default | Minimum | Maximum | SameRank(group id).
 
@@ -672,8 +672,8 @@ Shape:
 
 Fill:
 - Fill type: None | Solid | LinearGradient | RadialGradient | DoubleLinearGradient | DoubleRadialGradient | Stipple | Marker | Squiggle | Plastic.
-- Fill colour (RGBA) or pattern (from the pattern palette).
-- Gradient colour 2, gradient colour 3 (double gradients).
+- Fill color (RGBA) or pattern (from the pattern palette).
+- Gradient color 2, gradient color 3 (double gradients).
 - Gradient midpoint.
 - Gradient angle (linear types).
 - Gradient centre point (radial types).
@@ -682,9 +682,9 @@ Fill:
 
 Stroke:
 - Stroke type: None | Single | Double | Freehand | Plastic | Inner | Outer.
-- Colour, thickness.
+- Color, thickness.
 - Dash pattern (one of 25 presets), join (Miter | Round | Bevel), cap (Butt | Round | Square).
-- Plastic stroke: highlight colour, highlight angle, height.
+- Plastic stroke: highlight color, highlight angle, height.
 
 Image (optional):
 - Source: embedded data, or link (path/alias) to an external file.
@@ -693,10 +693,10 @@ Image (optional):
 - Offset x, offset y (percentages; natural mode).
 - Zoom / scale x and scale y (not in stretch mode).
 - Mask: the host shape's geometry acts as the mask; the image has its own offset and scale inside it.
-- Derived read-only metadata: kind, pixel size, visible size, DPI, file size, colour space.
+- Derived read-only metadata: kind, pixel size, visible size, DPI, file size, color space.
 
 Text:
-- Rich text content: runs with font family, typeface/face, point size, colour, kerning value, auto-kern flag (default on), leading; horizontal alignment per paragraph (Left | Center | Right | Justify).
+- Rich text content: runs with font family, typeface/face, point size, color, kerning value, auto-kern flag (default on), leading; horizontal alignment per paragraph (Left | Center | Right | Justify).
 - Vertical alignment (Top | Middle | Bottom).
 - Text fit mode: FillShape | Overflow | Clip | ResizeShapeToFit | FollowShapePath.
 - Wrap to shape (bool).
@@ -715,7 +715,7 @@ Connections:
 - Tail arrowhead style and size; head arrowhead style and size (independent). "Reverse" swaps tail and head ends.
 - Corner (curve) radius for orthogonal lines.
 - Line hop style (at least: none, Round hops over, Round hops under; full list not given in this range).
-- Stroke: type, colour, thickness, dash pattern, join, cap (and the plastic parameters).
+- Stroke: type, color, thickness, dash pattern, join, cap (and the plastic parameters).
 - Shadow.
 - Connection flags: allow connections from lines (line-to-line); allow connections to other objects; allow shapes to become labels; route from object centres.
 - Labels: list of label objects (text labels or shapes), each with position along the line (slider value), perpendicular offset (slider value), and orientation: Horizontal | Vertical | Parallel | Perpendicular | Independent | FollowsPath.
@@ -743,7 +743,7 @@ Connections:
 - Background fill: the same fill model as a shape (nine types plus none).
 - Background image: source, sizing mode (ManuallySize | Stretch | Tile), offset from left, offset from top, horizontal size/scale, vertical size/scale, opacity.
 - Units: ruler unit; unit scale (canvas length with unit = represented length with unit, or a pure ratio a:b); enforce canvas scale (bool); ruler origin (x, y).
-- Grid: major spacing, minor steps, major colour, minor colour, snap to grid, show grid lines, show major, grid in front, print grid.
+- Grid: major spacing, minor steps, major color, minor color, snap to grid, show grid lines, show major, grid in front, print grid.
 - Diagram layout: include scope (all objects | connected objects only); layout type (Hierarchical | ForceDirected | Circular | Radial); hierarchical direction, rank separation, object separation; line length and shape repulsion (non-hierarchical); auto layout (bool).
 - Diagram style: chosen style reference; enforce style (bool).
 - Canvas data [PRO]: note and metadata (assume rich-text note plus key/value pairs).
@@ -772,9 +772,9 @@ Very little about layers is stated in this range; only these requirements follow
 
 ### 9.8 Application state (not document data)
 
-- Colour swatch palette (customisable slots with per-slot "restore default").
+- Color swatch palette (customisable slots with per-slot "restore default").
 - Workspaces: the set of saved inspector arrangements, their function-key assignments, pane expansion state, tear-off windows.
-- Preferences: hide inspectors that don't apply; Stencil Browser location; align to first object vs to selection; Multi-Touch gestures; presentation highlight mode, width, colour, link badge.
+- Preferences: hide inspectors that don't apply; Stencil Browser location; align to first object vs to selection; Multi-Touch gestures; presentation highlight mode, width, color, link badge.
 - Stencil library: Stencils folder with subfolders, virtual Miscellaneous folder, Recents set, built-in Shapes set from the application bundle.
 - Stencil Browser view state: view type, background, reverse order, row height, visible metadata, show non-printing layers, list orientation.
 - Geometry inspector X/Y reference point (most likely UI state).

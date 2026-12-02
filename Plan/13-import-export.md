@@ -106,7 +106,7 @@ outline of ours; an ellipse where none is said, as in Graphviz), `color`,
 (inches there, points here, and only where both are given), `style`
 (`filled`, `rounded`, `dashed`, `dotted`, `bold`, `invis`), `arrowhead`,
 `arrowtail` and `dir`; of the graph, `rankdir`, `ranksep`, `nodesep` and
-`label`, which titles the canvas. Colours are `#RRGGBB` or one of some sixty
+`label`, which titles the canvas. Colors are `#RRGGBB` or one of some sixty
 of Graphviz's names. **Whatever else the graph says is listed as not used**,
 with how often, and a line from a node to itself is left out and said to be.
 Not built: `rank`, clusters as groups, `URL`, records, `fontname`, export to

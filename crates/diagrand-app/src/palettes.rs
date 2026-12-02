@@ -1,4 +1,4 @@
-//! The palettes the program has to pick colours from, and which of them
+//! The palettes the program has to pick colors from, and which of them
 //! is in use: the two that come with it, and the user's own, each kept as
 //! a file in a folder of the user's.
 //!
@@ -21,8 +21,8 @@ pub(crate) struct Shown {
     pub names: Vec<String>,
     /// Which is in use.
     pub current: usize,
-    /// The colours of the one in use.
-    pub colours: Vec<[u8; 4]>,
+    /// The colors of the one in use.
+    pub colors: Vec<[u8; 4]>,
     /// Whether the one in use came with the program and has been changed,
     /// so that it can be put back as it came.
     pub restorable: bool,
@@ -189,8 +189,8 @@ impl Palettes {
                 .map(|palette| palette.name.clone())
                 .collect(),
             current: self.current,
-            colours: current
-                .colours
+            colors: current
+                .colors
                 .iter()
                 .map(|swatch| {
                     let [red, green, blue] = swatch.rgb;
@@ -253,14 +253,14 @@ impl Palettes {
         }
     }
 
-    /// Adds a colour to the palette in use, or takes it out if it is
+    /// Adds a color to the palette in use, or takes it out if it is
     /// there. Returns whether it is there now.
     pub(crate) fn toggle(&mut self, rgb: [u8; 3]) -> Result<bool, String> {
         let palette = &mut self.all[self.current];
         let there = if palette.has(rgb) {
             // A palette with nothing in it is no palette.
-            if palette.colours.len() == 1 {
-                return Err("a palette keeps at least one colour".into());
+            if palette.colors.len() == 1 {
+                return Err("a palette keeps at least one color".into());
             }
             palette.remove(rgb);
             false
@@ -337,8 +337,8 @@ mod tests {
         let shown = palettes.shown();
         assert_eq!(shown.names, ["Soft", "Bold"]);
         assert_eq!(shown.current, 0);
-        assert_eq!(shown.colours.len(), 11);
-        assert_eq!(shown.colours[0], [255, 255, 255, 255]);
+        assert_eq!(shown.colors.len(), 11);
+        assert_eq!(shown.colors[0], [255, 255, 255, 255]);
         assert!(!shown.restorable);
         // The same until something changes.
         assert!(Arc::ptr_eq(&shown, &palettes.shown()));
@@ -351,20 +351,20 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_is_added_and_taken_out_and_a_standard_palette_restored() {
+    fn a_color_is_added_and_taken_out_and_a_standard_palette_restored() {
         let mut palettes = Palettes::standard();
         assert_eq!(palettes.toggle([1, 2, 3]), Ok(true));
         let shown = palettes.shown();
-        assert_eq!(shown.colours.len(), 12);
-        assert_eq!(shown.colours[11], [1, 2, 3, 255]);
+        assert_eq!(shown.colors.len(), 12);
+        assert_eq!(shown.colors[11], [1, 2, 3, 255]);
         assert!(shown.restorable, "it came with the program and is changed");
         assert_eq!(palettes.toggle([1, 2, 3]), Ok(false));
         assert!(!palettes.shown().restorable, "and is as it came again");
-        // One of its own colours can go, and comes back with the rest.
+        // One of its own colors can go, and comes back with the rest.
         assert_eq!(palettes.toggle([0, 0, 0]), Ok(false));
-        assert_eq!(palettes.shown().colours.len(), 10);
+        assert_eq!(palettes.shown().colors.len(), 10);
         palettes.restore().unwrap();
-        assert_eq!(palettes.shown().colours.len(), 11);
+        assert_eq!(palettes.shown().colors.len(), 11);
         assert!(!palettes.shown().restorable);
     }
 
@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(palettes.shown().names, ["Soft", "Bold", "Acme"]);
         assert_eq!(palettes.current().name, "Acme");
         assert_eq!(
-            palettes.shown().colours,
+            palettes.shown().colors,
             [[0, 82, 155, 255], [255, 184, 28, 255]]
         );
         assert!(folder.join("Acme.gpl").exists());
@@ -424,7 +424,7 @@ mod tests {
         let shown = again.shown();
         assert_eq!(shown.names, ["Soft", "Bold", "Acme", "Acme dark"]);
         assert_eq!(again.current().name, "Acme dark");
-        assert_eq!(shown.colours.len(), 3);
+        assert_eq!(shown.colors.len(), 3);
         assert!(again.all[1].has([7, 7, 7]), "Bold as it was changed");
         assert_eq!(again.all[0], Palette::standard()[0]);
 
@@ -457,13 +457,13 @@ mod tests {
         assert_eq!(palettes.shown().names, ["Soft", "Bold"]);
         // A file in the folder that is not a palette is passed over.
         assert_eq!(Palettes::at(folder).shown().names, ["Soft", "Bold"]);
-        // The last colour of a palette stays.
+        // The last color of a palette stays.
         let mut palettes = Palettes::standard();
-        for swatch in Palette::standard()[0].colours[1..].to_vec() {
+        for swatch in Palette::standard()[0].colors[1..].to_vec() {
             palettes.toggle(swatch.rgb).unwrap();
         }
         assert!(palettes.toggle([255, 255, 255]).is_err());
-        assert_eq!(palettes.shown().colours.len(), 1);
+        assert_eq!(palettes.shown().colors.len(), 1);
         assert_eq!(file_name("Acme / Brand: 2026"), "Acme _ Brand_ 2026.gpl");
         assert_eq!(file_name("///"), "___.gpl");
         assert_eq!(file_name(""), "palette.gpl");

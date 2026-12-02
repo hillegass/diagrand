@@ -28,7 +28,7 @@ where
 }
 
 impl<State, C, F> MenuBar<State, C, F> {
-    /// The bar in other colours than the toolkit's own dark ones. They are
+    /// The bar in other colors than the toolkit's own dark ones. They are
     /// taken when the bar is made, and are the bar's from then on.
     pub fn colors(mut self, colors: MenuColors) -> Self {
         self.colors = colors;

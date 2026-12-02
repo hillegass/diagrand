@@ -295,7 +295,7 @@ In crates.io 0.4.0 you additionally lose everything added since October 2025: `C
 | **Menu bar, context menu, popup menu** | **Missing** | Tracking issue #1343 (open since 2025-08). |
 | **Popover / general floating panel** | **Missing as a widget** | Subwindow API exists to build on. |
 | **Modal dialog** | **Missing** | Issue #356 "Re-add Dialog feature" open since 2023. |
-| **Colour picker** | **Missing** | The gallery has a demo `horizontal_color_picker.rs`, not a library widget. |
+| **Color picker** | **Missing** | The gallery has a demo `horizontal_color_picker.rs`, not a library widget. |
 | **Toolbar, status bar, dock/panel manager** | **Missing** | Compose from flex + buttons. |
 | **Rich-text editor** | **Missing** | |
 | **Drag-and-drop source/target widgets** | **Missing** | |
@@ -327,7 +327,7 @@ Windowing: Xilem `main` and 0.4.0 both use **winit 0.30** (0.30.13 on `main`). [
 | **Accessibility on Linux** | Supported in principle. `accesskit_winit` is built with the `accesskit_unix` (AT-SPI over D-Bus) and `tokio` features; every widget has `accessibility_role` and `accessibility`; text widgets expose AccessKit text properties (parley#563). [V26] | Levien, 2026-11-21: AccessKit is "basically solved" for most toolkits, but "rich text editing accessibility" is unfinished. A custom canvas is opaque unless you add nodes yourself. A macOS perf issue with accessibility enabled is open (#1863). Quality with Orca on Linux was not tested. [UNK] |
 | **Printing** | **Nothing in the stack.** | Render to PDF (section 5.6) and hand it to the system: the XDG Print portal via `ashpd` 0.14.3 (2026-11-21) [OLD for the Print portal API details], or spawn `lp`/`lpr`, or the `printers` crate 2.3.0 (2026-02). |
 | **Window state persistence** | Nothing built in. `WindowOptions` has `with_initial_inner_size`, `with_initial_position`, min/max size. [V26] | Persist size/maximized yourself. Wayland does not let clients read or set window position [OLD]. |
-| **Theming / dark mode** | One built-in default theme (`masonry/src/theme.rs`). No light/dark pair and no system colour-scheme detection ("there is not light/dark themes or an way to auto detect the system color scheme yet", contributor reply 2026-04-22; maintainer: "we have the beginnings of a style system in place"). Default properties can be replaced at init and swapped at runtime (#1821/#1822); base colour option (#1776). A `WindowTheme` enum exists but is unused. [V26] https://github.com/linebender/xilem/issues/1765 , #1768 | Define your own property sets for light and dark; read the system preference from the XDG Settings portal (`org.freedesktop.appearance color-scheme`) via `ashpd`. winit 0.30 documents `ThemeChanged` as unsupported on X11 and Wayland. [V26] https://docs.rs/winit/0.30.13/winit/event/enum.WindowEvent.html |
+| **Theming / dark mode** | One built-in default theme (`masonry/src/theme.rs`). No light/dark pair and no system color-scheme detection ("there is not light/dark themes or an way to auto detect the system color scheme yet", contributor reply 2026-04-22; maintainer: "we have the beginnings of a style system in place"). Default properties can be replaced at init and swapped at runtime (#1821/#1822); base color option (#1776). A `WindowTheme` enum exists but is unused. [V26] https://github.com/linebender/xilem/issues/1765 , #1768 | Define your own property sets for light and dark; read the system preference from the XDG Settings portal (`org.freedesktop.appearance color-scheme`) via `ashpd`. winit 0.30 documents `ThemeChanged` as unsupported on X11 and Wayland. [V26] https://docs.rs/winit/0.30.13/winit/event/enum.WindowEvent.html |
 | Global default font | Not settable app-wide (issue #1768). | Set per widget, or patch defaults. |
 | Autofocus / programmatic focus from views | Missing in Xilem views (PR #1867 open, 2026-11-26). `request_focus` exists in Masonry. | Custom widget or wait for the PR. |
 
@@ -356,7 +356,7 @@ Verified from `vello_cpu` `RenderContext` method list and changelogs [V26]:
 - Clipping: `push_clip_path`, `push_clip_rect` (non-isolated), `push_clip_layer`.
 - Layers: `push_layer`, `push_opacity_layer`, `push_blend_layer(BlendMode)` (Peniko mix and compose modes), `push_mask_layer` (not in `vello_gpu` yet).
 - Blur and shadows: `fill_blurred_rounded_rect` and `fill_blurred_rounded_rect_in` (cheap analytic box shadows, including inset); filter layers with `FilterPrimitive::{Flood, GaussianBlur (anisotropic since 0.4.0), DropShadow, DropShadowOnly}`; "linear filter chains" unreleased on `main`. Arbitrary-shape drop shadows therefore work through filter layers on `vello_cpu` single-threaded and `vello_gpu`; not in compute `vello`.
-- Text: `glyph_run(font)` builder with fill/stroke glyphs, hinting, variable-font coords, synthetic embolden, colour emoji and bitmap glyphs, through `glifo`.
+- Text: `glyph_run(font)` builder with fill/stroke glyphs, hinting, variable-font coords, synthetic embolden, color emoji and bitmap glyphs, through `glifo`.
 - Transforms: full affine.
 
 Compute `vello` (`vello::Scene`): fill, stroke, `push_layer(blend, alpha, transform, clip)`, `draw_image`, `draw_glyphs`, `draw_blurred_rounded_rect(_in)`; gradients incl. sweep; no general blur/filters. [V26 for the open-issue list; API shape OLD]
@@ -488,13 +488,13 @@ No Rust port of ELK was found. [UNK beyond one search]
 
 **RTF**: `rtf-parser` 0.5.0 (2026-11-09, MIT; parser only); `rtf-parser-tt` 0.7.0 (2026-11-25; fork with code pages and document structure); `rtf-grimoire` 0.2.1 (2023, tokenizer). **No maintained RTF writer was found**; plan to write a small emitter. [V26 versions; UNK whether a writer exists under another name]
 
-**Colour management**: `moxcms` 0.9.2 (2026-11-07; pure Rust ICC, BSD-3/Apache, 78M recent downloads because the `image` ecosystem depends on it) is the default choice; `lcms2` 6.3.0 (2026-11-18; bindings to Little CMS, C dependency); `qcms` 0.3.0 (2024-01, quiet). Linebender `color` does colour-space maths (sRGB, Display P3, Oklab/Oklch, etc.) with no ICC support. Vello renders in sRGB; there is no colour-managed output path. [V26 versions]
+**Color management**: `moxcms` 0.9.2 (2026-11-07; pure Rust ICC, BSD-3/Apache, 78M recent downloads because the `image` ecosystem depends on it) is the default choice; `lcms2` 6.3.0 (2026-11-18; bindings to Little CMS, C dependency); `qcms` 0.3.0 (2024-01, quiet). Linebender `color` does color-space maths (sRGB, Display P3, Oklab/Oklch, etc.) with no ICC support. Vello renders in sRGB; there is no color-managed output path. [V26 versions]
 
 **Images**: `image` 0.25.10 (2026-03-10); `zune-jpeg`, `png` 0.18, `image-webp`; `jxl-oxide` 0.12.6; `tiff` 0.11.3. `tiny-skia` 0.12.0 (2026-02) as an independent CPU rasteriser.
 
 **Undo/redo**: `undo` 0.52.0 (2025-03-08; command-pattern `Record`/`History` tree; quiet but complete). Many editors implement undo as snapshots over persistent data structures (`im`, `rpds`) instead. CRDT documents with built-in undo, if collaboration is ever a goal: `loro` 1.19.1 (2026-11-24), `yrs` 0.28.2 (2026-11-19).
 
-**Desktop glue**: `rfd` 0.18.0, `arboard` 3.7.0, `wl-clipboard-rs` 0.9.5, `smithay-clipboard` 0.7.3, `muda` 0.22.0, `ashpd` 0.14.3 (XDG portals: file chooser, print, settings/colour scheme, open-URI), `softbuffer` 0.4.8, `notify` (file watching).
+**Desktop glue**: `rfd` 0.18.0, `arboard` 3.7.0, `wl-clipboard-rs` 0.9.5, `smithay-clipboard` 0.7.3, `muda` 0.22.0, `ashpd` 0.14.3 (XDG portals: file chooser, print, settings/color scheme, open-URI), `softbuffer` 0.4.8, `notify` (file watching).
 
 **Other toolkits/abstractions around the same renderer**: `anyrender` 0.15.1 / `anyrender_vello` 0.16.1 (2026-11-24; Blitz's canvas-like abstraction; https://github.com/DioxusLabs/blitz , 4.5k stars); `taffy` 0.16.1 (2026-11-30; flexbox/grid layout); `cosmic-text` 0.19.0 (alternative text stack).
 
@@ -536,7 +536,7 @@ No Rust port of ELK was found. [UNK beyond one search]
 - Treat **Kurbo, Peniko, Color, Parley/Fontique, vello_cpu, AccessKit, krilla, usvg/resvg** as dependable foundations with normal 0.x churn.
 - Treat **Masonry (git `main`)** as a capable but moving widget engine, and **Xilem** as a thin, pleasant reactive layer on top. Keep your own code layered so that the document model, geometry, hit testing, text editing, export (PNG/SVG/PDF) and command/undo system have **no dependency on Xilem or Masonry**. Then the toolkit-facing surface is one canvas widget, a shell of panels, and a set of adapters (clipboard, dialogs, menus, shortcuts) behind your own traits.
 - Pin one Xilem commit, vendor or fork if needed, and schedule rebases around upstream milestones (the winit 0.31 switch is the next obvious one).
-- Budget explicitly for building: menu system, context menus, modal dialogs, tabs, tree view, colour picker, shortcut dispatcher, clipboard layer with custom MIME types for X11 and Wayland, drag-and-drop, rich-text editor, SVG writer, PDF writer adapter.
+- Budget explicitly for building: menu system, context menus, modal dialogs, tabs, tree view, color picker, shortcut dispatcher, clipboard layer with custom MIME types for X11 and Wayland, drag-and-drop, rich-text editor, SVG writer, PDF writer adapter.
 
 ---
 

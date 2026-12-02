@@ -111,9 +111,9 @@ rather have used. Those marked *ours to offer* are written to be given
 | **Keyboard shortcuts for the whole window** | `ShortcutsWidget`, at the root, which turns the keys nothing inside wanted into commands. It relies on a key going to the focused widget and then outward. *Ours to offer.* | to check |
 | **Commands as data** | One description of a menu (label, shortcut, enabled, checked) that feeds the in-window bar, the system's menu bar on a Mac and the shortcut table. No toolkit types in it. *Ours to offer.* | to check |
 | **Knowing when the focus comes into part of the window, from Xilem** | `FocusWatch`, a wrapper that reports focus coming inside it or leaving. We need it to know a text field is being typed in, so that single-key shortcuts stand down. A Xilem view has no way to hear this of the widgets inside it. *Ours to offer.* | to check |
-| **An icon from paths** | `Icon` and `Glyph`: a few paths written as SVG path data, scaled to any size and painted in one colour, with a description for accessibility. Masonry shows bitmaps (`Image`) and, in Xilem, SVG through another crate; for the dozen monochrome icons a toolbar needs, paths in one colour that follow the button's state are lighter and sharper. *Ours to offer.* | to check |
+| **An icon from paths** | `Icon` and `Glyph`: a few paths written as SVG path data, scaled to any size and painted in one color, with a description for accessibility. Masonry shows bitmaps (`Image`) and, in Xilem, SVG through another crate; for the dozen monochrome icons a toolbar needs, paths in one color that follow the button's state are lighter and sharper. *Ours to offer.* | to check |
 | **Tooltips that stay while the pointer is on the control** | `Tooltipped`: a wrapper that waits half a second, shows a few words under the control (or over it at the foot of the window), keeps them inside the window, and shows the next control's at once while the pointer moves along a row. Masonry's own `Tooltip` subwindow is only the box, and takes itself down on any movement of the pointer, which suits a tooltip at the pointer but not the words of a button. Two things made ours harder than it need be: a widget cannot ask how big the window is, so the box learns it from the context size it is measured with and then moves itself (`reposition_subwindow` from a deferred change in `layout`); and what is shared between tooltips (that one has just shown) had to go in a thread-local, there being nowhere in the window to keep it. *Ours to offer.* | to check |
-| **A colour picker** | `ColorPicker`: saturation and brightness, hue, opacity, reporting as the pointer moves. *Ours to offer.* | to check |
+| **A color picker** | `ColorPicker`: saturation and brightness, hue, opacity, reporting as the pointer moves. *Ours to offer.* | to check |
 | **Changing a window's size after it is made, from Xilem** | Xilem states a window's size once. We wrap its driver and ask winit ourselves after each thing the driver does. On Linux Xilem also warns, each time a window is asked to change size: "attempted to change inner_size attribute after window creation, this is not supported". | to check |
 | **The system's clipboard for anything but plain text** | Not attempted yet: our clipboard is within the program. | to check |
 | **Modal dialogs and sheets** | For files, the system's, through `rfd`, shown from a worker thread. For our own export sheet, a `zstack` of the window, a veil and the sheet: the veil keeps the pointer off what is under it, but nothing keeps the keys off, so the application has to drop every command itself while the sheet is up. A modal layer that takes the keys as well as the pointer would be the thing. On Linux the question about saving is now a sheet of ours as well: `rfd` asks such a question there by starting zenity, which is often not installed, and then answers Cancel without showing anything. Two smaller points met on the way: a child of a `zstack` is given the whole of the stack to fill, so a sheet meant to be as tall as its contents has to be wrapped in spacers; and `sized_box` can fix a size but cannot say "as large as there is room for", so a veil is a column of a row of a spacer. | to check |
@@ -179,17 +179,17 @@ faults. **Where:** `crates/diagrand-app/src/host.rs`. **State:** to check.
 ### A theme is a table to be copied and altered, widget by widget
 
 To give the window a light look we took `theme::default_property_set()` and
-set again, for each kind of widget, each property that named a dark colour,
+set again, for each kind of widget, each property that named a dark color,
 with its layers for hovered, focused, pressed and disabled. It works, and
 `DefaultProperties` passed to the window (and to the test harness, which is
-what made it possible to look at) is the right mechanism. But the colours
+what made it possible to look at) is the right mechanism. But the colors
 are constants used directly in that function (`ZYNC_800`, `TEXT_COLOR`), so
-there is no saying "the same, with these seven colours"; and the size of
+there is no saying "the same, with these seven colors"; and the size of
 text is not in the table at all (`TEXT_SIZE_NORMAL` is the default of each
 label and field), so making words smaller meant a wrapper of our own round
 every label and button.
 
-**Suggestion:** build the default table from a small struct of colours and
+**Suggestion:** build the default table from a small struct of colors and
 sizes that can be given, with a light one beside the dark; and let the size
 of text be a property like the rest. **Seen at:** Masonry at the pin.
 **Where:** `crates/diagrand-ui-kit/src/theme.rs`; `label` and `text_button`

@@ -1094,7 +1094,7 @@ impl Widget for DiagramWidget {
                 .flat_map(|place| Handle::ALL.map(|handle| handle.place(place)));
             for at in handles.chain(overlay.points.iter().copied()) {
                 // Small white squares with a dark edge, which show on any
-                // colour.
+                // color.
                 let square = Rect::from_center_size(view * at, (HANDLE, HANDLE));
                 painter.fill_rect(square, Color::WHITE);
                 painter
@@ -1402,7 +1402,7 @@ mod tests {
             .collect()
     }
 
-    /// Whether a pixel is the colour selections are drawn in.
+    /// Whether a pixel is the color selections are drawn in.
     fn accented(pixel: [u8; 4]) -> bool {
         // The blue the selection is drawn in, or that blue thinned over
         // the grey of the desk at the edge of a line.
@@ -1976,7 +1976,7 @@ mod tests {
                 .save(std::path::Path::new(&directory).join("canvas-line-selected.png"))
                 .unwrap();
         }
-        // The line itself is in the colour of a selection.
+        // The line itself is in the color of a selection.
         assert!(accented(
             picture.get_pixel(on_line.x as u32, on_line.y as u32).0
         ));
@@ -2072,7 +2072,7 @@ mod tests {
         harness.edit_root_widget(|widget| (widget.widget.zoom, widget.widget.view()))
     }
 
-    /// The colour the window shows where a point of the canvas is.
+    /// The color the window shows where a point of the canvas is.
     fn seen(harness: &mut TestHarness<DiagramWidget>, on_canvas: Point) -> [u8; 4] {
         let (_, view) = view_of(harness);
         let at = view * on_canvas;
@@ -2255,7 +2255,7 @@ mod tests {
         assert_ne!(with.get_pixel(5, 200).0, DESK);
         assert_eq!(with.get_pixel(395, 395).0, DESK);
         assert_eq!(seen(&mut harness, START_AT), START);
-        // Somewhere along the top there is a mark: not all one colour.
+        // Somewhere along the top there is a mark: not all one color.
         let top: std::collections::HashSet<[u8; 4]> = (RULER as u32 + 1..400)
             .map(|x| with.get_pixel(x, RULER as u32 - 3).0)
             .collect();

@@ -72,12 +72,12 @@ Nine things were learned:
 | **Modal dialogs and sheets** | No | In-window overlay with a scrim. Native file dialogs through `rfd`. |
 | **Tabs** | No | Build: tab bar plus `IndexedStack`. |
 | **Tree view** | No | Build, for the Layers and Outline tabs. |
-| **Colour well and colour picker** | No | Build. |
+| **Color well and color picker** | No | Build. |
 | **Popover** | No | Build on subwindows, for the shape picker and stencil browser. |
 | **Clipboard beyond plain text** | No, and no clipboard at all on Wayland without XWayland | Own clipboard layer, built when Xilem has moved to winit 0.31 and not before ([15-platforms.md](15-platforms.md)). Until then the program's own clip, between its windows. |
 | **Drag and drop between widgets and from other apps** | No | In-app drag sessions are ours. External drops need a `masonry_winit` patch or winit 0.31. |
 | **Custom cursor images** | Named system cursors only | Draw tool cursors in the canvas and hide the system cursor. |
-| **Light and dark themes** | One default theme | Two property sets of our own, chosen from the desktop's colour-scheme setting. |
+| **Light and dark themes** | One default theme | Two property sets of our own, chosen from the desktop's color-scheme setting. |
 
 ## `diagrand-masonry-extras` and `diagrand-ui-kit`
 
@@ -104,7 +104,7 @@ part moves down.
 | `Shortcuts` (root widget) | Accelerators | *Built.* Keys with and without the primary modifier. Text fields take keys first when focused. Remappable shortcut sets are to do. |
 | `Tabs` | Sidebar and inspector tabs | |
 | `Tree` | Layers and Outline tabs | Disclosure, inline rename, multi-select, drag to reorder and re-parent, per-row accessory buttons. |
-| `ColorWell`, `ColorPicker` | Every colour control | Swatches, sliders, hex entry, opacity. Accepts dropped colours. |
+| `ColorWell`, `ColorPicker` | Every color control | Swatches, sliders, hex entry, opacity. Accepts dropped colors. |
 | `NumberField` | Every measurement | Stepper, arrow-key nudge, and expression input with units, such as `(2in+2cm)*25`. |
 | `PopupButton`, `SegmentedControl` | Inspector controls | |
 | `Popover` | Shape picker, stencil browser | Anchored placement and dismissal. |
@@ -146,19 +146,19 @@ What the screenshots show, and where we stand:
 
 | Part | OmniGraffle | Diagrand |
 |---|---|---|
-| Colours | White toolbar, panels of pale grey (`#F6F6F6`), a mid-grey desk (`#BFBFBF`), dark text, one blue | *Done*: `diagrand_ui_kit::theme`, sampled from the screenshot |
+| Colors | White toolbar, panels of pale grey (`#F6F6F6`), a mid-grey desk (`#BFBFBF`), dark text, one blue | *Done*: `diagrand_ui_kit::theme`, sampled from the screenshot |
 | Density | Text of 13 points, small controls set close | *Done*: every label and button goes through `rows.rs` |
 | Toolbar | Sidebar switch at the left; a palette of tools as icons, the one in hand dark; front, back, lock, group; stencils and inspector switches at the right | *Done* for what we have: icons of our own drawing (`crates/diagrand-app/src/icons.rs`) for the two switches, the four tools, front, back and group, and along the bottom for zooming, each with a few words that show when the pointer rests on it. No style well |
 | Bottom bar | A search field; "1 of 41 objects selected"; zoom out, a percentage, zoom in, Fit in Window; the style tray under the inspector | *Done* but for the search field and the style tray |
 | Selection | Small white squares with a dark edge | *Done* |
 | Left sidebar | Tabs as icons (layers, guides, outline, selection); canvases as rows with a thumbnail and a disclosure triangle; layers under them with a pencil for the one in hand and eye, printer and lock toggles | *Done* as one list: canvases as rows, and under the one showing its layers, each with a pencil if it is in hand, a small picture, and eye, printer and lock marks to press. No tabs (there is only the one list), no picture of each canvas, no objects under a layer, no search |
-| Inspector | Tabs as icons (Object, Properties, Canvas, Document); titled sections that fold, each with a drag handle; pop-up menus, colour wells, steppers, segmented controls | *Done* in its arrangement: two tabs as icons (Object, Canvas), and sections that fold, in OmniGraffle's order: Fill, Stroke, Shadow, Shape, Line, Font, Text Position, Geometry. The controls are still buttons in rows where OmniGraffle has pop-up menus and colour wells; no Properties or Document tab, no Image section, no style tray |
+| Inspector | Tabs as icons (Object, Properties, Canvas, Document); titled sections that fold, each with a drag handle; pop-up menus, color wells, steppers, segmented controls | *Done* in its arrangement: two tabs as icons (Object, Canvas), and sections that fold, in OmniGraffle's order: Fill, Stroke, Shadow, Shape, Line, Font, Text Position, Geometry. The controls are still buttons in rows where OmniGraffle has pop-up menus and color wells; no Properties or Document tab, no Image section, no style tray |
 | Canvas inspector | Canvas Size (fixed, flexible, infinite), Canvas Fill, Background Image, Units, Grid, Diagram Layout and Style with **Lay Out Now** | *Done*: Canvas Size with its width and height, Grid (spacing, snapping, lines), and Diagram Layout with its direction, its two gaps and Lay Out Now. Not built: Canvas Fill, Background Image, Units, the other layouts, auto layout |
 | Export | A sheet: formats as tabs across the top, options at the left (transparent background, area, resolution, sizes), a preview with its size at the right | *Done*: a sheet over a veil, with PNG, SVG and PDF across the top; at the left transparent background, the area (the canvas showing or the whole document), whether layers marked not to print are drawn, for a PDF of the whole document its paging (one file of many pages, or a file to each canvas), and for a bitmap the resolution in pixels per inch; at the right a preview with the file's name, the picture's size and the file's, and when the whole document is exported the means to turn through its canvases. A canvas to a file goes into a folder that is named in the dialog. Not there: export of what is selected, several sizes at once with a suffix to each name, artboards |
 
 The steps, in order: (1) theme and density, *done*; (2) the toolbar's
 icons, *done*: `Icon` in `diagrand-masonry-extras` paints a `Glyph` of a few
-paths in one colour, and the drawings are ours, thirteen so far;
+paths in one color, and the drawings are ours, thirteen so far;
 (3) the inspector's folding sections, its tabs and the Canvas tab, *done*;
 (4) the sidebar as a list with toggles, *done*; and the export sheet, *done*.
 

@@ -1,9 +1,9 @@
-//! Choosing a colour by pointing at it.
+//! Choosing a color by pointing at it.
 //!
 //! A square of every tint and shade of one hue, with a strip under it to
-//! choose the hue and another for how much of the colour shows. The colour
+//! choose the hue and another for how much of the color shows. The color
 //! is held as hue, saturation and brightness, so that dragging through
-//! black or grey, where every hue is the same colour, does not lose the
+//! black or grey, where every hue is the same color, does not lose the
 //! hue.
 
 use masonry::accesskit::{Node, Role};
@@ -25,12 +25,12 @@ const GAP: f64 = 6.0;
 /// How wide the picker is when nothing says.
 const WIDTH: f64 = 200.0;
 
-/// Reported while a colour is being chosen and when it has been.
+/// Reported while a color is being chosen and when it has been.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Picked {
-    /// Red, green, blue and how much of the colour shows.
+    /// Red, green, blue and how much of the color shows.
     pub rgba: [u8; 4],
-    /// Whether the pointer has been let go: until then the colour is only
+    /// Whether the pointer has been let go: until then the color is only
     /// being tried.
     pub done: bool,
 }
@@ -43,7 +43,7 @@ enum Part {
     Alpha,
 }
 
-/// A colour picker: a square of saturation and brightness, a strip of
+/// A color picker: a square of saturation and brightness, a strip of
 /// hues and a strip of how much shows.
 pub struct ColorPicker {
     /// The hue in degrees, from 0 to 360, and the rest from 0 to 1.
@@ -55,7 +55,7 @@ pub struct ColorPicker {
     held: Option<Part>,
 }
 
-/// The colour of a hue, a saturation and a brightness.
+/// The color of a hue, a saturation and a brightness.
 fn to_rgb(hue: f64, saturation: f64, brightness: f64) -> [u8; 3] {
     let sixth = (hue.rem_euclid(360.0)) / 60.0;
     let chroma = brightness * saturation;
@@ -72,7 +72,7 @@ fn to_rgb(hue: f64, saturation: f64, brightness: f64) -> [u8; 3] {
     [red, green, blue].map(|part| ((part + lift) * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
-/// The hue, saturation and brightness of a colour. A grey has no hue of
+/// The hue, saturation and brightness of a color. A grey has no hue of
 /// its own and is given 0.
 fn from_rgb([red, green, blue]: [u8; 3]) -> (f64, f64, f64) {
     let [red, green, blue] = [red, green, blue].map(|part| f64::from(part) / 255.0);
@@ -105,14 +105,14 @@ impl ColorPicker {
         }
     }
 
-    /// The colour chosen.
+    /// The color chosen.
     pub fn rgba(&self) -> [u8; 4] {
         let [red, green, blue] = to_rgb(self.hue, self.saturation, self.brightness);
         [red, green, blue, (self.alpha * 255.0).round() as u8]
     }
 
-    /// Shows another colour. If it is the colour showing already, nothing
-    /// changes: in particular the hue is kept, where the colour is a grey
+    /// Shows another color. If it is the color showing already, nothing
+    /// changes: in particular the hue is kept, where the color is a grey
     /// and could be of any hue.
     pub fn set_color(this: &mut WidgetMut<'_, Self>, rgba: [u8; 4]) {
         if this.widget.rgba() == rgba {
@@ -135,7 +135,7 @@ impl ColorPicker {
         Rect::new(0.0, top, self.size.width, top + STRIP)
     }
 
-    /// Takes the colour at a point of the part that is held.
+    /// Takes the color at a point of the part that is held.
     fn take(&mut self, part: Part, at: Point) {
         let across = if self.size.width > 0.0 {
             (at.x / self.size.width).clamp(0.0, 1.0)
@@ -262,7 +262,7 @@ impl Widget for ColorPicker {
             &Gradient::new_linear((0.0, 0.0), (width, 0.0)).with_stops(round),
         );
 
-        // How much shows: from none of the colour, over grey, to all.
+        // How much shows: from none of the color, over grey, to all.
         let shows = self.strip(1);
         let [red, green, blue, _] = self.rgba();
         let whole = Color::from_rgb8(red, green, blue);
@@ -272,7 +272,7 @@ impl Widget for ColorPicker {
             &Gradient::new_linear((0.0, 0.0), (width, 0.0)).with_stops([clear(whole), whole]),
         );
 
-        // Where the colour is in each: a ring in the square, a bar on
+        // Where the color is in each: a ring in the square, a bar on
         // each strip, in white edged with black so as to show on anything.
         let spot = Point::new(self.saturation * width, (1.0 - self.brightness) * SQUARE);
         for (radius, color) in [(5.5, Color::BLACK), (4.5, Color::WHITE)] {
@@ -313,7 +313,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn colours_survive_being_taken_apart_and_put_together() {
+    fn colors_survive_being_taken_apart_and_put_together() {
         for rgb in [
             [0, 0, 0],
             [255, 255, 255],
@@ -333,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_is_chosen_by_pointing() {
+    fn a_color_is_chosen_by_pointing() {
         let widget = ColorPicker::new([255, 0, 0, 255]);
         let mut harness = TestHarness::create_with(
             DefaultProperties::default(),
@@ -374,7 +374,7 @@ mod tests {
             ]
         );
         // Black has no hue, but the picker has not forgotten red: back
-        // at the top right corner it is red again. Told that the colour
+        // at the top right corner it is red again. Told that the color
         // is black, which it is, it keeps the hue too.
         harness.edit_root_widget(|mut widget| ColorPicker::set_color(&mut widget, black));
         harness.mouse_move(Point::new(150.0, 10.0));
@@ -399,7 +399,7 @@ mod tests {
         harness.mouse_move(Point::new(10.0, 10.0));
         assert_eq!(picked(&mut harness), []);
 
-        // Given another colour, it shows that one.
+        // Given another color, it shows that one.
         harness.edit_root_widget(|mut widget| {
             ColorPicker::set_color(&mut widget, [0, 0, 255, 255]);
             assert_eq!(widget.widget.rgba(), [0, 0, 255, 255]);

@@ -33,7 +33,7 @@ which side of that rule it is on.
 | A long word in a shape that follows its outline | Where text follows a circle or a triangle, Diagrand moves a word that does not fit down to where the shape is wide enough. In a plain text area it breaks the word, as OmniGraffle does. | Done |
 | An edit changes only its own keys | A document Diagrand edits differs from the original only where it was edited, so a diff of two versions shows the edit. OmniGraffle rewrites the whole file. | Done |
 | Deleting a shape takes its lines | OmniGraffle leaves a line that was attached to a deleted shape where it was, joined to nothing. Diagrand deletes it with the shape (the owner's rule, 1 December 2026), in the window and in `diagrand delete`; `--keep-lines` gives the other behaviour. One undo brings everything back. | Done |
-| Palettes to keep to | A named set of colours, picked from in the inspector: two that come with the program (`Soft`, `Bold`) and any number of the user's, each a GIMP palette file that other programs read and write, so a company's colours are loaded once and offered in every document. OmniGraffle leans on the Mac's colour panel and its lists, which are the machine's and no use on Linux. | Done |
+| Palettes to keep to | A named set of colors, picked from in the inspector: two that come with the program (`Soft`, `Bold`) and any number of the user's, each a GIMP palette file that other programs read and write, so a company's colors are loaded once and offered in every document. OmniGraffle leans on the Mac's color panel and its lists, which are the machine's and no use on Linux. | Done |
 | Open source | MIT. | Done |
 
 ## 2. Better without breaking anything
@@ -87,7 +87,7 @@ and then believes what it saved:
 - **A line's route** (`LogicalPath`). Diagrand keeps a three-way state for it (`RouteState`: as read, forgotten, computed), trusts a stored route only if nothing has changed, and writes a fresh one for every line it aims again. The last is needed because OmniGraffle, given a line with no route, makes a rough one, places the labels along it and leaves them there, off the line.
 - **A label's bounds.** Trusted only when the label's line has a stored route; otherwise worked out. `check` has a rule (`stray-label`) solely to notice when the stored bounds are wrong, which they are in documents OmniGraffle itself saved.
 - **The stored end of an attached line**: the middle of the shape or the magnet, which the attachment already says (`arrange::aim_of`).
-- **Text as drawn** (`RTFD`), **a colour as an archived object** (`archive`), **the preview**. Each is dropped when what it was made from changes.
+- **Text as drawn** (`RTFD`), **a color as an archived object** (`archive`), **the preview**. Each is dropped when what it was made from changes.
 
 In a format of our own none of these would be stored, and `RouteState`, the
 trust rules, `settle`'s forget-then-set and the stale-cache rules would go.
@@ -99,12 +99,12 @@ lines routed by older builds of OmniGraffle would move a little. **Break**
 
 ### 3.3 RTF as the form of text (`rtf.rs`, 1,530 lines; `rtf_write.rs`, 240)
 
-Text is stored as Cocoa RTF. Reading it means font tables, colour tables,
+Text is stored as Cocoa RTF. Reading it means font tables, color tables,
 character sets (non-Latin text is written as bytes in the character set of the
 current font, decoded through `encoding_rs`), and escapes that a careless tool
 turns into other characters. Writing it is so far done only for text in one
 style: setting any text property rewrites the whole text in that style
-(`retext`), so a shape with mixed styles loses the mix when its colour is set
+(`retext`), so a shape with mixed styles loses the mix when its color is set
 by command.
 
 *What would be better:* keep attributed text as the model's own type (it
@@ -129,16 +129,16 @@ own size) with an offset in points. Fit and fill can be had now by computing a
 scale and an offset when the image is set. **Free** for that; **Format** to
 store the choice itself.
 
-### 3.5 Colour
+### 3.5 Color
 
-A colour may name a colour space, embed an ICC profile, or name nothing; it may
+A color may name a color space, embed an ICC profile, or name nothing; it may
 also carry an archived Cocoa object that says the same thing again. Diagrand
-converts through `moxcms` as it draws, guesses Generic RGB for a colour that
+converts through `moxcms` as it draws, guesses Generic RGB for a color that
 names no space (unconfirmed), and recognises a default only in one spelling
 because OmniGraffle does. About 700 lines across the model and the renderer.
 
 *What would be better:* sRGB and Display P3 by name, and nothing else, for
-colours Diagrand makes. That is already what it writes. The reading side has
+colors Diagrand makes. That is already what it writes. The reading side has
 to stay as long as OmniGraffle's documents are read.
 
 ### 3.6 Text that follows an outline (`render/text.rs`, `layout_in`)

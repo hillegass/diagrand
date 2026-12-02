@@ -158,7 +158,7 @@ impl App {
             PaletteDo::Choose(index) => self.palettes.choose(index).map(|()| None),
             PaletteDo::Restore => self.palettes.restore().map(|()| None),
             PaletteDo::Keep(name) => {
-                let Some([red, green, blue, _]) = self.win(id).and_then(|win| win.colour_now(name))
+                let Some([red, green, blue, _]) = self.win(id).and_then(|win| win.color_now(name))
                 else {
                     return;
                 };

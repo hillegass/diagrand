@@ -25,7 +25,7 @@ const EDGE: f64 = 8.0;
 /// How wide the name at the start of a row is.
 const NAMED: f64 = 56.0;
 
-/// How many squares of colour go across a row.
+/// How many squares of color go across a row.
 pub(crate) const SQUARES_ACROSS: usize = 11;
 
 /// How big words are in the window: smaller than the toolkit has them,
@@ -304,27 +304,38 @@ pub(crate) fn choice(
     sharing(buttons)
 }
 
-/// Squares of colour to pick one from for a property, so many to a row.
+/// Squares of color to pick one from for a property, so many to a row.
 pub(crate) fn squares(
     id: WindowId,
     name: &'static str,
-    colours: &[[u8; 4]],
+    colors: &[[u8; 4]],
 ) -> impl WidgetView<App> + use<> {
-    let rows: Vec<_> = colours
+    let rows: Vec<_> = colors
         .chunks(SQUARES_ACROSS)
         .map(|across| {
             let squares: Vec<_> = across
                 .iter()
                 .map(|&[red, green, blue, alpha]| {
-                    sized_box(
-                        text_button(String::new(), move |app: &mut App| {
-                            let colour = Setting::Color([red, green, blue, alpha]);
-                            app.run(id, Command::Set(name, colour));
-                        })
-                        .background_color(xilem::Color::from_rgba8(red, green, blue, alpha)),
+                    // What the color is called, for whoever cannot tell
+                    // colors apart (the owner's wish, 2 December 2026),
+                    // and exactly, as it would be typed.
+                    let says = format!(
+                        "{} (#{red:02X}{green:02X}{blue:02X})",
+                        diagrand_engine::palette::color_name([red, green, blue])
+                    );
+                    tooltip(
+                        sized_box(
+                            text_button(String::new(), move |app: &mut App| {
+                                let color = Setting::Color([red, green, blue, alpha]);
+                                app.run(id, Command::Set(name, color));
+                            })
+                            .background_color(xilem::Color::from_rgba8(red, green, blue, alpha)),
+                        )
+                        .fixed_width(Length::const_px(SWATCH))
+                        .fixed_height(Length::const_px(SWATCH)),
+                        says,
                     )
-                    .fixed_width(Length::const_px(SWATCH))
-                    .fixed_height(Length::const_px(SWATCH))
+                    .colors(TooltipColors::LIGHT)
                 })
                 .collect();
             flex_row(squares).gap(Length::const_px(3.0))

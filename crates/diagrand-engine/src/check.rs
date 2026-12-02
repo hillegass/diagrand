@@ -82,7 +82,7 @@ pub static CHECKS: &[Check] = &[
     )),
     warning(
         "low-contrast",
-        "Text is too nearly the colour of what is behind it to be read.",
+        "Text is too nearly the color of what is behind it to be read.",
     ),
     warning(
         "overlap",
@@ -1584,9 +1584,9 @@ fn small_text(scene: &Scene<'_>, all: &mut Vec<Finding>) {
     }
 }
 
-/// A colour written `#RRGGBB` or `#RRGGBBAA`, as red, green, blue and how
+/// A color written `#RRGGBB` or `#RRGGBBAA`, as red, green, blue and how
 /// much of it shows, each from 0 to 1.
-fn colour(written: &str) -> Option<[f64; 4]> {
+fn color(written: &str) -> Option<[f64; 4]> {
     let digits = written.strip_prefix('#')?;
     let part = |at: usize| {
         let pair = digits.get(at..at + 2)?;
@@ -1599,16 +1599,16 @@ fn colour(written: &str) -> Option<[f64; 4]> {
     }
 }
 
-/// One colour laid over another that shows all of itself.
+/// One color laid over another that shows all of itself.
 fn over(top: [f64; 4], under: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|part| top[part] * top[3] + under[part] * (1.0 - top[3]))
 }
 
-/// How unlike two colours are in lightness, from 1 (the same) to 21
+/// How unlike two colors are in lightness, from 1 (the same) to 21
 /// (black on white): the measure the Web's accessibility guidelines use.
 fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let light = |colour: [f64; 3]| {
-        let linear = colour.map(|part| {
+    let light = |color: [f64; 3]| {
+        let linear = color.map(|part| {
             if part <= 0.04045 {
                 part / 12.92
             } else {
@@ -1628,26 +1628,26 @@ const LEAST_CONTRAST: f64 = 1.6;
 
 fn low_contrast(scene: &Scene<'_>, all: &mut Vec<Finding>) {
     let mut found = Found::new("low-contrast", all);
-    // What is behind everything: the canvas's own colour, or white.
+    // What is behind everything: the canvas's own color, or white.
     let paper = scene
         .canvas
         .background
         .as_deref()
         .filter(|background| background.style.fill.draws)
-        .and_then(|background| colour(&read(background, "fill.color")?))
+        .and_then(|background| color(&read(background, "fill.color")?))
         .map_or([1.0, 1.0, 1.0], |fill| over(fill, [1.0, 1.0, 1.0]));
     let labels = scene.labels.iter().map(|label| label.graphic);
     for graphic in scene.solids.iter().map(|solid| solid.graphic).chain(labels) {
         if read(graphic, "text").is_none_or(|text| text.trim().is_empty()) {
             continue;
         }
-        let Some(ink) = read(graphic, "text.color").and_then(|written| colour(&written)) else {
+        let Some(ink) = read(graphic, "text.color").and_then(|written| color(&written)) else {
             continue;
         };
         // Behind the text: the shape's fill over the paper, or the paper.
-        // A fill that shades from one colour to another is taken at the
+        // A fill that shades from one color to another is taken at the
         // mean of the two.
-        let fill = |name: &str| read(graphic, name).and_then(|written| colour(&written));
+        let fill = |name: &str| read(graphic, name).and_then(|written| color(&written));
         let behind = match read(graphic, "fill").as_deref() {
             Some("solid") => fill("fill.color").map(|fill| over(fill, paper)),
             Some("linear" | "radial") => match (fill("fill.color"), fill("fill.color2")) {
@@ -1674,7 +1674,7 @@ fn low_contrast(scene: &Scene<'_>, all: &mut Vec<Finding>) {
         found.add(
             vec![graphic.id],
             format!(
-                "the text of #{} is nearly the colour of what is behind it (a contrast of {} \
+                "the text of #{} is nearly the color of what is behind it (a contrast of {} \
                  to 1)",
                 graphic.id,
                 number(ratio)
@@ -1712,7 +1712,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn colours_are_compared_as_the_eye_compares_them() {
+    fn colors_are_compared_as_the_eye_compares_them() {
         let (black, white) = ([0.0; 3], [1.0; 3]);
         assert!((contrast(black, white) - 21.0).abs() < 0.01);
         assert!((contrast(white, white) - 1.0).abs() < 1e-9);
@@ -1721,14 +1721,14 @@ mod tests {
         let grey = |level: u8| [f64::from(level) / 255.0; 3];
         assert!(contrast(grey(0xE6), white) < LEAST_CONTRAST);
         assert!(contrast(grey(0x99), white) > LEAST_CONTRAST);
-        // Yellow on white is poor though it is a strong colour; blue is not.
+        // Yellow on white is poor though it is a strong color; blue is not.
         assert!(contrast([1.0, 1.0, 0.0], white) < LEAST_CONTRAST);
         assert!(contrast([0.0, 0.0, 1.0], white) > 8.0);
 
-        assert_eq!(colour("#FF0080"), Some([1.0, 0.0, 128.0 / 255.0, 1.0]));
-        assert_eq!(colour("#00000080").map(|c| c[3]), Some(128.0 / 255.0));
-        assert_eq!(colour("FF0080"), None);
-        assert_eq!(colour("#FFF"), None);
+        assert_eq!(color("#FF0080"), Some([1.0, 0.0, 128.0 / 255.0, 1.0]));
+        assert_eq!(color("#00000080").map(|c| c[3]), Some(128.0 / 255.0));
+        assert_eq!(color("FF0080"), None);
+        assert_eq!(color("#FFF"), None);
         // Half of black over white is mid grey; all of it is black.
         assert_eq!(over([0.0, 0.0, 0.0, 0.5], white), [0.5; 3]);
         assert_eq!(over([0.0, 0.0, 0.0, 1.0], white), black);

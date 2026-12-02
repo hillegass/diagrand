@@ -3,7 +3,7 @@
 //! This is Diagrand's own model of the text in a shape, independent of RTF
 //! (which is how documents store it) and of Parley (which lays it out). It
 //! keeps what the document said: a font is the PostScript name the font table
-//! gave, a colour stays in its own colour space, and an attribute the document
+//! gave, a color stays in its own color space, and an attribute the document
 //! left unstated stays unstated, for whoever lays the text out to supply.
 
 use std::ops::Range;
@@ -55,7 +55,7 @@ pub struct CharacterAttributes {
     pub font: Option<String>,
     /// The size in points. `None` where the document states none.
     pub size: Option<f64>,
-    /// The colour. `None` is the default colour, which is not the text's to
+    /// The color. `None` is the default color, which is not the text's to
     /// know: the shape supplies it.
     pub color: Option<Color>,
     /// Bold asked for on top of whatever the font's name says.
@@ -127,8 +127,8 @@ pub enum LineHeight {
     Exactly(f64),
 }
 
-/// A colour as the document gives it: components from 0 to 1 in a named
-/// colour space. Nothing is converted on reading; [`Color::to_srgb`] converts
+/// A color as the document gives it: components from 0 to 1 in a named
+/// color space. Nothing is converted on reading; [`Color::to_srgb`] converts
 /// for drawing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
@@ -139,7 +139,7 @@ pub struct Color {
     pub space: ColorSpace,
 }
 
-/// The colour spaces Cocoa names in RTF.
+/// The color spaces Cocoa names in RTF.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorSpace {
     Srgb,
@@ -148,15 +148,15 @@ pub enum ColorSpace {
     DisplayP3,
     /// Generic grey with a gamma of 2.2. Red, green and blue are equal.
     GenericGray,
-    /// The colour comes from the classic colour table alone, which names no
+    /// The color comes from the classic color table alone, which names no
     /// space. Cocoa writes that table in Generic RGB, so that is how
     /// [`Color::to_srgb`] takes it.
     Classic,
 }
 
 impl Color {
-    /// The colour in sRGB, as straight (not premultiplied) red, green, blue
-    /// and alpha from 0 to 1. Colours outside the sRGB gamut are clipped.
+    /// The color in sRGB, as straight (not premultiplied) red, green, blue
+    /// and alpha from 0 to 1. Colors outside the sRGB gamut are clipped.
     ///
     /// The matrices are derived from the ICC profiles that define the spaces
     /// (Generic RGB Profile, Display P3 and sRGB), whose primaries are all
@@ -202,7 +202,7 @@ impl Color {
     }
 }
 
-/// Converts a colour to sRGB: undoes the transfer curve of its own space,
+/// Converts a color to sRGB: undoes the transfer curve of its own space,
 /// applies the matrix that takes its linear light to sRGB's, and applies the
 /// sRGB curve.
 fn convert(rgb: [f64; 3], decode: impl Fn(f64) -> f64, matrix: [[f64; 3]; 3]) -> [f64; 3] {
@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn generic_rgb_is_converted_as_cocoa_pairs_it() {
-        // Cocoa writes each colour twice: in its own space, and in Generic
+        // Cocoa writes each color twice: in its own space, and in Generic
         // RGB in the classic table. For the sRGB grey 0.4 the classic table
         // says 83 of 255, so that must convert back to 0.4.
         let classic = color(

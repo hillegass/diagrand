@@ -191,8 +191,8 @@ impl Document {
         fields.finish()
     }
 
-    /// The ICC colour profiles the document carries, each with the name a
-    /// colour uses for it in its `space`. They are not part of the model:
+    /// The ICC color profiles the document carries, each with the name a
+    /// color uses for it in its `space`. They are not part of the model:
     /// they are written back as they were read.
     pub fn color_profiles(&self) -> Vec<(&str, &[u8])> {
         let Source::Read { rest, .. } = &self.source else {
@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_the_colour_profiles_a_document_carries() {
+    fn lists_the_color_profiles_a_document_carries() {
         let original = document(vec![shape(2)]);
         let none = Document::from_plist(&original).unwrap().document;
         assert!(none.color_profiles().is_empty());

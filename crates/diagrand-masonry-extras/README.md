@@ -10,8 +10,8 @@ that they could be given to the Masonry project if it wants them.
 |---|---|
 | `command` | Commands, menus and keyboard shortcuts as plain data. No toolkit types. |
 | `shortcuts` | `ShortcutsWidget`: wraps the contents of a window and turns the keys nothing else wanted into commands. |
-| `color_picker` | `ColorPicker`: a square of saturation and brightness with a strip of hues and a strip of opacity. It reports each colour passed over while the pointer is held, and the one it is let go at, and keeps its hue through black and grey. |
-| `icon` | `Icon` and `Glyph`: a small picture of a few paths, written as SVG path data on a square grid, painted in one colour at any size, and saying in words what it is. |
+| `color_picker` | `ColorPicker`: a square of saturation and brightness with a strip of hues and a strip of opacity. It reports each color passed over while the pointer is held, and the one it is let go at, and keeps its hue through black and grey. |
+| `icon` | `Icon` and `Glyph`: a small picture of a few paths, written as SVG path data on a square grid, painted in one color at any size, and saying in words what it is. |
 | `tooltip` | `Tooltipped`: wraps a widget and shows a few words beside it when the pointer has rested there, in a subwindow kept inside the window; the next control's words show at once while the pointer moves from one to another. |
 | `focus_watch` | `FocusWatch`: wraps a widget and reports when the focus comes inside it or leaves, so that an application can know a field is about to be typed in. |
 | `press_watch` | `PressWatch`: wraps a widget, a button say, and reports each press let go inside it with the count of clicks in a row and the modifiers held, which `ButtonPress` does not carry: so that a double click, or a click with Shift, can mean more than a click. |

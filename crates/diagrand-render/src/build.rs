@@ -40,8 +40,8 @@ pub struct Options {
     /// drawing and not part of the drawing, so it is for the screen and not
     /// for export.
     pub grid: bool,
-    /// The colour spaces of the document the canvas is from: see
-    /// [`Colors::of`]. Without them a colour in a profile the document
+    /// The color spaces of the document the canvas is from: see
+    /// [`Colors::of`]. Without them a color in a profile the document
     /// carries, such as Display P3, is drawn as if its numbers were sRGB.
     pub colors: Colors,
     /// The region of the canvas the picture is to show, when that is not
@@ -111,7 +111,7 @@ pub fn build_with(
             let bounds = diagrand_model::Rect::new(area.x0, area.y0, area.width(), area.height());
             let brush = match (fill, canvas.canvas_color()) {
                 (Some(fill), _) => fill_brush(fill, &bounds, &mut builder.colors),
-                // The oldest documents state the colour of the canvas alone.
+                // The oldest documents state the color of the canvas alone.
                 (None, Some(color)) => Brush::Solid(builder.colors.rgba(color)),
                 (None, None) => Brush::Solid([255, 255, 255, 255]),
             };
@@ -490,7 +490,7 @@ impl Builder<'_> {
                 self.items.push(Item::Pop);
             } else if let Some(ratio) = style.stroke.gap_ratio {
                 // A double stroke is a stroke with a band of the gap's
-                // colour down its middle.
+                // color down its middle.
                 let gap = Stroke {
                     width: stroke.width * ratio.clamp(0.0, 1.0),
                     ..stroke.clone()
@@ -737,8 +737,8 @@ fn fill_brush(fill: &Fill, bounds: &Rect, colors: &mut Converter<'_>) -> Brush {
             color: first,
         }];
         let middle = fill.middle_fraction.unwrap_or(0.5).clamp(0.0, 1.0) as f32;
-        // The middle of a gradient can be moved toward one end. (A colour
-        // given for the middle is not used by a two-colour gradient;
+        // The middle of a gradient can be moved toward one end. (A color
+        // given for the middle is not used by a two-color gradient;
         // OmniGraffle drops it on saving.)
         if fill.middle_fraction.is_some() {
             stops.push(Stop {
@@ -777,7 +777,7 @@ fn fill_brush(fill: &Fill, bounds: &Rect, colors: &mut Converter<'_>) -> Brush {
                 stops: stops(),
             }
         }
-        // The fills made of marks are not drawn yet; their first colour
+        // The fills made of marks are not drawn yet; their first color
         // stands in for them.
         FillKind::Solid | FillKind::Stipple | FillKind::Marker | FillKind::Other(_) => {
             Brush::Solid(first)

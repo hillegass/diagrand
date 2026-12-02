@@ -1,12 +1,12 @@
 //! Writing text as RTF.
 //!
 //! A document keeps the text of a shape as a Cocoa RTF document. This writes
-//! one for text in a single style: one font, one size, one colour, one
+//! one for text in a single style: one font, one size, one color, one
 //! alignment. It is what editing text with a single style needs; writing
 //! text of several styles is still to come.
 //!
 //! The form follows what Cocoa writes and OmniGraffle has been seen to
-//! accept: a font table, a colour table in two forms, one paragraph style,
+//! accept: a font table, a color table in two forms, one paragraph style,
 //! and the text with everything outside ASCII as UTF-16 escapes.
 
 use std::fmt::Write as _;
@@ -82,8 +82,8 @@ pub fn write_plain(text: &str, style: &PlainStyle) -> String {
         Alignment::Natural => "qnatural",
     };
 
-    // The colour table has white first, as Cocoa writes it, and then the
-    // colour of the text; the expanded table says which space that is in.
+    // The color table has white first, as Cocoa writes it, and then the
+    // color of the text; the expanded table says which space that is in.
     let _ = write!(
         rtf,
         "{{{b}rtf1{b}ansi{b}ansicpg1252{b}cocoartf2822\n\
@@ -200,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn a_see_through_colour_keeps_its_alpha_and_the_defaults_are_omnigraffles() {
+    fn a_see_through_color_keeps_its_alpha_and_the_defaults_are_omnigraffles() {
         let faint = PlainStyle {
             color: [1.0, 0.0, 0.0, 0.25],
             ..PlainStyle::default()

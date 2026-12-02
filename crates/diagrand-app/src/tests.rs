@@ -800,7 +800,7 @@ fn a_style_on_the_canvas_is_taken_from_the_panel_under_the_well() {
     // #3, the dashed box, is described by how it differs.
     let (_, said) = panel.choices.iter().find(|(id, _)| *id == 3).unwrap();
     assert!(
-        said.contains("dash 1") && said.contains("fill Light Blue, to White"),
+        said.contains("dash: 1") && said.contains("fill: Light Blue, to: White"),
         "{said}"
     );
     // Its pictures come from the worker: one for the style in use and one
@@ -920,6 +920,81 @@ fn a_press_anywhere_but_on_the_styles_panel_puts_it_away() {
     press_at(&mut bench, front, words("Diamond"));
     assert!(bench.front().styles.is_none());
     assert_eq!(bench.front().shape, "Diamond");
+}
+
+#[test]
+fn both_colors_of_a_gradient_are_picked_alike() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "gradient");
+    let read = |bench: &Bench, name: &str| -> Option<String> {
+        let canvas = &bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0];
+        properties::find(name)?.read(canvas.find(3)?)
+    };
+    // #3 fills from light blue to white.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    assert_eq!(read(&bench, "fill").as_deref(), Some("linear"));
+    // The To color has a picker of its own, which the From's is not.
+    bench.run(Command::Pick("fill.color2"));
+    assert_eq!(bench.front().picking, Some("fill.color2"));
+    painted(&mut bench, "gradient-to");
+    bench
+        .front_mut()
+        .picked("fill.color2", [0xC0, 0x00, 0x00, 0xFF], true);
+    assert_eq!(read(&bench, "fill.color2").as_deref(), Some("#C00000"));
+    assert_eq!(read(&bench, "fill.color").as_deref(), Some("#DAE8FC"));
+    // And squares of its own, which give it a color as the From's do.
+    bench.run(Command::Set(
+        "fill.color2",
+        Setting::Color([0xFF, 0xF2, 0xCC, 0xFF]),
+    ));
+    assert_eq!(read(&bench, "fill.color2").as_deref(), Some("#FFF2CC"));
+}
+
+#[test]
+fn a_color_square_says_what_its_color_is_called() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "square-names");
+    let front = bench.app.front;
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    // What each control with words to show beside it says.
+    let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let into = said.clone();
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(move |harness| {
+            harness.inspect_widgets(|widget| {
+                if let Some(tipped) = widget.downcast::<diagrand_ui_kit::Tooltipped>() {
+                    into.lock().unwrap().push(tipped.inner().text().to_owned());
+                }
+            });
+        })],
+    );
+    let said = said.lock().unwrap();
+    // The palette's white and dark red, by name and exactly.
+    for words in [
+        "White (#FFFFFF)",
+        "Dark Red (#990000)",
+        "Light Gray (#E6E6E6)",
+    ] {
+        assert!(said.iter().any(|said| said == words), "{words} in {said:?}");
+    }
+    // And the colors the document uses that the palette lacks.
+    assert!(
+        said.iter().any(|said| said == "Light Blue (#DAE8FC)"),
+        "{said:?}"
+    );
 }
 
 #[test]
@@ -1270,7 +1345,7 @@ impl xilem::core::RawProxy for Nowhere {
     }
 }
 
-/// A picture of a window: the colour at each place.
+/// A picture of a window: the color at each place.
 struct Painted {
     width: u32,
     pixels: Vec<[u8; 4]>,
@@ -1281,15 +1356,15 @@ impl Painted {
         self.pixels[(y * self.width + x) as usize]
     }
 
-    /// The places along a row that are a colour.
-    fn along(&self, y: u32, colour: [u8; 4]) -> Vec<u32> {
+    /// The places along a row that are a color.
+    fn along(&self, y: u32, color: [u8; 4]) -> Vec<u32> {
         (0..self.width)
-            .filter(|&x| self.at(x, y) == colour)
+            .filter(|&x| self.at(x, y) == color)
             .collect()
     }
 
-    /// How many colours there are along part of a row.
-    fn colours(&self, x: std::ops::Range<u32>, y: u32) -> usize {
+    /// How many colors there are along part of a row.
+    fn colors(&self, x: std::ops::Range<u32>, y: u32) -> usize {
         x.map(|x| self.at(x, y))
             .collect::<std::collections::HashSet<_>>()
             .len()
@@ -1489,7 +1564,7 @@ fn the_whole_window_is_laid_out() {
     let mut bench = Bench::new();
     let empty = painted(&mut bench, "window-empty");
     // The menu bar runs along the top, with its titles in it.
-    assert!(empty.colours(0..200, 13) > 2, "no menu titles");
+    assert!(empty.colors(0..200, 13) > 2, "no menu titles");
 
     bench.open("features/flow.graffle");
     // With a shape and a line selected the inspector has every part.
@@ -1504,7 +1579,7 @@ fn the_whole_window_is_laid_out() {
         .front_mut()
         .pressed(Report::Done(Gesture::Select(Vec::new())));
     let open = painted(&mut bench, "window-open");
-    assert!(open.colours(0..200, 13) > 2, "no menu titles");
+    assert!(open.colors(0..200, 13) > 2, "no menu titles");
     // The page is showing, to the right of the list of canvases.
     // (Along a row that passes under the small pictures of the layers,
     // which are pages too.)
@@ -1960,7 +2035,7 @@ fn the_inspector_sets_properties_of_what_is_selected() {
     bench.run(set("fill.color", "#F4CCCC"));
     assert!(!bench.front().open.as_ref().unwrap().edited());
 
-    // A colour for the circle #1, and a wider stroke by steps.
+    // A color for the circle #1, and a wider stroke by steps.
     select(&mut bench, &[1]);
     bench.run(set("fill.color", "#F4CCCC"));
     assert_eq!(read(&bench, 1, "fill.color").as_deref(), Some("#F4CCCC"));
@@ -1974,7 +2049,7 @@ fn the_inspector_sets_properties_of_what_is_selected() {
     }
     assert_eq!(read(&bench, 1, "stroke.width").as_deref(), Some("0"));
 
-    // The note #11 has no fill: given a colour it is filled as well,
+    // The note #11 has no fill: given a color it is filled as well,
     // and the two are one step to undo.
     select(&mut bench, &[11]);
     assert_eq!(read(&bench, 11, "fill").as_deref(), Some("none"));
@@ -2070,7 +2145,7 @@ fn a_field_of_the_inspector_is_typed_in() {
     bench.front_mut().field_focus("width", false);
     assert!(!bench.front().open.as_ref().unwrap().edited());
 
-    // Any colour can be typed, with how much of it shows or without.
+    // Any color can be typed, with how much of it shows or without.
     bench.front_mut().field_focus("fill.color", true);
     bench.front_mut().field_entered("fill.color", "#3A7BD5");
     assert_eq!(read(&bench, 3, "fill.color").as_deref(), Some("#3A7BD5"));
@@ -2082,17 +2157,14 @@ fn a_field_of_the_inspector_is_typed_in() {
     ));
     assert_eq!(read(&bench, 3, "stroke.color").as_deref(), Some("#123456"));
 
-    // The colours the document uses are offered, the typed one among
+    // The colors the document uses are offered, the typed one among
     // them now, and none of those that are offered anyway.
     let front = bench.front();
-    let colours = used_besides(
-        &front.open.as_ref().unwrap().colours,
-        &front.palette.colours,
-    );
-    assert!(colours.contains(&[0x3A, 0x7B, 0xD5, 0xFF]), "{colours:?}");
-    assert!(colours.contains(&[0x12, 0x34, 0x56, 0xFF]));
-    assert!(!colours.contains(&[0xFF, 0xFF, 0xFF, 0xFF]));
-    assert!(colours.len() <= crate::rows::SQUARES_ACROSS);
+    let colors = used_besides(&front.open.as_ref().unwrap().colors, &front.palette.colors);
+    assert!(colors.contains(&[0x3A, 0x7B, 0xD5, 0xFF]), "{colors:?}");
+    assert!(colors.contains(&[0x12, 0x34, 0x56, 0xFF]));
+    assert!(!colors.contains(&[0xFF, 0xFF, 0xFF, 0xFF]));
+    assert!(colors.len() <= crate::rows::SQUARES_ACROSS);
     assert_eq!(rgba("#FFF2CC80"), Some([0xFF, 0xF2, 0xCC, 0x80]));
     assert_eq!(rgba("FFF2CC"), None);
     assert_eq!(rgba("#FFF"), None);
@@ -2155,12 +2227,12 @@ fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
 }
 
 #[test]
-fn colours_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
+fn colors_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "palettes");
     let directory =
         std::env::temp_dir().join(format!("diagrand-app-palettes-{}", std::process::id()));
-    let colours = |bench: &Bench| bench.front().palette.colours.clone();
+    let colors = |bench: &Bench| bench.front().palette.colors.clone();
     let names = |bench: &Bench| bench.front().palette.names.clone();
 
     // The window offers the palette in use: Soft to begin with, of the
@@ -2168,7 +2240,7 @@ fn colours_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
     assert_eq!(names(&bench), ["Soft", "Bold"]);
     assert_eq!(bench.front().palette.current, 0);
     assert!(bench.app.palettes.folder().is_none());
-    let soft = colours(&bench);
+    let soft = colors(&bench);
     assert_eq!(soft.len(), 11);
     assert_eq!(soft[5], [0xF8, 0xCE, 0xCC, 0xFF]);
 
@@ -2179,7 +2251,7 @@ fn colours_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
     bench.run(Command::Palette(PaletteDo::Choose(1)));
     for win in &bench.app.windows {
         assert_eq!(win.palette.current, 1);
-        assert_eq!(win.palette.colours[5], [224, 49, 49, 255], "Bold's red");
+        assert_eq!(win.palette.colors[5], [224, 49, 49, 255], "Bold's red");
     }
     let new = bench.app.front;
     bench.app.close(new);
@@ -2187,36 +2259,33 @@ fn colours_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
     assert_eq!(bench.app.windows.len(), 1);
     bench.app.front = bench.app.windows[0].id;
 
-    // The colour a shape has is added to the palette, and taken out by
-    // the same command. With nothing selected there is no colour to add.
+    // The color a shape has is added to the palette, and taken out by
+    // the same command. With nothing selected there is no color to add.
     bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
-    assert_eq!(colours(&bench).len(), 11);
+    assert_eq!(colors(&bench).len(), 11);
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![2])));
     bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
-    assert_eq!(colours(&bench).len(), 12);
+    assert_eq!(colors(&bench).len(), 12);
     assert_eq!(
-        colours(&bench)[11],
+        colors(&bench)[11],
         [0xFF, 0xF2, 0xCC, 0xFF],
         "the diamond's"
     );
     assert!(bench.front().palette.restorable);
     // What the document uses and the palette now has is not offered twice.
     let front = bench.front();
-    let besides = used_besides(
-        &front.open.as_ref().unwrap().colours,
-        &front.palette.colours,
-    );
+    let besides = used_besides(&front.open.as_ref().unwrap().colors, &front.palette.colors);
     assert!(!besides.contains(&[0xFF, 0xF2, 0xCC, 0xFF]), "{besides:?}");
     assert!(besides.contains(&[0xD5, 0xE8, 0xD4, 0xFF]), "{besides:?}");
     bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
-    assert_eq!(colours(&bench).len(), 11);
+    assert_eq!(colors(&bench).len(), 11);
     assert!(!bench.front().palette.restorable);
     // A palette that came with the program is put back as it came.
     bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
     bench.run(Command::Palette(PaletteDo::Restore));
-    assert_eq!(colours(&bench).len(), 11);
+    assert_eq!(colors(&bench).len(), 11);
     // None of that touched the document.
     assert!(!bench.front().open.as_ref().unwrap().edited());
 
@@ -2238,10 +2307,10 @@ fn colours_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
     bench.heard(Reply::Chosen(Purpose::LoadPalette, Some(brand)));
     assert_eq!(names(&bench), ["Soft", "Bold", "Acme"]);
     assert_eq!(bench.front().palette.current, 2);
-    assert_eq!(colours(&bench), [[0, 82, 155, 255], [255, 184, 28, 255]]);
+    assert_eq!(colors(&bench), [[0, 82, 155, 255], [255, 184, 28, 255]]);
     assert_eq!(bench.front().message.as_deref(), Some("palette: Acme"));
-    // A colour from it is given like any other.
-    let blue = colours(&bench)[0];
+    // A color from it is given like any other.
+    let blue = colors(&bench)[0];
     bench.run(Command::Set("fill.color", Setting::Color(blue)));
     let open = bench.front().open.as_ref().unwrap();
     let diamond = open.shown().canvases[0].find(2).unwrap();
@@ -2294,10 +2363,10 @@ fn colours_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
 }
 
 #[test]
-fn a_colour_is_tried_as_it_is_picked_and_given_when_let_go() {
+fn a_color_is_tried_as_it_is_picked_and_given_when_let_go() {
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "picker");
-    // What the window shows, which while a colour is tried is not
+    // What the window shows, which while a color is tried is not
     // what the document holds.
     let shown = |bench: &Bench, id: i64, name: &str| {
         let open = bench.front().open.as_ref().unwrap();
@@ -2309,7 +2378,7 @@ fn a_colour_is_tried_as_it_is_picked_and_given_when_let_go() {
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1])));
     let was = shown(&bench, 1, "fill.color");
-    // The picker for one colour is opened, and closed by the same
+    // The picker for one color is opened, and closed by the same
     // command; opening another's closes it.
     bench.run(Command::Pick("fill.color"));
     assert_eq!(bench.front().picking, Some("fill.color"));
@@ -2318,7 +2387,7 @@ fn a_colour_is_tried_as_it_is_picked_and_given_when_let_go() {
     bench.run(Command::Pick("stroke.color"));
     assert_eq!(bench.front().picking, None);
 
-    // While the pointer is held in the picker the colour shows, and
+    // While the pointer is held in the picker the color shows, and
     // the document is not changed.
     bench
         .front_mut()
@@ -2339,8 +2408,8 @@ fn a_colour_is_tried_as_it_is_picked_and_given_when_let_go() {
     assert_eq!(shown(&bench, 1, "fill.color"), was);
     assert!(!edited(&bench));
 
-    // Let go on the colour it had, nothing is changed, and the
-    // colours tried on the way are gone from the window.
+    // Let go on the color it had, nothing is changed, and the
+    // colors tried on the way are gone from the window.
     let same = rgba(was.as_deref().unwrap()).unwrap();
     bench
         .front_mut()
@@ -2348,13 +2417,13 @@ fn a_colour_is_tried_as_it_is_picked_and_given_when_let_go() {
     bench.front_mut().picked("fill.color", same, true);
     assert_eq!(shown(&bench, 1, "fill.color"), was);
     assert!(!edited(&bench));
-    // A colour with only some of it showing is kept so.
+    // A color with only some of it showing is kept so.
     bench
         .front_mut()
         .picked("fill.color", [0xFF, 0x00, 0x00, 0x80], true);
     assert_eq!(shown(&bench, 1, "fill.color").as_deref(), Some("#FF000080"));
 
-    // What has no fill is filled by picking a colour for it, in the
+    // What has no fill is filled by picking a color for it, in the
     // same step, though it was tried on the way.
     bench
         .front_mut()

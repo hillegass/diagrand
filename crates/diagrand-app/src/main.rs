@@ -66,7 +66,7 @@ use crate::canvas::{LINE, Report, ViewCommand, ZOOM_STEP, diagram};
 use crate::inspector::rgba;
 #[cfg(test)]
 use crate::inspector::used_besides;
-use crate::inspector::{colours_of, inspector};
+use crate::inspector::{colors_of, inspector};
 use crate::rows::SQUARES_ACROSS;
 use crate::rows::{
     choice, command_button, group, named, panel, row, sharing, squares, typed_field,
@@ -92,7 +92,7 @@ const DOCUMENT_KINDS: [&str; 3] = ["graffle", "gstencil", "gtemplate"];
 /// How wide the list of canvases and layers is, in pixels.
 const SIDEBAR_WIDTH: f64 = 220.0;
 
-/// How wide the inspector is, and each of its squares of colour.
+/// How wide the inspector is, and each of its squares of color.
 const INSPECTOR_WIDTH: f64 = 290.0;
 const SWATCH: f64 = 20.0;
 
@@ -225,13 +225,13 @@ enum Command {
     MoveHere(usize),
     /// Show or hide the panel that says how what is selected is drawn.
     Inspector,
-    /// Open the colour picker for a property in the inspector, or close
+    /// Open the color picker for a property in the inspector, or close
     /// it if it is the one open.
     Pick(&'static str),
     /// Give a property of what is selected a value, by the name the
     /// engine's table of properties has for it.
     Set(&'static str, Setting),
-    /// Do something with the palettes colours are picked from.
+    /// Do something with the palettes colors are picked from.
     Palette(PaletteDo),
     /// Do something on the sheet that a picture is exported from.
     Exporting(ExportDo),
@@ -355,7 +355,7 @@ enum Tab {
 enum PaletteDo {
     /// Take one into use, by its place among them.
     Choose(usize),
-    /// Add the colour a property of what is selected has to the palette in
+    /// Add the color a property of what is selected has to the palette in
     /// use, or take it out if it is there.
     Keep(&'static str),
     /// Load one from a file, which is asked for.
@@ -388,7 +388,7 @@ enum Setting {
     To(&'static str),
     /// So much more than it is now, or with a negative number less.
     Step(f64),
-    /// A colour: red, green, blue and how much of it shows.
+    /// A color: red, green, blue and how much of it shows.
     Color([u8; 4]),
 }
 
@@ -451,14 +451,14 @@ struct Open {
     saved: Arc<Document>,
     /// The graphics that are selected, on the canvas that is showing.
     selection: Vec<i64>,
-    /// The colours the document uses, for the inspector to offer: worked
+    /// The colors the document uses, for the inspector to offer: worked
     /// out when the document changes, not each time the window is built.
-    colours: Vec<[u8; 4]>,
+    colors: Vec<[u8; 4]>,
     /// Whether the small pictures of the layers are of the document as it
     /// was before a change.
     stale_thumbnails: bool,
     /// The document as something being tried would leave it: a shape
-    /// while it is dragged, a colour under the pointer in the picker,
+    /// while it is dragged, a color under the pointer in the picker,
     /// words while they are typed over. `None` when nothing is being
     /// tried. It is only ever shown: `loaded` is always the document as
     /// the session has it, and is what is saved and what commands are
@@ -537,7 +537,7 @@ struct Win {
     can_paste: bool,
     /// What the keys are for now: commands, or letters being typed.
     keys: Keys,
-    /// The property whose colour picker is open in the inspector.
+    /// The property whose color picker is open in the inspector.
     picking: Option<&'static str>,
     /// The palettes, as the program has them now (`App::palettes`).
     palette: Arc<palettes::Shown>,
@@ -640,7 +640,7 @@ struct App {
     /// pastes from it. It is the program's own, and not the system's:
     /// nothing is shared with other programs.
     clipboard: Option<Arc<Clip>>,
-    /// The palettes colours are picked from, and which is in use: the
+    /// The palettes colors are picked from, and which is in use: the
     /// same for every window, and kept from one run to the next.
     palettes: palettes::Palettes,
     /// How many times it has been pasted, which is how many steps aside

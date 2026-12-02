@@ -447,7 +447,7 @@ pub(crate) fn reference(graphic: &Graphic) -> String {
 /// The value of a property as a report shows it. Text from the document
 /// is in quotes, cut to `limit` characters (0 for all of it); the name of
 /// an arrowhead is bare if it is a plain word, as the built-in ones are.
-/// A number, a colour, a choice from a list are as they are.
+/// A number, a color, a choice from a list are as they are.
 pub(crate) fn shown(property: &str, value: &str, limit: usize) -> String {
     use diagrand_engine::properties::{Kind, find};
     match find(property).map(|property| property.kind) {

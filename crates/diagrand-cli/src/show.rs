@@ -220,7 +220,7 @@ pub(crate) fn run_styles(
     }
     writeln!(
         out,
-        "what is drawn alike, the most used style first; a colour counts only where it is drawn with"
+        "what is drawn alike, the most used style first; a color counts only where it is drawn with"
     )?;
     for sort in &sorts {
         write_sort(canvas, sort, all, out)?;

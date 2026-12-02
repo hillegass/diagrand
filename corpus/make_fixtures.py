@@ -574,7 +574,7 @@ def strokes_probe():
 
     The picture saved with OmniGraffle's copy answers what the file's numbers
     do not say: which dash pattern each number is, whether dashes grow with
-    the line, which way a gradient's angle turns and which colour it starts
+    the line, which way a gradient's angle turns and which color it starts
     from, and how far a shadow's blur spreads.
     """
     graphics = []

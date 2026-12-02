@@ -95,7 +95,7 @@ pub struct Drawn {
 }
 
 /// How a canvas of a document is drawn unless something says otherwise:
-/// with the document's own colour spaces.
+/// with the document's own color spaces.
 fn options(loaded: &Loaded) -> Options {
     Options {
         colors: Colors::of(&loaded.document),
@@ -607,7 +607,7 @@ pub enum Request {
     /// Write a document back to its file.
     Save { document: Arc<Loaded> },
     /// Make a small picture of each of some graphics, drawn alone, as a
-    /// document's colours and images are drawn. `serial` comes back with
+    /// document's colors and images are drawn. `serial` comes back with
     /// them.
     Swatches {
         document: Arc<Loaded>,

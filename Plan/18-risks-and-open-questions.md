@@ -72,7 +72,7 @@ Ordered by how much they could change the plan.
 
 | | |
 |---|---|
-| **What** | Xilem and Masonry have had no release for 13 months. Their `main` branch changes often, has no changelog, and depends on an experimental paint crate by git revision. Menus, dialogs, tabs, trees, a colour picker, a real clipboard, drag and drop and custom cursors are all missing. Toolkit development slowed sharply in mid-2026. |
+| **What** | Xilem and Masonry have had no release for 13 months. Their `main` branch changes often, has no changelog, and depends on an experimental paint crate by git revision. Menus, dialogs, tabs, trees, a color picker, a real clipboard, drag and drop and custom cursors are all missing. Toolkit development slowed sharply in mid-2026. |
 | **Effect** | A large share of the GUI effort is building general-purpose widgets, and each rebase can break them. |
 | **Response** | Keep everything except the shell headless. Draw from our own display list. Put the widgets in `diagrand-ui-kit`. Pin and rebase deliberately. Run the canvas and shell spikes first ([17-roadmap.md](17-roadmap.md)). |
 | **Fallback** | Drop the reactive layer and use Masonry directly, or move the shell to another Vello-based toolkit. The headless core, the display list and the tools survive either move. |
@@ -84,7 +84,7 @@ Ordered by how much they could change the plan.
 |---|---|
 | **What** | OmniGraffle lays text out with Core Text. Diagrand uses Parley, often with substituted fonts on Linux. Lines will sometimes break differently. |
 | **Decision** | Text does not need to match exactly. This is an accepted difference, not a defect to chase. |
-| **What is still required** | The same words, fonts (or their stated substitutes), sizes, colours, alignment and fit mode. Text that fitted its shape in OmniGraffle should not be clipped or spill badly in Diagrand. |
+| **What is still required** | The same words, fonts (or their stated substitutes), sizes, colors, alignment and fit mode. Text that fitted its shape in OmniGraffle should not be clipped or spill badly in Diagrand. |
 | **Rule** | A shape sized to its text keeps its stored size when a document is opened, and is re-fitted only when its text is edited. Opening a file therefore never moves or resizes anything. |
 | **Residue** | Font substitutions are reported. `diagrand check` flags text that no longer fits. Bundled free fonts keep new documents identical across machines. |
 
@@ -115,7 +115,7 @@ Ordered by how much they could change the plan.
 
 | | |
 |---|---|
-| **What** | The CPU and GPU renderers are at 0.4 and state that some unsupported features panic. Bitmaps are limited to 65,535 pixels a side. There is no colour-managed output, and no CPU-only window path in Masonry. |
+| **What** | The CPU and GPU renderers are at 0.4 and state that some unsupported features panic. Bitmaps are limited to 65,535 pixels a side. There is no color-managed output, and no CPU-only window path in Masonry. |
 | **Response** | Lower effects to basic operations in the display list. Test each feature through each back end. Tile large exports. Fall back to a CPU-rendered bitmap for effects the GPU path lacks. |
 
 ### 7. The scope is very large
@@ -148,7 +148,7 @@ Collected from the research notes; each names how it will be answered.
 | Does an unknown key survive a pass through OmniGraffle? | Put one in a document and re-save it |
 | The orthogonal routing rules | **Answered for the current build**: a probe it routed, all 69 lines of which ours match ([07-lines-and-connections.md](07-lines-and-connections.md)). Older builds differ and are not chased. |
 | The spline used for curved lines | **Answered**: handles of 0.283305 of the span between neighbours, from the corpus paths. |
-| Defaults for shadows, text padding, fill and stroke colour | **Answered**, by re-saving a document that states candidates and seeing which OmniGraffle drops ([research/reverse-oracle.md](research/reverse-oracle.md)) |
+| Defaults for shadows, text padding, fill and stroke color | **Answered**, by re-saving a document that states candidates and seeing which OmniGraffle drops ([research/reverse-oracle.md](research/reverse-oracle.md)) |
 | Dash pattern numbering, cap and join codes | One document with every option, compared by picture |
 | Encoding of subgraphs, shared layers, artboards, tables, hops, actions, text on a path | One small document each |
 | Whether OmniGraffle's layouts equal Graphviz's | Lay out the same graphs in both |

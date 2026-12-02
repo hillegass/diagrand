@@ -70,9 +70,9 @@ core of the product and come first.
 | Feature | Tier | Detail in |
 |---|---|---|
 | The 47 built-in shapes, and custom Bezier shapes | 1 | [05](05-rendering.md) |
-| Fill: none, solid, linear and radial gradients (two and three colours) | 1 | [05](05-rendering.md) |
+| Fill: none, solid, linear and radial gradients (two and three colors) | 1 | [05](05-rendering.md) |
 | Fill: stipple, marker, squiggle, plastic | 4 | [05](05-rendering.md) |
-| Stroke: width, colour, 25 dash patterns, cap, join, corner radius | 1 | [05](05-rendering.md) |
+| Stroke: width, color, 25 dash patterns, cap, join, corner radius | 1 | [05](05-rendering.md) |
 | Stroke: double, inner, outer | 2 | [05](05-rendering.md) |
 | Stroke: freehand, plastic | 4 | [05](05-rendering.md) |
 | Shadows (behind object, behind layer) | 1 | [05](05-rendering.md) |
@@ -90,7 +90,7 @@ core of the product and come first.
 
 | Feature | Tier | Detail in |
 |---|---|---|
-| Rich text in shapes: fonts, sizes, colours, alignment, spacing | 1 view | [06](06-text.md) |
+| Rich text in shapes: fonts, sizes, colors, alignment, spacing | 1 view | [06](06-text.md) |
 | Text fitting: overflow, clip, resize shape, fill shape; wrap; padding | 1 | [06](06-text.md) |
 | Editing with a single style | 2 | [06](06-text.md) |
 | Editing rich text; input methods | 2 | [06](06-text.md) |

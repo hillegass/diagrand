@@ -24,9 +24,9 @@ Stencils and templates are ordinary documents, so this applies to all of them.
 | "Open a file" action | Yes | As for URLs, with the path shown; never automatic |
 | Jump to canvas, show or hide layers | Yes | Harmless; implemented as ordinary view changes |
 | Linked (not embedded) images | Yes, as a file path | Loaded only under the rule in "Files and paths" |
-| Archived Cocoa objects (print settings, some colours, old text copies) | Yes | Never unarchived. Carried through as opaque bytes. |
+| Archived Cocoa objects (print settings, some colors, old text copies) | Yes | Never unarchived. Carried through as opaque bytes. |
 | Data variables such as `<%Canvas%>` | Yes | Text substitution from a fixed list. No expressions, no file or network access. |
-| ICC colour profiles, images, RTF text | Yes | Parsed as untrusted input, below |
+| ICC color profiles, images, RTF text | Yes | Parsed as untrusted input, below |
 
 The documents shipped inside OmniGraffle were scanned for script actions and
 contain none. That says nothing about files from elsewhere.

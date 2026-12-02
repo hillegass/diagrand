@@ -158,7 +158,7 @@ impl Win {
 
     /// Gives a property of what is selected a value: of as much of it as
     /// the property belongs to, so that with shapes and lines selected a
-    /// colour for filling goes to the shapes. It is one step to undo.
+    /// color for filling goes to the shapes. It is one step to undo.
     pub(crate) fn set(&mut self, name: &'static str, setting: Setting) {
         let Some(open) = &self.open else {
             return;
@@ -218,7 +218,7 @@ impl Win {
         if now.is_empty() {
             return changes;
         }
-        // A colour given to what is not filled, or has no stroke, is no
+        // A color given to what is not filled, or has no stroke, is no
         // use unless that is turned on as well.
         let turn_on = match name {
             "fill.color" => Some(("fill", "none", "solid")),
@@ -280,10 +280,10 @@ impl Win {
         }
     }
 
-    /// A colour was pointed at in the picker for a property. While the
-    /// The colour a property has now, on the first of what is selected
+    /// A color was pointed at in the picker for a property. While the
+    /// The color a property has now, on the first of what is selected
     /// that has it: what the inspector shows for it.
-    pub(crate) fn colour_now(&self, name: &str) -> Option<[u8; 4]> {
+    pub(crate) fn color_now(&self, name: &str) -> Option<[u8; 4]> {
         let open = self.open.as_ref()?;
         let canvas = &open.shown().canvases[open.canvas];
         let property = properties::find(name)?;
@@ -294,12 +294,12 @@ impl Win {
             .and_then(rgba)
     }
 
-    /// pointer is held the colour is only tried: the document is shown as
-    /// it would be, as a shape is while it is dragged. Let go, the colour
+    /// pointer is held the color is only tried: the document is shown as
+    /// it would be, as a shape is while it is dragged. Let go, the color
     /// is given, in one step.
     pub(crate) fn picked(&mut self, name: &'static str, rgba: [u8; 4], done: bool) {
         let value = properties::Value::Color(rgba.map(|part| f64::from(part) / 255.0));
-        // A tool's style is set as the colour is pointed at: nothing is
+        // A tool's style is set as the color is pointed at: nothing is
         // drawn with it until the tool draws.
         if self.template().is_some() {
             self.set_value(name, value);

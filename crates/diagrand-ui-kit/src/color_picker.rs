@@ -1,4 +1,4 @@
-//! The colour picker as a Xilem view.
+//! The color picker as a Xilem view.
 //!
 //! The widget itself is in `diagrand-masonry-extras`.
 
@@ -8,8 +8,8 @@ use diagrand_masonry_extras::{ColorPicker, Picked};
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::{Pod, ViewCtx};
 
-/// A colour picker showing a colour: red, green, blue and how much of it
-/// shows. `on_pick` is given each colour the pointer passes over while it
+/// A color picker showing a color: red, green, blue and how much of it
+/// shows. `on_pick` is given each color the pointer passes over while it
 /// is held down, with `false`, and the one it is let go at with `true`.
 pub fn color_picker<State, Action, F>(rgba: [u8; 4], on_pick: F) -> Picker<State, F>
 where
@@ -54,8 +54,8 @@ where
         mut element: Mut<'_, Self::Element>,
         _: &mut State,
     ) {
-        // The widget keeps the colour it shows if this is that colour, so
-        // a colour it reported coming back to it changes nothing.
+        // The widget keeps the color it shows if this is that color, so
+        // a color it reported coming back to it changes nothing.
         if prev.rgba != self.rgba {
             ColorPicker::set_color(&mut element, self.rgba);
         }

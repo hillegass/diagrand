@@ -57,7 +57,7 @@ thread_local! {
     static WARM_UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// The colours a tooltip is drawn in.
+/// The colors a tooltip is drawn in.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TooltipColors {
     pub background: Color,
@@ -105,7 +105,7 @@ impl Tooltipped {
         }
     }
 
-    /// The same with the words in other colours than Masonry's dark ones.
+    /// The same with the words in other colors than Masonry's dark ones.
     pub fn with_colors(mut self, colors: TooltipColors) -> Self {
         self.colors = colors;
         self
@@ -456,7 +456,7 @@ mod tests {
         ctx.to_window(around.center())
     }
 
-    /// Whether a box of words is up, by its colours: the pale box is the
+    /// Whether a box of words is up, by its colors: the pale box is the
     /// only pale thing in a dark window.
     fn showing(harness: &mut TestHarness<Flex>) -> Option<(u32, u32)> {
         let picture = harness.render();

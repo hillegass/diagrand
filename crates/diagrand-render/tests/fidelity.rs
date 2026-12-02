@@ -116,7 +116,7 @@ fn ours(canvas: &Canvas, area: kurbo::Rect, scale: f64) -> Ink {
     list.area = area;
     let picture = paint(&list, scale).unwrap();
     let data = picture.premultiplied_rgba();
-    // The background is opaque white, so the colours are as they look.
+    // The background is opaque white, so the colors are as they look.
     Ink::of(
         picture.width() as usize,
         picture.height() as usize,

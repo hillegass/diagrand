@@ -44,7 +44,7 @@ pub struct RoutedLine {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedArrow {
     pub path: BezPath,
-    /// Filled with the colour of the line, or only stroked.
+    /// Filled with the color of the line, or only stroked.
     pub filled: bool,
 }
 

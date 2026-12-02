@@ -597,7 +597,7 @@ fn the_grid_is_drawn_only_when_asked_for_and_shown() {
 }
 
 #[test]
-fn colours_are_brought_to_srgb_from_the_space_the_document_names() {
+fn colors_are_brought_to_srgb_from_the_space_the_document_names() {
     // The same numbers three times: as sRGB, in a profile the document
     // carries, and in that profile when the picture is not told of it.
     let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
@@ -651,13 +651,13 @@ fn colours_are_brought_to_srgb_from_the_space_the_document_names() {
 }
 
 #[test]
-fn a_canvas_with_a_colour_and_no_background_graphic_is_that_colour() {
+fn a_canvas_with_a_color_and_no_background_graphic_is_that_color() {
     use diagrand_format::plist_io::{Dictionary, Value};
     use diagrand_model::Document;
 
     // The layout of schema version 4: one canvas, its keys in the root, and
-    // its colour stated on its own.
-    let colour: Dictionary = [
+    // its color stated on its own.
+    let color: Dictionary = [
         ("r".to_owned(), Value::Real(0.0)),
         ("g".to_owned(), Value::Real(0.0)),
         ("b".to_owned(), Value::Real(1.0)),
@@ -668,7 +668,7 @@ fn a_canvas_with_a_colour_and_no_background_graphic_is_that_colour() {
     let root: Dictionary = [
         ("GraphDocumentVersion".to_owned(), Value::Integer(4.into())),
         ("GraphicsList".to_owned(), Value::Array(Vec::new())),
-        ("CanvasColor".to_owned(), Value::Dictionary(colour)),
+        ("CanvasColor".to_owned(), Value::Dictionary(color)),
         ("CanvasSize".to_owned(), Value::String("{50, 40}".into())),
     ]
     .into_iter()
@@ -684,7 +684,7 @@ fn a_canvas_with_a_colour_and_no_background_graphic_is_that_colour() {
 
     let list = build(canvas, &Options::default(), &mut NoText);
     assert_eq!(list.items.iter().filter_map(solid).next(), Some(BLUE));
-    // The colour goes back where it came from.
+    // The color goes back where it came from.
     assert_eq!(document.to_plist(), root);
 
     // A background graphic, where there is one, has the say.

@@ -45,10 +45,10 @@ const SHORTCUT_GAP: f64 = 28.0;
 const SIDE_PAD: f64 = 12.0;
 const MIN_MENU_WIDTH: f64 = 150.0;
 
-/// The colours a menu bar and its menus are drawn in.
+/// The colors a menu bar and its menus are drawn in.
 ///
 /// Masonry's own theme is dark, and [`MenuColors::DARK`] goes with it. An
-/// application with a look of its own gives the bar colours to match
+/// application with a look of its own gives the bar colors to match
 /// ([`MenuBarWidget::with_colors`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MenuColors {
@@ -155,7 +155,7 @@ pub struct MenuBarWidget {
 }
 
 impl MenuBarWidget {
-    /// The same bar in other colours than Masonry's own dark ones.
+    /// The same bar in other colors than Masonry's own dark ones.
     pub fn with_colors(mut self, colors: MenuColors) -> Self {
         self.colors = colors;
         self

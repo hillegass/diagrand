@@ -356,7 +356,7 @@ enum Command {
     /// Sort the objects of a canvas by how they are drawn: which are alike, which stand out.
     ///
     /// Shapes, lines and the labels of lines are sorted apart. A style is what shows: a
-    /// fill's colour where there is a fill, a font where there are words. A style used by
+    /// fill's color where there is a fill, a font where there are words. A style used by
     /// one object among many alike is often a slip.
     ///
     /// Example: diagrand styles FILE
@@ -425,12 +425,12 @@ enum Command {
     Shapes,
     /// Say how objects are named and selected, wherever a command takes OBJECTS.
     Selectors,
-    /// List the palettes that come with diagrand, or the colours of one, or of a palette
+    /// List the palettes that come with diagrand, or the colors of one, or of a palette
     /// in a file.
     ///
-    /// A palette is a few colours chosen to go together. Keeping to one makes a diagram
+    /// A palette is a few colors chosen to go together. Keeping to one makes a diagram
     /// look of a piece. Soft is white, greys, black, beige and six pastels; Bold is the
-    /// same with six strong colours. A file is a GIMP palette (.gpl), which is what the
+    /// same with six strong colors. A file is a GIMP palette (.gpl), which is what the
     /// window loads and saves.
     ///
     /// Example: diagrand palettes Soft

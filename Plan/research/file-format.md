@@ -267,14 +267,14 @@ Sub-dictionary presence (current files write `shadow` almost always; a missing s
 
 | Key | Type | Seen | Meaning / default |
 |---|---|---|---|
-| `Draws` | "NO" | 1076 | No fill. A `Color` may still be present alongside (remembered colour). |
-| `Color` | colour | 3536 | Fill colour, or gradient start colour. Default white **(inference)**. |
+| `Draws` | "NO" | 1076 | No fill. A `Color` may still be present alongside (remembered color). |
+| `Color` | color | 3536 | Fill color, or gradient start color. Default white **(inference)**. |
 | `FillType` | int | 190: 2 x91, 3 x49, 7 x48, 4 x2 | Absent = solid. Section 4.4. |
-| `GradientColor` | colour | 189 | Gradient end colour (also the second colour of stipple/marker fills). |
+| `GradientColor` | color | 189 | Gradient end color (also the second color of stipple/marker fills). |
 | `GradientAngle` | real | 139 | Degrees, linear gradients and marker fills. |
 | `GradientCenter` | point string | 11 (one 2009 file) | Radial centre, e.g. `{-0.294118, -0.264706}`; AppleScript says the range is -1..1 with `{0, 0}` the centre. |
-| `MiddleColor` | colour | 48 | Middle colour (all 48 are marker fills here). |
-| `MiddleFraction` | real | 19 | Position 0..1 of the middle colour ("blend fraction"). Appears on 17 gradient fills without `MiddleColor`. |
+| `MiddleColor` | color | 48 | Middle color (all 48 are marker fills here). |
+| `MiddleFraction` | real | 19 | Position 0..1 of the middle color ("blend fraction"). Appears on 17 gradient fills without `MiddleColor`. |
 | `MarkerWidth`, `MarkerOverlap` | real | 45, 38 | Marker fill parameters. |
 | `StippleDensity`, `StippleWidth` | real | 2 | Stipple fill parameters. |
 | `Filter`, `Blur` | int | 2 (1 and 75) | Filter effect on what lies beneath (strings: `Blur`, `Magnify`, `Pixelate`). Both objects have no `Color`. |
@@ -286,7 +286,7 @@ Fill keys known only from strings: `TripleBlend` (also spelled `TrippleBlend`), 
 | Key | Type | Seen (shape / line) | Meaning / default |
 |---|---|---|---|
 | `Draws` | "NO" | 3133 / 0 | No stroke. |
-| `Color` | colour | 2650 / 915 | Default black **(inference)**. |
+| `Color` | color | 2650 / 915 | Default black **(inference)**. |
 | `Width` | real | 1891 / 785 | 0.125..30. The value 1.0 never appears among the 2,235 explicit widths of drawn strokes (856 drawn strokes omit the key), so the default is 1. |
 | `CornerRadius` | real | 1352 / 12 | Corner rounding in points. Default 0. On lines it rounds the bends. |
 | `Cap` | int | 340 / 454: 0 and 2 only | Line cap. 1 never written, so default 1. AppleScript lists butt, round, square: 0 butt, 1 round, 2 square **(inference: CoreGraphics order)**. |
@@ -296,7 +296,7 @@ Fill keys known only from strings: `TripleBlend` (also spelled `TrippleBlend`), 
 | `Outer` | bool true | 1 / 0 | Stroke drawn outside the outline. |
 | `FreeHand` | bool true | 55 / 34 | Hand-drawn stroke style. |
 | `GapRatio` | real | 62 (always 0.5) | Double stroke: fraction of the width that is gap. Presence marks a double stroke. |
-| `GapColor` | colour | 13 | Colour of the gap of a double stroke. |
+| `GapColor` | color | 13 | Color of the gap of a double stroke. |
 | `Legacy` | bool | 0 / 975: false x649, true x326 | Line-only flag written by versions 13+. Meaning unknown (adjacent string: `UseOldBezierPathLayout`). |
 | `LineType` | int | 0 / 360: 1 x240, 2 x120 | Section 4.2. Default 0 = straight. |
 | `Bezier` | bool true | 0 / 2 | Bezier line (with `LineType` 1 and `ControlPoints`). |
@@ -310,7 +310,7 @@ Stroke keys known only from strings: `HopLines`, `HopType` (line hops, section 4
 | Key | Type | Seen (shape / line) | Meaning / default |
 |---|---|---|---|
 | `Draws` | "NO" | 4951 / 971 | No shadow. |
-| `Color` | colour | 508 / 52 | Usually black with alpha 0.25..0.5. |
+| `Color` | color | 508 / 52 | Usually black with alpha 0.25..0.5. |
 | `ShadowVector` | point string | 175 / 47 | Offset in points, e.g. `{0, 6}`, `{3, 3}`. |
 | `Fuzziness` | real | 521 / 52: 0..8 | Blur radius. |
 | `Beneath` | "YES" | 182 / 0 | Shadow drawn immediately beneath this object rather than beneath all objects of the layer (strings: `Below Object`, `Below Layer`). |
@@ -329,7 +329,7 @@ Defaults for `Color`, `ShadowVector` and `Fuzziness` when a shadow draws without
 | `Pad` | real (int in old files) | 1525: 0 x691, 6 x359, 10 x165, 8 x125, ... | Side padding in points. 5 never appears explicitly, so the default is probably 5 **(inference)**. |
 | `VerticalPad` | real/int | 2070: 0 x875, 20 x477, 10 x232, 3 x203, ... | Top/bottom padding. Default unknown (possibly 2, which is written explicitly only 8 times). |
 | `TextAlongPathGlyphAnchor` | string | 2875: "center" x1823, "left" x1052 | Glyph anchor for text on a path. Written by current builds on every shape, even without text. OmniJS doc: centre anchoring is the 7.10+ behaviour, left is the older one. |
-| `alpha` | array of `[location, length, alpha]` | 24 | Per-range text opacity, e.g. `[[0, 5, 0.54]]`; carries the alpha that the RTF colour table of older writers could not. |
+| `alpha` | array of `[location, length, alpha]` | 24 | Per-range text opacity, e.g. `[[0, 5, 0.54]]`; carries the alpha that the RTF color table of older writers could not. |
 
 Text keys known only from strings: `FallbackText`, `FontStyle`, `TextPosition`, `TextOnCurveLocation`, `UseFontLeading`, `Hyphenation`, `TextScale`, `TextOffset`.
 
@@ -395,7 +395,7 @@ A graphic with an image is an ordinary `ShapedGraphic` with `ImageID` (164 objec
 | `SnapsToGrid` | "YES" | 80 | Default NO. |
 | `GridInFront` | "YES" | 31 | Default NO. |
 | `DrawMajorGrid` | "NO" | 20 | Default YES. |
-| `MajorGridColor`, `MinorGridColor` | colour | 76, 42 | String-component colours (section 3.2). |
+| `MajorGridColor`, `MinorGridColor` | color | 76, 42 | String-component colors (section 3.2). |
 
 Strings only: `PrintsGrid`, `GridColor`.
 
@@ -473,9 +473,9 @@ Strings: `WindowInfo_GalleryMode`.
 - Unit-space variants: `TextRelativeArea`/`TextBounds` are rects in 0..1; `UnitPoints`, shape paths and `CenterPoint` are points in -0.5..0.5; `Magnets` are points in -1..1 (section 6.2).
 - Not everything geometric is a string: guides are arrays of reals; `DisplayScale` is the free-form string `"1 in = 1 in"`.
 
-### 3.2 Colours
+### 3.2 Colors
 
-A colour is a dictionary. 11,580 colour dictionaries in the corpus, with these shapes:
+A color is a dictionary. 11,580 color dictionaries in the corpus, with these shapes:
 
 | Keys | Count | Meaning |
 |---|---|---|
@@ -488,7 +488,7 @@ A colour is a dictionary. 11,580 colour dictionaries in the corpus, with these s
 | `w` / `w`, `a` | 6 / 28 | Legacy gray |
 | `archive`, `r`, `g`, `b` [, `a`] | 518 | NSKeyedArchiver `NSColor`, with RGB fallback |
 | `c`, `m`, `y`, `k` | 15 | CMYK, no space |
-| `tiff` only | 1 (not counted in the 11,580) | Pattern colour: TIFF image data |
+| `tiff` only | 1 (not counted in the 11,580) | Pattern color: TIFF image data |
 
 Components are 0..1 but are **not clamped**: values such as -0.18 and 1.0115 occur (extended-range conversions between spaces). `a` defaults to 1.
 
@@ -502,7 +502,7 @@ Components are 0..1 but are **not clamped**: values such as -0.18 and 1.0115 occ
 | `drgb` | 2 | Device RGB (inference) |
 | absent | 2156 | Legacy |
 
-`OmniAppKit` strings list the full set of space names: `gg22`, `srgb`, `drgb`, `argb`, `dcmyk`, `gcmyk`, `grgb`, and the alternative representations `archive`, `catalog` + `name` (catalog/named colours, **unobserved**), `tiff`.
+`OmniAppKit` strings list the full set of space names: `gg22`, `srgb`, `drgb`, `argb`, `dcmyk`, `gcmyk`, `grgb`, and the alternative representations `archive`, `catalog` + `name` (catalog/named colors, **unobserved**), `tiff`.
 
 **`ColorProfiles`** (root, 41 files, 1..9 entries each): `{space: <sha1 hex>, data: <ICC profile bytes>}`. `space` is exactly the SHA-1 of `data` (verified for all three distinct profiles):
 
@@ -512,19 +512,19 @@ Components are 0..1 but are **not clamped**: values such as -0.18 and 1.0115 occ
 | `031375ea2e6fd7f8c2ca30fdc720c8d7c8a37a18` | Display P3 | 548 bytes |
 | `0c23c45ae9b201f35db0195c7ae905477d83da5b` | Display P3 (different bytes) | 548 bytes |
 
-Every hash used by a colour in a document has an entry in that document's table (0 misses in 60 files). The table may contain entries no colour uses (34 files) and repeats (up to 9 entries per file, although only 3 distinct profiles exist in the whole corpus).
+Every hash used by a color in a document has an entry in that document's table (0 misses in 60 files). The table may contain entries no color uses (34 files) and repeats (up to 9 entries per file, although only 3 distinct profiles exist in the whole corpus).
 
-**Component number type depends on which colour it is**, because two writer paths exist:
+**Component number type depends on which color it is**, because two writer paths exist:
 
-| Colour key | Component type | Space carrier |
+| Color key | Component type | Space carrier |
 |---|---|---|
 | `fill.Color`, `stroke.Color`, `shadow.Color` (versions 13+) | real | `space` (99.7%) |
 | `FontInfo.Color`, `fill.GradientColor`, `fill.MiddleColor`, `stroke.GapColor`, `GridInfo.MajorGridColor`, `GridInfo.MinorGridColor` | **string** (about 6 significant digits, e.g. `"0.617347"`, `"0"`) | `space` (only `srgb`/`gg22`) or `archive`, or nothing |
-| every colour in versions 4 and 6 | string | none |
+| every color in versions 4 and 6 | string | none |
 
 A reader must accept both a real and a numeric string for every component.
 
-**`archive`** (518, all in string-component colours): an NSKeyedArchiver binary plist (1.0-3.7 KB) whose root is an `NSColor` with `NSColorSpace` = 1, `NSRGB` and `NSComponents` (ASCII component strings such as `0 0 0 0.1`), and `NSCustomColorSpace` (an `NSColorSpace` with the ICC profile embedded in `NSICC`; `NSSpaceID` 14 for sRGB x321, 12 for Display P3 x197). One instance has an extra `NSLinearExposure`. The sibling `r`/`g`/`b`/`a` strings are a lossy fallback (the P3 example has fallback 0.949754 and archived components 0.9497538301). A writer can avoid archives entirely by emitting `space`.
+**`archive`** (518, all in string-component colors): an NSKeyedArchiver binary plist (1.0-3.7 KB) whose root is an `NSColor` with `NSColorSpace` = 1, `NSRGB` and `NSComponents` (ASCII component strings such as `0 0 0 0.1`), and `NSCustomColorSpace` (an `NSColorSpace` with the ICC profile embedded in `NSICC`; `NSSpaceID` 14 for sRGB x321, 12 for Display P3 x197). One instance has an extra `NSLinearExposure`. The sibling `r`/`g`/`b`/`a` strings are a lossy fallback (the P3 example has fallback 0.949754 and archived components 0.9497538301). A writer can avoid archives entirely by emitting `space`.
 
 ### 3.3 Text
 
@@ -549,17 +549,17 @@ Structure and features observed (control word: occurrences / files, over 65 file
 |---|---|
 | Header | `\rtf1\ansi\ansicpg1252\cocoartfN[\cocoasubrtfM]`. `N` seen: 102, 949, 1038, 1504, 1561, 1671, 2507, 2509, 2511, 2578. One 2004 file uses `\mac\ansicpg10000`. Newer AppKit adds `\cocoatextscaling0\cocoaplatform0`. |
 | Font table | `{\fonttbl\f0\fnil\fcharset0 HelveticaNeue;...}`: family `\fnil` (3583) or `\fswiss` (180); `\fcharset` 0, 77 (Mac Roman), 128 (Shift-JIS), 129 (Hangul), 134 (GB2312), 204 (Cyrillic). The name is the **PostScript font name**. |
-| Colour table | `{\colortbl;\red255\green255\blue255;...}`; index 0 is the default colour, so `\cf0` = default (black), `\cf1` = first listed. |
-| Expanded colours | `{\*\expandedcolortbl;;\csgenericrgb\c20856\c20855\c20856;...}` in 62 files: per-entry `\csgray`, `\cssrgb`, `\csgenericrgb`, `\cspthree`, with components `\cN` in 1/100000 units and an optional 4th `\cN` alpha (`\csgray\c0\c54000`); `\cname` once (named colour). An empty entry means "use the `\colortbl` value". |
+| Color table | `{\colortbl;\red255\green255\blue255;...}`; index 0 is the default color, so `\cf0` = default (black), `\cf1` = first listed. |
+| Expanded colors | `{\*\expandedcolortbl;;\csgenericrgb\c20856\c20855\c20856;...}` in 62 files: per-entry `\csgray`, `\cssrgb`, `\csgenericrgb`, `\cspthree`, with components `\cN` in 1/100000 units and an optional 4th `\cN` alpha (`\csgray\c0\c54000`); `\cname` once (named color). An empty entry means "use the `\colortbl` value". |
 | Paragraph | `\pard`, 12 default tab stops `\tx560...\tx6720`, `\pardeftab720` + document `\deftab720`, `\pardirnatural`, `\partightenfactor0`; alignment `\qc` 3218, `\qr` 48, `\ql` 44, `\qj` 18, `\qnatural` 44. |
 | Line spacing | `\slleading` 562, `\sl` + `\slmult` 54/4, `\sa` 4, `\ri` 4. |
 | Runs | `\fN`, `\fsN` (half-points) and `\fsmilliN`, `\cfN`, `\b` 765, `\i` 1, `\up` 1, `\expnd0\expndtw0\kerning0` 252. |
 | Text shadow | `\shad\shadx0\shady37\shadr0\shado132 \shadc0` (one 2009 file). |
 | Characters | `\'hh` for cp1252 bytes (`f\'fcr`); `\uc0\uN ` for other Unicode (`\uc0\u12488 ` is U+30C8); backslash + newline for a line break inside a paragraph (769 occurrences). Escaped braces and backslashes are standard RTF but do not occur in the samples. |
 
-Not seen in any sample: lists (`\listtext`, `\ls`), hyperlink fields, underline, strikethrough or superscript in the RTF string, tables, inline `NeXTGraphic` attachments. (Underline/strikethrough *colours* and attachments do occur inside `RTFD` archives, so the RTF dialect presumably carries them too.)
+Not seen in any sample: lists (`\listtext`, `\ls`), hyperlink fields, underline, strikethrough or superscript in the RTF string, tables, inline `NeXTGraphic` attachments. (Underline/strikethrough *colors* and attachments do occur inside `RTFD` archives, so the RTF dialect presumably carries them too.)
 
-Font and colour of a text run therefore live in the RTF, in whatever colour space the RTF colour table expresses; the graphic's `FontInfo` (3.4) duplicates the first run's attributes and is the only font carrier when the text is empty.
+Font and color of a text run therefore live in the RTF, in whatever color space the RTF color table expresses; the graphic's `FontInfo` (3.4) duplicates the first run's attributes and is the only font carrier when the text is empty.
 
 **`Text.RTFD`** (1,098 objects): binary data starting `04 0b "streamtyped" 81 e8 03`, i.e. a classic **NSArchiver typedstream** (not NSKeyedArchiver) of an `NSAttributedString`. Classes inside: `NSAttributedString`, `NSString`, `NSDictionary`, `NSFont`, `NSColor`, `NSParagraphStyle`/`NSMutableParagraphStyle`, `NSTextTab`, `NSArray`, sometimes `NSNumber` (`NSKern`), `NSUnderlineColor`/`NSStrikethroughColor`, and in 6 objects `NSTextAttachment` + `NSFileWrapper` wrapping serialized RTFD with an embedded PDF. Sizes 300 bytes to 5 KB.
 
@@ -577,7 +577,7 @@ Graphic-level dict (2844 shapes, 709 lines, 2 groups):
 |---|---|---|---|
 | `Font` | string | 2411 | PostScript name: `Helvetica`, `Avenir-Heavy`, `Avenir-Medium`, `Avenir-Roman`, `HelveticaNeue-Bold`, ... (29 distinct). When absent: default font (Helvetica, inference). |
 | `Size` | real | 2689 | Points, 5..80. When absent: default 12 (inference; 12 is also written explicitly). |
-| `Color` | colour | 2829 | Text colour, string-component form. `{space: "gg22", w: "0"}` (black) is the most common. |
+| `Color` | color | 2829 | Text color, string-component form. `{space: "gg22", w: "0"}` (black) is the most common. |
 | `NSKern` | real, or string `"0"` | 311 | Kerning. |
 
 On a `LineGraphic` it is the font for labels subsequently attached (inference). Bold/italic are expressed only through the PostScript name (and `\b`/`\i` in RTF).
@@ -598,7 +598,7 @@ Most `"YES"`/`"NO"` keys are written only in their non-default state (`HFlip` on
 
 ### 3.6 Numbers
 
-Types are not stable across writers; accept int, real or numeric string wherever a number is expected. Observed mixtures: `Pad`/`VerticalPad` (real, int), `NSKern` (real, string), `WindowInfo.CurrentSheet` and `Zoom` (number, string), colour components (real, string), `exportSizesKey[0]` (real, int), `PrintInfo` values (always strings).
+Types are not stable across writers; accept int, real or numeric string wherever a number is expected. Observed mixtures: `Pad`/`VerticalPad` (real, int), `NSKern` (real, string), `WindowInfo.CurrentSheet` and `Zoom` (number, string), color components (real, string), `exportSizesKey[0]` (real, int), `PrintInfo` values (always strings).
 
 ### 3.7 Dates
 
@@ -609,11 +609,11 @@ Types are not stable across writers; accept int, real or numeric string wherever
 | Location | Encoding | Count | Needed to render? |
 |---|---|---|---|
 | `Text.RTFD` | NSArchiver typedstream, `NSAttributedString` | 1098 | No (RTF duplicate), except 6 attachment-only cases |
-| colour `archive` | NSKeyedArchiver bplist, `NSColor` | 518 | No (RGB fallback) |
-| `ColorProfiles[].data` | Raw ICC profile | 123 | Only for exact colour |
+| color `archive` | NSKeyedArchiver bplist, `NSColor` | 518 | No (RGB fallback) |
+| `ColorProfiles[].data` | Raw ICC profile | 123 | Only for exact color |
 | `PrintInfo` `coded` values | Base64 **string** of an NSArchiver typedstream (`NSNumber`, `NSDictionary`) | 112 | No |
 | `OutlineStyleURL` | macOS bookmark data (`book...`) | 2 | No |
-| colour `tiff` | TIFF image | 1 | Pattern colour |
+| color `tiff` | TIFF image | 1 | Pattern color |
 | `PageSetup` (version 4) | NSArchiver typedstream `NSPrintInfo` | 2 | No |
 | `QuickLookPreview`, `QuickLookThumbnail` (version 6 flat) | PDF, TIFF | 1 each | No |
 
@@ -842,9 +842,9 @@ The synthetic version-8 file (`Sheets` with only `SheetTitle`, `UniqueID`, `Grap
 | Aspect | 4 | 6 | 13 | 15 | 16 |
 |---|---|---|---|---|---|
 | Canvas container | Canvas keys directly in the root: `GraphicsList`, `Layers`, `GridInfo`, `LayoutInfo`, `SheetTitle`, `HPages`, `VPages`, `Orientation`, `RowAlign`, ... | same as 4, plus `UniqueID`, `BackgroundGraphic`, `ActiveLayerIndex`, `CanvasOrigin`, `DisplayScale`, `AutoAdjust`, `KeepToScale`, `PrintOnePage`, `CanvasSize` | `Sheets[]` | `Sheets[]` | `Sheets[]` |
-| Background | root `CanvasColor` colour | `BackgroundGraphic` with `Class` `SolidGraphic`, `ID` 2 or 3 | `Class` `ShapedGraphic`, `ID` 2 | `Class` `GraffleShapes.CanvasBackgroundGraphic`, `ID` 0 | same as 15 |
+| Background | root `CanvasColor` color | `BackgroundGraphic` with `Class` `SolidGraphic`, `ID` 2 or 3 | `Class` `ShapedGraphic`, `ID` 2 | `Class` `GraffleShapes.CanvasBackgroundGraphic`, `ID` 0 | same as 15 |
 | Layer flags | "YES"/"NO" | "YES"/"NO" | real bool + `Artboards` | same | same |
-| Colours | string components, no space | same | reals + `space`, `ColorProfiles` | same | same |
+| Colors | string components, no space | same | reals + `space`, `ColorProfiles` | same | same |
 | Line `LogicalPath` | no | no | no | no | yes (all 966 lines) |
 | Line `fill`/`shadow` sub-dicts, `stroke.Legacy` | no | no | yes | yes | yes |
 | `CanvasSizingMode`, `CanvasDimensionsOrigin`, `AutosizingMargin` | no | no | no | yes | yes |
@@ -978,17 +978,17 @@ Not determinable from these samples:
 8. **Plastic stroke**: key names and values.
 9. **Dash patterns**: the index-to-pattern mapping in 4.3 is inferred from declaration order; only 1, 2 and 24 are observed. Custom dash patterns, if any.
 10. **Cap/Join codes** 0 and 2, and the default 1: inferred from CoreGraphics ordering, not verified visually.
-11. **Shadow defaults** (`Color`, `ShadowVector`, `Fuzziness` when absent) and default `VerticalPad`, default fill and stroke colours.
+11. **Shadow defaults** (`Color`, `ShadowVector`, `Fuzziness` when absent) and default `VerticalPad`, default fill and stroke colors.
 12. **`stroke.Legacy`** on lines (true in a third of them) and `UseOldBezierPathLayout`.
 13. **`Scaling`** (1, 3, -1) on graphics.
 14. **`AutoAdjust` bit assignment**; `Orientation` codes; `BaseZoom`; `VisibleVoidKey`; third element of `ZoomValues`; `LayoutTarget`, `AutoLayout` = 2, `LayoutType`; `fileFormatKey`, `lastExportTypeKey`, `graffleDocumentFormatKey`, `saveAsFlatFileOptionKey`.
 15. **Text on a path** (`Flow` = "Follows Path", `TextOnCurveLocation`), RTF lists, hyperlinks and underline/strike in RTF, and which of `Text`/`RTFD` the app prefers when both exist.
-16. **Catalog/named colours** (`catalog` + `name`), `argb`, `grgb`, `dcmyk`, `gcmyk` spaces, HSB or other models.
+16. **Catalog/named colors** (`catalog` + `name`), `argb`, `grgb`, `dcmyk`, `gcmyk` spaces, HSB or other models.
 17. **Connectable shapes** (`isConnectedShape`): where source and destination are stored.
 18. **Rotation/flip composition order**, and how `Rotation` on a group combines with children's own `Rotation`.
 19. **Bezier lines**: whether a `LineType` value 3 exists; whether `LogicalPath` is required or recomputed on load; whether `Points` of connected ends are recomputed on load.
 20. **Open Bezier shapes**: the meaning of the trailing point in `UnitPoints` (one sample checked).
-21. **Artboards** (`Layers[].Artboards` true), custom arrowheads (`ExportLineEnds`), per-guide colours, rank groups for layout, `GridCenter`, `PreferredLength`.
+21. **Artboards** (`Layers[].Artboards` true), custom arrowheads (`ExportLineEnds`), per-guide colors, rank groups for layout, `GridCenter`, `PreferredLength`.
 22. **`.gdiagramstyle`**: no sample; and bzip2-compressed or flat-binary files.
 23. **Multi-canvas legacy documents** (versions before 13): whether they used `Sheets`.
 24. **What the app requires on read**: minimum key set, and tolerance for unknown keys. The synthetic sample hints that very little is required, but this was not tested by opening files in OmniGraffle.

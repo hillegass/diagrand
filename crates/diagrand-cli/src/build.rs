@@ -76,9 +76,9 @@ const ARROWS: &[(&str, &str)] = &[
     ("tee", "Bar"),
 ];
 
-/// The colours DOT has names for that a diagram is likely to use, as
+/// The colors DOT has names for that a diagram is likely to use, as
 /// Graphviz draws them.
-const COLOURS: &[(&str, &str)] = &[
+const COLORS: &[(&str, &str)] = &[
     ("black", "#000000"),
     ("white", "#FFFFFF"),
     ("red", "#FF0000"),
@@ -140,16 +140,16 @@ const COLOURS: &[(&str, &str)] = &[
     ("transparent", "#FFFFFF00"),
 ];
 
-/// A colour as DOT writes one, as `set` takes one: a name Graphviz has,
+/// A color as DOT writes one, as `set` takes one: a name Graphviz has,
 /// or `#RRGGBB`, or `#RRGGBBAA`.
-fn colour(written: &str) -> Option<String> {
+fn color(written: &str) -> Option<String> {
     let written = written.trim();
     if let Some(digits) = written.strip_prefix('#') {
         let plain = matches!(digits.len(), 6 | 8) && digits.chars().all(|c| c.is_ascii_hexdigit());
         return plain.then(|| format!("#{}", digits.to_uppercase()));
     }
     let name = written.to_lowercase();
-    COLOURS
+    COLORS
         .iter()
         .find(|(known, _)| *known == name)
         .map(|(_, hex)| (*hex).to_owned())
@@ -194,9 +194,9 @@ fn style(attributes: &BTreeMap<String, String>, is_node: bool, unused: &mut Unus
         let used = match name.as_str() {
             // Dealt with by whoever makes the shape or the line.
             "label" | "shape" | "width" | "height" | "arrowhead" | "arrowtail" | "dir" => true,
-            "color" => colour(value).map(|hex| set("stroke.color", hex)).is_some(),
-            "fillcolor" if is_node => colour(value).map(|hex| set("fill.color", hex)).is_some(),
-            "fontcolor" if is_node => colour(value).map(|hex| set("text.color", hex)).is_some(),
+            "color" => color(value).map(|hex| set("stroke.color", hex)).is_some(),
+            "fillcolor" if is_node => color(value).map(|hex| set("fill.color", hex)).is_some(),
+            "fontcolor" if is_node => color(value).map(|hex| set("text.color", hex)).is_some(),
             "fontsize" if is_node => amount(value, 1.0, 2000.0)
                 .map(|size| set("font.size", size.to_string()))
                 .is_some(),
@@ -226,12 +226,12 @@ fn style(attributes: &BTreeMap<String, String>, is_node: bool, unused: &mut Unus
             unused.attribute(name, value);
         }
     }
-    // A node said to be filled, with no fill colour of its own, is filled
-    // with its stroke's colour, or with Graphviz's light grey.
+    // A node said to be filled, with no fill color of its own, is filled
+    // with its stroke's color, or with Graphviz's light grey.
     if is_node && styles.contains(&"filled") && !attributes.contains_key("fillcolor") {
         let fill = attributes
             .get("color")
-            .and_then(|written| colour(written))
+            .and_then(|written| color(written))
             .unwrap_or_else(|| "#D3D3D3".into());
         settings.push(format!("fill.color={fill}"));
     }

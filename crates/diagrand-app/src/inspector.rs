@@ -8,8 +8,8 @@ use super::*;
 /// [`Command::Set`], which is the engine's `set` by another road.
 pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
     let id = win.id;
-    // What it says is what the window shows: a colour being tried in the
-    // picker is the colour its field and its picker show.
+    // What it says is what the window shows: a color being tried in the
+    // picker is the color its field and its picker show.
     let canvas = &open.shown().canvases[open.canvas];
     // While a drawing tool is in hand, what it will draw.
     let selected: Vec<&Graphic> = win.inspected(canvas);
@@ -28,24 +28,24 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     let field = |name: &'static str, width: f64| {
         typed_field(win, name, read(name).unwrap_or_default(), width)
     };
-    // Colours to pick from: those of the palette in use, then those the
+    // Colors to pick from: those of the palette in use, then those the
     // document uses that the palette lacks, a field for any other as
     // #RRGGBB, and the picker.
     let palette = &win.palette;
-    let used = used_besides(&open.colours, &palette.colours);
-    let colours = |name: &'static str| {
+    let used = used_besides(&open.colors, &palette.colors);
+    let colors = |name: &'static str| {
         let used = (!used.is_empty()).then(|| squares(id, name, &used));
-        // The picker for this colour, when it is the one open.
+        // The picker for this color, when it is the one open.
         let open_here = win.picking == Some(name);
         let now = read(name)
             .as_deref()
             .and_then(rgba)
             .unwrap_or([0, 0, 0, 255]);
         let picker = open_here.then(|| {
-            // The colour picked can be kept in the palette, or if it is
+            // The color picked can be kept in the palette, or if it is
             // one of the palette's taken out of it.
             let [red, green, blue, _] = now;
-            let kept = palette.colours.contains(&[red, green, blue, 255]);
+            let kept = palette.colors.contains(&[red, green, blue, 255]);
             let keep = if kept {
                 "Remove from palette"
             } else {
@@ -61,7 +61,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             ))
         });
         group((
-            squares(id, name, &palette.colours),
+            squares(id, name, &palette.colors),
             used,
             row((
                 field(name, 110.0),
@@ -133,9 +133,13 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                         ("Radial", "radial"),
                     ],
                 ),
-                colours("fill.color"),
-                // A fill that shades goes to a second colour.
-                shades.then(|| named("To", field("fill.color2", 110.0))),
+                // A fill that shades goes from one color to a second, and
+                // each is chosen the same way: from the squares, by its
+                // hex, or with the picker.
+                shades.then(|| label("From")),
+                colors("fill.color"),
+                shades.then(|| label("To")),
+                shades.then(|| colors("fill.color2")),
                 shades.then(|| number("Angle", "fill.angle", 15.0)),
             ),
         )
@@ -146,7 +150,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             "Stroke",
             (
                 one_of("stroke", &[("None", "none"), ("Line", "single")]),
-                colours("stroke.color"),
+                colors("stroke.color"),
                 number("Width", "stroke.width", 1.0),
                 number("Dash", "stroke.dash", 1.0),
             ),
@@ -160,7 +164,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                 one_of("shadow", &[("On", "yes"), ("Off", "no")]),
                 number("Blur", "shadow.blur", 1.0),
                 pair(("X", "shadow.x"), ("Y", "shadow.y")),
-                named("Colour", field("shadow.color", 110.0)),
+                named("Color", field("shadow.color", 110.0)),
             ),
         )
     });
@@ -208,7 +212,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             (
                 named("Family", field("font", 160.0)),
                 number("Size", "font.size", 1.0),
-                colours("text.color"),
+                colors("text.color"),
             ),
         )
     });
@@ -422,17 +426,17 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
 /// How many palettes are offered across one row of the inspector.
 const PALETTES_ACROSS: usize = 3;
 
-/// The colours a document uses that the palette in use lacks: at most a
+/// The colors a document uses that the palette in use lacks: at most a
 /// row of them, the most used first.
 pub(crate) fn used_besides(used: &[[u8; 4]], palette: &[[u8; 4]]) -> Vec<[u8; 4]> {
     used.iter()
-        .filter(|colour| !palette.contains(colour))
+        .filter(|color| !palette.contains(color))
         .take(SQUARES_ACROSS)
         .copied()
         .collect()
 }
 
-/// A colour written as `#RRGGBB` or `#RRGGBBAA`, in its parts.
+/// A color written as `#RRGGBB` or `#RRGGBBAA`, in its parts.
 pub(crate) fn rgba(hex: &str) -> Option<[u8; 4]> {
     let digits = hex.strip_prefix('#')?;
     let part = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
@@ -443,9 +447,9 @@ pub(crate) fn rgba(hex: &str) -> Option<[u8; 4]> {
     }
 }
 
-/// The colours a document uses for filling, stroking and words, the most
+/// The colors a document uses for filling, stroking and words, the most
 /// used first: no more than a few rows of them.
-pub(crate) fn colours_of(document: &Document) -> Vec<[u8; 4]> {
+pub(crate) fn colors_of(document: &Document) -> Vec<[u8; 4]> {
     let mut counted: Vec<([u8; 4], usize)> = Vec::new();
     let switched = [
         ("fill.color", Some(("fill", "none"))),
@@ -456,16 +460,16 @@ pub(crate) fn colours_of(document: &Document) -> Vec<[u8; 4]> {
         canvas.walk(|graphic, _| {
             for (name, switch) in switched {
                 let read = |name: &str| properties::find(name)?.read(graphic);
-                // A colour that is not drawn with is not one in use.
+                // A color that is not drawn with is not one in use.
                 if switch.is_some_and(|(switch, off)| read(switch).as_deref() == Some(off)) {
                     continue;
                 }
-                let Some(colour) = read(name).as_deref().and_then(rgba) else {
+                let Some(color) = read(name).as_deref().and_then(rgba) else {
                     continue;
                 };
-                match counted.iter_mut().find(|(seen, _)| *seen == colour) {
+                match counted.iter_mut().find(|(seen, _)| *seen == color) {
                     Some((_, times)) => *times += 1,
-                    None => counted.push((colour, 1)),
+                    None => counted.push((color, 1)),
                 }
             }
         });
@@ -474,6 +478,6 @@ pub(crate) fn colours_of(document: &Document) -> Vec<[u8; 4]> {
     counted
         .into_iter()
         .take(4 * SQUARES_ACROSS)
-        .map(|(colour, _)| colour)
+        .map(|(color, _)| color)
         .collect()
 }

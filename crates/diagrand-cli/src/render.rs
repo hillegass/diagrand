@@ -224,7 +224,7 @@ fn report_omissions(list: &DisplayList, out: &mut String) -> Result<(), Failure>
     )?;
     line(
         fills,
-        "stipple, marker and similar fills, drawn as a flat colour",
+        "stipple, marker and similar fills, drawn as a flat color",
     )?;
     line(strokes, "hand-drawn strokes, drawn as a plain line")?;
     line(texts, "text, left out")?;

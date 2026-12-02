@@ -1,10 +1,10 @@
-//! Colours, brought to sRGB.
+//! Colors, brought to sRGB.
 //!
-//! A document states each colour in a space of its own: sRGB, a grey with a
+//! A document states each color in a space of its own: sRGB, a grey with a
 //! gamma, Adobe RGB, or an ICC profile the document carries, most often
-//! Display P3. Everything a picture is made of is in sRGB, so each colour is
+//! Display P3. Everything a picture is made of is in sRGB, so each color is
 //! converted once, as the display list is built. Shown unconverted, a Display
-//! P3 colour looks duller than it should.
+//! P3 color looks duller than it should.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -15,19 +15,19 @@ use moxcms::{ColorProfile, DataColorSpace, Layout, TransformF64Executor, Transfo
 
 use crate::display::Rgba;
 
-/// The most colour profiles taken from one document.
+/// The most color profiles taken from one document.
 const MAX_PROFILES: usize = 64;
 
-/// The largest colour profile that is read: 4 MiB. The ones documents carry
+/// The largest color profile that is read: 4 MiB. The ones documents carry
 /// are a few hundred bytes to a few kilobytes.
 const MAX_PROFILE: usize = 4 << 20;
 
-/// The colour spaces of a document: what is needed to bring its colours to
+/// The color spaces of a document: what is needed to bring its colors to
 /// sRGB. The default knows the spaces that have names; [`Colors::of`] adds the
 /// profiles a document carries.
 #[derive(Clone, PartialEq, Default)]
 pub struct Colors {
-    /// Each profile under the name colours use for it.
+    /// Each profile under the name colors use for it.
     profiles: Arc<Vec<(String, Vec<u8>)>>,
 }
 
@@ -40,7 +40,7 @@ impl fmt::Debug for Colors {
 }
 
 impl Colors {
-    /// The colour spaces of a document.
+    /// The color spaces of a document.
     pub fn of(document: &Document) -> Self {
         let mut colors = Self::default();
         for (name, profile) in document.color_profiles() {
@@ -49,8 +49,8 @@ impl Colors {
         colors
     }
 
-    /// Adds an ICC profile under the name colours will use for it. A profile
-    /// that is too large, or one too many, is left out, and colours that name
+    /// Adds an ICC profile under the name colors will use for it. A profile
+    /// that is too large, or one too many, is left out, and colors that name
     /// it are drawn as they stand.
     pub fn with_profile(mut self, name: &str, profile: &[u8]) -> Self {
         let known = self.profiles.iter().any(|(known, _)| known == name);
@@ -64,10 +64,10 @@ impl Colors {
         self
     }
 
-    /// A colour in sRGB, as 8-bit red, green, blue and alpha. Colours outside
+    /// A color in sRGB, as 8-bit red, green, blue and alpha. Colors outside
     /// what sRGB can show are clipped.
     ///
-    /// Converting many colours is quicker through a [`Converter`], which
+    /// Converting many colors is quicker through a [`Converter`], which
     /// reads each profile once.
     pub fn to_srgb(&self, color: &Color) -> Rgba {
         Converter::new(self).rgba(color)
@@ -83,7 +83,7 @@ enum Kind {
     Cmyk,
 }
 
-/// Converts the colours of one picture, reading each profile once.
+/// Converts the colors of one picture, reading each profile once.
 pub(crate) struct Converter<'a> {
     colors: &'a Colors,
     transforms: HashMap<(&'a str, Kind), Option<Arc<TransformF64Executor>>>,
@@ -97,7 +97,7 @@ impl<'a> Converter<'a> {
         }
     }
 
-    /// The colour in sRGB.
+    /// The color in sRGB.
     pub(crate) fn rgba(&mut self, color: &Color) -> Rgba {
         let [r, g, b] = self.rgb(color);
         [r, g, b, color.alpha].map(|value| {
@@ -117,8 +117,8 @@ impl<'a> Converter<'a> {
         }
         match color.components {
             Components::Rgb { r, g, b } => match space {
-                // A colour that names no space is from before documents named
-                // them, when colours were in Cocoa's calibrated space: Generic
+                // A color that names no space is from before documents named
+                // them, when colors were in Cocoa's calibrated space: Generic
                 // RGB, the same space `grgb` names.
                 None | Some("grgb") => matrix(
                     [r, g, b].map(|c| power(c, 1.8)),
@@ -159,8 +159,8 @@ impl<'a> Converter<'a> {
         }
     }
 
-    /// Converts a colour through the profile its space names, if the
-    /// document carries such a profile and it suits the colour.
+    /// Converts a color through the profile its space names, if the
+    /// document carries such a profile and it suits the color.
     fn through_profile(&mut self, space: &str, color: &Color) -> Option<[f64; 3]> {
         let colors = self.colors;
         let (name, profile) = colors.profiles.iter().find(|(name, _)| name == space)?;
@@ -290,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_in_a_profile_the_document_carries_is_converted() {
+    fn a_color_in_a_profile_the_document_carries_is_converted() {
         let p3 = ColorProfile::new_display_p3().encode().unwrap();
         let colors = Colors::default().with_profile("0123abcd", &p3);
         // A green from a document OmniGraffle wrote in Display P3. In the

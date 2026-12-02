@@ -112,7 +112,7 @@ fn number(value: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
-/// A colour of the model from a value. Anything else leaves black, which
+/// A color of the model from a value. Anything else leaves black, which
 /// cannot happen for a value the table parsed.
 fn color(value: &Value) -> Color {
     let Value::Color([red, green, blue, alpha]) = value else {
@@ -405,7 +405,7 @@ pub static PROPERTIES: &[Property] = &[
         "fill.color",
         Kind::Color,
         "shapes",
-        "The colour of the fill; of a gradient, where it starts.",
+        "The color of the fill; of a gradient, where it starts.",
         |graphic| shape(graphic).map(|_| graphic.style.fill.effective_color().hex()),
         |graphic, value| {
             graphic.style.fill.color = Some(color(value));
@@ -478,7 +478,7 @@ pub static PROPERTIES: &[Property] = &[
         "stroke.color",
         Kind::Color,
         "shapes and lines",
-        "The colour of the outline, or of the line.",
+        "The color of the outline, or of the line.",
         |graphic| drawn(graphic).then(|| graphic.style.stroke.effective_color().hex()),
         |graphic, value| {
             graphic.style.stroke.color = Some(color(value));
@@ -626,7 +626,7 @@ pub static PROPERTIES: &[Property] = &[
         "shadow.color",
         Kind::Color,
         "shapes and lines",
-        "The colour of the shadow.",
+        "The color of the shadow.",
         |graphic| drawn(graphic).then(|| graphic.style.shadow.effective_color().hex()),
         |graphic, value| {
             graphic.style.shadow.color = Some(color(value));
@@ -708,7 +708,7 @@ pub static PROPERTIES: &[Property] = &[
         "text.color",
         Kind::Color,
         "shapes",
-        "The colour of the text. All the text takes it.",
+        "The color of the text. All the text takes it.",
         |graphic| shape(graphic).map(|shape| hex(text_of(shape).1.color)),
         |graphic, value| {
             let Value::Color(rgba) = value else {
@@ -882,7 +882,7 @@ pub fn suggestions(name: &str) -> Vec<&'static str> {
     }
 }
 
-/// Reads a colour written `#RGB`, `#RRGGBB` or `#RRGGBBAA`.
+/// Reads a color written `#RGB`, `#RRGGBB` or `#RRGGBBAA`.
 fn parse_color(text: &str) -> Option<[f64; 4]> {
     let digits = text.strip_prefix('#')?;
     if !digits.is_ascii() {
@@ -927,7 +927,7 @@ impl Kind {
                 format!("a number from {} to {}", number(*least), number(*most))
             }
             Self::Flag => "yes or no".to_owned(),
-            Self::Color => "a colour as #RRGGBB or #RRGGBBAA".to_owned(),
+            Self::Color => "a color as #RRGGBB or #RRGGBBAA".to_owned(),
             Self::Choice(choices) => format!("one of: {}", choices.join(", ")),
             Self::ShapeName => "the name of a shape, such as Rectangle or Diamond".to_owned(),
             Self::ArrowName => "the name of an arrowhead, such as FilledArrow, or none".to_owned(),

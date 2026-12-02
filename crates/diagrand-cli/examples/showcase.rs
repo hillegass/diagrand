@@ -179,8 +179,8 @@ fn shapes_and_styles(make: &mut Maker) {
     make.layer(C, "Shapes");
     let across = |column: usize| 40.0 + column as f64 * 135.0;
 
-    // Outlines, each filled with a colour of its own.
-    for (column, (kind, colour)) in [
+    // Outlines, each filled with a color of its own.
+    for (column, (kind, color)) in [
         ("Rectangle", "#F4CCCC"),
         ("RoundRect", "#FCE5CD"),
         ("Circle", "#FFF2CC"),
@@ -195,11 +195,11 @@ fn shapes_and_styles(make: &mut Maker) {
         // A hexagon leaves its words less room than its name needs.
         let words = if kind == "Hexagon" { "Hex" } else { kind };
         let shape = make.shape(C, kind, (across(column), 80.0, 110.0, 80.0), words);
-        make.set(C, &[shape], &[("fill.color", colour), ("font.size", "12")]);
+        make.set(C, &[shape], &[("fill.color", color), ("font.size", "12")]);
     }
 
-    // Fills: none, one colour, two colours along a line or from a middle,
-    // and colours that let what is behind them show.
+    // Fills: none, one color, two colors along a line or from a middle,
+    // and colors that let what is behind them show.
     let none = make.shape(C, "Rectangle", (across(0), 220.0, 110.0, 80.0), "No fill");
     make.set(C, &[none], &[("fill", "none")]);
     let solid = make.shape(C, "Rectangle", (across(1), 220.0, 110.0, 80.0), "Solid");
@@ -226,18 +226,18 @@ fn shapes_and_styles(make: &mut Maker) {
         ],
     );
     // Three circles that overlap, each half showing through.
-    for (place, colour) in [
+    for (place, color) in [
         ((across(4) + 10.0, 215.0), "#FF000080"),
         ((across(4) + 60.0, 215.0), "#00AA0080"),
         ((across(4) + 35.0, 250.0), "#0000FF80"),
     ] {
         let circle = make.shape(C, "Circle", (place.0, place.1, 70.0, 70.0), "");
-        make.set(C, &[circle], &[("fill.color", colour), ("stroke", "none")]);
+        make.set(C, &[circle], &[("fill.color", color), ("stroke", "none")]);
     }
     let see = make.words(C, (across(5) + 30.0, 250.0), "50% alpha");
     make.set(C, &[see], &[("font.size", "12")]);
 
-    // Strokes: how wide, what colour, dashed, none, and rounded corners.
+    // Strokes: how wide, what color, dashed, none, and rounded corners.
     for (column, (words, settings)) in [
         ("1 point", vec![("stroke.width", "1")]),
         (
@@ -267,7 +267,7 @@ fn shapes_and_styles(make: &mut Maker) {
         make.set(C, &[shape], &[("font.size", "12")]);
     }
 
-    // Shadows: the usual one, a soft coloured one, a sharp one, none, and
+    // Shadows: the usual one, a soft colored one, a sharp one, none, and
     // one under a shape that is turned.
     for (column, (words, settings)) in [
         ("Shadow", vec![("shadow", "yes")]),
@@ -323,7 +323,7 @@ fn shapes_and_styles(make: &mut Maker) {
         ],
     );
 
-    // Words: where they sit in their shape, how large, what colour.
+    // Words: where they sit in their shape, how large, what color.
     for (column, (words, settings)) in [
         ("Left", vec![("text.align", "left")]),
         ("Centre", vec![("text.align", "center")]),
@@ -437,7 +437,7 @@ fn lines_and_connections(make: &mut Maker) {
         graphics: vec![one, two],
         name: Some("pair".to_owned()),
     });
-    for (step, colour) in ["#EA9999", "#F9CB9C", "#FFE599"].into_iter().enumerate() {
+    for (step, color) in ["#EA9999", "#F9CB9C", "#FFE599"].into_iter().enumerate() {
         let square = make.shape(
             C,
             "Rectangle",
@@ -449,7 +449,7 @@ fn lines_and_connections(make: &mut Maker) {
             ),
             "",
         );
-        make.set(C, &[square], &[("fill.color", colour), ("shadow", "yes")]);
+        make.set(C, &[square], &[("fill.color", color), ("shadow", "yes")]);
     }
 
     // A layer of arrowheads: a line for each of a dozen, named.
@@ -527,7 +527,7 @@ fn layers(make: &mut Maker) {
         like: Some(0),
     });
     make.treat_layer(C, 0, LayerSetting::Name("Red".to_owned()));
-    for (layer, (name, colour, place)) in [
+    for (layer, (name, color, place)) in [
         ("Red", "#E0666699", (100.0, 80.0)),
         ("Green", "#6AA84F99", (220.0, 80.0)),
         ("Blue", "#3D85C699", (160.0, 180.0)),
@@ -543,7 +543,7 @@ fn layers(make: &mut Maker) {
             C,
             &[circle],
             &[
-                ("fill.color", colour),
+                ("fill.color", color),
                 ("stroke", "none"),
                 ("font.size", "18"),
                 ("text.color", "#FFFFFF"),

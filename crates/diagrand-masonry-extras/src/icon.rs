@@ -1,9 +1,9 @@
-//! An icon: a small picture made of a few paths, in one colour.
+//! An icon: a small picture made of a few paths, in one color.
 //!
 //! The picture is a [`Glyph`]: paths to be stroked and paths to be filled,
 //! drawn on a square grid and written as the path data SVG uses, so that
 //! one can be drawn in any drawing program and pasted in. The widget
-//! scales it to whatever size it is given and paints it in whatever colour
+//! scales it to whatever size it is given and paints it in whatever color
 //! it is told, which is what lets one drawing serve on a light button, on
 //! a dark one and at any size.
 //!
@@ -82,7 +82,7 @@ impl Glyph {
 /// How large an icon is when nothing says, in pixels each way.
 const SIZE: f64 = 18.0;
 
-/// A widget that shows a [`Glyph`], in one colour, at one size.
+/// A widget that shows a [`Glyph`], in one color, at one size.
 pub struct Icon {
     glyph: Arc<Glyph>,
     color: Color,
@@ -92,7 +92,7 @@ pub struct Icon {
 }
 
 impl Icon {
-    /// The glyph, in a colour, 18 pixels each way.
+    /// The glyph, in a color, 18 pixels each way.
     pub fn new(glyph: Arc<Glyph>, color: Color) -> Self {
         Self {
             glyph,
@@ -127,7 +127,7 @@ impl Icon {
         this.ctx.request_paint_only();
     }
 
-    /// Paints it in another colour.
+    /// Paints it in another color.
     pub fn set_color(this: &mut WidgetMut<'_, Self>, color: Color) {
         this.widget.color = color;
         this.ctx.request_paint_only();
@@ -243,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_is_painted_in_its_colour_at_its_size() {
+    fn an_icon_is_painted_in_its_color_at_its_size() {
         let red = Color::from_rgb8(0xE0, 0x10, 0x10);
         let icon = Icon::new(plus(), red)
             .with_side(40.0)
@@ -261,7 +261,7 @@ mod tests {
         assert!(is_red(at(20, 20)), "{:?}", at(20, 20));
         assert!(is_red(at(20, 8)) && is_red(at(32, 20)));
         assert!(!is_red(at(4, 4)) && !is_red(at(35, 35)));
-        // In another colour, the same picture.
+        // In another color, the same picture.
         harness.edit_root_widget(|mut root| {
             Icon::set_color(&mut root, Color::from_rgb8(0x10, 0x10, 0xE0));
         });

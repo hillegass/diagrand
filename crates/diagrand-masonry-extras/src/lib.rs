@@ -8,7 +8,7 @@
 //! So far: commands and menus as data ([`command`]), a widget that turns
 //! the keys nothing else wanted into commands ([`ShortcutsWidget`]), and a
 //! menu bar drawn in the window with the menus that drop from it
-//! ([`MenuBarWidget`], [`MenuPopup`]), a colour picker ([`ColorPicker`]), a
+//! ([`MenuBarWidget`], [`MenuPopup`]), a color picker ([`ColorPicker`]), a
 //! widget that says when the focus comes inside it ([`FocusWatch`]), and an
 //! icon painted from a few paths ([`Icon`], [`Glyph`]), a few words shown
 //! beside a control while the pointer rests on it ([`Tooltipped`]), and a

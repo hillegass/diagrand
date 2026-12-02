@@ -56,7 +56,7 @@ diagrand info FILE                       one screen: format, canvases, counts, f
 diagrand describe FILE [--canvas NAME]   every canvas, layer and object
 diagrand describe FILE 'shape:Diamond' 'line[stroke.width>1]'   only what selectors match
 diagrand selectors                         how objects are named and selected
-diagrand palettes [NAME|FILE.gpl]          the palettes that come with it, or the colours of one
+diagrand palettes [NAME|FILE.gpl]          the palettes that come with it, or the colors of one
 diagrand graph FILE [--canvas N] [--dot] the shapes that lines connect, and the lines
 diagrand raw FILE [KEYPATH] [--json]     the property list underneath
 diagrand render FILE -o OUT.png|.svg|.pdf  a picture of a canvas

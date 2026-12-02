@@ -220,7 +220,7 @@ right.
 - After building, run `check`. Warnings are worth fixing. Notes (`near-miss`, `uneven-gaps`, `odd-size`, `small-text`, `crossing`, `isolated`) are worth a look: most say that something is nearly, but not quite, like its neighbours, and give the command that makes it so.
 - Lines are listed with what they join (`#1 → #2`); a line shown with coordinates instead is attached to nothing.
 - To restyle many objects, one `set` with several objects and several `name=value` words.
-- Colours are `#RRGGBB`. Sizes and places are plain numbers, in points.
-- Keep to one palette, so the diagram looks of a piece: `diagrand palettes` lists the two that come with the tool (`Soft`: white, greys, black, beige and six pastels; `Bold`: the same with six strong colours), and `diagrand palettes NAME` names each colour. If the user has a palette of their own, it is a `.gpl` file: `diagrand palettes FILE.gpl`.
+- Colors are `#RRGGBB`. Sizes and places are plain numbers, in points.
+- Keep to one palette, so the diagram looks of a piece: `diagrand palettes` lists the two that come with the tool (`Soft`: white, greys, black, beige and six pastels; `Bold`: the same with six strong colors), and `diagrand palettes NAME` names each color. If the user has a palette of their own, it is a `.gpl` file: `diagrand palettes FILE.gpl`.
 - When an error has a `hint:`, it says what to type instead.
 - Text is measured with the fonts on this machine. On another machine a box may be a few points off; `check` there will say if it matters.

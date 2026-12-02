@@ -3,8 +3,8 @@
 //! has them.
 //!
 //! Masonry's own theme is dark and roomy. This is its table of defaults
-//! ([`properties`]) with the colours turned round and the padding taken
-//! in, and the handful of colours an application needs to paint the parts
+//! ([`properties`]) with the colors turned round and the padding taken
+//! in, and the handful of colors an application needs to paint the parts
 //! that are its own in keeping ([`colors`]). Nothing here is any other
 //! program's artwork: it is a set of greys and one blue.
 
@@ -17,7 +17,7 @@ use xilem::masonry::properties::{
 };
 use xilem::masonry::widgets::{Button, Checkbox, Flex, Label, TextArea, TextInput};
 
-/// The colours of the light look.
+/// The colors of the light look.
 pub mod colors {
     use xilem::Color;
 
@@ -167,5 +167,5 @@ fn light_text<const EDITABLE: bool>(properties: &mut DefaultProperties) {
     properties.insert_stack::<TextArea<EDITABLE>>(stack);
 }
 
-/// The colour a window is cleared to before anything is drawn in it.
+/// The color a window is cleared to before anything is drawn in it.
 pub const WINDOW: Color = colors::PANEL;

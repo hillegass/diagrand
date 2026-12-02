@@ -119,7 +119,7 @@ that it does not show through the tip, and whether it is filled.
 - Arrowheads scale with stroke width, and again by a per-end scale factor.
 - The line is shortened at each end by the arrowhead's cut-back distance.
 - The arrowhead is rotated to the line's tangent at the end.
-- Filled heads use the stroke colour.
+- Filled heads use the stroke color.
 
 As with shapes, the arrowhead outlines are drawn for this project and keep
 OmniGraffle's names; its outline data is not reused ([05-rendering.md](05-rendering.md)).

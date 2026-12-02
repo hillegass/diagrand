@@ -19,7 +19,7 @@ pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
 const MAX_SIDE: u32 = u16::MAX as u32;
 
 /// A decoded image: rows of pixels from the top, four bytes each, red, green,
-/// blue and alpha, colour not multiplied by alpha.
+/// blue and alpha, color not multiplied by alpha.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bitmap {
     pub width: u32,
@@ -121,12 +121,12 @@ impl Bitmap {
     }
 }
 
-/// The largest colour profile Diagrand will read. Real ones are a few
+/// The largest color profile Diagrand will read. Real ones are a few
 /// kilobytes, and a few hundred for the largest.
 const MAX_PROFILE: usize = 4 << 20;
 
 impl Bitmap {
-    /// Converts the pixels to sRGB from the colour space a profile embedded
+    /// Converts the pixels to sRGB from the color space a profile embedded
     /// in the image file describes.
     ///
     /// A photograph from a phone is often in a wider space than sRGB, or in
@@ -282,7 +282,7 @@ fn paint_pdf(data: Vec<u8>) -> Result<Bitmap, ImageError> {
     );
     let (pixels_wide, pixels_high) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
     check_size(pixels_wide, pixels_high)?;
-    // The painter multiplies colour by alpha; a bitmap does not.
+    // The painter multiplies color by alpha; a bitmap does not.
     let mut rgba = pixmap.data_as_u8_slice().to_vec();
     if rgba.len() != pixels_wide as usize * pixels_high as usize * 4 {
         return Err(ImageError::Damaged);
@@ -498,7 +498,7 @@ mod tests {
         assert_eq!(images.image(7).as_deref(), Some(&checker()));
     }
 
-    /// A PNG of one pixel, saying it is in a colour space.
+    /// A PNG of one pixel, saying it is in a color space.
     fn png_in(profile: Option<&[u8]>, pixel: [u8; 4]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut info = png::Info::with_size(1, 1);
@@ -513,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn an_image_in_a_wider_colour_space_is_brought_to_srgb() {
+    fn an_image_in_a_wider_color_space_is_brought_to_srgb() {
         // An orange, as a phone's camera would write it: in Display P3.
         let pixel = [200, 100, 50, 128];
         let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
@@ -524,7 +524,7 @@ mod tests {
         let [r, g, b, a] = converted.rgba[..] else {
             panic!("not one pixel");
         };
-        // The same colour needs stronger numbers in the narrower space:
+        // The same color needs stronger numbers in the narrower space:
         // more red, less green. Shown unconverted it would look washed out.
         assert!(r > 205 && g < 98, "{:?}", converted.rgba);
         assert!(b < 60);

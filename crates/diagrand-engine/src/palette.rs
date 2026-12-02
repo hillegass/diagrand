@@ -1,6 +1,6 @@
-//! Palettes: a few colours, chosen to go together, with a name.
+//! Palettes: a few colors, chosen to go together, with a name.
 //!
-//! A palette is not part of a document. It is what a person picks colours
+//! A palette is not part of a document. It is what a person picks colors
 //! from while drawing, so that a diagram, or all of a company's diagrams,
 //! keep to one set. Two come with the program ([`Palette::standard`]); the
 //! rest are files.
@@ -18,41 +18,41 @@
 //! 230 230 230  Light gray
 //! ```
 //!
-//! It holds colours with no opacity. A file is data like any other: it is
+//! It holds colors with no opacity. A file is data like any other: it is
 //! read with caps on how much is taken, and nothing in it is trusted to be
 //! fit to print.
 
-/// The most colours taken from a file. More are passed over.
-pub const MOST_COLOURS: usize = 256;
+/// The most colors taken from a file. More are passed over.
+pub const MOST_COLORS: usize = 256;
 
-/// The most characters kept of a name, a palette's or a colour's.
+/// The most characters kept of a name, a palette's or a color's.
 const MOST_NAME: usize = 64;
 
 /// The largest file read as a palette, in bytes.
 pub const LARGEST_FILE: u64 = 256 * 1024;
 
-/// One colour of a palette.
+/// One color of a palette.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Swatch {
-    /// What the colour is called, if anything: `Light gray`.
+    /// What the color is called, if anything: `Light gray`.
     pub name: String,
     /// Red, green and blue in sRGB.
     pub rgb: [u8; 3],
 }
 
 impl Swatch {
-    /// The colour as `set` takes it: `#RRGGBB`.
+    /// The color as `set` takes it: `#RRGGBB`.
     pub fn hex(&self) -> String {
         let [red, green, blue] = self.rgb;
         format!("#{red:02X}{green:02X}{blue:02X}")
     }
 }
 
-/// A named set of colours, in the order they are shown.
+/// A named set of colors, in the order they are shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Palette {
     pub name: String,
-    pub colours: Vec<Swatch>,
+    pub colors: Vec<Swatch>,
 }
 
 /// A name cut to a length that fits a button, with nothing in it that is
@@ -73,8 +73,8 @@ impl Palette {
     /// The palettes that come with the program: `Soft` and `Bold`. Both
     /// begin with the same white, greys, black and beige, and go on with
     /// the same six hues, pale in the one and strong in the other, so that
-    /// a diagram drawn in one can be turned into the other colour for
-    /// colour.
+    /// a diagram drawn in one can be turned into the other color for
+    /// color.
     pub fn standard() -> Vec<Self> {
         let neutrals = [
             ("White", [255, 255, 255]),
@@ -101,7 +101,7 @@ impl Palette {
         ];
         let made = |name: &str, hues: [(&str, [u8; 3]); 6]| Self {
             name: name.to_owned(),
-            colours: neutrals
+            colors: neutrals
                 .into_iter()
                 .chain(hues)
                 .map(|(name, rgb)| Swatch {
@@ -113,29 +113,29 @@ impl Palette {
         vec![made("Soft", soft), made("Bold", bold)]
     }
 
-    /// Whether a colour is in the palette.
+    /// Whether a color is in the palette.
     pub fn has(&self, rgb: [u8; 3]) -> bool {
-        self.colours.iter().any(|swatch| swatch.rgb == rgb)
+        self.colors.iter().any(|swatch| swatch.rgb == rgb)
     }
 
-    /// Puts a colour at the end, if it is not there and there is room.
+    /// Puts a color at the end, if it is not there and there is room.
     /// Returns whether it was put there.
     pub fn add(&mut self, rgb: [u8; 3]) -> bool {
-        if self.has(rgb) || self.colours.len() >= MOST_COLOURS {
+        if self.has(rgb) || self.colors.len() >= MOST_COLORS {
             return false;
         }
-        self.colours.push(Swatch {
+        self.colors.push(Swatch {
             name: String::new(),
             rgb,
         });
         true
     }
 
-    /// Takes a colour out. Returns whether it was there.
+    /// Takes a color out. Returns whether it was there.
     pub fn remove(&mut self, rgb: [u8; 3]) -> bool {
-        let before = self.colours.len();
-        self.colours.retain(|swatch| swatch.rgb != rgb);
-        self.colours.len() != before
+        let before = self.colors.len();
+        self.colors.retain(|swatch| swatch.rgb != rgb);
+        self.colors.len() != before
     }
 
     /// Reads a GIMP palette. `called` is its name if the file gives none:
@@ -143,9 +143,9 @@ impl Palette {
     ///
     /// What is wanted of the file is little, since such files are written
     /// by many programs and by hand: the first line says what it is, and
-    /// each line that begins with three numbers from 0 to 255 is a colour,
+    /// each line that begins with three numbers from 0 to 255 is a color,
     /// with whatever follows them as its name. Everything else is passed
-    /// over. A colour given twice is kept once.
+    /// over. A color given twice is kept once.
     pub fn parse(text: &str, called: &str) -> Result<Self, String> {
         let mut lines = text.lines();
         let first = lines.next().unwrap_or_default();
@@ -160,7 +160,7 @@ impl Palette {
         }
         let mut palette = Self {
             name: tidy(called),
-            colours: Vec::new(),
+            colors: Vec::new(),
         };
         for line in lines {
             let line = line.trim();
@@ -177,13 +177,13 @@ impl Palette {
                 continue;
             };
             let rgb = [red, green, blue];
-            if palette.has(rgb) || palette.colours.len() >= MOST_COLOURS {
+            if palette.has(rgb) || palette.colors.len() >= MOST_COLORS {
                 continue;
             }
             // What is left of the line, with its spaces as they were.
             let name = words.collect::<Vec<_>>().join(" ");
-            palette.colours.push(Swatch {
-                // GIMP writes this for a colour with no name.
+            palette.colors.push(Swatch {
+                // GIMP writes this for a color with no name.
                 name: if name == "Untitled" {
                     String::new()
                 } else {
@@ -195,8 +195,8 @@ impl Palette {
         if palette.name.is_empty() {
             palette.name = "Palette".into();
         }
-        if palette.colours.is_empty() {
-            return Err("there are no colours in it".into());
+        if palette.colors.is_empty() {
+            return Err("there are no colors in it".into());
         }
         Ok(palette)
     }
@@ -206,9 +206,9 @@ impl Palette {
         let mut text = format!(
             "GIMP Palette\nName: {}\nColumns: {}\n#\n",
             tidy(&self.name),
-            self.colours.len().clamp(1, 16)
+            self.colors.len().clamp(1, 16)
         );
-        for swatch in &self.colours {
+        for swatch in &self.colors {
             let [red, green, blue] = swatch.rgb;
             let name = tidy(&swatch.name);
             let name = if name.is_empty() { "Untitled" } else { &name };
@@ -218,14 +218,14 @@ impl Palette {
     }
 }
 
-/// Colours with everyday names, each at about the middle of what the name
-/// covers, in sRGB. [`colour_name`] gives a colour the name of whichever is
+/// Colors with everyday names, each at about the middle of what the name
+/// covers, in sRGB. [`color_name`] gives a color the name of whichever is
 /// nearest.
-const NAMED: [(&str, [u8; 3]); 24] = [
+const NAMED: [(&str, [u8; 3]); 25] = [
     ("Black", [0x00, 0x00, 0x00]),
     ("Dark Gray", [0x40, 0x40, 0x40]),
     ("Gray", [0x80, 0x80, 0x80]),
-    ("Light Gray", [0xC8, 0xC8, 0xC8]),
+    ("Light Gray", [0xD8, 0xD8, 0xD8]),
     ("White", [0xFF, 0xFF, 0xFF]),
     ("Dark Red", [0x8B, 0x00, 0x00]),
     ("Red", [0xE0, 0x20, 0x20]),
@@ -233,27 +233,28 @@ const NAMED: [(&str, [u8; 3]); 24] = [
     ("Pink", [0xF0, 0x90, 0xA8]),
     ("Light Pink", [0xF8, 0xD0, 0xD0]),
     ("Orange", [0xF0, 0x80, 0x20]),
+    ("Light Orange", [0xFF, 0xDD, 0xB8]),
     ("Brown", [0x8B, 0x5A, 0x2B]),
     ("Yellow", [0xF5, 0xD0, 0x00]),
     ("Light Yellow", [0xFF, 0xF2, 0xC8]),
     ("Dark Green", [0x1E, 0x5A, 0x1E]),
     ("Green", [0x30, 0xA0, 0x30]),
-    ("Light Green", [0xC0, 0xE8, 0xB8]),
+    ("Light Green", [0xD0, 0xE8, 0xCC]),
     ("Teal", [0x20, 0x80, 0x80]),
     ("Dark Blue", [0x1A, 0x2A, 0x80]),
     ("Blue", [0x2F, 0x6F, 0xE0]),
-    ("Light Blue", [0xC0, 0xD8, 0xF8]),
+    ("Light Blue", [0xD0, 0xE0, 0xF8]),
     ("Purple", [0x7A, 0x30, 0xA0]),
-    ("Lavender", [0xD8, 0xC8, 0xF0]),
+    ("Lavender", [0xDE, 0xD0, 0xEC]),
     ("Magenta", [0xD0, 0x20, 0xC0]),
 ];
 
-/// An everyday name for a colour, given in sRGB: "Dark Green", "Black",
-/// "Light Blue". It is the name of the nearest of a score of colours as
+/// An everyday name for a color, given in sRGB: "Dark Green", "Black",
+/// "Light Blue". It is the name of the nearest of a score of colors as
 /// the eye judges nearness (in OKLab, where equal distances look about
-/// equally different), so it is a description and no more: two colours a
+/// equally different), so it is a description and no more: two colors a
 /// person would tell apart may well have the same name.
-pub fn colour_name(rgb: [u8; 3]) -> &'static str {
+pub fn color_name(rgb: [u8; 3]) -> &'static str {
     let seen = oklab(rgb);
     // A name says the hue first: lightness counts for half as much, or a
     // bright pure green, much lighter than a middling one, is nearer yellow.
@@ -269,7 +270,7 @@ pub fn colour_name(rgb: [u8; 3]) -> &'static str {
         .map_or("", |(name, _)| name)
 }
 
-/// A colour in OKLab: lightness and two axes of hue, from sRGB.
+/// A color in OKLab: lightness and two axes of hue, from sRGB.
 fn oklab([red, green, blue]: [u8; 3]) -> [f64; 3] {
     // sRGB to light as it is, then to the cone responses, then to OKLab
     // (Björn Ottosson's matrices).
@@ -295,10 +296,10 @@ fn oklab([red, green, blue]: [u8; 3]) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_colour_has_an_everyday_name() {
-        // The named colours themselves, and others near them.
+    fn a_color_has_an_everyday_name() {
+        // The named colors themselves, and others near them.
         for (name, rgb) in NAMED {
-            assert_eq!(colour_name(rgb), name);
+            assert_eq!(color_name(rgb), name);
         }
         for (hex, name) in [
             ("#000000", "Black"),
@@ -317,10 +318,15 @@ mod tests {
             ("#F8CECC", "Light Pink"),
             ("#E1D5E7", "Lavender"),
             ("#E06666", "Light Red"),
+            // The light grays and the peach of the palettes that come with
+            // the program.
+            ("#E6E6E6", "Light Gray"),
+            ("#FFE6CC", "Light Orange"),
+            ("#EEEEEE", "White"),
         ] {
             let digits = hex.trim_start_matches('#');
             let part = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).unwrap();
-            assert_eq!(colour_name([part(0), part(2), part(4)]), name, "{hex}");
+            assert_eq!(color_name([part(0), part(2), part(4)]), name, "{hex}");
         }
     }
 
@@ -335,33 +341,33 @@ mod tests {
             .collect();
         assert_eq!(names, ["Soft", "Bold"]);
         let (soft, bold) = (&standard[0], &standard[1]);
-        assert_eq!(soft.colours.len(), 11);
-        assert_eq!(bold.colours.len(), 11);
+        assert_eq!(soft.colors.len(), 11);
+        assert_eq!(bold.colors.len(), 11);
         // White, light gray, dark gray, black and beige, in both.
-        assert_eq!(soft.colours[..5], bold.colours[..5]);
-        let called: Vec<&str> = soft.colours[..5].iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(soft.colors[..5], bold.colors[..5]);
+        let called: Vec<&str> = soft.colors[..5].iter().map(|c| c.name.as_str()).collect();
         assert_eq!(
             called,
             ["White", "Light gray", "Dark gray", "Black", "Beige"]
         );
         // Then six hues: pale in the one, strong in the other. A pastel
-        // has every part high; a strong colour has one part low.
-        for (pale, strong) in soft.colours[5..].iter().zip(&bold.colours[5..]) {
+        // has every part high; a strong color has one part low.
+        for (pale, strong) in soft.colors[5..].iter().zip(&bold.colors[5..]) {
             assert!(pale.rgb.iter().all(|part| *part >= 200), "{pale:?}");
             assert!(strong.rgb.iter().any(|part| *part <= 80), "{strong:?}");
         }
-        // No colour twice in either.
+        // No color twice in either.
         for palette in &standard {
-            for swatch in &palette.colours {
+            for swatch in &palette.colors {
                 let times = palette
-                    .colours
+                    .colors
                     .iter()
                     .filter(|c| c.rgb == swatch.rgb)
                     .count();
                 assert_eq!(times, 1, "{} {swatch:?}", palette.name);
             }
         }
-        assert_eq!(soft.colours[5].hex(), "#F8CECC");
+        assert_eq!(soft.colors[5].hex(), "#F8CECC");
     }
 
     #[test]
@@ -371,10 +377,10 @@ mod tests {
             assert!(text.starts_with("GIMP Palette\nName: "), "{text}");
             assert_eq!(Palette::parse(&text, "other").unwrap(), palette);
         }
-        // A colour with no name comes back with none.
+        // A color with no name comes back with none.
         let mut palette = Palette::standard().remove(0);
         assert!(palette.add([1, 2, 3]));
-        assert!(!palette.add([1, 2, 3]), "a colour is in a palette once");
+        assert!(!palette.add([1, 2, 3]), "a color is in a palette once");
         assert_eq!(Palette::parse(&palette.write(), "").unwrap(), palette);
         assert!(palette.remove([1, 2, 3]));
         assert!(!palette.remove([1, 2, 3]));
@@ -383,19 +389,19 @@ mod tests {
     #[test]
     fn a_palette_from_elsewhere_is_read_for_what_it_has() {
         // As GIMP and Inkscape write them, with what we do not use.
-        let text = "GIMP Palette\r\nName: Acme Brand\r\nColumns: 4\r\n# The corporate colours\r\n\
+        let text = "GIMP Palette\r\nName: Acme Brand\r\nColumns: 4\r\n# The corporate colors\r\n\
                     \x20 0  82 155\tAcme blue\r\n255 184  28 Acme gold\r\n\r\n\
-                    0 82 155 Blue again\r\n300 0 0 not a colour\r\n12 34\r\n\
+                    0 82 155 Blue again\r\n300 0 0 not a color\r\n12 34\r\n\
                     128 128 128\r\n90 90 90 Untitled\r\n";
         let palette = Palette::parse(text, "acme").unwrap();
         assert_eq!(palette.name, "Acme Brand");
-        let colours: Vec<(String, &str)> = palette
-            .colours
+        let colors: Vec<(String, &str)> = palette
+            .colors
             .iter()
             .map(|swatch| (swatch.hex(), swatch.name.as_str()))
             .collect();
         assert_eq!(
-            colours,
+            colors,
             [
                 ("#00529B".to_owned(), "Acme blue"),
                 ("#FFB81C".to_owned(), "Acme gold"),
@@ -415,9 +421,9 @@ mod tests {
         assert!(
             Palette::parse("GIMP Palette\nName: Empty\n#\n", "x")
                 .unwrap_err()
-                .contains("no colours")
+                .contains("no colors")
         );
-        // More colours than are taken, and names with what is not for
+        // More colors than are taken, and names with what is not for
         // showing.
         let mut text = String::from("GIMP Palette\nName: A\u{1b}[31mB\u{7}\u{202e}\n");
         for index in 0..1000_u32 {
@@ -430,12 +436,12 @@ mod tests {
             ));
         }
         let palette = Palette::parse(&text, "x").unwrap();
-        assert_eq!(palette.colours.len(), MOST_COLOURS);
+        assert_eq!(palette.colors.len(), MOST_COLORS);
         assert_eq!(palette.name, "A[31mB");
-        assert!(palette.colours.iter().all(|c| c.name.chars().count() <= 64));
+        assert!(palette.colors.iter().all(|c| c.name.chars().count() <= 64));
         assert!(
             palette
-                .colours
+                .colors
                 .iter()
                 .all(|c| !c.name.chars().any(char::is_control))
         );

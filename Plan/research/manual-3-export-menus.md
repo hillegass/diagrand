@@ -25,7 +25,7 @@ Conventions used here:
 | Behaviour of File ▸ New | Chosen beneath the template preview in the Resource Browser when changing the default. Two options: **Open the Resource Browser** (opens the Resource Browser so you can choose a file, template or stencil) or **Use the Default Template** (applies the default template). The File menu chapter adds: "If you don't have a default template, this opens the template chooser." |
 | Editing | Resource Browser ▸ Control-/right-click template ▸ **Edit** (opens the template file itself; saving overwrites the original in the Templates folder) or **Edit a Copy** (contents placed in a new Untitled template file; save under a different name). |
 | Creating | File ▸ New Resource ▸ New Template, then set properties with the inspectors. On save, the file goes into the app container's Templates folder, or a chosen/new subfolder (via the "Where" pop-up in the save sheet). |
-| Things a template can carry (examples the manual gives) | Ruler guides on the canvas; Auto layout on (Diagram Layout and Style inspector); default line type (Line inspector); Infinite Canvas (Canvas Size inspector); canvas background colour or image (Canvas Fill / Background Image inspectors); Document Data inspector information; snap to grid setting; "and more". |
+| Things a template can carry (examples the manual gives) | Ruler guides on the canvas; Auto layout on (Diagram Layout and Style inspector); default line type (Line inspector); Infinite Canvas (Canvas Size inspector); canvas background color or image (Canvas Fill / Background Image inspectors); Document Data inspector information; snap to grid setting; "and more". |
 | Organisation | Templates folder with subfolders. Subfolders appear as folders under the "Templates" heading in the Resource Browser sidebar. A template saved directly in the Templates folder (no subfolder) appears under **Miscellaneous**. Named folders mentioned: **Diagrams**, **Miscellaneous**. Named templates mentioned: Blank, 960 Grid, Hierarchical Lines, Solarized Light (the last is the manual's own customised example). |
 | Location on disk (macOS) | Omni Store build: `~/Library/Containers/com.omnigroup.OmniGraffle7/Data/Library/Application Support/The Omni Group/OmniGraffle/Templates`. Mac App Store build: `~/Library/Containers/com.omnigroup.OmniGraffle7.MacAppStore/Data/Library/Application Support/The Omni Group/OmniGraffle/Templates`. Users may add subfolders, rename or delete templates directly in the file system. |
 | Exporting as a template | File ▸ Export can write `.gtemplate` (see section 2.6), saved to the Templates folder to become a template or diagram style. |
@@ -50,7 +50,7 @@ Conventions used here:
 | Level matching | Styles are matched by hierarchy level. "If your diagram has more levels than in the template you have applied, the deeper items use the styles of the deepest level of the template's style." |
 | Canvas background | AMBIGUOUS. The applied-style screenshots suggest the background changes (the manual's customisation example says "you could change the background color"), but the list of what is applied names only shapes, connection lines, text objects and automatic layout settings. |
 | Typical workflow | File ▸ New; build the structure in the Outline tab of the Sidebar; then apply a diagram style. |
-| Customising | Resource Browser ▸ right-click a template ▸ Edit a Copy; change styles (background colour, fonts/text styles for labels, per-level object styles); save under a new name into Templates (optionally a subfolder such as Diagrams). |
+| Customising | Resource Browser ▸ right-click a template ▸ Edit a Copy; change styles (background color, fonts/text styles for labels, per-level object styles); save under a new name into Templates (optionally a subfolder such as Diagrams). |
 | Other uses | OmniOutliner import requires choosing a diagram style (section 4.2). A diagram style with **grouped objects** is used to show multiple outline columns per item. |
 
 ---
@@ -178,7 +178,7 @@ Related File-menu commands (see section 5.2): **Upgrade File** (convert a pre-7.
 - While editing, the raw tag is shown. When editing ends (for example pressing Escape), the tag is displayed as its current value. Double-clicking the object to edit shows the tag again.
 - Values update live when the underlying data changes (for example renaming the canvas updates `<%Canvas%>` instantly).
 - Edit ▸ Insert Variable ▸ ... inserts a core variable. MANUAL INCONSISTENCY: the Data Variables chapter says this "places a text object on the current layer, containing the data variable"; the menu chapter says "While you are editing a shape object's text, choose one of these commands to insert a special tag". Both behaviours may exist (insert into text being edited; otherwise create a new text object); the manual does not reconcile them.
-- Variable text can be styled like any text (Font and Text Position inspectors: font, size, colour, alignment, overflow, margins); the style applies to the tag itself.
+- Variable text can be styled like any text (Font and Text Position inspectors: font, size, color, alignment, overflow, margins); the style applies to the tag itself.
 - PRO: Edit ▸ Objects ▸ Convert Text to Shapes on a variable text block removes the variable and renders its current value as shapes.
 
 ### 3.2 Core variables (available in Standard and Pro; all are in Edit ▸ Insert Variable)
@@ -374,7 +374,7 @@ Additional statements:
 
 What the manual does NOT say (do not assume):
 
-- It does not enumerate which `shape` values (node shapes) are supported, which `style` values are supported, or the accepted colour syntaxes.
+- It does not enumerate which `shape` values (node shapes) are supported, which `style` values are supported, or the accepted color syntaxes.
 - `height` is not listed (only `width`), nor `penwidth`, `peripheries`, `labelangle`, `labeldistance`, `constraint`, `weight`, clusters/subgraphs, `rank=same` subgraph semantics beyond the `rank` attribute being listed against node/shape, HTML-like labels, record shapes, or ports.
 - It does not say how layout is performed after import (presumably OmniGraffle's own automatic layout with `rankdir` mapped to layout direction; not stated).
 - DOT **export** is not mentioned.
@@ -588,7 +588,7 @@ Top level, in order: Undo, Redo, Cut, Copy, Copy As ▸, Paste, Paste in Place, 
 | Extras ▸ Movement Handles | | | Toggle a centre handle on objects for dragging to move (other handles resize). |
 | Show/Hide Sidebar | Option-Command-1 | | Toggle the left sidebar (canvases, layers, contents). |
 | Show Contents ▸ Layers | Option-Command-2 | | Sidebar default view: canvases, layers and their objects. |
-| Show Contents ▸ Guides | Option-Command-3 | | Sidebar view listing guides' positions and colours. |
+| Show Contents ▸ Guides | Option-Command-3 | | Sidebar view listing guides' positions and colors. |
 | Show Contents ▸ Outline | Option-Command-4 | | Sidebar Outline Editor: hierarchical view/entry of objects. |
 | Show Contents ▸ Selection | Option-Command-5 | | Sidebar Selection Matrix: groups similarly styled objects (blocks, labels, lines, images) for selecting by style. |
 | Display Canvas ▸ Next Canvas | Command-] | | Switch to the next canvas. |
@@ -602,7 +602,7 @@ Top level, in order: Undo, Redo, Cut, Copy, Copy As ▸, Paste, Paste in Place, 
 | Item | Shortcut | PRO | Description |
 |---|---|---|---|
 | Show Fonts | Command-T | | Open the standard Font panel. |
-| Show Colors | Shift-Command-C | | Open the standard Color panel (see colour picker notes below). |
+| Show Colors | Shift-Command-C | | Open the standard Color panel (see color picker notes below). |
 | Font ▸ Bold | Command-B | | Make selected text bold. |
 | Font ▸ Italic | Command-I | | Make selected text italic. |
 | Font ▸ Underline | Command-U | | Underline selected text. |
@@ -636,7 +636,7 @@ Top level, in order: Undo, Redo, Cut, Copy, Copy As ▸, Paste, Paste in Place, 
 | Copy Object Style | Control-Command-C | | Put the styles of the selected object on the clipboard. |
 | Paste Object Style | Control-Command-V | | Apply object styles from the clipboard to the selected objects. |
 
-Colour picker (standard macOS panel) features described: modes Color Wheel, Color Sliders, Color Palettes, Image Palettes, Pencils, Pattern Palettes; opacity slider 0% to 100%; eyedropper that samples any on-screen pixel; user-definable swatch "chits" (drag from the colour well to add; drag to Trash to remove).
+Color picker (standard macOS panel) features described: modes Color Wheel, Color Sliders, Color Palettes, Image Palettes, Pencils, Pattern Palettes; opacity slider 0% to 100%; eyedropper that samples any on-screen pixel; user-definable swatch "chits" (drag from the color well to add; drag to Trash to remove).
 
 ### 5.6 Arrange menu
 
@@ -800,7 +800,7 @@ MANUAL INCONSISTENCY: elsewhere in this range the manual cites "Alignment inspec
   - Accepts the full Fill and Stroke inspector options (gradient fills, stroke styles such as a bevelled stroke, Fill Blend Type and Distortion Effect, for example blur/pixelate over an image below).
   - Shape inspector can replace a glyph with any other shape.
   - Individual glyphs can be selected and nudged with arrow keys (manual kerning).
-- Contrast stated: on a normal text object, only a single text fill colour, opacity and drop shadow apply to the text; Fill and Stroke inspector changes affect the containing shape, not the glyphs.
+- Contrast stated: on a normal text object, only a single text fill color, opacity and drop shadow apply to the text; Fill and Stroke inspector changes affect the containing shape, not the glyphs.
 - The conversion is one-way (no "convert back" is mentioned; Undo aside).
 
 ### 6.3 Lines to Shapes (PRO)
@@ -874,8 +874,8 @@ MANUAL INCONSISTENCY: elsewhere in this range the manual cites "Alignment inspec
 - Size (fixed dimensions, or Infinite Canvas); page breaks derived from page setup.
 - Units: ruler units (for example px, ft) and scale (for example 1 in = 1 ft); origin.
 - Grid: spacing (Grid inspector), snap to grid on/off, grid visible on/off.
-- Manual guides: orientation, position, colour; guides locked flag.
-- Canvas Fill (background colour); Background Image.
+- Manual guides: orientation, position, color; guides locked flag.
+- Canvas Fill (background color); Background Image.
 - Diagram Layout and Style: auto layout on/off, layout settings, applied diagram style.
 - Canvas Data: name, note, key-value pairs (no variables read note/key-values).
 - Ordered list of layers (ordinary, shared, artboard).
@@ -892,7 +892,7 @@ MANUAL INCONSISTENCY: elsewhere in this range the manual cites "Alignment inspec
 - Geometry: x, y, width, height (relative to origin, in canvas units); rotation; flipped horizontally/vertically.
 - Locked flag; z-order within layer; owning layer.
 - Style groups (per the inspector list): Fill (incl. gradients, blend type, distortion effects such as blur/pixelate), Stroke, Shadow (drop/inner), Shape, Line, Image, Font, Text Position (alignment, overflow, margins).
-- Text/label: rich text with per-run attributes (font, size, colour, bold, italic, underline, outline, strikethrough, kern, ligature, baseline shift, super/subscript), paragraph alignment (left/centre/right/justify), vertical alignment (top/middle/bottom), hyphenation; embedded variable tags stored in source form and rendered on display.
+- Text/label: rich text with per-run attributes (font, size, color, bold, italic, underline, outline, strikethrough, kern, ligature, baseline shift, super/subscript), paragraph alignment (left/centre/right/justify), vertical alignment (top/middle/bottom), hyphenation; embedded variable tags stored in source form and rendered on display.
 - Action (PRO; at least URL actions), shown as an action tag when Extras ▸ Actions is on.
 - Magnets: list of magnet positions; presets (none; N/S/E/W; N/S; E/W; NE/NW/SE/SW; 8; each vertex; 1-5 per side).
 - Diagram rank constraint: Default / Minimum / Maximum / Same.

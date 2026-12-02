@@ -112,7 +112,7 @@ and fonts.
 |---|---|
 | `Shape` `Star` became `AdjustableStar`, with an empty `ShapeData` | `Star` is an old name. New documents should say `AdjustableStar`. |
 | The table, which had no `Style`, gained one in which nothing draws | As groups have. |
-| A gradient colour written as plain strings gained an `archive` | OmniGraffle archives colours of that kind itself. |
+| A gradient color written as plain strings gained an `archive` | OmniGraffle archives colors of that kind itself. |
 | Each text was rewritten with `cocoartf2908` in place of `cocoartf2578` | The RTF is regenerated from the text, not kept. Its content was otherwise the same. |
 | A root key `!Preview` appeared: `{type: "public.jpeg", data: …}` | **A flat document keeps its preview inside the plist.** This key was not in any sample studied before. |
 | `OrthogonalBarPoint` `{0, 0}` became `{250, 220}` | Computed. |
@@ -129,13 +129,13 @@ value OmniGraffle dropped on saving is its default.
 |---|---|---|---|
 | Shadow blur | `shadow.Fuzziness` | **3** | 0, 1, 2, 4, 5, 6, 8, 10, 12, 15 |
 | Shadow offset | `shadow.ShadowVector` | **{0, 2}** | sixteen others, from {0, 0} to {5, 5} and upward offsets |
-| Shadow colour | `shadow.Color` | **black at alpha 0.5**, in sRGB | alphas 0.2 to 0.8 |
+| Shadow color | `shadow.Color` | **black at alpha 0.5**, in sRGB | alphas 0.2 to 0.8 |
 | Side padding of text | `Text.Pad` | **5** | 0, 1, 2, 3, 4, 6, 7, 8, 10, 12 |
 | Vertical padding of text | `Text.VerticalPad` | **5** | the same |
 | Font | `FontInfo.Font` | **HelveticaNeue** | Helvetica |
 | Font size | `FontInfo.Size` | **16** | 10, 12, 13, 14 |
-| Fill colour | `fill.Color` | white | |
-| Stroke colour | `stroke.Color` | black | |
+| Fill color | `fill.Color` | white | |
+| Stroke color | `stroke.Color` | black | |
 | Stroke | `Width`, `Cap`, `Join`, `Pattern`, `CornerRadius` | 1, 1, 1, 0, 0 | |
 | Line | `LineType`, `HeadScale`, `TailScale` | 0, 1, 1 | |
 | Line | `AllowLabelDrop`, `AllowToConnect` | true, true | |
@@ -150,8 +150,8 @@ value OmniGraffle dropped on saving is its default.
 Other things the copy shows:
 
 - **A shadow that states nothing is written as nothing.** The shape whose `shadow` was an empty dictionary came back with no `shadow` at all. Shadows draw unless told not to.
-- **A default is recognised only in its own spelling.** Black at alpha 0.5 was dropped as an sRGB colour and kept as a grey; white and black written as greys were kept as fill and stroke colours too.
-- **An alpha of 1 is dropped** from a colour that is otherwise kept.
+- **A default is recognised only in its own spelling.** Black at alpha 0.5 was dropped as an sRGB color and kept as a grey; white and black written as greys were kept as fill and stroke colors too.
+- **An alpha of 1 is dropped** from a color that is otherwise kept.
 - **`stroke.Legacy` and `Line.RotationType` are always written.** The line that stated neither gained `Legacy` = false, and the label gained `RotationType` = 0.
 - **A line gains a fill that does not draw, and a group a whole style that does not.**
 - **`FontInfo` is not worked out from the text.** A shape whose text was set in 12-point type but had no `FontInfo` did not gain one.
@@ -288,8 +288,8 @@ have not been tried.
 
 - **Caps are 0 butt, 1 round, 2 square; joins are 0 mitre, 1 round, 2 bevel**, as guessed.
 - **The 25 dash patterns are the ones the scripting names describe, in that order**, and each grows with the width of the line.
-- **A linear gradient runs from `Color` to `GradientColor` along its angle**, 0 pointing right and 90 down. One that states no angle runs downward, and one that states no end colour ends in black; OmniGraffle writes both in on saving. A radial gradient has `Color` at its centre, and `GradientCenter` moves the centre by half the shape for each unit.
-- `MiddleFraction` moves the half-way point of a two-colour gradient. `MiddleColor` on such a gradient is ignored and dropped on saving.
+- **A linear gradient runs from `Color` to `GradientColor` along its angle**, 0 pointing right and 90 down. One that states no angle runs downward, and one that states no end color ends in black; OmniGraffle writes both in on saving. A radial gradient has `Color` at its centre, and `GradientCenter` moves the centre by half the shape for each unit.
+- `MiddleFraction` moves the half-way point of a two-color gradient. `MiddleColor` on such a gradient is ignored and dropped on saving.
 - **An inner stroke lies wholly inside the outline and an outer one wholly outside.** A double stroke is two lines with a white band between them, the band centred on the outline and `GapRatio` of the width.
 - **The picture shows no shadows**, though the copy still says the four test shapes cast them. Either the picture is drawn without shadows or something else is going on; shadows are unconfirmed.
 

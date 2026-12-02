@@ -11,7 +11,7 @@ use kurbo::{Affine, BezPath, Point, Rect, Stroke, Vec2};
 
 use crate::image::Bitmap;
 
-/// A colour as four bytes: red, green, blue and alpha, not premultiplied.
+/// A color as four bytes: red, green, blue and alpha, not premultiplied.
 pub type Rgba = [u8; 4];
 
 /// A picture of a region of a canvas, as a list of items painted in order.
@@ -36,7 +36,7 @@ pub struct Omissions {
     /// it is of a kind Diagrand cannot read.
     pub images: Vec<i64>,
     /// Fills made of marks (stipple, marker and the like), drawn as a flat
-    /// colour.
+    /// color.
     pub fills: Vec<i64>,
     /// Strokes drawn as a plain line where the document asks for a
     /// hand-drawn one.
@@ -106,7 +106,7 @@ pub enum Item {
     Pop,
 }
 
-/// A run of text in one font, size and colour, already set: each glyph has
+/// A run of text in one font, size and color, already set: each glyph has
 /// its place.
 ///
 /// A back end that paints uses the glyphs. One that writes text as text, so
@@ -209,7 +209,7 @@ pub enum Brush {
     },
 }
 
-/// A colour at a place along a gradient, from 0 to 1.
+/// A color at a place along a gradient, from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stop {
     pub offset: f32,

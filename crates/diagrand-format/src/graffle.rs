@@ -532,7 +532,7 @@ mod tests {
         assert_eq!(root["compressOnDiskKey"].as_boolean(), Some(false));
         assert!(!graphics(&file).is_empty());
 
-        // The colour profile is the one data object in the document.
+        // The color profile is the one data object in the document.
         let profile = root["ColorProfiles"].as_array().unwrap()[0]
             .as_dictionary()
             .unwrap();

@@ -27,8 +27,8 @@ const MAX_TEXT: usize = 1 << 20;
 /// The most fonts the reader will take from a font table.
 const MAX_FONTS: usize = 1000;
 
-/// The most colours the reader will take from a colour table. A colour
-/// beyond these reads as the default colour.
+/// The most colors the reader will take from a color table. A color
+/// beyond these reads as the default color.
 const MAX_COLORS: usize = 1000;
 
 /// The most runs of styled text, and the most paragraphs, the reader will
@@ -109,18 +109,18 @@ enum Destination {
     Body,
     /// The font table: text is font names, each ended by a semicolon.
     FontTable,
-    /// The colour table: each semicolon ends a colour.
+    /// The color table: each semicolon ends a color.
     ColorTable,
-    /// Cocoa's second colour table, which restates each colour of the first
-    /// in a named colour space.
+    /// Cocoa's second color table, which restates each color of the first
+    /// in a named color space.
     ExpandedColorTable,
     /// A destination whose text is not content, such as document properties.
     Ignored,
 }
 
 /// The character formatting in force, as the control words stated it. Fonts
-/// and colours are still numbers here: the tables turn them into names and
-/// colours when a run begins.
+/// and colors are still numbers here: the tables turn them into names and
+/// colors when a run begins.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 struct Character {
     font: Option<i32>,
@@ -129,7 +129,7 @@ struct Character {
     /// `\fsmilli`, in thousandths of a point. Cocoa writes it after `\fs`
     /// when half-points are too coarse, and it then says the size.
     milli_points: Option<i32>,
-    /// `\cf`: an index into the colour table, where 0 is the default colour.
+    /// `\cf`: an index into the color table, where 0 is the default color.
     color: i32,
     bold: bool,
     italic: bool,
@@ -196,10 +196,10 @@ struct Group {
 struct Tables {
     /// The name of each font, by font number.
     names: HashMap<i32, String>,
-    /// The classic colour table. `None` is the default colour, which is
+    /// The classic color table. `None` is the default color, which is
     /// what the first entry always is.
     colors: Vec<Option<[u8; 3]>>,
-    /// Cocoa's restatement of the colour table. `None` where it defers to
+    /// Cocoa's restatement of the color table. `None` where it defers to
     /// the classic table, or names a space this reader does not know.
     expanded: Vec<Option<Color>>,
 }
@@ -246,7 +246,7 @@ impl Tables {
     }
 }
 
-/// A colour of either colour table, while its control words are being read.
+/// A color of either color table, while its control words are being read.
 #[derive(Default)]
 struct ColorEntry {
     red: Option<i32>,
@@ -300,7 +300,7 @@ struct Reader {
     defining: Option<i32>,
     /// The name of that font, so far.
     name: String,
-    /// The colour a colour table is describing.
+    /// The color a color table is describing.
     entry: ColorEntry,
     /// Bytes written as `\'hh` and not yet decoded. A character may take two.
     bytes: Vec<u8>,
@@ -655,7 +655,7 @@ impl Reader {
         if styles.current != Some(self.group.character) {
             let attributes = self.tables.resolve(&self.group.character);
             // Different formatting can come to the same attributes: two
-            // entries of the colour table may hold one colour.
+            // entries of the color table may hold one color.
             let same = styles
                 .runs
                 .last()
@@ -697,8 +697,8 @@ impl Reader {
         }
     }
 
-    /// Closes an entry of the classic colour table. One that states no
-    /// component is the default colour.
+    /// Closes an entry of the classic color table. One that states no
+    /// component is the default color.
     fn end_color(&mut self) {
         let entry = std::mem::take(&mut self.entry);
         if self.tables.colors.len() < MAX_COLORS {
@@ -709,7 +709,7 @@ impl Reader {
         }
     }
 
-    /// Closes an entry of the expanded colour table. An empty one, or one
+    /// Closes an entry of the expanded color table. An empty one, or one
     /// this reader cannot make sense of, defers to the classic table.
     fn end_expanded_color(&mut self) {
         let entry = std::mem::take(&mut self.entry);
@@ -1161,7 +1161,7 @@ mod tests {
         assert_eq!(attributed(r"{\rtf1{\b a}{\b b}}").runs.len(), 1);
         // Formatting that is turned on and off again before any text.
         assert_eq!(attributed(r"{\rtf1 a\b\b0 b}").runs.len(), 1);
-        // Two entries of the colour table with one colour.
+        // Two entries of the color table with one color.
         let text = attributed(
             r"{\rtf1{\colortbl;\red9\green9\blue9;\red9\green9\blue9;}\cf1 a\cf2 b\cf0 c}",
         );
@@ -1184,7 +1184,7 @@ mod tests {
     }
 
     #[test]
-    fn colours_come_from_the_expanded_table_where_it_speaks() {
+    fn colors_come_from_the_expanded_table_where_it_speaks() {
         let rtf = concat!(
             r"{\rtf1{\colortbl;\red255\green255\blue255;\red83\green83\blue83;",
             r"\red63\green86\blue254;\red83\green103\blue112;\red0\green0\blue0;",
@@ -1220,7 +1220,7 @@ mod tests {
                     color(0.4132, 0.47798, 0.50982, 0.5, ColorSpace::DisplayP3)
                 ),
                 ("e", color(0.0, 0.0, 0.0, 0.54, ColorSpace::GenericGray)),
-                // A named colour is taken at the value given for it.
+                // A named color is taken at the value given for it.
                 ("f", color(0.0, 0.0, 0.0, 1.0, ColorSpace::Srgb)),
                 // An entry in a space the reader has not heard of defers to
                 // the classic table too.
@@ -1234,14 +1234,14 @@ mod tests {
                         ColorSpace::Classic
                     )
                 ),
-                // Colour 0 is the default, and so is one the table lacks.
+                // Color 0 is the default, and so is one the table lacks.
                 ("hij", None),
             ]
         );
     }
 
     #[test]
-    fn a_classic_colour_table_is_enough() {
+    fn a_classic_color_table_is_enough() {
         let text = attributed(r"{\rtf1{\colortbl;\red255\green0\blue999;}\cf1 a}");
         assert_eq!(
             text.runs[0].attributes.color,

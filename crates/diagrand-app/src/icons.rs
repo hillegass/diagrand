@@ -3,7 +3,7 @@
 //! None is taken from any other program or from any set of icons. They are
 //! the plainest pictures of what each stands for: an arrow for choosing, a
 //! box and a circle for shapes, a line with a head for lines, a letter for
-//! words. Each is drawn to be painted in one colour at about 18 pixels.
+//! words. Each is drawn to be painted in one color at about 18 pixels.
 //!
 //! To add one, write its paths here in SVG's path data, and look at it:
 //! `the_icons_are_drawn` writes them all, large, to a picture when

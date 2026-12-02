@@ -2,7 +2,7 @@
 //!
 //! The file writes style sparsely: a key appears only when its value is not
 //! the default, and all three parts draw unless they say otherwise. Fields here
-//! always hold a value, except colours: a colour is `None` when the file states
+//! always hold a value, except colors: a color is `None` when the file states
 //! none, and `effective_color` supplies the default.
 //!
 //! The defaults were confirmed by OmniGraffle itself. It does not write a
@@ -129,14 +129,14 @@ impl FillKind {
 pub struct Fill {
     pub draws: bool,
     pub kind: FillKind,
-    /// The fill colour, or the first colour of a gradient. `None` is the
+    /// The fill color, or the first color of a gradient. `None` is the
     /// default, white.
     pub color: Option<Color>,
-    /// The last colour of a gradient.
+    /// The last color of a gradient.
     pub gradient_color: Option<Color>,
     /// The direction of a linear gradient, in degrees.
     pub gradient_angle: f64,
-    /// The colour between the two ends of a three-colour gradient.
+    /// The color between the two ends of a three-color gradient.
     pub middle_color: Option<Color>,
     /// Where between the ends the gradient is halfway, from 0 to 1. `None`
     /// is the middle.
@@ -184,7 +184,7 @@ impl Node for Fill {
 }
 
 impl Fill {
-    /// The colour the fill paints with, the default included.
+    /// The color the fill paints with, the default included.
     pub fn effective_color(&self) -> Color {
         self.color.clone().unwrap_or_else(Color::white)
     }
@@ -317,7 +317,7 @@ pub struct Stroke {
     /// For a double stroke, the share of the width that is the gap between
     /// the two lines. `None` for a single stroke.
     pub gap_ratio: Option<f64>,
-    /// The colour of that gap. `None` is the default, white.
+    /// The color of that gap. `None` is the default, white.
     pub gap_color: Option<Color>,
     pub routing: Routing,
     /// The arrowhead at the last point, by name. `None` for no arrowhead.
@@ -390,7 +390,7 @@ fn arrow(dict: &Dictionary, key: &str) -> Option<String> {
 }
 
 impl Stroke {
-    /// The colour the stroke paints with, the default included.
+    /// The color the stroke paints with, the default included.
     pub fn effective_color(&self) -> Color {
         self.color.clone().unwrap_or_else(Color::black)
     }
@@ -493,7 +493,7 @@ impl Shadow {
     pub const DEFAULT_OFFSET: Vec2 = Vec2::new(0.0, 2.0);
     pub const DEFAULT_BLUR: f64 = 3.0;
 
-    /// The colour the shadow is cast in, the default included.
+    /// The color the shadow is cast in, the default included.
     pub fn effective_color(&self) -> Color {
         self.color.clone().unwrap_or_else(|| {
             let mut color = Color::black();
@@ -674,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_colour_removes_its_key() {
+    fn removing_a_color_removes_its_key() {
         let mut style = Style::parse(&line_style());
         style.stroke.color = None;
         assert!(
@@ -715,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pattern_colour_is_kept_until_replaced() {
+    fn a_pattern_color_is_kept_until_replaced() {
         let pattern = Value::Dictionary(dict(&[("tiff", Value::Data(vec![1, 2, 3]))]));
         let original = dict(&[("fill", Value::Dictionary(dict(&[("Color", pattern)])))]);
         let mut style = Style::parse(&original);
@@ -755,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn a_double_stroke_keeps_the_colour_of_its_gap() {
+    fn a_double_stroke_keeps_the_color_of_its_gap() {
         let original = dict(&[
             ("GapRatio", Value::Real(0.5)),
             ("GapColor", color(1.0, 1.0, 0.0)),

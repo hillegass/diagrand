@@ -1,10 +1,10 @@
 //! The graphics of a canvas sorted by how they are drawn, so that the one
 //! box that is not quite like the others can be seen.
 //!
-//! A style is what a person would see of it: a fill's colour counts only
+//! A style is what a person would see of it: a fill's color counts only
 //! where there is a fill, a stroke's only where there is a stroke, and the
 //! font only where there are words. So two shapes with no fill are drawn
-//! alike whatever colour each would have been filled with.
+//! alike whatever color each would have been filled with.
 
 use diagrand_model::{Canvas, Graphic, GraphicKind};
 
@@ -49,7 +49,7 @@ pub const DRAWN: &[&str] = &[
 /// set as `set` would set it, and what follows is settled (a line aimed
 /// again for a wider stroke, a box of words fitted to a larger font). What
 /// one has and the other has not is left alone; so are the font, the size
-/// and the colour of words where there are no words to carry them. A graphic
+/// and the color of words where there are no words to carry them. A graphic
 /// of another kind (a label, where the style is a line's) is left as it is.
 pub(crate) fn copy(
     from: &Graphic,
@@ -136,7 +136,7 @@ impl Sort {
 }
 
 /// Whether a property of a graphic shows in how it is drawn: not the
-/// colour of a fill there is none of, nor the width of a stroke there is
+/// color of a fill there is none of, nor the width of a stroke there is
 /// none of, nor the blur of a shadow that is not cast, nor the font of no
 /// words. A property the graphic does not have at all shows nothing.
 pub fn shows(graphic: &Graphic, name: &str) -> bool {

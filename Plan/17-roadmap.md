@@ -64,17 +64,17 @@ only OmniGraffle can answer.
 
 | Tier 1 item | State |
 |---|---|
-| Read documents written by older versions | Done. The single-canvas layout of schema versions 4 and 6 is read, and written back in the same layout. A version-4 canvas colour paints the page. |
+| Read documents written by older versions | Done. The single-canvas layout of schema versions 4 and 6 is read, and written back in the same layout. A version-4 canvas color paints the page. |
 | The built-in shapes, Bezier and custom shapes, adjustable shapes | Drawn, all of them, for this project, and checked by eye against OmniGraffle's picture of each: every one is the same kind of thing in the same place ([research/reverse-oracle.md](research/reverse-oracle.md)). |
-| Fill: solid, linear, radial | Done, with colours converted to sRGB from whatever space the document names. Stipple, marker and the like are drawn flat, and `render` says so. |
-| Stroke: width, colour, dashes, cap, join, corner radius | Done, with inner, outer and double strokes. Freehand strokes are drawn plain, and `render` says so. |
+| Fill: solid, linear, radial | Done, with colors converted to sRGB from whatever space the document names. Stipple, marker and the like are drawn flat, and `render` says so. |
+| Stroke: width, color, dashes, cap, join, corner radius | Done, with inner, outer and double strokes. Freehand strokes are drawn plain, and `render` says so. |
 | Shadows, beneath the object and beneath the layer | Done. |
 | Rotation and flipping; groups; tables | Done. A table is drawn as its cells. |
 | Lines: straight, curved, orthogonal, Bezier; connections; magnets | Done. Routes OmniGraffle saved are used as they stand; others are worked out, and agree with OmniGraffle's on 99.7% of straight and curved lines and on all 69 orthogonal lines the current build has routed for us. |
 | The 30 arrowheads, with scaling | Drawn for this project, checked by eye against OmniGraffle's picture, and sized by the rule measured from it. |
 | Line labels | Done: placed along the line where the document has no saved route, to within a hundredth of a point of the ten OmniGraffle has placed for us. |
 | Rich text in shapes; wrap, padding, placement, clipping | Done with Parley and the machine's fonts. Text that fills a shape follows its outline. Symbols the named font lacks are drawn in another that has them, and `render` says which. |
-| Images in shapes | Done for PNG, JPEG and TIFF, and for the first page of a PDF; stretched to the shape, cut to its outline, converted to sRGB from the colour profile in the file, and at the opacity the shape gives. Tiled images and images at a manual size, with their scale and offset, are drawn as OmniGraffle draws them. Other vector kinds are left out and listed. |
+| Images in shapes | Done for PNG, JPEG and TIFF, and for the first page of a PDF; stretched to the shape, cut to its outline, converted to sRGB from the color profile in the file, and at the opacity the shape gives. Tiled images and images at a manual size, with their scale and offset, are drawn as OmniGraffle draws them. Other vector kinds are left out and listed. |
 | Export PNG, SVG, PDF | Done: `diagrand render`. In a PDF text is real text, and each shadow is a small bitmap, since PDF has no blur. |
 | Window, pan, zoom, rulers, grid display, canvas switching | Done: `diagrand-app [FILE]` shows a canvas with its grid and rulers, each document in a window of its own, which can be dragged, scrolled and magnified by pointer or keys, beside a list of canvases and of layers with a small picture of each. Menus (the system's on a Mac, in the window elsewhere) and window-wide shortcuts open a document, export the canvas and move about; all of them run one table of commands, the start of `diagrand-ui-kit`. Opening, drawing and exporting happen away from the window. It draws only what is in view: 10,000 objects take 19 ms in all and 5 ms for a window's worth, on the CPU. Widgets and the whole window are tested with no screen. |
 
@@ -85,7 +85,7 @@ only OmniGraffle can answer.
 - Convert the repository to a workspace; move the existing code into `diagrand-format`. *Done.*
 - Read package directories and gzip-compressed plists. *Done.*
 - The typed model with unknown-key preservation. *Done.* Reading old schema versions. *Done*; converting them to the current layout on saving is *to do*.
-- Geometry strings, colours, the boolean and number quirks. *Done.*
+- Geometry strings, colors, the boolean and number quirks. *Done.*
 - RTF reader, far enough to extract text and basic styles. *Done.*
 - The connection graph (*done*) and outline tree (*to do, with the Outline tab in M7*).
 - CLI: `info`, `describe`, `raw`, `graph` (*done*); `outline`, `text` (*to do*).
@@ -171,7 +171,7 @@ on it.
 - Grid: *done*, shown and snapped to. Ruler guides and smart guides: *to do*.
 - Text editing with a single style: *done* for a shape's words and for words that stand alone; a label typed onto a line, and a shape that grows as it is typed in, are *to do*. Input methods: *not tried*.
 - Inspectors: *one panel so far*, with place and size, fill, stroke, line, text and shadow on or off. Dashes, corner radius, gradients, the shadow's own settings, text position, canvas size, canvas fill and grid are *to do*; each is a row that sets a property the table already has.
-- Colour picker, number fields, dialogs. *Done.*
+- Color picker, number fields, dialogs. *Done.*
 - Undo and redo, save, New and Save As, the question before changes are lost: *done*. Cut, Copy and Paste: *done within the program*; the system's clipboard is *to do*. Autosave and drag and drop: *to do*.
 - Layer and canvas editing in the sidebar; arrange commands. *Done.*
 
@@ -227,14 +227,14 @@ this: the only place OmniGraffle runs. Questions for it are saved up
 In this order:
 
 1. **Open the window on Linux.** Begun on 2 December 2026: the window came up on Wayland (COSMIC), drew its document, and closes by its ✕ and by Ctrl+W, asking first about changes; two faults were found and mended (see `15-platforms.md`, "Moving to Linux"). Still to be gone through by hand: the menu bar in the window, the file dialogs through the portal, typing, fonts through fontconfig, Control where the Mac has Command, the window taking the size that suits its document, and GNOME and KDE as well as COSMIC.
-2. **Text of several styles, kept through an edit.** Added on 2 December 2026. Today the words of a shape are edited as plain text and written back in one style, and so is a text whose font, size or colour is set (`properties::retext`): a document from OmniGraffle with one bold word loses it the moment the shape is touched, and nothing says so. The plan had this with the rich-text editor, late (M7); the loss cannot wait that long. Two parts, the first small:
+2. **Text of several styles, kept through an edit.** Added on 2 December 2026. Today the words of a shape are edited as plain text and written back in one style, and so is a text whose font, size or color is set (`properties::retext`): a document from OmniGraffle with one bold word loses it the moment the shape is touched, and nothing says so. The plan had this with the rich-text editor, late (M7); the loss cannot wait that long. Two parts, the first small:
    - *Say so.* The window and `diagrand set` say when what they are about to do will make a text of several styles into one, and `check` notes the shapes that have several, so that a person knows before and not after.
    - *Write several styles.* The RTF writer writes whatever `AttributedText` holds, held by the test the plan always meant for it: every text in the corpus read, written and read again to the same thing ([06-text.md](06-text.md)). Then setting one property of a text changes that property in every run and keeps the rest, and only typing over styled words in the window still flattens them, which waits for the editor in M7.
 3. **The flowchart test**, which is M6's exit: a person draws a flowchart from nothing in the window, saves it, and OmniGraffle opens it looking the same. Nobody has tried. Most of what the window does has been tried only by tests (the list is in `CLAUDE.md`, "Where things stand"), and this one sitting will say more about what the window lacks than any plan. The drawing and saving can be done on Linux; the opening is one of the saved-up questions.
 4. **A small evaluation suite** ([14-cli-for-claude.md](14-cli-for-claude.md), "The evaluation suite"): ten tasks Claude attempts with the command line alone, scored by the tool's own commands. *The tasks and the scoring are built* (`evals/`, `crates/diagrand-evals`), and tests hold that each task can be done. Running them spends usage, so they are run when the owner says; no run has been made. Writing them found three gaps in the tool, listed there and since mended.
 5. **Layout and `build`**: M4 as it now stands, above. *Done.*
 6. **Four more checks**: uneven gaps in a row or column, one odd size among like shapes, text too small to read, text too like its background. *Done*: `uneven-gaps`, `odd-size`, `small-text`, `low-contrast`.
-7. **The window**, as the flowchart test and use direct. Known to be missing: (a tool's style and the panel of the canvas's styles are built: [09-canvas-and-tools.md](09-canvas-and-tools.md), "A tool's current style"; to ask OmniGraffle: whether the style is kept with the document, and which the inspector shows with a drawing tool in hand and something selected); a label typed onto a line; a shape that grows as it is typed in; rotating by hand; guides; submenus, context menus and pop-up menus (the inspector has rows of buttons where a pop-up menu or a colour well belongs, and its Properties and Document tabs are not there); on the export sheet, Escape to put it away, the menus greyed while it is up, export of what is selected and at several sizes at once; print; a question when the program is ended from outside. The command line lacks a command for a canvas's size and grid, which the window has. **The system's clipboard is not on this list any more**: with X11 given up it would be a Wayland data-device layer of our own, which winit 0.31 replaces, so it waits for Xilem to move to that ([15-platforms.md](15-platforms.md), "Clipboard"). Copy and paste between Diagrand's own windows work now.
+7. **The window**, as the flowchart test and use direct. Known to be missing: (a tool's style and the panel of the canvas's styles are built: [09-canvas-and-tools.md](09-canvas-and-tools.md), "A tool's current style"; to ask OmniGraffle: whether the style is kept with the document, and which the inspector shows with a drawing tool in hand and something selected); a label typed onto a line; a shape that grows as it is typed in; rotating by hand; guides; submenus, context menus and pop-up menus (the inspector has rows of buttons where a pop-up menu or a color well belongs, and its Properties and Document tabs are not there); on the export sheet, Escape to put it away, the menus greyed while it is up, export of what is selected and at several sizes at once; print; a question when the program is ended from outside. The command line lacks a command for a canvas's size and grid, which the window has. **The system's clipboard is not on this list any more**: with X11 given up it would be a Wayland data-device layer of our own, which winit 0.31 replaces, so it waits for Xilem to move to that ([15-platforms.md](15-platforms.md), "Clipboard"). Copy and paste between Diagrand's own windows work now.
 8. **Writing packages.** A document that came as a package (a folder, with its images beside the plist) is read and cannot be saved: Save says so and writes nothing. It was noted as a state of things and was on no list of work until 2 December 2026. The writer must be atomic as the others are, keep the files it does not understand, and write an image once however many shapes show it ([03-file-format.md](03-file-format.md)).
 
 **Which of these want the most able model.** The first two: the window on Linux is a matter of finding the toolkit's faults from logs, with nobody able to see the screen but the owner; and the second touches the RTF writer and the rule that an untouched document is written back as it was. The flowchart test is the owner's sitting and needs no model. The rest follows patterns that are set, and `CLAUDE.md` says how each is done.
@@ -242,7 +242,7 @@ In this order:
 Saved up for OmniGraffle, for the next sitting at the Mac:
 
 - A picture of a canvas with shadows, exported, to compare with ours: the previews it saves leave shadows out. *The owner's screenshots of 2 December 2026 show OmniGraffle drawing the showcase document's shadows (a default one, a soft blue one, a sharp one): kept out of the repository in `examples/`, and not yet compared with ours.*
-- The same for a colour that names no space.
+- The same for a color that names no space.
 - The flowchart drawn in Diagrand's window (3, above).
 - Whether a key it does not know survives being opened and saved.
 

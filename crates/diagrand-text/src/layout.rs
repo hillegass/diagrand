@@ -151,7 +151,7 @@ pub struct LayoutOptions {
     pub default_font: String,
     /// The size in points for text that states none.
     pub default_size: f64,
-    /// The colour of text that states none: straight red, green, blue and
+    /// The color of text that states none: straight red, green, blue and
     /// alpha, each from 0 to 1, in sRGB.
     pub default_color: [f32; 4],
     /// The alignment of paragraphs that state none, or state the natural

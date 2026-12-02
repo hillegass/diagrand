@@ -22,9 +22,9 @@ on purpose:
 | `extras: Extras` | `source: Source`, the whole dictionary as read | Lets an unchanged value be written back exactly as it was. |
 | Layers back to front | Layers front to back, as the file and OmniGraffle's sidebar list them | The file's `ActiveLayerIndex` and each graphic's `Layer` stay plain indexes. Graphics within a layer are back to front, as sketched. |
 | A line's routing and arrowheads on `Line` | On `Stroke` | That is where the file keeps them. Accessors on `Line` can hide this later. |
-| Every style value concrete | Concrete, except colours and the default font, which are `Option` with an accessor that supplies the default | A colour is recognised as the default only in one spelling, so "not stated" and "stated as the default" are worth telling apart. The defaults were confirmed with OmniGraffle ([research/reverse-oracle.md](research/reverse-oracle.md)). |
+| Every style value concrete | Concrete, except colors and the default font, which are `Option` with an accessor that supplies the default | A color is recognised as the default only in one spelling, so "not stated" and "stated as the default" are worth telling apart. The defaults were confirmed with OmniGraffle ([research/reverse-oracle.md](research/reverse-oracle.md)). |
 | Kurbo's `Rect` | Our own `Rect`: an origin and a size | Kurbo keeps two corners, so a width cannot survive a move without its last digit changing. |
-| `Document` holds images, colour profiles, print settings | Not yet modelled | Not needed for tier 0. |
+| `Document` holds images, color profiles, print settings | Not yet modelled | Not needed for tier 0. |
 
 Schema versions before 13, which keep their one canvas in the root, are
 declined with a clear message; the upgrade step belongs to tier 1.
@@ -165,13 +165,13 @@ pub struct Shadow { pub draws: bool, pub color: Color, pub offset: Vec2, pub blu
 Values in the model are always concrete. Sparseness (omitting defaults) exists
 only in the file, and is handled by the reader and writer.
 
-## Colour
+## Color
 
-A `Color` keeps what the file said: the components, the colour model (RGB,
-grey, CMYK) and the colour space (sRGB, generic grey, an ICC profile, or
-unspecified). Converting to display colour happens at render time. Editing a
-colour in Diagrand produces an sRGB colour. This avoids silently changing
-Display P3 or CMYK colours in documents that merely pass through.
+A `Color` keeps what the file said: the components, the color model (RGB,
+grey, CMYK) and the color space (sRGB, generic grey, an ICC profile, or
+unspecified). Converting to display color happens at render time. Editing a
+color in Diagrand produces an sRGB color. This avoids silently changing
+Display P3 or CMYK colors in documents that merely pass through.
 
 ## Identity and references
 
@@ -199,7 +199,7 @@ the model and never trusted from the file.
 | The outline tree | Connections: tail is parent, head is child |
 | Text layout | Text, fonts, the shape's text area and fit mode |
 | Flexible canvas size | Content bounds and the enabled sides |
-| Display colour | The colour and its profile |
+| Display color | The color and its profile |
 | Data-variable values | Document, canvas, layer and object context |
 
 Caches are keyed by the identity of the `Arc` they derive from, so they are
@@ -223,5 +223,5 @@ and the repair is reported, by the GUI and by `diagrand check`.
 
 Following OmniGraffle, these are application state: tool default styles,
 preferences, keyboard shortcut sets, the stencil library, favourite styles and
-colour swatches. The current tool, zoom, scroll position and selection belong
+color swatches. The current tool, zoom, scroll position and selection belong
 to a window's session ([02-architecture.md](02-architecture.md)).

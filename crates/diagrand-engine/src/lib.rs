@@ -11,7 +11,7 @@
 //! - [`diff`] says what differs between two documents.
 //! - [`hit`] finds what is at a point of a canvas.
 //! - [`layout`] works out where shapes go from the lines between them.
-//! - [`palette`] is a named set of colours to draw with, and the file one is kept in.
+//! - [`palette`] is a named set of colors to draw with, and the file one is kept in.
 //! - [`properties`] is the table of what can be set by name, and how.
 //! - [`relations`] says where a graphic is among the others.
 //! - [`save`] turns an edited document back into a file.

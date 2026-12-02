@@ -46,11 +46,11 @@ reasons:
 | `diagrand-geom` | Outlines of built-in shapes, magnets, line routing, arrowheads, line hops, hit testing, boolean operations, a spatial index. | `kurbo`, `linesweeper` |
 | `diagrand-text` | Attributed text, RTF reading and writing, layout with Parley, and an editing engine (caret, selection, composition) that is not tied to any widget. | `parley`, `fontique` |
 | `diagrand-layout` | Automatic layout: hierarchical, force-directed, circular, radial. | `petgraph` |
-| `diagrand-render` | Turns a canvas into a display list, and turns a display list into PNG, SVG and PDF. | `vello_cpu`, `krilla`, `hayro` (PDF images), `moxcms` (colour profiles) |
+| `diagrand-render` | Turns a canvas into a display list, and turns a display list into PNG, SVG and PDF. | `vello_cpu`, `krilla`, `hayro` (PDF images), `moxcms` (color profiles) |
 | `diagrand-io` | Import and export of other formats: DOT, SVG, outlines, images. | `usvg` |
 | `diagrand-engine` | The `Command` type, undo history, selection, selectors, spatial relations, the diagram checks. The API both front ends call. | the crates above |
 | `diagrand-cli` | The `diagrand` binary. | `diagrand-engine` |
-| `diagrand-masonry-extras` | Widgets Masonry lacks: menus, tabs, tree, colour picker and so on. Kept fit to be given to the Masonry project: nothing of Diagrand's, nothing of Xilem's. | `masonry` and nothing else |
+| `diagrand-masonry-extras` | Widgets Masonry lacks: menus, tabs, tree, color picker and so on. Kept fit to be given to the Masonry project: nothing of Diagrand's, nothing of Xilem's. | `masonry` and nothing else |
 | `diagrand-ui-kit` | Those widgets as Xilem views, and what is not a widget at all: the system's menu bar on macOS. | `xilem`, `diagrand-masonry-extras`; `muda` on macOS |
 | `diagrand-app` | The `diagrand-app` binary: windows, canvas widget, tools, inspectors. | `xilem`, `diagrand-ui-kit` |
 

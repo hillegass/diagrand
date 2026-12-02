@@ -20,7 +20,7 @@ What building it taught:
 
 - **Fontique does not look fonts up by PostScript name**, which is what documents use. The crate tries the name as a family, then reads the PostScript names of that family's faces, then falls back on an index of every installed face, then on traits read from the name. On the Mac it was built on, 27 of the corpus's 29 font names come out in exactly the named face.
 - **Two faces of one family can share every trait.** Avenir-Book and Avenir-Roman are both weight 400. Such a face is registered under a family of its own so that it can be asked for.
-- **The classic RTF colour table is in Generic RGB**, not sRGB; the expanded table says which space each colour is in. Colours keep their space and are converted for drawing.
+- **The classic RTF color table is in Generic RGB**, not sRGB; the expanded table says which space each color is in. Colors keep their space and are converted for drawing.
 - Parley's line breaking for Chinese, Japanese and Thai needs its `complex-scripts` feature, which is on.
 
 Done since: a stretch of symbols the named font lacks (arrows, mathematics,
@@ -31,7 +31,7 @@ characters no font had. Ordinary writing is left to the system's own choice
 of fallback. And text that fills a shape follows its outline (below).
 
 Text in one style is written back as RTF (`rtf_write.rs`): one font, size,
-colour and alignment, everything outside ASCII as UTF-16 escapes, and nothing
+color and alignment, everything outside ASCII as UTF-16 escapes, and nothing
 in a font's name able to break the document. `diagrand set` uses it for `text`,
 `font`, `font.size`, `text.color` and `text.align`, each of which rewrites
 the whole text in the style of its first character.
@@ -54,7 +54,7 @@ will need the same care, or should write Unicode escapes throughout.
 
 Text of several styles is read, kept and drawn, and cannot be written anew.
 So whatever changes a text writes it in one style: typing in a shape in the
-window, and setting its words, font, size or colour by name
+window, and setting its words, font, size or color by name
 (`properties::retext`). A shape from OmniGraffle with one bold word loses it
 when touched, without a word said. Until 2 December 2026 the plan left this
 to the rich-text editor, last of all. It is now second on the list of what
@@ -96,7 +96,7 @@ paragraph attributes.
 
 | Level | Attributes |
 |---|---|
-| Character | Font (by PostScript name, as the file stores it), size, colour with alpha, bold and italic traits, underline, strikethrough, kerning, baseline shift, superscript and subscript, ligatures |
+| Character | Font (by PostScript name, as the file stores it), size, color with alpha, bold and italic traits, underline, strikethrough, kerning, baseline shift, superscript and subscript, ligatures |
 | Paragraph | Alignment (left, centre, right, justified, natural), line height and leading, spacing before and after, indents, tab stops, writing direction |
 
 It supports the operations editing needs: insert, delete, replace a range, set
@@ -126,7 +126,7 @@ What applications built on Parley do with this:
 
 Diagrand is of the second kind, for two reasons beyond there being nothing to
 borrow. Its text comes from RTF and must go back to RTF, so the model has to
-hold what RTF says (fonts by PostScript name, colours in their own colour
+hold what RTF says (fonts by PostScript name, colors in their own color
 spaces, Cocoa's paragraph settings) and not only what Parley can draw. And
 the headless core must be able to read, change and write text with no layout
 engine in sight.
@@ -149,10 +149,10 @@ Scoped to the dialect Cocoa writes, which the corpus shows is small:
 |---|---|
 | Header and code page | `\ansi`, `\ansicpg1252`, the old `\mac` variant |
 | Font table | Names are PostScript font names; character sets for Western, Cyrillic, Japanese, Korean and Chinese |
-| Colour table | The classic table, plus Cocoa's expanded table with colour spaces and alpha |
+| Color table | The classic table, plus Cocoa's expanded table with color spaces and alpha |
 | Characters | `\'hh` bytes, `\uN` Unicode, escaped braces and backslashes, line breaks within a paragraph |
 | Paragraphs | Alignment, tabs, spacing, direction |
-| Runs | Font, size, colour, bold, italic, underline, strikethrough, kerning, baseline |
+| Runs | Font, size, color, bold, italic, underline, strikethrough, kerning, baseline |
 
 - Unknown control words and groups are skipped on read, as RTF intends.
 - The writer produces the same dialect, so OmniGraffle reads it back. No maintained Rust RTF writer was found; this one is a few hundred lines because the dialect is narrow.
@@ -214,7 +214,7 @@ and modelled on Parley's own plain-text editor.
 
 Editing arrives in two stages:
 
-1. **Single style.** One font, size and colour for the whole text. Enough for most diagram labels, and available early by reusing the existing plain editor.
+1. **Single style.** One font, size and color for the whole text. Enough for most diagram labels, and available early by reusing the existing plain editor.
 2. **Rich text.** The full engine above.
 
 Until stage 2, a text with several styles that the user edits keeps its styles

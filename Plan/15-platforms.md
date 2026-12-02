@@ -118,7 +118,7 @@ present on Linux.
 
 ### Desktop integration
 
-- XDG portals, through `ashpd`: file chooser, printing, opening URLs, and the light or dark colour-scheme setting.
+- XDG portals, through `ashpd`: file chooser, printing, opening URLs, and the light or dark color-scheme setting.
 - A `.desktop` file and MIME types for `.graffle`, `.gstencil` and `.gtemplate`, plus a thumbnailer that calls `diagrand render`.
 - Configuration, data and cache under the XDG base directories. Stencils and templates live in the data directory as a folder tree, as they do in OmniGraffle.
 - A search provider is a later option; OmniGraffle exposes document text and metadata to Spotlight.

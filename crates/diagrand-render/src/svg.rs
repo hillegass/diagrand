@@ -1,7 +1,7 @@
 //! Writes a display list as SVG.
 //!
 //! Almost nothing from a document reaches the output as text: an SVG made
-//! here holds numbers, colours and path data. The one exception is the text
+//! here holds numbers, colors and path data. The one exception is the text
 //! of shapes, which is written as text so that it can be selected and
 //! searched, and is escaped on the way.
 

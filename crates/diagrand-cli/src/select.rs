@@ -226,7 +226,7 @@ fn test(reading: &mut Reading<'_>) -> Result<Part, Failure> {
             return Err(takes("a number, and what it is compared with is not"));
         }
     } else if !is_text && matches!(op, Op::Is | Op::IsNot) {
-        // A colour, a choice, yes or no: it must be something the
+        // A color, a choice, yes or no: it must be something the
         // property could be.
         property
             .parse(&value)
@@ -300,7 +300,7 @@ fn parse(whole: &str) -> Result<Vec<Part>, Failure> {
 
 /// Whether a graphic's property stands to a value as asked.
 fn passes(graphic: &Graphic, property: &Property, op: Op, wanted: &str) -> bool {
-    // A colour that is not drawn with is not the colour of anything.
+    // A color that is not drawn with is not the color of anything.
     if !shows(graphic, property.name) {
         return false;
     }
@@ -523,7 +523,7 @@ pub(crate) fn list(out: &mut String) -> Result<(), Failure> {
         "one after another, each narrows the last: 'shape:Diamond[fill.color=#FFF2CC]', \
          'line:connected(@check)[stroke.width>1]', 'shape:layer(Notes)[text~=draft]'",
         "several, as words or joined by commas, are taken together: '#3,#4' @save 'line:to(@save)'",
-        "a colour, a width or a font counts only where it shows: [fill.color=#FFFFFF] passes \
+        "a color, a width or a font counts only where it shows: [fill.color=#FFFFFF] passes \
          over a shape with no fill, and [font.size<10] over one with no words",
         "diagrand describe FILE SELECTOR lists what a selector matches, and changes nothing",
     ] {

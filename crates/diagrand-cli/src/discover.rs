@@ -82,7 +82,7 @@ pub(crate) fn run_arrows(out: &mut String) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `palettes`: the palettes that come with the tool, or the colours of
+/// `palettes`: the palettes that come with the tool, or the colors of
 /// one of them, or of one in a file.
 pub(crate) fn run_palettes(which: Option<&str>, out: &mut String) -> Result<(), Failure> {
     use crate::text::{count, quote};
@@ -91,20 +91,20 @@ pub(crate) fn run_palettes(which: Option<&str>, out: &mut String) -> Result<(), 
     let Some(which) = which else {
         writeln!(
             out,
-            "palettes that come with diagrand: colours chosen to go together"
+            "palettes that come with diagrand: colors chosen to go together"
         )?;
         for palette in &standard {
-            let colours: Vec<String> = palette.colours.iter().map(|c| c.hex()).collect();
-            writeln!(out, "  {:<6} {}", palette.name, colours.join(" "))?;
+            let colors: Vec<String> = palette.colors.iter().map(|c| c.hex()).collect();
+            writeln!(out, "  {:<6} {}", palette.name, colors.join(" "))?;
         }
         writeln!(
             out,
-            "diagrand palettes NAME names each colour; diagrand palettes FILE.gpl reads a palette \
+            "diagrand palettes NAME names each color; diagrand palettes FILE.gpl reads a palette \
              from a file"
         )?;
         writeln!(
             out,
-            "a colour is used as a value: diagrand set FILE OBJECTS fill.color=#F8CECC"
+            "a color is used as a value: diagrand set FILE OBJECTS fill.color=#F8CECC"
         )?;
         return Ok(());
     };
@@ -149,9 +149,9 @@ pub(crate) fn run_palettes(which: Option<&str>, out: &mut String) -> Result<(), 
         out,
         "palette {} — {}",
         quote(&palette.name),
-        count(palette.colours.len(), "colour", "colours")
+        count(palette.colors.len(), "color", "colors")
     )?;
-    for swatch in &palette.colours {
+    for swatch in &palette.colors {
         if swatch.name.is_empty() {
             writeln!(out, "  {}", swatch.hex())?;
         } else {

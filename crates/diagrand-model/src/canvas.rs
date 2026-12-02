@@ -50,7 +50,7 @@ pub struct Canvas {
     pub active_layer: usize,
     /// The graphic that paints the canvas itself.
     pub background: Option<Arc<Graphic>>,
-    /// The colour of the canvas in the oldest documents, which have no
+    /// The color of the canvas in the oldest documents, which have no
     /// background graphic to say it. Read only: it is written back as it
     /// was read.
     canvas_color: Option<Color>,
@@ -129,7 +129,7 @@ impl Canvas {
         self.custom_shapes.iter().find(|shape| shape.name == name)
     }
 
-    /// The colour of the canvas itself, where the document states one apart
+    /// The color of the canvas itself, where the document states one apart
     /// from a background graphic. Schema version 4 did.
     pub fn canvas_color(&self) -> Option<&Color> {
         self.canvas_color.as_ref()

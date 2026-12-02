@@ -82,7 +82,7 @@ to them for the rest.
 | Files store each line's routed path as a cache | About 970 reference routes are available for testing our router ([07](07-lines-and-connections.md)) |
 | Automatic layout uses Graphviz's engine names and parameters | Built-in engines, of our own; an adapter for Graphviz itself is left out for now ([12](12-automatic-layout.md)) |
 | Xilem's last release is 13 months old, and `main` has replaced its layout and paint APIs | Pin a commit; isolate the toolkit ([08](08-gui-shell-xilem.md)) |
-| Masonry has no menus, dialogs, tabs, trees, colour picker, rich clipboard or drag and drop | A `diagrand-ui-kit` crate, budgeted explicitly ([08](08-gui-shell-xilem.md)) |
+| Masonry has no menus, dialogs, tabs, trees, color picker, rich clipboard or drag and drop | A `diagrand-ui-kit` crate, budgeted explicitly ([08](08-gui-shell-xilem.md)) |
 | `vello_cpu` renders to PNG with no GPU or display | The CLI can render anywhere ([05](05-rendering.md), [14](14-cli-for-claude.md)) |
 | Nothing in the stack edits rich text, sets text on a path, or does boolean path operations | Built here, or taken from a third-party crate, late in the roadmap ([06](06-text.md), [05](05-rendering.md)) |
 

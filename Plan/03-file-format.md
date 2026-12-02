@@ -87,9 +87,9 @@ Facts that shape the model:
 | Points, sizes, rectangles | Strings: `{x, y}` and `{{x, y}, {w, h}}`, up to 17 significant digits | A small parser and a printer that reproduces OmniGraffle's number formatting. |
 | Booleans | `"YES"`/`"NO"` strings for some keys, real booleans for others, fixed per key | A per-key table. Accept either form on read; write the form OmniGraffle uses. |
 | Numbers | Integer, real or numeric string, varying by writer | Accept all three everywhere. |
-| Colours | A dictionary: RGB, grey or CMYK; components as reals or strings; a named space, an ICC profile hash, or an archived `NSColor` with an RGB fallback | One `Color` type that keeps the original space and components. Write the plain `space` form, which every reader accepts. |
+| Colors | A dictionary: RGB, grey or CMYK; components as reals or strings; a named space, an ICC profile hash, or an archived `NSColor` with an RGB fallback | One `Color` type that keeps the original space and components. Write the plain `space` form, which every reader accepts. |
 | Dates | Strings, `yyyy-MM-dd HH:mm:ss Z` | Parse and print that format. |
-| Archived Cocoa objects | In `PrintInfo`, old `RTFD` text, colour `archive` | Never needed to render, and never unarchived ([19-security.md](19-security.md)). Carried through untouched; see below. |
+| Archived Cocoa objects | In `PrintInfo`, old `RTFD` text, color `archive` | Never needed to render, and never unarchived ([19-security.md](19-security.md)). Carried through untouched; see below. |
 
 ## Round-tripping without loss
 
@@ -116,7 +116,7 @@ pub struct Fill {
 - **Consequence**: a document that is opened and saved is unchanged, down to a number written as a string or a default stated explicitly. An edit changes the keys it means to change and no others. This holds by construction, not by a table of defaults being exactly right.
 - **New objects** have no original and are written in canonical form.
 - **Derived data** (`LogicalPath`, label `Bounds`, `preview.jpeg`) is to be regenerated, because a stale cache is worse than none. Until lines can be routed, a line that has changed is written without its `LogicalPath`, and one that has not keeps it.
-- **Redundant data** is dropped when its source changes. If a text is edited, its old `RTFD` archive is removed; if a colour is edited, its archived `NSColor`. Otherwise they are kept.
+- **Redundant data** is dropped when its source changes. If a text is edited, its old `RTFD` archive is removed; if a color is edited, its archived `NSColor`. Otherwise they are kept.
 - **Saved interface state** (`WindowInfo`, export-panel keys, alignment-inspector state) is not modelled, and so is carried through untouched.
 
 One rule keeps this sound: the canonical form must tell any two different
@@ -141,7 +141,7 @@ differences are of two kinds:
 
 | Difference | Count | Matters? |
 |---|---|---|
-| Gradient colours: OmniGraffle writes their components as strings, Diagrand as reals | 587 | No. OmniGraffle itself writes both forms, by key. |
+| Gradient colors: OmniGraffle writes their components as strings, Diagrand as reals | 587 | No. OmniGraffle itself writes both forms, by key. |
 | `CanvasSizingMode` written for canvases of versions 13 and earlier, which lack it | 5 | No. |
 
 The agreement also confirms two inferences from the research: numbers in
@@ -162,7 +162,7 @@ kept under `corpus/probes/` and is a test of the model's defaults.
 |---|---|---|
 | 16 | 2018 to today | Read and write. The only version written. |
 | 13, 15 | 2017–2018 | Read. Differences are small: the background graphic's class, and a few canvas keys. |
-| 4, 6 | 2004–2010 | Read, later. The canvas sits in the root, colours and booleans are all strings, and print settings are an archive. |
+| 4, 6 | 2004–2010 | Read, later. The canvas sits in the root, colors and booleans are all strings, and print settings are an archive. |
 | Newer than 16 | Future | Open with a warning, relying on `extras` to preserve what is new. |
 
 An upgrade step converts older layouts to the version-16 shape before the typed

@@ -66,9 +66,9 @@ const COARSEST: f64 = 0.5;
 ///
 /// The shadow is the silhouette of the group, blurred, moved and tinted.
 /// Only how much of each pixel the silhouette covers is kept, since a
-/// shadow is of one colour; that is blurred by three passes of a box, which
+/// shadow is of one color; that is blurred by three passes of a box, which
 /// comes near enough to the bell curve a shadow should have and costs the
-/// same however wide the blur is; and the colour is put in at the end.
+/// same however wide the blur is; and the color is put in at the end.
 /// (The renderer's own filter gave the same shadow and took fifty times as
 /// long, nearly all of it blurring four channels at three pixels to the
 /// point.)
@@ -118,7 +118,7 @@ fn shadow_image(group: &[Item], scale: f64) -> Option<Item> {
         height as usize,
         blur * resolution,
     );
-    // A bitmap's colour is not multiplied by how much of it shows.
+    // A bitmap's color is not multiplied by how much of it shows.
     let [red, green, blue, alpha] = *color;
     let rgba = cover
         .into_iter()

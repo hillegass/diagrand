@@ -75,7 +75,7 @@ impl Templates {
         }
     }
 
-    /// Gives a property of a tool's template a value. A colour given to a
+    /// Gives a property of a tool's template a value. A color given to a
     /// fill or a stroke there is none of turns it on, as it does for what
     /// is selected. Returns whether anything changed.
     pub(crate) fn set(&mut self, tool: Mode, name: &str, value: &properties::Value) -> bool {
@@ -202,21 +202,23 @@ impl Templates {
                 ("fill" | "stroke", "none") => format!("no {name}"),
                 ("shadow", "no") => "no shadow".to_owned(),
                 ("shadow", "yes") => "shadow".to_owned(),
-                // A fill or stroke turned on is said by its colour.
+                // A fill or stroke turned on is said by its color.
                 ("fill" | "stroke", _) => continue,
-                // A colour by its everyday name, which is what a person
+                // A color by its everyday name, which is what a person
                 // would call it.
-                (_, colour) if name.ends_with("color") || name.ends_with("color2") => {
-                    match rgba(colour) {
+                (_, color) if name.ends_with("color") || name.ends_with("color2") => {
+                    match rgba(color) {
                         Some([red, green, blue, _]) => format!(
-                            "{} {}",
+                            "{}: {}",
                             said_as(name),
-                            diagrand_engine::palette::colour_name([red, green, blue])
+                            diagrand_engine::palette::color_name([red, green, blue])
                         ),
-                        None => format!("{} {}", said_as(name), value),
+                        None => format!("{}: {}", said_as(name), value),
                     }
                 }
-                _ => format!("{} {}", said_as(name), value),
+                // Each pair said with a colon, so that the eye finds the
+                // pairs (the owner's wish, 2 December 2026).
+                _ => format!("{}: {}", said_as(name), value),
             };
             words.push(said);
         }

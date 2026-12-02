@@ -84,7 +84,7 @@ fn a_property_is_set_reported_and_undone() {
             .is_empty()
     );
 
-    // In the file, the colour is what changed and nothing else in the
+    // In the file, the color is what changed and nothing else in the
     // shape did.
     let written = file_for(&file, session.document());
     let shape_in = |file: &GraffleFile| {

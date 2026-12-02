@@ -214,7 +214,7 @@ fn canvases_are_told_apart_by_their_ids() {
 #[test]
 fn a_style_is_what_shows() {
     let mut session = flow();
-    // Two shapes with no fill are drawn alike whatever colour each would
+    // Two shapes with no fill are drawn alike whatever color each would
     // have been filled with.
     session
         .apply_all(&[
@@ -237,7 +237,7 @@ fn a_style_is_what_shows() {
             },
         ])
         .unwrap();
-    // Setting a colour turns the fill on, so turn it off again.
+    // Setting a color turns the fill on, so turn it off again.
     session
         .apply(&Command::Set {
             canvas: 0,

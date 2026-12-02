@@ -468,13 +468,13 @@ fn the_box_of_words_that_stand_alone_follows_the_words() {
         .apply(&set("text", Value::Text("A longer title".to_owned())))
         .unwrap();
     assert!(bounds(&session).width > large.width * 2.0);
-    // A colour changes nothing about how much room the words need.
+    // A color changes nothing about how much room the words need.
     let before = bounds(&session);
-    let colour = properties::find("text.color")
+    let color = properties::find("text.color")
         .unwrap()
         .parse("#CC0000")
         .unwrap();
-    session.apply(&set("text.color", colour)).unwrap();
+    session.apply(&set("text.color", color)).unwrap();
     assert_eq!(bounds(&session), before);
 
     // The words of a shape with a box of its own leave the box alone.

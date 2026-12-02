@@ -10,7 +10,7 @@ use diagrand_masonry_extras::{Glyph, Icon};
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::{Color, Pod, ViewCtx};
 
-/// A glyph painted in a colour, 18 pixels each way unless told otherwise.
+/// A glyph painted in a color, 18 pixels each way unless told otherwise.
 /// `description` is what it stands for, in words, for whoever cannot see
 /// it.
 pub fn icon<State, Action>(

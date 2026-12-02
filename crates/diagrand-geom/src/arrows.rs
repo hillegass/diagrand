@@ -17,7 +17,7 @@ use kurbo::Shape as _;
 pub struct Arrowhead {
     /// The outline, tip at the origin, body toward positive x.
     pub path: BezPath,
-    /// Whether the outline is filled with the colour of the line. Filled or
+    /// Whether the outline is filled with the color of the line. Filled or
     /// not, it is also stroked, with a stroke as wide as the line's.
     pub filled: bool,
     /// Clear space left between the head and the end of the line, in points

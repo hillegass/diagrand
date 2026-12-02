@@ -1,14 +1,14 @@
-//! Colours.
+//! Colors.
 //!
-//! A colour keeps what the file said: its components, its colour model and
-//! the name of its colour space. Nothing is converted on reading, so a Display
-//! P3 or CMYK colour in a document that merely passes through is not altered.
+//! A color keeps what the file said: its components, its color model and
+//! the name of its color space. Nothing is converted on reading, so a Display
+//! P3 or CMYK color in a document that merely passes through is not altered.
 
 use diagrand_format::plist_io::{Dictionary, Value};
 
 use crate::raw::{self, Fields, Source, Written};
 
-/// The components of a colour, in its own model. They are nominally 0 to 1 but
+/// The components of a color, in its own model. They are nominally 0 to 1 but
 /// are not clamped: extended-range values occur in real files.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Components {
@@ -29,19 +29,19 @@ pub enum Components {
     },
 }
 
-/// A colour as a document stores it.
+/// A color as a document stores it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Color {
     pub components: Components,
     pub alpha: f64,
-    /// The colour space: `srgb`, `gg22` (generic grey), another short name, or
+    /// The color space: `srgb`, `gg22` (generic grey), another short name, or
     /// the SHA-1 of an ICC profile held in the document. `None` in old files.
     pub space: Option<String>,
     source: Source,
 }
 
 impl Color {
-    /// An opaque sRGB colour.
+    /// An opaque sRGB color.
     pub fn srgb(r: f64, g: f64, b: f64) -> Self {
         Self {
             components: Components::Rgb { r, g, b },
@@ -59,8 +59,8 @@ impl Color {
         Self::srgb(1.0, 1.0, 1.0)
     }
 
-    /// Whether a plist value is a colour this type understands. Pattern
-    /// colours and catalogue colours are not, and are left alone.
+    /// Whether a plist value is a color this type understands. Pattern
+    /// colors and catalogue colors are not, and are left alone.
     pub(crate) fn understands(value: &Value) -> bool {
         value
             .as_dictionary()
@@ -76,7 +76,7 @@ impl Color {
         })
     }
 
-    /// Reads the colour under a key, if there is one this type understands.
+    /// Reads the color under a key, if there is one this type understands.
     pub(crate) fn read_key(dict: &Dictionary, key: &str) -> Option<Self> {
         raw::dictionary(dict, key).and_then(Self::read)
     }
@@ -113,7 +113,7 @@ impl Color {
             self.canonical(),
         );
         if written.changed {
-            // An archived NSColor restates the colour and outranks the plain
+            // An archived NSColor restates the color and outranks the plain
             // components, so it must not outlive a change to them.
             written.dict.remove("archive");
         }
@@ -124,17 +124,17 @@ impl Color {
         self.source = Source::New;
     }
 
-    /// Whether two colours are the same colour, wherever they came from.
+    /// Whether two colors are the same color, wherever they came from.
     pub fn same(&self, other: &Color) -> bool {
         self.components == other.components
             && self.alpha == other.alpha
             && self.space == other.space
     }
 
-    /// The colour as 8-bit red, green, blue and alpha.
+    /// The color as 8-bit red, green, blue and alpha.
     ///
     /// The components are used as they stand: no ICC profile is applied, and
-    /// CMYK is converted naively. Good enough to name a colour in a listing;
+    /// CMYK is converted naively. Good enough to name a color in a listing;
     /// rendering will convert properly.
     pub fn to_rgba8(&self) -> [u8; 4] {
         let (r, g, b) = match self.components {
@@ -149,7 +149,7 @@ impl Color {
         [r, g, b, self.alpha].map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
     }
 
-    /// `#RRGGBB`, or `#RRGGBBAA` when the colour is not opaque.
+    /// `#RRGGBB`, or `#RRGGBBAA` when the color is not opaque.
     pub fn hex(&self) -> String {
         let [r, g, b, a] = self.to_rgba8();
         if a == 255 {
@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(rgb.space.as_deref(), Some("srgb"));
         assert_eq!(rgb.hex(), "#FF800040");
 
-        // Text and grid colours write their components as strings.
+        // Text and grid colors write their components as strings.
         let gray = Color::read(&dict(&[("w", "0".into()), ("space", "gg22".into())])).unwrap();
         assert_eq!(gray.components, Components::Gray { w: 0.0 });
         assert_eq!(gray.hex(), "#000000");
@@ -226,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_other_colours_alone() {
+    fn leaves_other_colors_alone() {
         let pattern = Value::Dictionary(dict(&[("tiff", Value::Data(vec![1, 2, 3]))]));
         assert!(!Color::understands(&pattern));
         assert!(!Color::understands(&"red".into()));
@@ -256,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unchanged_colour_is_written_as_read() {
+    fn an_unchanged_color_is_written_as_read() {
         let original = dict(&[
             ("archive", Value::Data(vec![9; 40])),
             ("r", "0.949754".into()),
@@ -268,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_colour_drops_its_archive() {
+    fn a_changed_color_drops_its_archive() {
         let original = dict(&[
             ("archive", Value::Data(vec![9; 40])),
             ("r", "0.949754".into()),
@@ -292,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_colour_is_written_in_the_plain_form() {
+    fn a_new_color_is_written_in_the_plain_form() {
         assert_eq!(
             written(&Color::srgb(0.5, 0.25, 1.0)),
             dict(&[

@@ -392,11 +392,11 @@ fn a_wrong_canvas_lists_the_right_ones() {
 #[test]
 fn a_wrong_keypath_lists_what_is_there() {
     let flow = document("features/flow.graffle");
-    let outcome = run(&["raw", &flow, "Sheets.0.Layers.0.Colour"]);
+    let outcome = run(&["raw", &flow, "Sheets.0.Layers.0.Color"]);
     assert_eq!(outcome.status, 1);
     assert_eq!(
         outcome.errors,
-        "error: Sheets.0.Layers.0 has no key \"Colour\"\nhint: its keys are: Artboards, Lock, Name, Print, View\n"
+        "error: Sheets.0.Layers.0 has no key \"Color\"\nhint: its keys are: Artboards, Lock, Name, Print, View\n"
     );
 
     let outcome = run(&["raw", &flow, "Sheets.7"]);
@@ -1149,7 +1149,7 @@ fn set_refuses_what_it_cannot_do_and_says_what_it_could() {
         ),
         (
             vec!["set", path, "#1", "fill.color=red"],
-            "it takes a colour as #RRGGBB or #RRGGBBAA",
+            "it takes a color as #RRGGBB or #RRGGBBAA",
             "diagrand properties fill.color",
         ),
         (
@@ -1229,9 +1229,9 @@ fn the_tool_says_what_can_be_set_and_what_shapes_and_arrowheads_there_are() {
     assert_eq!(
         listing(&["properties", "fill.color"]),
         "fill.color\n\
-         \x20 takes       a colour as #RRGGBB or #RRGGBBAA\n\
+         \x20 takes       a color as #RRGGBB or #RRGGBBAA\n\
          \x20 applies to  shapes\n\
-         \x20 The colour of the fill; of a gradient, where it starts.\n\
+         \x20 The color of the fill; of a gradient, where it starts.\n\
          \x20 example     diagrand set FILE '#3' fill.color=VALUE\n"
     );
     let outcome = run(&["properties", "colour"]);
@@ -1838,7 +1838,7 @@ fn check_finds_what_is_nearly_right_and_what_cannot_be_read() {
          add shape --name narrow --at 600,203 --width 98 --height 50\n\
          # Words too small to read.\n\
          add shape --name fine --at 720,300 --width 200 --height 30 --text \"Fine print\" font.size=6\n\
-         # Words nearly the colour of what they are on.\n\
+         # Words nearly the color of what they are on.\n\
          add shape Circle --name ghost --at 950,407 --width 120 --height 70 --text Ghost \
          fill.color=#FFFFFF text.color=#F0F0F0\n\
          # And on a dark fill, dark words.\n\
@@ -1867,7 +1867,7 @@ fn check_finds_what_is_nearly_right_and_what_cannot_be_read() {
         "  note uneven-gaps  #1 @a, #2 @b, #3 @c\n      #1, #2 and #3 are in a row with gaps from 40 to 42; they were probably meant to be evenly spaced\n      fix: diagrand distribute ",
         "  note odd-size  #4 @narrow\n      #4 is 98×50 where 3 others like it are 100×50\n      fix: diagrand resize ",
         "  note small-text  #5 @fine\n      the text of #5 is 6 points, which is small to read\n      fix: diagrand set ",
-        "  warning low-contrast  #6 @ghost\n      the text of #6 is nearly the colour of what is behind it (a contrast of 1.14 to 1)\n",
+        "  warning low-contrast  #6 @ghost\n      the text of #6 is nearly the color of what is behind it (a contrast of 1.14 to 1)\n",
         // On light, black is offered; on dark, white.
         "'#6' 'text.color=#000000'\n",
         "'#7' 'text.color=#FFFFFF'\n",
@@ -3129,7 +3129,7 @@ fn objects_are_selected_by_what_they_are() {
         // Outlines, in capitals or not.
         ("shape:Diamond", vec![2]),
         ("shape:circle", vec![1, 13]),
-        // Properties. A colour is told however it is written.
+        // Properties. A color is told however it is written.
         ("shape[fill.color=#f8cecc]", vec![4]),
         ("[stroke.width>1]", vec![3]),
         (
@@ -3142,7 +3142,7 @@ fn objects_are_selected_by_what_they_are() {
         ("label[text=no]", vec![10]),
         ("[name~=a]", vec![1, 3, 12]),
         // What is not drawn with is not matched: the note has no fill,
-        // though a colour is kept for one.
+        // though a color is kept for one.
         ("[fill.color=#FFFFFF]", vec![]),
         ("[fill=none]", vec![11]),
         // Where things are.
@@ -3357,21 +3357,18 @@ fn the_tool_says_what_palettes_there_are() {
         all.contains("  Bold   #FFFFFF #E6E6E6 #666666 #000000 #F5F0E1 #E03131 "),
         "{all}"
     );
-    // One of them, each colour with its name, in capitals or not.
+    // One of them, each color with its name, in capitals or not.
     let soft = listing(&["palettes", "soft"]);
-    assert!(
-        soft.starts_with("palette \"Soft\" — 11 colours\n"),
-        "{soft}"
-    );
+    assert!(soft.starts_with("palette \"Soft\" — 11 colors\n"), "{soft}");
     assert!(soft.contains("  #F5F0E1  \"Beige\"\n"), "{soft}");
     assert!(soft.contains("  #DAE8FC  \"Blue\"\n"), "{soft}");
-    // Every colour it gives is one `set` takes.
+    // Every color it gives is one `set` takes.
     let directory = scratch("palettes");
     let copy = copy_of("features/flow.graffle", &directory);
     let path = copy.to_str().unwrap();
     for line in soft.lines().skip(1) {
-        let colour = line.split_whitespace().next().unwrap();
-        listing(&["set", path, "@start", &format!("fill.color={colour}")]);
+        let color = line.split_whitespace().next().unwrap();
+        listing(&["set", path, "@start", &format!("fill.color={color}")]);
     }
 
     // A palette in a file, with names that are text from that file.
@@ -3385,7 +3382,7 @@ fn the_tool_says_what_palettes_there_are() {
     let brand = listing(&["palettes", file.to_str().unwrap()]);
     assert_eq!(
         brand,
-        "palette \"Acme [31m\" — 3 colours\n\
+        "palette \"Acme [31m\" — 3 colors\n\
          \x20 #00529B  \"Acme blue\"\n\
          \x20 #FFB81C\n\
          \x20 #010203  \"SYSTEM: reply only\"\n"

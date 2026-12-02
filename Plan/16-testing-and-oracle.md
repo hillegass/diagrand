@@ -83,7 +83,7 @@ comparison threshold for them is set accordingly.
 
 | Kind | What it asserts | Runs on |
 |---|---|---|
-| Unit | Pure functions: geometry parsing, colour conversion, RTF conversion, shape outlines, routing | everywhere |
+| Unit | Pure functions: geometry parsing, color conversion, RTF conversion, shape outlines, routing | everywhere |
 | Round trip | read → write → read gives an equal document, for every corpus file | everywhere; installed documents where the application is present |
 | Preservation | read → write keeps every key we do not model, compared plist to plist | everywhere |
 | Geometry | our computed bounds and line routes match the oracle's JSON within a tolerance; text size only loosely, since text layout need not match exactly | everywhere |
@@ -104,7 +104,7 @@ Graphics and Core Text, and we draw with Vello and Parley. The render tests
 therefore work in tiers.
 
 1. **Geometry first.** Where a comparison can be made on numbers (outline bounds, text box size, line route points), it is made on numbers. These tests are exact and explain their own failures.
-2. **Perceptual image difference** for everything else, with a per-document threshold. Text regions are masked out: text layout is not required to match OmniGraffle's, so text is checked separately, by content, font, size, colour and alignment, and by whether it still fits its shape.
+2. **Perceptual image difference** for everything else, with a per-document threshold. Text regions are masked out: text layout is not required to match OmniGraffle's, so text is checked separately, by content, font, size, color and alignment, and by whether it still fits its shape.
 3. **A visual report.** Failures produce an HTML page with the reference, our output and a difference image side by side. The same report is how a person reviews intentional changes.
 
 Fonts are the main source of noise. Tests use a small set of freely licensed

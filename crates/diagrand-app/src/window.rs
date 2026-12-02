@@ -91,7 +91,7 @@ impl Win {
             saved: session.document().clone(),
             session,
             selection: Vec::new(),
-            colours: colours_of(&loaded.document),
+            colors: colors_of(&loaded.document),
             stale_thumbnails: false,
             tried: None,
             loaded: Arc::new(loaded),
@@ -419,7 +419,7 @@ impl Win {
             .map(|graphic| graphic.id)
             .collect();
         open.selection.retain(|id| within_reach.contains(id));
-        open.colours = colours_of(&open.loaded.document);
+        open.colors = colors_of(&open.loaded.document);
         open.stale_thumbnails = true;
         open.tried = None;
         self.redraw();
