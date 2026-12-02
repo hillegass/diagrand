@@ -10,6 +10,8 @@ that they could be given to the Masonry project if it wants them.
 |---|---|
 | `command` | Commands, menus and keyboard shortcuts as plain data. No toolkit types. |
 | `shortcuts` | `ShortcutsWidget`: wraps the contents of a window and turns the keys nothing else wanted into commands. |
+| `color_picker` | `ColorPicker`: a square of saturation and brightness with a strip of hues and a strip of opacity. It reports each colour passed over while the pointer is held, and the one it is let go at, and keeps its hue through black and grey. |
+| `focus_watch` | `FocusWatch`: wraps a widget and reports when the focus comes inside it or leaves, so that an application can know a field is about to be typed in. |
 | `menu_bar` | `MenuBarWidget` and `MenuPopup`: a menu bar drawn in the window, and the menus that drop from it, with check marks, separators, disabled rows and keyboard navigation. |
 
 ## What belongs here

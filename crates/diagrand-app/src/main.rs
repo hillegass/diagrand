@@ -29,7 +29,8 @@ use diagrand_engine::session::{
 };
 use diagrand_model::{Document, Graphic, GraphicKind, RulerScale};
 use diagrand_ui_kit::{
-    Binding, Entry, Item, KeyName, Menu, Shortcut, bindings, menu_bar, shortcuts,
+    Binding, Entry, Item, KeyName, Menu, Shortcut, bindings, color_picker, focus_watch, menu_bar,
+    shortcuts,
 };
 use kurbo::Vec2;
 use xilem::core::one_of::Either;
@@ -41,7 +42,8 @@ use xilem::style::Style as _;
 use xilem::tokio::sync::Mutex;
 use xilem::tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use xilem::view::{
-    FlexExt as _, flex_col, flex_row, image, label, portal, sized_box, task, text_button, worker,
+    FlexExt as _, flex_col, flex_row, image, label, portal, sized_box, task, text_button,
+    text_input, worker,
 };
 use xilem::winit::error::EventLoopError;
 use xilem::{AppState, EventLoop, WidgetView, WindowId, WindowView, Xilem, window};
@@ -99,7 +101,12 @@ const CASCADE_LENGTH: usize = 10;
 /// Something the program can be asked to do.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Command {
+    /// Start a new document, in a window of its own unless this one is
+    /// empty.
+    New,
     Open,
+    /// Save the document somewhere else, under another name.
+    SaveAs,
     Export,
     ZoomIn,
     ZoomOut,
@@ -159,6 +166,9 @@ enum Command {
     Distribute(Axis),
     /// Show or hide the panel that says how what is selected is drawn.
     Inspector,
+    /// Open the colour picker for a property in the inspector, or close
+    /// it if it is the one open.
+    Pick(&'static str),
     /// Give a property of what is selected a value, by the name the
     /// engine's table of properties has for it.
     Set(&'static str, Setting),
@@ -171,6 +181,16 @@ enum Setting {
     To(&'static str),
     /// So much more than it is now, or with a negative number less.
     Step(f64),
+    /// A colour: red, green, blue and how much of it shows.
+    Color([u8; 4]),
+}
+
+/// A field of the inspector that has the keys: which property it is for,
+/// and what has been typed into it and not yet made of it, if anything.
+#[derive(Debug, Clone, PartialEq)]
+struct Field {
+    name: &'static str,
+    draft: Option<String>,
 }
 
 /// Where the menus are.
@@ -210,6 +230,9 @@ struct Open {
     saved: Arc<Document>,
     /// The graphics that are selected, on the canvas that is showing.
     selection: Vec<i64>,
+    /// The colours the document uses, for the inspector to offer: worked
+    /// out when the document changes, not each time the window is built.
+    colours: Vec<[u8; 4]>,
     /// Whether the small pictures of the layers are of the document as it
     /// was before a change.
     stale_thumbnails: bool,
@@ -284,10 +307,18 @@ struct Win {
     /// Whether words are being typed on the canvas. While they are, no
     /// key runs a command by itself: every key is a letter to be typed.
     typing: bool,
+    /// The field of the inspector that is being typed in, if one is: the
+    /// same goes while it is.
+    field: Option<Field>,
+    /// The property whose colour picker is open in the inspector.
+    picking: Option<&'static str>,
     /// The tool in hand, and the outline of the shapes the shape tool
     /// draws.
     tool: Mode,
     shape: &'static str,
+    /// Where the document is being saved, while it is being saved
+    /// somewhere it was not before: its place once that is done.
+    saving_as: Option<PathBuf>,
     /// How far the window has got with closing, if it has been asked to
     /// close while its document has changes that are not saved.
     leaving: Option<Leaving>,
@@ -428,6 +459,18 @@ impl App {
     fn run(&mut self, id: WindowId, command: Command) {
         match command {
             Command::Quit => self.quit(),
+            Command::New => {
+                // An empty window takes the new document; one with a
+                // document keeps it, and the new one gets its own.
+                if let Some(win) = self.win(id) {
+                    if win.open.is_none() {
+                        win.show(work::fresh());
+                    } else {
+                        win.arrivals.push(work::fresh());
+                    }
+                }
+                self.settle();
+            }
             // What is cut or copied is the program's, for any window to
             // paste.
             Command::Cut | Command::Copy => {
@@ -589,8 +632,11 @@ impl Win {
             inspector: true,
             can_paste: false,
             typing: false,
+            field: None,
+            picking: None,
             tool: Mode::Select,
             shape: SHAPES[0].1,
+            saving_as: None,
             leaving: None,
             stays: false,
         }
@@ -635,6 +681,7 @@ impl Win {
             saved: session.document().clone(),
             session,
             selection: Vec::new(),
+            colours: colours_of(&loaded.document),
             stale_thumbnails: false,
             trying: false,
             loaded: Arc::new(loaded),
@@ -827,19 +874,7 @@ impl Win {
                         scratch.apply(&change).ok()?;
                         Some(scratch.document().clone())
                     });
-                open.trying = tried.is_some();
-                open.loaded = Arc::new(Loaded {
-                    document: tried.unwrap_or(base),
-                    ..Loaded::clone(&open.loaded)
-                });
-                if open.trying {
-                    // Another drawing of the same drag: those on the way
-                    // are still worth showing.
-                    self.drawing += 1;
-                } else {
-                    self.redraw();
-                }
-                self.want_drawing();
+                self.show_tried(tried);
             }
         }
     }
@@ -858,6 +893,7 @@ impl Win {
         // What is selected may be gone.
         let canvas = &open.loaded.document.canvases[open.canvas];
         open.selection.retain(|id| canvas.find(*id).is_some());
+        open.colours = colours_of(&open.loaded.document);
         open.stale_thumbnails = true;
         open.trying = false;
         self.redraw();
@@ -900,6 +936,52 @@ impl Win {
             .collect()
     }
 
+    /// Whether keys are being typed as letters: into words on the canvas,
+    /// or into a field of the inspector.
+    fn is_typing(&self) -> bool {
+        self.typing || self.field.is_some()
+    }
+
+    /// The keys have come to a field of the inspector, or left it. What
+    /// was typed into a field that is left is made of it.
+    fn field_focus(&mut self, name: &'static str, inside: bool) {
+        if inside {
+            self.field = Some(Field { name, draft: None });
+        } else if self.field.as_ref().is_some_and(|field| field.name == name) {
+            let left = self.field.take();
+            if let Some(draft) = left.and_then(|field| field.draft) {
+                self.set_as_typed(name, &draft);
+            }
+        }
+    }
+
+    /// Something was typed into a field of the inspector.
+    fn field_typed(&mut self, name: &'static str, text: String) {
+        self.field = Some(Field {
+            name,
+            draft: Some(text),
+        });
+    }
+
+    /// Return was pressed in a field of the inspector: what is in it is
+    /// made of it. The field keeps the keys.
+    fn field_entered(&mut self, name: &'static str, text: &str) {
+        self.field = Some(Field { name, draft: None });
+        self.set_as_typed(name, text);
+    }
+
+    /// Gives a property of what is selected the value that was typed for
+    /// it, if that is a value it can have, and says why not if it is not.
+    fn set_as_typed(&mut self, name: &'static str, text: &str) {
+        let Some(property) = properties::find(name) else {
+            return;
+        };
+        match property.parse(text.trim()) {
+            Ok(value) => self.set_value(name, value),
+            Err(message) => self.message = Some(message),
+        }
+    }
+
     /// Gives a property of what is selected a value: of as much of it as
     /// the property belongs to, so that with shapes and lines selected a
     /// colour for filling goes to the shapes. It is one step to undo.
@@ -924,6 +1006,9 @@ impl Win {
         };
         let value = match setting {
             Setting::To(text) => property.parse(text),
+            Setting::Color(parts) => Ok(properties::Value::Color(
+                parts.map(|part| f64::from(part) / 255.0),
+            )),
             Setting::Step(by) => {
                 let stepped = first.parse::<f64>().unwrap_or(0.0) + by;
                 Ok(properties::Value::Number(match property.kind {
@@ -932,14 +1017,32 @@ impl Win {
                 }))
             }
         };
-        let value = match value {
-            Ok(value) => value,
-            Err(message) => {
-                self.message = Some(message);
-                return;
-            }
-        };
+        match value {
+            Ok(value) => self.set_value(name, value),
+            Err(message) => self.message = Some(message),
+        }
+    }
+
+    /// The engine's commands that give a property of what is selected a
+    /// value: none if nothing selected has the property.
+    fn changes_to_set(&self, name: &'static str, value: properties::Value) -> Vec<Change> {
         let mut changes = Vec::new();
+        let (Some(open), Some(property)) = (&self.open, properties::find(name)) else {
+            return changes;
+        };
+        let canvas = open.canvas;
+        // The document as it is, whatever is being tried on it meanwhile.
+        let on = &open.session.document().canvases[canvas];
+        let having = |property: &properties::Property| -> Vec<(i64, String)> {
+            open.selection
+                .iter()
+                .filter_map(|id| Some((*id, property.read(on.find(*id)?)?)))
+                .collect()
+        };
+        let now = having(property);
+        if now.is_empty() {
+            return changes;
+        }
         // A colour given to what is not filled, or has no stroke, is no
         // use unless that is turned on as well.
         let turn_on = match name {
@@ -970,9 +1073,19 @@ impl Win {
             property: name.to_owned(),
             value,
         });
+        changes
+    }
+
+    /// Gives a property of what is selected a value, as [`set`](Self::set)
+    /// says.
+    fn set_value(&mut self, name: &'static str, value: properties::Value) {
+        let changes = self.changes_to_set(name, value);
         let Some(open) = &mut self.open else {
             return;
         };
+        if changes.is_empty() {
+            return;
+        }
         match open.session.apply_all(&changes) {
             Ok(report) if report.changes.is_empty() => {}
             Ok(_) => {
@@ -981,6 +1094,52 @@ impl Win {
             }
             Err(error) => self.message = Some(error.to_string()),
         }
+    }
+
+    /// A colour was pointed at in the picker for a property. While the
+    /// pointer is held the colour is only tried: the document is shown as
+    /// it would be, as a shape is while it is dragged. Let go, the colour
+    /// is given, in one step.
+    fn picked(&mut self, name: &'static str, rgba: [u8; 4], done: bool) {
+        let value = properties::Value::Color(rgba.map(|part| f64::from(part) / 255.0));
+        if done {
+            self.set_value(name, value);
+            // If that changed nothing, what was tried is still showing.
+            if self.open.as_ref().is_some_and(|open| open.trying) {
+                self.changed();
+            }
+            return;
+        }
+        let changes = self.changes_to_set(name, value);
+        let Some(open) = &self.open else {
+            return;
+        };
+        let mut scratch = Session::new(Document::clone(open.session.document()));
+        let tried = (!changes.is_empty() && scratch.apply_all(&changes).is_ok())
+            .then(|| scratch.document().clone());
+        self.show_tried(tried);
+    }
+
+    /// Shows the document as something being tried would leave it, without
+    /// changing it; or with `None`, as it is.
+    fn show_tried(&mut self, tried: Option<Arc<Document>>) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let base = open.session.document().clone();
+        open.trying = tried.is_some();
+        open.loaded = Arc::new(Loaded {
+            document: tried.unwrap_or(base),
+            ..Loaded::clone(&open.loaded)
+        });
+        if open.trying {
+            // Another drawing of the same thing being tried: those on the
+            // way are still worth showing.
+            self.drawing += 1;
+        } else {
+            self.redraw();
+        }
+        self.want_drawing();
     }
 
     /// Carries out one of the commands that arrange what is selected, by
@@ -1220,6 +1379,9 @@ impl Win {
             Command::Rulers => self.rulers = !self.rulers,
             Command::Sidebar => self.sidebar = !self.sidebar,
             Command::Inspector => self.inspector = !self.inspector,
+            Command::Pick(name) => {
+                self.picking = (self.picking != Some(name)).then_some(name);
+            }
             Command::Set(name, setting) => self.set(name, setting),
             Command::Canvas(canvas) => self.turn_to(canvas),
             Command::PreviousCanvas => {
@@ -1233,9 +1395,14 @@ impl Win {
                 }
             }
             Command::Save => {
-                if let Some(open) = &self.open
-                    && open.edited()
-                {
+                let Some(open) = &self.open else {
+                    return;
+                };
+                if open.loaded.path.is_none() {
+                    // It has never been saved: where is it to go?
+                    return self.run(Command::SaveAs);
+                }
+                if open.edited() {
                     let request = Request::Save {
                         document: open.loaded.clone(),
                     };
@@ -1243,6 +1410,19 @@ impl Win {
                     self.send(request);
                 }
             }
+            Command::SaveAs => {
+                if let Some(open) = &self.open {
+                    // The system's dialog asks, and the answer comes back
+                    // as a place chosen (`heard`).
+                    let suggested = match &open.loaded.path {
+                        Some(_) => open.loaded.name.clone(),
+                        None => format!("{}.graffle", open.loaded.name),
+                    };
+                    self.send(Request::AskWhere(suggested));
+                }
+            }
+            // The program's affair: it may need another window.
+            Command::New => {}
             Command::Undo => {
                 if self.open.as_mut().is_some_and(|open| open.session.undo()) {
                     self.message = None;
@@ -1274,14 +1454,19 @@ impl Win {
     /// Takes in what came of some work.
     fn heard(&mut self, reply: Reply) {
         match reply {
-            Reply::Chosen(_, None) => {}
             // An answer nobody is waiting for is let go.
             Reply::Answered(_) if self.leaving != Some(Leaving::Asked) => {}
             Reply::Answered(Answer::Save) => {
                 self.leaving = Some(Leaving::Saving);
                 self.run(Command::Save);
-                if self.busy != Some("saving") {
-                    // There was nothing to write after all.
+                let untitled = self
+                    .open
+                    .as_ref()
+                    .is_some_and(|open| open.loaded.path.is_none());
+                if self.busy != Some("saving") && !untitled {
+                    // There was nothing to write after all. (A document
+                    // with no place yet is being asked for one, and the
+                    // window waits on that.)
                     self.leaving = Some(Leaving::Gone);
                 }
             }
@@ -1290,6 +1475,30 @@ impl Win {
                 self.leaving = None;
                 self.stays = true;
             }
+            // The dialog asking where to save was dismissed. If the
+            // document was being saved in order to be closed, it stays.
+            Reply::Chosen(Purpose::SaveAs, None) => {
+                if self.leaving.take().is_some() {
+                    self.stays = true;
+                }
+            }
+            Reply::Chosen(Purpose::SaveAs, Some(path)) => {
+                if let Some(open) = &self.open {
+                    // Written there as it stands; it is the window's
+                    // document's place only once that has been done.
+                    let request = Request::Save {
+                        document: Arc::new(Loaded {
+                            path: Some(path.clone()),
+                            ..Loaded::clone(&open.loaded)
+                        }),
+                    };
+                    self.saving_as = Some(path);
+                    self.busy = Some("saving");
+                    self.send(request);
+                }
+            }
+            // A dialog for opening or exporting that was dismissed.
+            Reply::Chosen(_, None) => {}
             Reply::Chosen(Purpose::Open, Some(path)) => {
                 self.busy = Some("opening");
                 self.send(Request::Open(path));
@@ -1357,6 +1566,18 @@ impl Win {
                             // What was written is what the file now holds,
                             // whatever has been changed since.
                             open.saved = written;
+                            // Saved somewhere new, that is where it is.
+                            if let Some(path) = self.saving_as.take() {
+                                let name = path
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| open.loaded.name.clone());
+                                open.loaded = Arc::new(Loaded {
+                                    name,
+                                    path: Some(path),
+                                    ..Loaded::clone(&open.loaded)
+                                });
+                            }
                         }
                         self.message = Some("saved".to_owned());
                         // Saved in order to be closed.
@@ -1365,6 +1586,7 @@ impl Win {
                         }
                     }
                     Err(message) => {
+                        self.saving_as = None;
                         self.message = Some(format!("not saved: {message}"));
                         // It cannot be closed without losing what it was
                         // asked to save.
@@ -1390,6 +1612,7 @@ impl Win {
                 .into()
         };
         let edited = open.is_some_and(Open::edited);
+        let untitled = open.is_some_and(|open| open.loaded.path.is_none());
         let can_undo = open.is_some_and(|open| open.session.can_undo());
         let can_redo = open.is_some_and(|open| open.session.can_redo());
         let selected = open.is_some_and(|open| !open.selection.is_empty());
@@ -1490,12 +1713,19 @@ impl Win {
             Menu::new(
                 "File",
                 vec![
+                    Entry::new(Command::New, "New")
+                        .shortcut(Shortcut::primary('n'))
+                        .into(),
                     Entry::new(Command::Open, "Open…")
                         .shortcut(Shortcut::primary('o'))
                         .into(),
                     Entry::new(Command::Save, "Save")
                         .shortcut(Shortcut::primary('s'))
-                        .enabled(edited)
+                        .enabled(edited || untitled)
+                        .into(),
+                    Entry::new(Command::SaveAs, "Save As…")
+                        .shortcut(Shortcut::primary('s').with_shift())
+                        .enabled(has_document)
                         .into(),
                     Item::Separator,
                     Entry::new(Command::Export, "Export…")
@@ -1573,7 +1803,7 @@ impl Win {
             ),
             Menu::new("Canvas", canvases),
         ];
-        if self.typing {
+        if self.is_typing() {
             // While words are typed every key is a letter: no key runs a
             // command by itself, and what would undo a change to the
             // document, or delete what is selected, waits until the
@@ -1616,7 +1846,7 @@ impl Win {
     fn keys(&self, style: MenuStyle, menus: &[Menu<Command>]) -> Vec<Binding<Command>> {
         let has_document = self.open.is_some();
         let mut keys = Vec::new();
-        if self.typing {
+        if self.is_typing() {
             // The arrows and the keys that delete are the editor's.
             if style == MenuStyle::InWindow {
                 keys.extend(bindings(menus));
@@ -1761,7 +1991,8 @@ fn sidebar(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
 /// The panel that says how what is selected is drawn, and changes it: its
 /// fill, its stroke, its line, its words. Each thing in it runs
 /// [`Command::Set`], which is the engine's `set` by another road.
-fn inspector(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
+fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
+    let id = win.id;
     let canvas = &open.loaded.document.canvases[open.canvas];
     let selected: Vec<&Graphic> = open
         .selection
@@ -1795,35 +2026,115 @@ fn inspector(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
             .collect();
         flex_row(buttons).gap(Length::const_px(4.0))
     };
-    // A row of colours to pick from.
-    let colours = |name: &'static str| {
-        let squares: Vec<_> = SWATCHES
-            .into_iter()
-            .map(|hex| {
-                let part = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0);
-                let colour = xilem::Color::from_rgb8(part(1), part(3), part(5));
-                sized_box(
-                    text_button(String::new(), move |app: &mut App| {
-                        app.run(id, Command::Set(name, Setting::To(hex)));
-                    })
-                    .background_color(colour),
-                )
-                .fixed_width(Length::const_px(SWATCH))
-                .fixed_height(Length::const_px(SWATCH))
-            })
-            .collect();
-        flex_row(squares).gap(Length::const_px(3.0))
+    // A field to type a value into. It shows what the property is, or
+    // while it is being typed in, what has been typed; Return, or leaving
+    // the field, sets the property.
+    let field = |name: &'static str, width: f64| {
+        let now = read(name).unwrap_or_default();
+        let shown = match &win.field {
+            Some(Field {
+                name: typed_in,
+                draft: Some(draft),
+            }) if *typed_in == name => draft.clone(),
+            _ => now,
+        };
+        let typed = move |app: &mut App, text: String| {
+            if let Some(win) = app.win(id) {
+                win.field_typed(name, text);
+            }
+        };
+        let entered = move |app: &mut App, text: String| {
+            if let Some(win) = app.win(id) {
+                win.field_entered(name, &text);
+            }
+        };
+        let focus = move |app: &mut App, inside: bool| {
+            if let Some(win) = app.win(id) {
+                win.field_focus(name, inside);
+            }
+        };
+        focus_watch(
+            sized_box(text_input(shown, typed).on_enter(entered))
+                .fixed_width(Length::const_px(width)),
+            focus,
+        )
     };
-    // A number, with a button to make it less and one to make it more.
-    let stepper = |title: &str, name: &'static str, step: f64| {
-        read(name).map(|now| {
+    // Colours to pick from: the same few always, then those the document
+    // uses already, and a field for any other, as #RRGGBB.
+    let square = move |name: &'static str, [red, green, blue, alpha]: [u8; 4]| {
+        sized_box(
+            text_button(String::new(), move |app: &mut App| {
+                let colour = Setting::Color([red, green, blue, alpha]);
+                app.run(id, Command::Set(name, colour));
+            })
+            .background_color(xilem::Color::from_rgba8(red, green, blue, alpha)),
+        )
+        .fixed_width(Length::const_px(SWATCH))
+        .fixed_height(Length::const_px(SWATCH))
+    };
+    let colours = |name: &'static str| {
+        let always: Vec<_> = SWATCHES
+            .into_iter()
+            .filter_map(rgba)
+            .map(|colour| square(name, colour))
+            .collect();
+        let used: Vec<_> = open
+            .colours
+            .iter()
+            .map(|colour| square(name, *colour))
+            .collect();
+        let used = (!used.is_empty()).then(|| flex_row(used).gap(Length::const_px(3.0)));
+        // The picker for this colour, when it is the one open.
+        let open_here = win.picking == Some(name);
+        let now = read(name)
+            .as_deref()
+            .and_then(rgba)
+            .unwrap_or([0, 0, 0, 255]);
+        let picker = open_here.then(|| {
+            color_picker(now, move |app: &mut App, rgba, done| {
+                if let Some(win) = app.win(id) {
+                    win.picked(name, rgba, done);
+                }
+            })
+        });
+        let mark = if open_here { "▸ " } else { "" };
+        flex_col((
+            flex_row(always).gap(Length::const_px(3.0)),
+            used,
             flex_row((
-                label(format!("{title} {now}")),
+                field(name, 110.0),
+                text_button(format!("{mark}Pick…"), move |app: &mut App| {
+                    app.run(id, Command::Pick(name));
+                }),
+            ))
+            .gap(Length::const_px(4.0)),
+            picker,
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .gap(Length::const_px(4.0))
+    };
+    // A number: a field to type it into, a button to make it less and one
+    // to make it more.
+    let number = |title: &str, name: &'static str, step: f64| {
+        read(name).map(|_| {
+            flex_row((
+                label(title.to_owned()),
+                field(name, 64.0),
                 set("−".to_owned(), name, Setting::Step(-step)),
                 set("+".to_owned(), name, Setting::Step(step)),
             ))
             .gap(Length::const_px(4.0))
         })
+    };
+    // Two numbers side by side, each with its name.
+    let pair = |first: (&str, &'static str), second: (&str, &'static str)| {
+        flex_row((
+            label(first.0.to_owned()),
+            field(first.1, 72.0),
+            label(second.0.to_owned()),
+            field(second.1, 72.0),
+        ))
+        .gap(Length::const_px(4.0))
     };
     let what = match selected.as_slice() {
         [] => "Nothing is selected".to_owned(),
@@ -1840,6 +2151,13 @@ fn inspector(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
         several => format!("{} objects", several.len()),
     };
     let has = |name: &str| read(name).is_some();
+    let place = has("width").then(|| {
+        flex_col((
+            pair(("X", "x"), ("Y", "y")),
+            pair(("W", "width"), ("H", "height")),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+    });
     let fill = has("fill").then(|| {
         flex_col((
             flex_row((
@@ -1857,7 +2175,7 @@ fn inspector(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
                 choice("stroke", &[("None", "none"), ("Line", "single")]),
             )),
             colours("stroke.color"),
-            stepper("Width", "stroke.width", 1.0),
+            number("Width", "stroke.width", 1.0),
         ))
         .cross_axis_alignment(CrossAxisAlignment::Start)
     });
@@ -1881,7 +2199,7 @@ fn inspector(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
     let text = has("font.size").then(|| {
         flex_col((
             label("Text"),
-            stepper("Size", "font.size", 1.0),
+            number("Size", "font.size", 1.0),
             choice(
                 "text.align",
                 &[("Left", "left"), ("Centre", "center"), ("Right", "right")],
@@ -1897,12 +2215,61 @@ fn inspector(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
         ))
     });
     sized_box(portal(
-        flex_col((label(what), fill, stroke, line, text, shadow))
+        flex_col((label(what), place, fill, stroke, line, text, shadow))
             .cross_axis_alignment(CrossAxisAlignment::Start)
             .gap(Length::const_px(12.0))
             .padding(Length::const_px(8.0)),
     ))
     .fixed_width(Length::const_px(INSPECTOR_WIDTH))
+}
+
+/// A colour written as `#RRGGBB` or `#RRGGBBAA`, in its parts.
+fn rgba(hex: &str) -> Option<[u8; 4]> {
+    let digits = hex.strip_prefix('#')?;
+    let part = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
+    match digits.len() {
+        6 => Some([part(0)?, part(2)?, part(4)?, 255]),
+        8 => Some([part(0)?, part(2)?, part(4)?, part(6)?]),
+        _ => None,
+    }
+}
+
+/// The colours a document uses for filling, stroking and words, the most
+/// used first, less those the inspector offers anyway: at most a row of
+/// them.
+fn colours_of(document: &Document) -> Vec<[u8; 4]> {
+    let mut counted: Vec<([u8; 4], usize)> = Vec::new();
+    let switched = [
+        ("fill.color", Some(("fill", "none"))),
+        ("stroke.color", Some(("stroke", "none"))),
+        ("text.color", None),
+    ];
+    for canvas in &document.canvases {
+        canvas.walk(|graphic, _| {
+            for (name, switch) in switched {
+                let read = |name: &str| properties::find(name)?.read(graphic);
+                // A colour that is not drawn with is not one in use.
+                if switch.is_some_and(|(switch, off)| read(switch).as_deref() == Some(off)) {
+                    continue;
+                }
+                let Some(colour) = read(name).as_deref().and_then(rgba) else {
+                    continue;
+                };
+                match counted.iter_mut().find(|(seen, _)| *seen == colour) {
+                    Some((_, times)) => *times += 1,
+                    None => counted.push((colour, 1)),
+                }
+            }
+        });
+    }
+    let offered: Vec<[u8; 4]> = SWATCHES.into_iter().filter_map(rgba).collect();
+    counted.retain(|(colour, _)| !offered.contains(colour));
+    counted.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    counted
+        .into_iter()
+        .take(SWATCHES.len())
+        .map(|(colour, _)| colour)
+        .collect()
 }
 
 /// Everything in a window below the menus.
@@ -1927,7 +2294,11 @@ fn body(win: &Win) -> impl WidgetView<App> + use<> {
         } else {
             status
         };
-        return Either::A(flex_col((label(news), button("Open…", Command::Open))));
+        return Either::A(flex_col((
+            label(news),
+            button("New", Command::New),
+            button("Open…", Command::Open),
+        )));
     };
 
     let toolbar = flex_row((
@@ -1988,7 +2359,7 @@ fn body(win: &Win) -> impl WidgetView<App> + use<> {
         None => Either::B(flex_col(label("Drawing…"))),
     };
     let side = win.sidebar.then(|| sidebar(id, open));
-    let inspect = win.inspector.then(|| inspector(id, open));
+    let inspect = win.inspector.then(|| inspector(win, open));
     Either::B(
         flex_col((
             toolbar,
@@ -3043,6 +3414,27 @@ mod tests {
     /// the windows and the menu bar as they were until something else
     /// happens, which once left the menus speaking for the wrong window.
     fn told(bench: &mut Bench, id: WindowId, event: xilem::masonry::core::TextEvent) -> usize {
+        driven(
+            bench,
+            id,
+            vec![Box::new(move |harness| {
+                harness.process_text_event(event);
+            })],
+        )
+    }
+
+    /// The window's contents under test: the toolkit's own wrapper round
+    /// what the program builds.
+    type Shown = masonry_testing::TestHarness<xilem::masonry::widgets::Passthrough>;
+
+    /// One thing done to a window under test.
+    type Step = Box<dyn FnOnce(&mut Shown)>;
+
+    /// As [`told`], for anything that can be done to a window: each step
+    /// is carried out, and what the widgets then report is passed to the
+    /// views. The views are not built again between the steps. Returns how
+    /// many reports the last step led to.
+    fn driven(bench: &mut Bench, id: WindowId, steps: Vec<Step>) -> usize {
         use masonry_testing::{TestHarness, TestHarnessParams};
         use xilem::core::{DynMessage, MessageCtx, MessageResult, View as _, ViewPathTracker as _};
         use xilem::masonry::core::Widget as _;
@@ -3064,9 +3456,9 @@ mod tests {
         // What laying the window out reported (the canvas, its
         // magnification) is passed on too, but not counted.
         let mut reports = 0;
-        for event in [None, Some(event)] {
-            if let Some(event) = event {
-                harness.process_text_event(event);
+        for step in std::iter::once(None).chain(steps.into_iter().map(Some)) {
+            if let Some(step) = step {
+                step(&mut harness);
                 reports = 0;
             }
             while let Some((action, widget)) = harness.pop_action_erased() {
@@ -3170,6 +3562,9 @@ mod tests {
             .front_mut()
             .pressed(Report::Done(Gesture::Select(vec![1, 5])));
         painted(&mut bench, "window-inspector");
+        bench.run(Command::Pick("fill.color"));
+        painted(&mut bench, "window-picker");
+        bench.run(Command::Pick("fill.color"));
         bench
             .front_mut()
             .pressed(Report::Done(Gesture::Select(Vec::new())));
@@ -3679,6 +4074,325 @@ mod tests {
         assert!(bench.front().inspector);
         bench.run(Command::Inspector);
         assert!(!bench.front().inspector);
+    }
+
+    #[test]
+    fn a_field_of_the_inspector_is_typed_in() {
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "fields");
+        let read = |bench: &Bench, id: i64, name: &str| {
+            let open = bench.front().open.as_ref().unwrap();
+            let graphic = open.loaded.document.canvases[0].find(id).unwrap();
+            properties::find(name).unwrap().read(graphic)
+        };
+        let plain_keys = |bench: &Bench| {
+            let menus = bench.front().menus();
+            let entries = menus.iter().flat_map(|menu| &menu.items);
+            entries
+                .filter(|item| {
+                    matches!(item, Item::Entry(entry)
+                        if entry.shortcut.is_some_and(|key| !key.primary))
+                })
+                .count()
+        };
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![3])));
+        assert!(plain_keys(&bench) > 0);
+
+        // The keys come to the field for the width of #3, which is 160.
+        // From then on no key runs a command by itself: a digit deleted
+        // must not delete the shape.
+        bench.front_mut().field_focus("width", true);
+        assert!(bench.front().is_typing());
+        assert_eq!(plain_keys(&bench), 0);
+        assert!(!enabled(&bench, Command::Delete));
+        // Typing changes nothing yet; Return sets it.
+        bench.front_mut().field_typed("width", "20".to_owned());
+        bench.front_mut().field_typed("width", "200".to_owned());
+        assert_eq!(read(&bench, 3, "width").as_deref(), Some("160"));
+        bench.front_mut().field_entered("width", "200");
+        assert_eq!(read(&bench, 3, "width").as_deref(), Some("200"));
+        assert!(bench.front().is_typing(), "the field keeps the keys");
+        // What is no number is said to be none, and changes nothing.
+        bench.front_mut().field_entered("width", "wide");
+        assert_eq!(read(&bench, 3, "width").as_deref(), Some("200"));
+        assert!(!bench.front().status().is_empty());
+        // Typed and then left, a field is set as it was left.
+        bench.front_mut().field_typed("width", " 180 ".to_owned());
+        bench.front_mut().field_focus("width", false);
+        assert_eq!(read(&bench, 3, "width").as_deref(), Some("180"));
+        assert!(!bench.front().is_typing());
+        assert!(plain_keys(&bench) > 0);
+        // Left with nothing typed, nothing is set: no step to undo.
+        bench.run(Command::Undo);
+        bench.run(Command::Undo);
+        assert!(!bench.front().open.as_ref().unwrap().edited());
+        bench.front_mut().field_focus("width", true);
+        bench.front_mut().field_focus("width", false);
+        assert!(!bench.front().open.as_ref().unwrap().edited());
+
+        // Any colour can be typed, with how much of it shows or without.
+        bench.front_mut().field_focus("fill.color", true);
+        bench.front_mut().field_entered("fill.color", "#3A7BD5");
+        assert_eq!(read(&bench, 3, "fill.color").as_deref(), Some("#3A7BD5"));
+        bench.front_mut().field_focus("fill.color", false);
+        // And one picked from the squares is set the same way.
+        bench.run(Command::Set(
+            "stroke.color",
+            Setting::Color([0x12, 0x34, 0x56, 0xFF]),
+        ));
+        assert_eq!(read(&bench, 3, "stroke.color").as_deref(), Some("#123456"));
+
+        // The colours the document uses are offered, the typed one among
+        // them now, and none of those that are offered anyway.
+        let colours = &bench.front().open.as_ref().unwrap().colours;
+        assert!(colours.contains(&[0x3A, 0x7B, 0xD5, 0xFF]), "{colours:?}");
+        assert!(colours.contains(&[0x12, 0x34, 0x56, 0xFF]));
+        assert!(!colours.contains(&[0xFF, 0xFF, 0xFF, 0xFF]));
+        assert!(colours.len() <= SWATCHES.len());
+        assert_eq!(rgba("#FFF2CC80"), Some([0xFF, 0xF2, 0xCC, 0x80]));
+        assert_eq!(rgba("FFF2CC"), None);
+        assert_eq!(rgba("#FFF"), None);
+    }
+
+    #[test]
+    fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
+        use xilem::masonry::core::TextEvent;
+        use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
+
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "field-keys");
+        let front = bench.app.front;
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![1])));
+        assert_eq!(where_is(&bench, 1).x, 100.0);
+        // The field for X is at the top of the inspector, on the right of
+        // a window 900 pixels wide. Pressed, it has the keys, and the
+        // window knows it; a digit typed and Return pressed, the circle
+        // has another place.
+        let in_x = kurbo::Point::new(665.0, 124.0);
+        let return_key = TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Enter),
+            ..KeyboardEvent::default()
+        });
+        driven(
+            &mut bench,
+            front,
+            vec![
+                Box::new(move |harness| {
+                    harness.mouse_move(in_x);
+                    harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+                    harness
+                        .mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+                }),
+                Box::new(|harness| harness.keyboard_type_chars("5")),
+                Box::new(move |harness| {
+                    harness.process_text_event(return_key);
+                }),
+            ],
+        );
+        assert_eq!(
+            bench.front().field,
+            Some(Field {
+                name: "x",
+                draft: None
+            }),
+            "the field for X has the keys"
+        );
+        assert!(bench.front().is_typing());
+        let x = where_is(&bench, 1).x;
+        assert!(x != 100.0 && x.to_string().contains('5'), "{x}");
+    }
+
+    #[test]
+    fn a_colour_is_tried_as_it_is_picked_and_given_when_let_go() {
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "picker");
+        // What the window shows, which while a colour is tried is not
+        // what the document holds.
+        let shown = |bench: &Bench, id: i64, name: &str| {
+            let open = bench.front().open.as_ref().unwrap();
+            let graphic = open.loaded.document.canvases[0].find(id).unwrap();
+            properties::find(name).unwrap().read(graphic)
+        };
+        let edited = |bench: &Bench| bench.front().open.as_ref().unwrap().edited();
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![1])));
+        let was = shown(&bench, 1, "fill.color");
+        // The picker for one colour is opened, and closed by the same
+        // command; opening another's closes it.
+        bench.run(Command::Pick("fill.color"));
+        assert_eq!(bench.front().picking, Some("fill.color"));
+        bench.run(Command::Pick("stroke.color"));
+        assert_eq!(bench.front().picking, Some("stroke.color"));
+        bench.run(Command::Pick("stroke.color"));
+        assert_eq!(bench.front().picking, None);
+
+        // While the pointer is held in the picker the colour shows, and
+        // the document is not changed.
+        bench
+            .front_mut()
+            .picked("fill.color", [0x3A, 0x7B, 0xD5, 0xFF], false);
+        assert_eq!(shown(&bench, 1, "fill.color").as_deref(), Some("#3A7BD5"));
+        bench
+            .front_mut()
+            .picked("fill.color", [0x10, 0x20, 0x30, 0xFF], false);
+        assert_eq!(shown(&bench, 1, "fill.color").as_deref(), Some("#102030"));
+        assert!(!edited(&bench));
+        // Let go, it is given: one step, however far the pointer went.
+        bench
+            .front_mut()
+            .picked("fill.color", [0x10, 0x20, 0x30, 0xFF], true);
+        bench.work();
+        assert!(edited(&bench));
+        bench.run(Command::Undo);
+        assert_eq!(shown(&bench, 1, "fill.color"), was);
+        assert!(!edited(&bench));
+
+        // Let go on the colour it had, nothing is changed, and the
+        // colours tried on the way are gone from the window.
+        let same = rgba(was.as_deref().unwrap()).unwrap();
+        bench
+            .front_mut()
+            .picked("fill.color", [0xFF, 0x00, 0x00, 0xFF], false);
+        bench.front_mut().picked("fill.color", same, true);
+        assert_eq!(shown(&bench, 1, "fill.color"), was);
+        assert!(!edited(&bench));
+        // A colour with only some of it showing is kept so.
+        bench
+            .front_mut()
+            .picked("fill.color", [0xFF, 0x00, 0x00, 0x80], true);
+        assert_eq!(shown(&bench, 1, "fill.color").as_deref(), Some("#FF000080"));
+
+        // What has no fill is filled by picking a colour for it, in the
+        // same step, though it was tried on the way.
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![11])));
+        assert_eq!(shown(&bench, 11, "fill").as_deref(), Some("none"));
+        bench
+            .front_mut()
+            .picked("fill.color", [0xFF, 0xF2, 0xCC, 0xFF], false);
+        assert_eq!(shown(&bench, 11, "fill").as_deref(), Some("solid"));
+        bench
+            .front_mut()
+            .picked("fill.color", [0xFF, 0xF2, 0xCC, 0xFF], true);
+        assert_eq!(shown(&bench, 11, "fill").as_deref(), Some("solid"));
+        bench.run(Command::Undo);
+        assert_eq!(shown(&bench, 11, "fill").as_deref(), Some("none"));
+    }
+
+    #[test]
+    fn a_new_document_is_made_and_saved_where_it_is_told() {
+        let directory =
+            std::env::temp_dir().join(format!("diagrand-app-new-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut bench = Bench::new();
+        // An empty window takes the new document: one canvas, with a page.
+        bench.run(Command::New);
+        bench.work();
+        assert_eq!(bench.titles(), ["Untitled — Diagrand"]);
+        assert!(picture(bench.front()).is_some(), "and it is drawn");
+        let open = bench.front().open.as_ref().unwrap();
+        assert!(open.loaded.path.is_none() && !open.edited());
+        assert!(open.loaded.document.canvases[0].size.is_some());
+        // It can be saved at once, though nothing is changed, since it is
+        // nowhere yet; and saving it asks where.
+        assert!(enabled(&bench, Command::Save) && enabled(&bench, Command::SaveAs));
+        bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+            bounds: diagrand_model::Rect::new(100.0, 100.0, 120.0, 60.0),
+        }));
+        bench.work();
+        assert_eq!(bench.titles(), ["Untitled — edited — Diagrand"]);
+        bench.run(Command::Save);
+        assert_eq!(bench.work(), 1, "the question of where");
+        assert!(bench.front().open.as_ref().unwrap().edited(), "not yet");
+        // Dismissed, nothing is written and it is still nowhere.
+        bench.heard(Reply::Chosen(Purpose::SaveAs, None));
+        assert!(bench.front().open.as_ref().unwrap().loaded.path.is_none());
+        // Told where, it is written there, and that is its name.
+        let first = directory.join("first.graffle");
+        bench.run(Command::Save);
+        bench.work();
+        bench.heard(Reply::Chosen(Purpose::SaveAs, Some(first.clone())));
+        bench.work();
+        assert_eq!(bench.titles(), ["first.graffle — Diagrand"]);
+        let read = crate::work::read(&first).unwrap();
+        assert_eq!(read.document.canvases[0].graphics().count(), 1);
+        // Saved again after a change, it goes to the same place unasked.
+        bench.run(Command::SelectAll);
+        bench.run(Command::Duplicate);
+        bench.run(Command::Save);
+        bench.work();
+        assert_eq!(
+            crate::work::read(&first).unwrap().document.canvases[0]
+                .graphics()
+                .count(),
+            2
+        );
+
+        // Saved as something else, the first file is left as it was, and
+        // the window is of the second from then on.
+        let second = directory.join("second.graffle");
+        bench.run(Command::Duplicate);
+        bench.run(Command::SaveAs);
+        bench.work();
+        bench.heard(Reply::Chosen(Purpose::SaveAs, Some(second.clone())));
+        bench.work();
+        assert_eq!(bench.titles(), ["second.graffle — Diagrand"]);
+        let count = |path: &Path| {
+            crate::work::read(path).unwrap().document.canvases[0]
+                .graphics()
+                .count()
+        };
+        assert_eq!((count(&first), count(&second)), (2, 3));
+
+        // With a document open, a new one gets a window of its own.
+        bench.run(Command::New);
+        bench.work();
+        assert_eq!(
+            bench.titles(),
+            ["second.graffle — Diagrand", "Untitled — Diagrand"]
+        );
+        // Changed and closed, it asks whether to save; told to, it asks
+        // where; and only when it has been written does the window go.
+        let untitled = bench.app.front;
+        bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+            bounds: diagrand_model::Rect::new(10.0, 10.0, 50.0, 50.0),
+        }));
+        bench.work();
+        bench.app.close(untitled);
+        bench.work();
+        bench.app.heard(untitled, Reply::Answered(Answer::Save));
+        bench.work();
+        assert_eq!(bench.app.windows.len(), 2, "it waits to be told where");
+        let third = directory.join("third.graffle");
+        bench.app.heard(
+            untitled,
+            Reply::Chosen(Purpose::SaveAs, Some(third.clone())),
+        );
+        bench.work();
+        assert_eq!(bench.app.windows.len(), 1);
+        assert_eq!(count(&third), 1);
+        // Had the question of where been dismissed, it would have stayed.
+        bench.run(Command::New);
+        bench.work();
+        let another = bench.app.front;
+        bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+            bounds: diagrand_model::Rect::new(10.0, 10.0, 50.0, 50.0),
+        }));
+        bench.app.close(another);
+        bench.app.heard(another, Reply::Answered(Answer::Save));
+        bench
+            .app
+            .heard(another, Reply::Chosen(Purpose::SaveAs, None));
+        assert_eq!(bench.app.windows.len(), 2);
+        assert!(bench.app.win(another).unwrap().leaving.is_none());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

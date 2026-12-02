@@ -10,10 +10,14 @@
 //! menu bar drawn in the window with the menus that drop from it
 //! ([`MenuBarWidget`], [`MenuPopup`]).
 
+mod color_picker;
 pub mod command;
+mod focus_watch;
 mod menu_bar;
 mod shortcuts;
 
+pub use color_picker::{ColorPicker, Picked};
 pub use command::{Binding, Entry, Held, Item, KeyName, Menu, Platform, Shortcut, bindings};
+pub use focus_watch::{FocusWatch, FocusWithin};
 pub use menu_bar::{BAR_HEIGHT, MenuBarWidget, MenuPopup};
 pub use shortcuts::{Chosen, RootEvent, ShortcutsWidget};

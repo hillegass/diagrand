@@ -12,6 +12,14 @@ license = "MIT"
 [profile.dev.package."*"]
 opt-level = 2
 
+# The crate that draws works some things out pixel by pixel (a shadow's
+# blur, for one), and unoptimised that is a hundred times slower: a canvas
+# with sharp shadows took most of a second to draw in a debug build, and
+# takes a hundredth of one in this. It is the one crate of ours optimised
+# in debug builds, at the cost of a slower build when it changes.
+[profile.dev.package.diagrand-render]
+opt-level = 2
+
 [workspace.dependencies]
 diagrand-format = { path = "crates/diagrand-format" }
 diagrand-model = { path = "crates/diagrand-model" }

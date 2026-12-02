@@ -125,6 +125,18 @@ and tinted.
 - For other outlines it is a filter group with a drop-shadow effect.
 - SVG and PDF have their own means (a filter in SVG; a pre-rendered bitmap in PDF, which has no blur).
 
+What is built (1 December 2026) is the bitmap, for the screen as for PDF,
+made in `lower.rs` by an algorithm of our own:
+
+1. The silhouette is painted with nothing done to it, at a resolution chosen by the blur: two pixels to its standard deviation, never fewer than half a pixel to the point, and for a shadow with no blur as many as were asked for (three to the point on the screen). A shadow is soft, and needs no more pixels than show its softness.
+2. Only how much of each pixel is covered is kept: one number where the renderer keeps four.
+3. That is blurred by three passes of a box, across and then down, each a running sum that costs the same however wide the box. Three boxes of the right widths come within a level or two in 255 of the bell curve a shadow should have.
+4. The shadow's colour is put in, and the bitmap is placed where the silhouette was, moved by the shadow's offset.
+
+Before this the silhouette went through the CPU renderer's drop-shadow filter at three pixels to the point, which was right and slow: nearly all of the time to draw a canvas with shadows was that filter. Measured in the build the owner runs, on the worst canvases of the documents installed with OmniGraffle, the shadows of one canvas took 472, 258 and 130 milliseconds; they now take 14, 4 and 5. About a third of that gain is from compiling the drawing crate optimised in debug builds, and the rest is the algorithm. `diagrand render` to PNG still uses the filter, and a test holds the two kinds of shadow together.
+
+Still to do, if it is ever needed: the exact shadow of a rectangle or a rounded rectangle, which needs no bitmap; keeping a shadow's bitmap from one drawing to the next, since a shape that has only moved casts the same one; and drawing a shadow with no blur as the silhouette itself, in the shadow's colour, which needs a group that is painted as one before it is made translucent.
+
 ## Lines
 
 Lines are routed, trimmed at the shapes they connect to, given arrowheads and

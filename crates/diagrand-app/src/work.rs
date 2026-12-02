@@ -17,8 +17,10 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use diagrand_engine::save::file_for;
-use diagrand_format::graffle::{Container, GraffleFile, read_graffle_file, write_graffle_file};
-use diagrand_model::{Canvas, Document};
+use diagrand_format::graffle::{
+    Container, Form, GraffleFile, read_graffle_file, write_graffle_file,
+};
+use diagrand_model::{Canvas, CanvasSizing, Document, Size};
 use diagrand_render::{
     Colors, DisplayList, DocumentImages, Options, Picture, ShapeText, build_with, paint, to_pdf,
     to_png, to_svg,
@@ -46,7 +48,9 @@ const MOST_THUMBNAILS: usize = 64;
 #[derive(Clone)]
 pub struct Loaded {
     pub name: String,
-    pub path: PathBuf,
+    /// Where the document's file is. `None` for a new document that has
+    /// never been saved, which has to be given a place first.
+    pub path: Option<PathBuf>,
     pub document: Arc<Document>,
     /// The file as it was read: its form, and the other files it carries,
     /// which are the document's images.
@@ -68,7 +72,7 @@ pub fn read(path: &Path) -> Result<Loaded, String> {
         .unwrap_or_default();
     Ok(Loaded {
         name,
-        path: path.to_owned(),
+        path: Some(path.to_owned()),
         document: Arc::new(loaded.document),
         file: Arc::new(file),
     })
@@ -187,7 +191,11 @@ pub fn export(
         .extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase);
-    if to.canonicalize().ok() == loaded.path.canonicalize().ok() {
+    let own = loaded
+        .path
+        .as_ref()
+        .and_then(|path| path.canonicalize().ok());
+    if own.is_some() && to.canonicalize().ok() == own {
         return Err("the picture would be written over the document itself".into());
     }
     let canvas = loaded
@@ -216,8 +224,74 @@ pub fn save(loaded: &Loaded) -> Result<(), String> {
             loaded.name
         ));
     }
-    write_graffle_file(&file, &loaded.path)
-        .map_err(|error| format!("cannot write {}: {error}", loaded.path.display()))
+    let Some(path) = &loaded.path else {
+        return Err(format!(
+            "{} has not been given a place to be saved",
+            loaded.name
+        ));
+    };
+    write_graffle_file(&file, path)
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+/// The name a document has until it is saved somewhere.
+pub const UNTITLED: &str = "Untitled";
+
+/// The size of the canvas of a new document, in points: a sheet of paper
+/// on its side, near enough.
+const NEW_CANVAS: (f64, f64) = (800.0, 600.0);
+
+/// A new document, with one canvas and one layer and nothing on them, that
+/// has no file yet.
+pub fn fresh() -> Loaded {
+    let mut document = Document::new();
+    document.creator = Some(CREATOR.to_owned());
+    document.modifier = Some(CREATOR.to_owned());
+    let canvas = Arc::make_mut(&mut document.canvases[0]);
+    canvas.name = "Canvas 1".to_owned();
+    canvas.size = Some(Size::new(NEW_CANVAS.0, NEW_CANVAS.1));
+    canvas.sizing = CanvasSizing::Fixed;
+    // The document says which form it is in, as one made by `diagrand new`
+    // does: OmniGraffle keeps a flat document flat only if it says so. It
+    // is read back, so that the document carries the key with it.
+    let mut data = document.to_plist();
+    if let Some(root) = data.as_dictionary_mut() {
+        root.insert("FileType".into(), "flat".into());
+    }
+    let document = match Document::from_plist(&data) {
+        Ok(read) => read.document,
+        Err(_) => document,
+    };
+    Loaded {
+        name: UNTITLED.to_owned(),
+        path: None,
+        document: Arc::new(document),
+        file: Arc::new(GraffleFile {
+            data,
+            resources: Default::default(),
+            form: Form::FLAT_XML,
+        }),
+    }
+}
+
+/// The name new documents give as their creator.
+const CREATOR: &str = "Diagrand";
+
+/// Asks where a document is to be saved, by the system's dialog, and waits
+/// for the answer: `None` if it was dismissed. A name with no ending is
+/// given a document's.
+async fn ask_where(suggested: String) -> Option<PathBuf> {
+    let chosen = rfd::AsyncFileDialog::new()
+        .set_title("Save the document")
+        .add_filter("OmniGraffle document", &["graffle"])
+        .set_file_name(suggested)
+        .save_file()
+        .await?;
+    let mut path = chosen.path().to_owned();
+    if path.extension().is_none() {
+        path.set_extension("graffle");
+    }
+    Some(path)
 }
 
 /// What a file dialog was opened for.
@@ -225,6 +299,8 @@ pub fn save(loaded: &Loaded) -> Result<(), String> {
 pub enum Purpose {
     Open,
     Export,
+    /// Where to save the document.
+    SaveAs,
 }
 
 /// What is asked before a document with changes that are not saved is let
@@ -287,6 +363,10 @@ pub enum Request {
     /// Ask whether a document's changes are to be saved, and wait for the
     /// answer.
     Ask(Question),
+    /// Ask where a document is to be saved, suggesting a name, and wait
+    /// for the answer, which comes back as [`Reply::Chosen`] for
+    /// [`Purpose::SaveAs`].
+    AskWhere(String),
     /// Read a document.
     Open(PathBuf),
     /// Draw a canvas for the screen. `serial` comes back with the drawing,
@@ -365,7 +445,7 @@ impl Type {
 /// Carries out one request that is work and not waiting.
 pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
     Some(match request {
-        Request::Choose(..) | Request::Ask(..) => return None,
+        Request::Choose(..) | Request::Ask(..) | Request::AskWhere(..) => return None,
         Request::Open(path) => Reply::Opened(read(&path).map(Box::new)),
         Request::Draw {
             document,
@@ -403,6 +483,14 @@ pub async fn run(proxy: MessageProxy<Reply>, mut requests: UnboundedReceiver<Req
                 let proxy = proxy.clone();
                 xilem::tokio::spawn(async move {
                     let _ = proxy.message(Reply::Chosen(purpose, dialog.await));
+                });
+                continue;
+            }
+            Request::AskWhere(suggested) => {
+                let proxy = proxy.clone();
+                xilem::tokio::spawn(async move {
+                    let chosen = ask_where(suggested).await;
+                    let _ = proxy.message(Reply::Chosen(Purpose::SaveAs, chosen));
                 });
                 continue;
             }
