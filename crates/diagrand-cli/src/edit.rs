@@ -51,6 +51,9 @@ pub(crate) struct Edit<'a> {
     /// What to suggest when the engine refuses a value, which depends on
     /// what the command was doing.
     on_bad_value: &'static str,
+    /// What anything made is made like (`--like`), for as long as one
+    /// command takes.
+    like: Option<std::sync::Arc<Graphic>>,
     /// Where the canvas being edited was in the document as it was opened,
     /// which need not be where it is now, since a canvas before it may
     /// have been deleted. None once that canvas itself is deleted: what is
@@ -71,6 +74,7 @@ impl<'a> Edit<'a> {
             canvas,
             report: ChangeReport::default(),
             on_bad_value: "give plain numbers, in points",
+            like: None,
             was: Some(canvas),
         })
     }
@@ -100,6 +104,25 @@ impl<'a> Edit<'a> {
     }
 
     fn apply(&mut self, command: &Command) -> Result<(), Failure> {
+        // What makes graphics makes them like another, if one was named.
+        let wrapped;
+        let command = match (&self.like, command) {
+            (
+                Some(like),
+                Command::AddShape { .. }
+                | Command::AddText { .. }
+                | Command::AddLine { .. }
+                | Command::DrawLine { .. }
+                | Command::Connect { .. },
+            ) => {
+                wrapped = Command::Like {
+                    made: Box::new(command.clone()),
+                    like: like.clone(),
+                };
+                &wrapped
+            }
+            _ => command,
+        };
         let report = self.session.apply(command).map_err(|error| {
             let hint = match &error {
                 diagrand_engine::session::CommandError::BadValue(_) => self.on_bad_value.to_owned(),
@@ -321,6 +344,28 @@ fn advice(error: &diagrand_engine::session::CommandError) -> String {
 /// Finds the objects named on a command line. Each argument is `#ID`,
 /// `@name` or a selector ([`crate::select`]), or several of those
 /// separated by commas. Returns their IDs in the order given, each once.
+/// Has what the next command makes be made like an object (`--like`), or
+/// like nothing in particular.
+pub(crate) fn make_like(edit: &mut Edit<'_>, like: Option<&str>) -> Result<(), Failure> {
+    edit.like = None;
+    let Some(like) = like else {
+        return Ok(());
+    };
+    let canvas = edit.canvas();
+    let found = match resolve(canvas, &[like.to_owned()])?.as_slice() {
+        [id] => canvas.find(*id).cloned(),
+        _ => {
+            return Err(Failure::new(format!(
+                "{} names more than one object",
+                crate::text::quote(like)
+            ))
+            .hint("--like takes one object to copy the style of: --like '#3'"));
+        }
+    };
+    edit.like = found.map(std::sync::Arc::new);
+    Ok(())
+}
+
 pub(crate) fn resolve(canvas: &Canvas, objects: &[String]) -> Result<Vec<i64>, Failure> {
     let mut named: Vec<(&Graphic, &str)> = Vec::new();
     let mut all: Vec<&Graphic> = Vec::new();

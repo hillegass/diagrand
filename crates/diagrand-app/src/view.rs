@@ -154,6 +154,7 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
             .page(open.canvas)
             .refit_until(win.settling)
             .mode(win.tool)
+            .new_words(win.templates.of(Mode::Text).cloned())
             // The canvas as the picture shows it, so that what is drawn
             // over the picture agrees with it.
             .editing(

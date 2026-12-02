@@ -668,6 +668,105 @@ fn a_tool_is_kept_by_a_double_click_or_a_click_with_shift() {
     click(&mut bench, front, "Select", 1, none);
     assert_eq!(bench.front().tool, Mode::Select);
     assert!(!bench.front().tool_kept);
+
+    // Put down by Select, a kept tool leaves all it made selected, so
+    // that it can be changed at once; what was deleted meanwhile is not.
+    click(&mut bench, front, "Shape", 2, none);
+    let mut made = Vec::new();
+    for x in [300.0, 360.0, 420.0] {
+        draw(&mut bench, x);
+        made.extend(bench.front().open.as_ref().unwrap().selection.clone());
+    }
+    bench.run(Command::Delete);
+    bench.work();
+    click(&mut bench, front, "Select", 1, none);
+    assert_eq!(
+        bench.front().open.as_ref().unwrap().selection,
+        made[..2],
+        "the two left of the three drawn"
+    );
+    // Taken up and put down for one use, it selects only what it made.
+    click(&mut bench, front, "Shape", 1, none);
+    draw(&mut bench, 480.0);
+    let one = bench.front().open.as_ref().unwrap().selection.clone();
+    assert_eq!(one.len(), 1);
+    assert_eq!(bench.front().tool, Mode::Select);
+}
+
+#[test]
+fn a_drawing_tool_draws_in_the_style_set_while_it_is_in_hand() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "tool-style");
+    let width_of = |bench: &Bench, id: i64| -> String {
+        let canvas = &bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0];
+        properties::find("stroke.width")
+            .unwrap()
+            .read(canvas.find(id).unwrap())
+            .unwrap()
+    };
+    let draw = |bench: &mut Bench, y: f64| -> i64 {
+        bench.front_mut().pressed(Report::Done(Gesture::AddLine {
+            tail: EndPlace::Free(diagrand_model::Point::new(500.0, y)),
+            head: EndPlace::Free(diagrand_model::Point::new(600.0, y)),
+        }));
+        bench.work();
+        bench.front().open.as_ref().unwrap().selection[0]
+    };
+    // With the line tool in hand, the inspector is about the line not yet
+    // drawn, and what is set there is not a change to the document.
+    bench.run(Command::DrawLine);
+    assert_eq!(bench.front().tab, Tab::Object);
+    bench.run(Command::Set("stroke.width", Setting::To("3")));
+    bench.run(Command::Set(
+        "stroke.color",
+        Setting::Color([0xC0, 0, 0, 0xFF]),
+    ));
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+    painted(&mut bench, "tool-style");
+    let first = draw(&mut bench, 500.0);
+    assert_eq!(width_of(&bench, first), "3");
+    // Made wider after it was drawn, it leaves the tool as it was.
+    bench.run(Command::Set("stroke.width", Setting::To("5")));
+    assert_eq!(width_of(&bench, first), "5");
+    bench.run(Command::DrawLine);
+    let second = draw(&mut bench, 540.0);
+    assert_eq!(width_of(&bench, second), "3");
+    let canvas = &bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0];
+    assert_eq!(
+        properties::find("stroke.color")
+            .unwrap()
+            .read(canvas.find(second).unwrap())
+            .as_deref(),
+        Some("#C00000")
+    );
+    // A drawing is one step to undo, style and all.
+    bench.run(Command::Undo);
+    assert!(
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .find(second)
+            .is_none()
+    );
 }
 
 #[test]

@@ -11,11 +11,9 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     // What it says is what the window shows: a colour being tried in the
     // picker is the colour its field and its picker show.
     let canvas = &open.shown().canvases[open.canvas];
-    let selected: Vec<&Graphic> = open
-        .selection
-        .iter()
-        .filter_map(|id| canvas.find(*id))
-        .collect();
+    // While a drawing tool is in hand, what it will draw.
+    let selected: Vec<&Graphic> = win.inspected(canvas);
+    let template = win.template().is_some();
     // What a property is now: for the first of what is selected that has
     // it.
     let read = |name: &str| -> Option<String> {
@@ -98,6 +96,13 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         ))
     };
     let what = match selected.as_slice() {
+        [one] if template => match &one.kind {
+            GraphicKind::Line(_) => "New lines".to_owned(),
+            GraphicKind::Shape(shape) if shape.text_fit == diagrand_model::TextFit::ResizeBoth => {
+                "New text".to_owned()
+            }
+            _ => "New shapes".to_owned(),
+        },
         [] => "Nothing is selected".to_owned(),
         [one] => {
             let kind = match &one.kind {
@@ -224,7 +229,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             ),
         )
     });
-    let geometry = has("x").then(|| {
+    // A tool's style has no place or size.
+    let geometry = (has("x") && !template).then(|| {
         folding(
             win,
             "Geometry",

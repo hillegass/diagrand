@@ -9,6 +9,92 @@
 use diagrand_model::{Canvas, Graphic, GraphicKind};
 
 use crate::properties;
+use crate::session::CommandError;
+
+/// The properties that are how a graphic is drawn, as distinct from where
+/// it is, how big, what it says and what it is called: what a graphic made
+/// in the style of another takes from it. In the order they are set, a
+/// switch before what it switches on.
+pub const DRAWN: &[&str] = &[
+    "fill",
+    "fill.color",
+    "fill.color2",
+    "fill.angle",
+    "stroke",
+    "stroke.color",
+    "stroke.width",
+    "stroke.dash",
+    "stroke.corner",
+    "stroke.cap",
+    "stroke.join",
+    "line.type",
+    "head",
+    "tail",
+    "shadow",
+    "shadow.color",
+    "shadow.blur",
+    "shadow.x",
+    "shadow.y",
+    "font",
+    "font.size",
+    "text.color",
+    "text.align",
+    "text.placement",
+    "text.padding.x",
+    "text.padding.y",
+];
+
+/// Gives a graphic on a canvas the style of another, which need be on no
+/// canvas: each property of [`DRAWN`] that both have and that differs is
+/// set as `set` would set it, and what follows is settled (a line aimed
+/// again for a wider stroke, a box of words fitted to a larger font). What
+/// one has and the other has not is left alone; so are the font, the size
+/// and the colour of words where there are no words to carry them. A graphic
+/// of another kind (a label, where the style is a line's) is left as it is.
+pub(crate) fn copy(
+    from: &Graphic,
+    canvas: &mut Canvas,
+    index: usize,
+    id: i64,
+) -> Result<(), CommandError> {
+    // Only like is made like like: a line's stroke is no style for the
+    // label it carries, nor a shape's for a line.
+    let kind = |graphic: &Graphic| match &graphic.kind {
+        GraphicKind::Shape(shape) => Some(if shape.label_of.is_some() { 1 } else { 0 }),
+        GraphicKind::Line(_) => Some(2),
+        _ => None,
+    };
+    if canvas
+        .find(id)
+        .and_then(kind)
+        .is_none_or(|to| Some(to) != kind(from))
+    {
+        return Ok(());
+    }
+    for &name in DRAWN {
+        let Some(property) = properties::find(name) else {
+            continue;
+        };
+        let Some(wanted) = property.read(from) else {
+            continue;
+        };
+        let Some(to) = canvas.find(id) else {
+            return Ok(());
+        };
+        let carried = !matches!(name, "font" | "font.size" | "text.color")
+            || properties::find("text")
+                .and_then(|text| text.read(to))
+                .is_some_and(|text| !text.is_empty());
+        if !carried || property.read(to).is_none_or(|now| now == wanted) {
+            continue;
+        }
+        let Ok(value) = property.parse(&wanted) else {
+            continue;
+        };
+        properties::apply(canvas, index, &[id], property, &value)?;
+    }
+    Ok(())
+}
 
 /// One way of being drawn, and what is drawn that way.
 #[derive(Debug, Clone, PartialEq)]

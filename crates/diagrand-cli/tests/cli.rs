@@ -4179,3 +4179,47 @@ fn at_says_what_is_at_a_point() {
         );
     }
 }
+
+#[test]
+fn what_is_added_can_be_drawn_like_something_there() {
+    let directory = scratch("like");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    // #3 is the dashed box with a fill that fades; #6 a plain line.
+    listing(&[
+        "add", path, "shape", "--like", "#3", "--at", "500,500", "--text", "Copy",
+    ]);
+    listing(&["connect", path, "#1", "#14", "--like", "#6", "--label", "x"]);
+    // A setting given beside it wins.
+    listing(&[
+        "add",
+        path,
+        "shape",
+        "--like",
+        "#3",
+        "--at",
+        "700,500",
+        "stroke.width=4",
+    ]);
+    let styles = listing(&["styles", path]);
+    let with = |id: &str| -> &str {
+        styles
+            .lines()
+            .find(|line| line.split_whitespace().any(|word| word == id))
+            .unwrap_or_else(|| panic!("{id} in {styles}"))
+    };
+    assert!(with("#14").contains("#3"), "{styles}");
+    assert!(with("#15").contains("#6"), "{styles}");
+    // The label is a label's style, not the line's.
+    assert!(!with("#16").contains("#6"), "{styles}");
+    assert!(!with("#17").contains("#3"), "{styles}");
+    // One object to be like, not several.
+    let outcome = run(&["add", path, "shape", "--like", "shape", "--at", "0,0"]);
+    assert_ne!(outcome.status, 0);
+    assert!(
+        outcome.errors.contains("more than one"),
+        "{}",
+        outcome.errors
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}

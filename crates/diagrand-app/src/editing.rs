@@ -7,6 +7,29 @@ use super::*;
 impl Win {
     /// What is selected, all but labels: a label goes where its line
     /// goes, and is not moved, copied or arranged by itself.
+    /// The template of the tool in hand, if it is a drawing tool: what the
+    /// inspector shows and sets in place of what is selected.
+    pub(crate) fn template(&self) -> Option<&Arc<Graphic>> {
+        self.templates.of(self.tool)
+    }
+
+    /// What the inspector is about: the tool's template while a drawing
+    /// tool is in hand, and otherwise what is selected, on a canvas.
+    pub(crate) fn inspected<'a>(&'a self, canvas: &'a diagrand_model::Canvas) -> Vec<&'a Graphic> {
+        if let Some(template) = self.template() {
+            return vec![template];
+        }
+        self.open
+            .as_ref()
+            .map(|open| {
+                open.selection
+                    .iter()
+                    .filter_map(|id| canvas.find(*id))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub(crate) fn chosen(&self) -> Vec<i64> {
         let Some(open) = &self.open else {
             return Vec::new();
@@ -143,16 +166,13 @@ impl Win {
         let Some(property) = properties::find(name) else {
             return;
         };
-        let canvas = open.canvas;
-        let on = &open.loaded.document.canvases[canvas];
-        let having = |property: &properties::Property| -> Vec<(i64, String)> {
-            open.selection
-                .iter()
-                .filter_map(|id| Some((*id, property.read(on.find(*id)?)?)))
-                .collect()
-        };
-        let now = having(property);
-        let Some((_, first)) = now.first() else {
+        let on = &open.loaded.document.canvases[open.canvas];
+        let now: Vec<String> = self
+            .inspected(on)
+            .iter()
+            .filter_map(|graphic| property.read(graphic))
+            .collect();
+        let Some(first) = now.first() else {
             return;
         };
         let value = match setting {
@@ -234,6 +254,15 @@ impl Win {
     /// Gives a property of what is selected a value, as [`set`](Self::set)
     /// says.
     pub(crate) fn set_value(&mut self, name: &'static str, value: properties::Value) {
+        // While a drawing tool is in hand, it is the tool's style that is
+        // set: the document is not touched, and there is nothing to undo.
+        if self.template().is_some() {
+            let tool = self.tool;
+            if self.templates.set(tool, name, &value) {
+                self.message = None;
+            }
+            return;
+        }
         let changes = self.changes_to_set(name, value);
         let Some(open) = &mut self.open else {
             return;
@@ -258,9 +287,8 @@ impl Win {
         let open = self.open.as_ref()?;
         let canvas = &open.shown().canvases[open.canvas];
         let property = properties::find(name)?;
-        open.selection
-            .iter()
-            .filter_map(|id| canvas.find(*id))
+        self.inspected(canvas)
+            .into_iter()
             .find_map(|graphic| property.read(graphic))
             .as_deref()
             .and_then(rgba)
@@ -271,6 +299,12 @@ impl Win {
     /// is given, in one step.
     pub(crate) fn picked(&mut self, name: &'static str, rgba: [u8; 4], done: bool) {
         let value = properties::Value::Color(rgba.map(|part| f64::from(part) / 255.0));
+        // A tool's style is set as the colour is pointed at: nothing is
+        // drawn with it until the tool draws.
+        if self.template().is_some() {
+            self.set_value(name, value);
+            return;
+        }
         if done {
             self.set_value(name, value);
             // If that changed nothing, what was tried is still showing.

@@ -219,6 +219,10 @@ enum Command {
         /// A point for the line to pass through, as X,Y; more than once for several.
         #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
         via: Vec<String>,
+        /// Draw the line as another is drawn: its stroke, arrowheads, kind of line and
+        /// shadow. Settings given as name=value are made after, and win.
+        #[arg(long, value_name = "OBJECT")]
+        like: Option<String>,
         #[command(flatten)]
         write: WriteOptions,
     },
@@ -816,6 +820,11 @@ struct AddArgs {
     /// The text in the shape, or the text that stands alone.
     #[arg(long)]
     text: Option<String>,
+    /// Draw it as another object of its kind is drawn: its fill, stroke, shadow, how its
+    /// words are set, and for a line its arrowheads and kind. Settings given as
+    /// name=value are made after, and win.
+    #[arg(long, value_name = "OBJECT")]
+    like: Option<String>,
     /// Where its top left corner goes, as X,Y.
     #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
     at: Option<String>,
@@ -951,7 +960,8 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
                 ))
                 .hint(example.to_owned())
             };
-            match (add.kind, names.as_slice()) {
+            edit::make_like(edit, add.like.as_deref())?;
+            let done = match (add.kind, names.as_slice()) {
                 (AddKind::Shape, [] | [_]) => edit::step_add_shape(
                     edit,
                     names.first().map_or("Rectangle", String::as_str),
@@ -990,7 +1000,9 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
                     "a line is given by its points",
                     "diagrand add FILE line --from 40,300 --to 400,300 stroke.dash=1",
                 )),
-            }
+            };
+            edit::make_like(edit, None)?;
+            done
         }
         Command::Connect {
             from,
@@ -998,8 +1010,14 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             settings,
             label,
             via,
+            like,
             ..
-        } => edit::step_connect(edit, from, to, label.as_deref(), via, settings),
+        } => {
+            edit::make_like(edit, like.as_deref())?;
+            let done = edit::step_connect(edit, from, to, label.as_deref(), via, settings);
+            edit::make_like(edit, None)?;
+            done
+        }
         Command::Bend(told) => edit::step_bend(edit, &told.line, &told.via, told.straight),
         Command::Layout(told) => {
             edit::step_layout(edit, &told.objects, told.direction, told.rank_gap, told.gap)

@@ -148,6 +148,15 @@ pub enum Command {
         text: String,
         name: Option<String>,
     },
+    /// Carries out a command that makes graphics (`AddShape`, `AddText`,
+    /// `DrawLine`, `AddLine`), and gives what it made the style of
+    /// another graphic, which need be on no canvas: its fill, stroke,
+    /// shadow, the kind of line and its arrowheads, and how its words are
+    /// set ([`styles::DRAWN`](crate::styles::DRAWN)). One undo step.
+    Like {
+        made: Box<Command>,
+        like: Arc<diagrand_model::Graphic>,
+    },
     /// Draws a line through points, attached to nothing, with no
     /// arrowheads.
     AddLine {
@@ -882,6 +891,19 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             let (removed, followed) = create::delete(on, *canvas, graphics, *keep_lines)?;
             note(&mut report, *canvas, &removed, "removed");
             record(&mut report, *canvas, Vec::new(), followed);
+        }
+        Command::Like { made, like } => {
+            report = run(document, made)?;
+            let created: Vec<(usize, i64)> = report
+                .changes
+                .iter()
+                .filter(|change| change.property == "created")
+                .filter_map(|change| Some((change.canvas, change.graphic?)))
+                .collect();
+            for (canvas, id) in created {
+                let on = Arc::make_mut(&mut document.canvases[canvas]);
+                crate::styles::copy(like, on, canvas, id)?;
+            }
         }
         Command::Set {
             canvas,

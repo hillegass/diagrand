@@ -37,6 +37,8 @@ impl Win {
             tool: Mode::Select,
             shape: SHAPES[0].1,
             tool_kept: false,
+            kept_made: (0, Vec::new()),
+            templates: Templates::new(),
             made: false,
             to_size: false,
             settling: None,
@@ -307,6 +309,8 @@ impl Win {
     /// the command is carried out once, as one step to undo.
     pub(crate) fn pressed(&mut self, report: Report) {
         let shape = self.shape;
+        // What a tool draws is made in its style.
+        let templates = self.templates.clone();
         let Some(open) = &mut self.open else {
             return;
         };
@@ -328,17 +332,21 @@ impl Win {
                 // Words typed with the text tool: it is put down after.
                 let wrote = matches!(gesture, Gesture::SetText { .. });
                 let report = Self::command_for(canvas, shape, gesture)
+                    .map(|change| templates.styled(change))
                     .and_then(|change| self.carry_out(&change));
                 match report {
                     // What was drawn is selected, and the tool that drew it
                     // is put down: the next press chooses and moves.
                     Some(report) if drew => {
-                        let made = report
+                        let made: Vec<i64> = report
                             .changes
                             .iter()
                             .filter(|change| change.property == "created")
                             .filter_map(|change| change.graphic)
                             .collect();
+                        if self.tool_kept && self.kept_made.0 == canvas {
+                            self.kept_made.1.extend(&made);
+                        }
                         if let Some(open) = &mut self.open {
                             open.selection = made;
                         }
@@ -365,6 +373,7 @@ impl Win {
                 let base = open.session.document().clone();
                 let tried = gesture
                     .and_then(|gesture| Self::command_for(canvas, shape, gesture))
+                    .map(|change| templates.styled(change))
                     .and_then(|change| {
                         let mut scratch = Session::new(Document::clone(&base));
                         scratch.apply(&change).ok()?;
@@ -433,6 +442,10 @@ impl Win {
     pub(crate) fn take_tool(&mut self, tool: Mode) {
         self.tool = tool;
         self.tool_kept = false;
+        // A drawing tool's style is shown in the inspector.
+        if tool != Mode::Select {
+            self.tab = Tab::Object;
+        }
     }
 
     /// Puts down the tool that has just been used, and takes up the
@@ -480,14 +493,35 @@ impl Win {
             | Command::Close
             | Command::Answer(_) => {}
             // A tool chosen is for one use, unless it is then kept.
-            Command::Select => self.take_tool(Mode::Select),
+            // Putting down a kept tool selects all it made while kept.
+            Command::Select => {
+                let (on, made) = std::mem::take(&mut self.kept_made);
+                if self.tool_kept
+                    && let Some(open) = &mut self.open
+                    && open.canvas == on
+                {
+                    let there = &open.loaded.document.canvases[on];
+                    let made: Vec<i64> = made
+                        .into_iter()
+                        .filter(|id| there.find(*id).is_some())
+                        .collect();
+                    if !made.is_empty() {
+                        open.selection = made;
+                    }
+                }
+                self.take_tool(Mode::Select);
+            }
             Command::DrawShape(shape) => {
                 self.take_tool(Mode::Shape);
                 self.shape = shape;
             }
             Command::DrawLine => self.take_tool(Mode::Line),
             Command::WriteText => self.take_tool(Mode::Text),
-            Command::KeepTool => self.tool_kept = true,
+            Command::KeepTool => {
+                self.tool_kept = true;
+                let on = self.open.as_ref().map_or(0, |open| open.canvas);
+                self.kept_made = (on, Vec::new());
+            }
             Command::Open => {
                 let dialog = rfd::AsyncFileDialog::new()
                     .set_title("Open a document")

@@ -113,6 +113,52 @@ tools shows the icon of the tool in hand, and a kept tool's button stays
 dark (`Win::tool_kept`, `Command::KeepTool`, the toolbar in `view.rs`). The
 hot keys take a tool for one use; holding or tapping one twice is not built.
 
+**When a kept tool is put down by choosing Select, everything it made while
+it was kept is selected** (OmniGraffle's way, as the owner described it on
+2 December 2026), so that all of it can be changed at once: "Darn it, I
+meant to make those lines 3 points wide." Built on 2 December 2026
+(`Win::kept_made`).
+
+### A tool's current style
+
+What OmniGraffle does, as the owner described it on 2 December 2026, with
+a screenshot that is not kept:
+
+- **Each drawing tool has a current style**, and what it makes is drawn in
+  it. **It lasts**: a line is drawn in the style the last line was made
+  with, whether or not the tool was kept in between. So for every tool.
+  **What is remembered is the style a graphic was drawn with, not what it
+  was changed to after**: a line drawn 1 point wide and then made 4 points
+  wide leaves the tool drawing lines 1 point wide. Only what is set while
+  the tool is in hand, or chosen from the panel below, changes the tool's
+  style.
+- **When a drawing tool is chosen, the inspector shows the line, shape or
+  text not yet drawn**, and what is set there (a line's width, colour and
+  so on) is the style the tool draws with. While the tool is kept, every
+  new graphic it makes has it.
+- **The well that shows the tool in hand opens a panel** hanging below it:
+  "Current Style", the one the tool will draw with, and "Canvas Styles",
+  each different style of the things that tool makes on the canvas, each
+  with a small picture and a name (the shape and how it differs, its
+  stroke's colour say). Choosing one makes it the current style.
+
+**Built on 2 December 2026**, but for the panel: each tool holds a template,
+a graphic that is on no canvas (`crates/diagrand-app/src/templates.rs`);
+the inspector, which sets properties by name on any graphic, is pointed at
+it while a drawing tool is in hand, with no new rows; changing it is not an
+undo step and does not mark the document edited; what the tool makes is
+made by the engine's `Like`, which makes a graphic and gives it another's
+style; and the command line has `--like OBJECT` on `add` and `connect`. To
+build: the panel, whose canvas styles would come from
+`diagrand_engine::styles`, narrowed to what the tool makes, named with the
+palette's names for colours where it has them; it needs a pop-up with
+pictures in its rows, which the kit has not got (the menu bar's pop-up is
+the nearest). A shape tool's template keeps its words' font only for shapes
+made with words, since the style is not given to words that are not there. Not yet known: with a drawing
+tool in hand and something selected, which the inspector shows; and
+whether a tool's style is kept with the document or only while the
+program runs (a question for OmniGraffle, `17-roadmap.md`).
+
 A preference offers the two alternative policies (always sticky, always
 one-shot).
 

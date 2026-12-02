@@ -491,3 +491,76 @@ fn the_box_of_words_that_stand_alone_follows_the_words() {
         was
     );
 }
+
+#[test]
+fn a_graphic_is_made_in_the_style_of_another() {
+    use diagrand_engine::properties::find;
+    use diagrand_engine::styles::DRAWN;
+    use diagrand_model::Point;
+    use std::sync::Arc;
+    let (document, _) = open("features/flow.graffle");
+    let mut session = Session::new(document);
+    // What a graphic's drawn properties come to, as `set` would take them.
+    let drawn = |graphic: &Graphic| -> Vec<(&str, String)> {
+        DRAWN
+            .iter()
+            .filter_map(|name| Some((*name, find(name)?.read(graphic)?)))
+            .collect()
+    };
+    let canvas = &session.document().canvases[0];
+    // #3 is the dashed box "Save record", filled; and a line of the flow.
+    let boxed = Arc::new(canvas.find(3).unwrap().clone());
+    let mut line = None;
+    canvas.walk(|graphic: &Graphic, _| {
+        if line.is_none() && graphic.as_line().is_some() {
+            line = Some(graphic.clone());
+        }
+    });
+    let mut line = line.unwrap();
+    // A line drawn in a style of its own: wider, red, with a head.
+    for (name, value) in [
+        ("stroke.width", "3"),
+        ("stroke.color", "#C00000"),
+        ("head", "FilledArrow"),
+    ] {
+        let property = find(name).unwrap();
+        let value = property.parse(value).unwrap();
+        diagrand_engine::properties::set_on(&mut line, property, &value);
+    }
+    let line = Arc::new(line);
+
+    // A shape in the box's style has its fill, stroke and dash, and has
+    // words of its own in the box's font.
+    let report = session
+        .apply(&Command::Like {
+            made: Box::new(Command::AddShape {
+                canvas: 0,
+                shape: "Rectangle".to_owned(),
+                bounds: Rect::new(500.0, 300.0, 120.0, 60.0),
+                name: None,
+                text: Some("Like it".to_owned()),
+            }),
+            like: boxed.clone(),
+        })
+        .unwrap();
+    let made = report.changes[0].graphic.unwrap();
+    assert_eq!(said(&report), [(made, "created")]);
+    assert_eq!(drawn(graphic(&session, made).unwrap()), drawn(&boxed));
+    // Undone in one step.
+    session.undo();
+    assert!(graphic(&session, made).is_none());
+
+    // A free line in the line's style.
+    let report = session
+        .apply(&Command::Like {
+            made: Box::new(Command::AddLine {
+                canvas: 0,
+                points: vec![Point::new(500.0, 500.0), Point::new(600.0, 520.0)],
+                name: None,
+            }),
+            like: line.clone(),
+        })
+        .unwrap();
+    let made = report.changes[0].graphic.unwrap();
+    assert_eq!(drawn(graphic(&session, made).unwrap()), drawn(&line));
+}

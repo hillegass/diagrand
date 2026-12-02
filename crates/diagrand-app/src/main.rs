@@ -24,6 +24,7 @@ mod replay;
 mod rows;
 mod ruler;
 mod sidebar;
+mod templates;
 mod tool;
 mod view;
 mod window;
@@ -35,6 +36,7 @@ use std::sync::Arc;
 
 use diagrand_engine::layout::{self, Direction};
 use diagrand_engine::properties;
+use diagrand_engine::session::EndPlace;
 use diagrand_engine::session::{
     Along, Axis, CanvasSetting, ChangeReport, Clip, Command as Change, Depth, LayerSetting, Session,
 };
@@ -74,6 +76,7 @@ use crate::rows::{
     text_button, tree_row,
 };
 use crate::sidebar::{canvas_title, sidebar};
+use crate::templates::Templates;
 use crate::tool::{Gesture, Mode};
 #[cfg(test)]
 use crate::view::view;
@@ -524,6 +527,12 @@ struct Win {
     /// is chosen (by a double click on it, or a click with Shift), or
     /// put down after one use and the selection tool taken up again.
     tool_kept: bool,
+    /// What the tool has made since it was kept, and on which canvas: it
+    /// is selected when the selection tool is taken up again, so that it
+    /// can all be changed at once.
+    kept_made: (usize, Vec<i64>),
+    /// The style each drawing tool draws in (`templates.rs`).
+    templates: Templates,
     /// Whether the toolkit has made the window yet. Before, its size can
     /// be said outright; after, it has to be asked for.
     made: bool,

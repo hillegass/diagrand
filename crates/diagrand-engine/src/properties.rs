@@ -1055,6 +1055,20 @@ impl Property {
     }
 }
 
+/// Sets a property on one graphic that need be on no canvas, such as the
+/// one a drawing tool keeps to make others like: nothing is settled, since
+/// there is nothing round it. A property of where or how big it is, or one
+/// that does not apply, is not set. Returns whether it was set.
+pub fn set_on(graphic: &mut Graphic, property: &Property, value: &Value) -> bool {
+    match property.access {
+        Access::Field { get, set } if get(graphic).is_some() => {
+            set(graphic, value);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Sets a property on graphics, and settles what follows from it. Returns
 /// what was changed and then what followed: lines aimed again, labels
 /// moved. A property is set on the object named, or for a matter of style on

@@ -242,6 +242,9 @@ pub struct DiagramWidget {
     editor: WidgetPod<TextArea<true>>,
     /// The words being typed, if any are.
     typing: Option<Typing>,
+    /// How new words typed where there is nothing are set: the text
+    /// tool's style, if the window gave one.
+    new_words: Option<Arc<diagrand_model::Graphic>>,
 }
 
 impl DiagramWidget {
@@ -268,6 +271,7 @@ impl DiagramWidget {
             )
             .to_pod(),
             typing: None,
+            new_words: None,
         }
     }
 
@@ -295,6 +299,15 @@ impl DiagramWidget {
     pub fn with_mode(mut self, mode: Mode) -> Self {
         self.tool.set_mode(mode);
         self
+    }
+
+    /// Says how new words are to be set: as a graphic is, the text tool's
+    /// style say.
+    pub fn set_new_words(
+        this: &mut WidgetMut<'_, Self>,
+        like: Option<Arc<diagrand_model::Graphic>>,
+    ) {
+        this.widget.new_words = like;
     }
 
     /// Puts another tool in hand.
@@ -574,7 +587,14 @@ impl DiagramWidget {
             Written::Over(id) => canvas.find(id),
             Written::At(_) => None,
         };
-        let set = set_of(graphic);
+        // New words are set in the text tool's style, but are new.
+        let set = match target {
+            Written::At(_) => Set {
+                text: String::new(),
+                ..set_of(self.new_words.as_deref())
+            },
+            Written::Over(_) => set_of(graphic),
+        };
         let (room, wraps, down) = match (target, graphic) {
             // New words are set where they will stand: inside the room a
             // box keeps clear round its words, the box's corner where the
@@ -1133,6 +1153,7 @@ where
         page: 0,
         editing: None,
         mode: Mode::Select,
+        new_words: None,
         refit_until: None,
         on_gesture: None,
         on_zoom,
@@ -1153,6 +1174,8 @@ pub struct Diagram<State, Action, F> {
     page: usize,
     /// The tool in hand.
     mode: Mode,
+    /// How new words are set.
+    new_words: Option<Arc<diagrand_model::Graphic>>,
     /// Until when the picture is fitted to every size the widget comes to.
     refit_until: Option<std::time::Instant>,
     /// The canvas the picture is of and what is selected on it, if what is
@@ -1180,6 +1203,13 @@ impl<State, Action, F> Diagram<State, Action, F> {
     /// Says which tool is in hand.
     pub fn mode(mut self, mode: Mode) -> Self {
         self.mode = mode;
+        self
+    }
+
+    /// Says how new words typed where there is nothing are set: as a
+    /// graphic's are.
+    pub fn new_words(mut self, like: Option<Arc<diagrand_model::Graphic>>) -> Self {
+        self.new_words = like;
         self
     }
 
@@ -1225,6 +1255,7 @@ where
                 if let Some((canvas, selection)) = &self.editing {
                     widget = widget.with_editing(canvas.clone(), selection.clone());
                 }
+                widget.new_words = self.new_words.clone();
                 ctx.create_pod(widget)
             }),
             (),
@@ -1244,6 +1275,14 @@ where
         }
         if prev.mode != self.mode {
             DiagramWidget::set_mode(&mut element, self.mode);
+        }
+        let same = |a: &Option<Arc<_>>, b: &Option<Arc<_>>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same(&prev.new_words, &self.new_words) {
+            DiagramWidget::set_new_words(&mut element, self.new_words.clone());
         }
         if prev.refit_until != self.refit_until {
             DiagramWidget::set_refit_until(&mut element, self.refit_until);
