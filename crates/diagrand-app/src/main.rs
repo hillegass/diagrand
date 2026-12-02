@@ -209,6 +209,20 @@ enum Setting {
     Color([u8; 4]),
 }
 
+/// What the keys are for. While letters are being typed anywhere, no key
+/// runs a command by itself, and what would change the document under the
+/// typing waits: on a Mac the system's menu bar takes a key before the
+/// window sees it, so the menus must know.
+#[derive(Debug, Clone, PartialEq)]
+enum Keys {
+    /// Nothing is being typed: keys run commands.
+    Commands,
+    /// Words are being typed over a shape on the canvas.
+    Canvas,
+    /// A field of the inspector or the sidebar is being typed in.
+    Field(Field),
+}
+
 /// A field of the inspector that has the keys: which property it is for,
 /// and what has been typed into it and not yet made of it, if anything.
 #[derive(Debug, Clone, PartialEq)]
@@ -260,12 +274,22 @@ struct Open {
     /// Whether the small pictures of the layers are of the document as it
     /// was before a change.
     stale_thumbnails: bool,
-    /// Whether `loaded` holds the document as a drag in progress would
-    /// leave it, and not as the session has it.
-    trying: bool,
+    /// The document as something being tried would leave it: a shape
+    /// while it is dragged, a colour under the pointer in the picker,
+    /// words while they are typed over. `None` when nothing is being
+    /// tried. It is only ever shown: `loaded` is always the document as
+    /// the session has it, and is what is saved and what commands are
+    /// worked out from.
+    tried: Option<Arc<Document>>,
 }
 
 impl Open {
+    /// The document as the window shows it: as what is being tried would
+    /// leave it, if anything is, and otherwise as it is.
+    fn shown(&self) -> &Arc<Document> {
+        self.tried.as_ref().unwrap_or(&self.loaded.document)
+    }
+
     /// Whether the document differs from what is in its file.
     fn edited(&self) -> bool {
         !Arc::ptr_eq(self.session.document(), &self.saved)
@@ -328,12 +352,8 @@ struct Win {
     inspector: bool,
     /// Whether the program has something cut or copied to paste.
     can_paste: bool,
-    /// Whether words are being typed on the canvas. While they are, no
-    /// key runs a command by itself: every key is a letter to be typed.
-    typing: bool,
-    /// The field of the inspector that is being typed in, if one is: the
-    /// same goes while it is.
-    field: Option<Field>,
+    /// What the keys are for now: commands, or letters being typed.
+    keys: Keys,
     /// The property whose colour picker is open in the inspector.
     picking: Option<&'static str>,
     /// The tool in hand, and the outline of the shapes the shape tool
@@ -655,8 +675,7 @@ impl Win {
             sidebar: true,
             inspector: true,
             can_paste: false,
-            typing: false,
-            field: None,
+            keys: Keys::Commands,
             picking: None,
             tool: Mode::Select,
             shape: SHAPES[0].1,
@@ -707,7 +726,7 @@ impl Win {
             selection: Vec::new(),
             colours: colours_of(&loaded.document),
             stale_thumbnails: false,
-            trying: false,
+            tried: None,
             loaded: Arc::new(loaded),
             canvas: 0,
             drawn: vec![None; canvases],
@@ -733,14 +752,22 @@ impl Win {
         // During a drag the pointer may move faster than a canvas can be
         // drawn. One drawing is in hand at a time: the next is asked for
         // when it comes back, and is then of wherever the drag has got to.
-        if open.trying && self.in_flight > 0 {
+        if open.tried.is_some() && self.in_flight > 0 {
             self.again = true;
             return;
         }
         self.in_flight += 1;
         open.asked[canvas] = drawing;
+        // What is drawn is what is shown: what is being tried, if anything.
+        let document = match &open.tried {
+            Some(tried) => Arc::new(Loaded {
+                document: tried.clone(),
+                ..Loaded::clone(&open.loaded)
+            }),
+            None => open.loaded.clone(),
+        };
         let request = Request::Draw {
-            document: open.loaded.clone(),
+            document,
             serial: drawing,
             canvas,
             grid,
@@ -855,7 +882,7 @@ impl Win {
         match report {
             Report::Done(Gesture::Select(graphics)) => open.selection = graphics,
             Report::Done(gesture) => {
-                let was_trying = std::mem::take(&mut open.trying);
+                let was_trying = open.tried.take().is_some();
                 let drew = matches!(
                     gesture,
                     Gesture::AddShape { .. } | Gesture::AddLine { .. } | Gesture::AddText { .. }
@@ -888,7 +915,14 @@ impl Win {
                     self.tool = Mode::Select;
                 }
             }
-            Report::Typing(typing) => self.typing = typing,
+            // Words are being typed on the canvas, or no longer are. (If
+            // the keys have gone on to a field meanwhile, they stay its.)
+            Report::Typing(true) => self.keys = Keys::Canvas,
+            Report::Typing(false) => {
+                if self.keys == Keys::Canvas {
+                    self.keys = Keys::Commands;
+                }
+            }
             Report::Trying(gesture) => {
                 let base = open.session.document().clone();
                 let tried = gesture
@@ -936,7 +970,7 @@ impl Win {
         open.selection.retain(|id| within_reach.contains(id));
         open.colours = colours_of(&open.loaded.document);
         open.stale_thumbnails = true;
-        open.trying = false;
+        open.tried = None;
         self.redraw();
         self.want_drawing();
     }
@@ -980,17 +1014,20 @@ impl Win {
     /// Whether keys are being typed as letters: into words on the canvas,
     /// or into a field of the inspector.
     fn is_typing(&self) -> bool {
-        self.typing || self.field.is_some()
+        self.keys != Keys::Commands
     }
 
     /// The keys have come to a field of the inspector, or left it. What
     /// was typed into a field that is left is made of it.
     fn field_focus(&mut self, name: &'static str, inside: bool) {
         if inside {
-            self.field = Some(Field { name, draft: None });
-        } else if self.field.as_ref().is_some_and(|field| field.name == name) {
-            let left = self.field.take();
-            if let Some(draft) = left.and_then(|field| field.draft) {
+            self.keys = Keys::Field(Field { name, draft: None });
+        } else if matches!(&self.keys, Keys::Field(field) if field.name == name) {
+            let left = std::mem::replace(&mut self.keys, Keys::Commands);
+            if let Keys::Field(Field {
+                draft: Some(draft), ..
+            }) = left
+            {
                 self.set_as_typed(name, &draft);
             }
         }
@@ -998,7 +1035,7 @@ impl Win {
 
     /// Something was typed into a field of the inspector.
     fn field_typed(&mut self, name: &'static str, text: String) {
-        self.field = Some(Field {
+        self.keys = Keys::Field(Field {
             name,
             draft: Some(text),
         });
@@ -1007,7 +1044,7 @@ impl Win {
     /// Return was pressed in a field of the inspector: what is in it is
     /// made of it. The field keeps the keys.
     fn field_entered(&mut self, name: &'static str, text: &str) {
-        self.field = Some(Field { name, draft: None });
+        self.keys = Keys::Field(Field { name, draft: None });
         self.set_as_typed(name, text);
     }
 
@@ -1168,7 +1205,7 @@ impl Win {
         if done {
             self.set_value(name, value);
             // If that changed nothing, what was tried is still showing.
-            if self.open.as_ref().is_some_and(|open| open.trying) {
+            if self.open.as_ref().is_some_and(|open| open.tried.is_some()) {
                 self.changed();
             }
             return;
@@ -1189,13 +1226,8 @@ impl Win {
         let Some(open) = &mut self.open else {
             return;
         };
-        let base = open.session.document().clone();
-        open.trying = tried.is_some();
-        open.loaded = Arc::new(Loaded {
-            document: tried.unwrap_or(base),
-            ..Loaded::clone(&open.loaded)
-        });
-        if open.trying {
+        open.tried = tried;
+        if open.tried.is_some() {
             // Another drawing of the same thing being tried: those on the
             // way are still worth showing.
             self.drawing += 1;
@@ -2074,8 +2106,8 @@ fn typed_field(
     width: f64,
 ) -> impl WidgetView<App> + use<> {
     let id = win.id;
-    let shown = match &win.field {
-        Some(Field {
+    let shown = match &win.keys {
+        Keys::Field(Field {
             name: typed_in,
             draft: Some(draft),
         }) if *typed_in == name => draft.clone(),
@@ -2233,7 +2265,9 @@ fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
 /// [`Command::Set`], which is the engine's `set` by another road.
 fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
     let id = win.id;
-    let canvas = &open.loaded.document.canvases[open.canvas];
+    // What it says is what the window shows: a colour being tried in the
+    // picker is the colour its field and its picker show.
+    let canvas = &open.shown().canvases[open.canvas];
     let selected: Vec<&Graphic> = open
         .selection
         .iter()
@@ -3406,7 +3440,7 @@ mod tests {
         let copy = bench.open_copy("features/flow.graffle", "trying");
         let shown = |bench: &Bench, id: i64| {
             let open = bench.front().open.as_ref().unwrap();
-            open.loaded.document.canvases[0]
+            open.shown().canvases[0]
                 .find(id)
                 .unwrap()
                 .bounds()
@@ -3489,7 +3523,7 @@ mod tests {
         // The label #9 is half way along line #6.
         let label = |bench: &Bench| {
             let open = bench.front().open.as_ref().unwrap();
-            let canvas = &open.loaded.document.canvases[0];
+            let canvas = &open.shown().canvases[0];
             let graphic = canvas.find(9).unwrap();
             let attached = graphic.as_shape().unwrap().label_of.clone().unwrap();
             let carried = diagrand_geom::route(canvas.find(6).unwrap(), canvas)
@@ -3818,7 +3852,7 @@ mod tests {
         bench.open_copy("features/flow.graffle", "line-end");
         let head_of = |bench: &Bench, id: i64| {
             let open = bench.front().open.as_ref().unwrap();
-            let line = open.loaded.document.canvases[0].find(id).unwrap();
+            let line = open.shown().canvases[0].find(id).unwrap();
             line.as_line()
                 .unwrap()
                 .head
@@ -3947,7 +3981,7 @@ mod tests {
         bench.open_copy("features/flow.graffle", "typing");
         let text_of = |bench: &Bench, id: i64| {
             let open = bench.front().open.as_ref().unwrap();
-            let graphic = open.loaded.document.canvases[0].find(id).unwrap();
+            let graphic = open.shown().canvases[0].find(id).unwrap();
             diagrand_engine::properties::find("text")
                 .unwrap()
                 .read(graphic)
@@ -4408,8 +4442,8 @@ mod tests {
             ],
         );
         assert_eq!(
-            bench.front().field,
-            Some(Field {
+            bench.front().keys,
+            Keys::Field(Field {
                 name: "x",
                 draft: None
             }),
@@ -4428,7 +4462,7 @@ mod tests {
         // what the document holds.
         let shown = |bench: &Bench, id: i64, name: &str| {
             let open = bench.front().open.as_ref().unwrap();
-            let graphic = open.loaded.document.canvases[0].find(id).unwrap();
+            let graphic = open.shown().canvases[0].find(id).unwrap();
             properties::find(name).unwrap().read(graphic)
         };
         let edited = |bench: &Bench| bench.front().open.as_ref().unwrap().edited();
@@ -4709,6 +4743,43 @@ mod tests {
         let open = bench.front().open.as_ref().unwrap();
         assert_eq!(open.loaded.document.canvases.len(), 3);
         assert_eq!(open.loaded.document.canvases[2].graphics().count(), 1);
+    }
+
+    #[test]
+    fn what_is_only_being_tried_is_never_saved() {
+        let mut bench = Bench::new();
+        let copy = bench.open_copy("features/flow.graffle", "tried-not-saved");
+        let text_in = |path: &Path| {
+            let read = crate::work::read(path).unwrap();
+            let graphic = read.document.canvases[0].find(1).unwrap().clone();
+            properties::find("text").unwrap().read(&graphic)
+        };
+        // A change is made, so that there is something to save; then
+        // words begin to be typed over the circle, which is shown without
+        // its words meanwhile.
+        bench.front_mut().pressed(Report::Done(Gesture::Move {
+            graphics: vec![3],
+            by: Vec2::new(10.0, 0.0),
+        }));
+        bench.front_mut().pressed(Report::Typing(true));
+        bench
+            .front_mut()
+            .pressed(Report::Trying(Some(Gesture::SetText {
+                graphic: 1,
+                text: String::new(),
+            })));
+        let open = bench.front().open.as_ref().unwrap();
+        assert!(open.tried.is_some());
+        assert!(!Arc::ptr_eq(open.shown(), &open.loaded.document));
+        assert!(Arc::ptr_eq(&open.loaded.document, open.session.document()));
+        // Saved in the middle of that, the file has the circle's words:
+        // what was written is the document, not what is being tried.
+        bench.run(Command::Save);
+        bench.work();
+        assert_eq!(text_in(&copy).as_deref(), Some("Start"));
+        // And what is tried is still what is shown.
+        assert!(bench.front().open.as_ref().unwrap().tried.is_some());
+        let _ = std::fs::remove_dir_all(copy.parent().unwrap());
     }
 
     #[test]
