@@ -11,7 +11,7 @@ but nothing in the design rules it out.
 | Layer | Linux | macOS |
 |---|---|---|
 | Headless core and `diagrand` CLI | Yes | Yes. Plain Rust with no platform code. |
-| Windowing (winit) | Wayland and X11 from one binary | Yes |
+| Windowing (winit) | Wayland. X11 is not supported (the owner's decision, 2 December 2026) | Yes |
 | GPU rendering (wgpu) | Vulkan, or OpenGL ES on older hardware | Metal |
 | Fonts (Fontique) | Fontconfig | Core Text |
 | Accessibility (AccessKit) | AT-SPI | NSAccessibility |
@@ -30,7 +30,7 @@ macOS implementation, and an in-memory one for tests.
 
 The owner's decision, 2 December 2026. What it changes:
 
-- **The window has never been opened on Linux.** Everything below it is verified there by CI. The first sitting should go through, by hand: the window coming up on Wayland and on X11, and drawing; the menu bar in the window, by pointer and by key; Control where the Mac has Command, for shortcuts and for adding to the selection; Open, Save As and Export through the file dialogs (`rfd`, by the XDG portal); the question before changes are lost, which is a system dialog and has never been on any screen; typing words into a shape; the window taking the size that suits its document, which the toolkit is asked for after the window exists and a compositor may refuse; the text, with fontconfig's fonts.
+- **The window has never been opened on Linux.** Everything below it is verified there by CI. The first sitting should go through, by hand: the window coming up on Wayland, and drawing (X11 is not supported and is not tried); the menu bar in the window, by pointer and by key; Control where the Mac has Command, for shortcuts and for adding to the selection; Open, Save As and Export through the file dialogs (`rfd`, by the XDG portal); the question before changes are lost, which is a system dialog and has never been on any screen; typing words into a shape; the window taking the size that suits its document, which the toolkit is asked for after the window exists and a compositor may refuse; the text, with fontconfig's fonts.
 - **Three faults of the toolkit were found on the Mac and worked round** (`host.rs`). They may not be Linux's faults, and Linux will have others. A window that stays blank, keys that go nowhere and a program that will not end are what the three looked like.
 - **Tests that read OmniGraffle's own documents skip**, as they do in CI: the application is not installed. They are the tests of the 80 bundled documents passing through unchanged, of reading its Japanese, Korean, Chinese and Russian samples, and the route scores against its bundled documents. Run them on the Mac before a change to the model's reading or writing, or to the RTF reader, is trusted.
 - **OmniGraffle is on the Mac only.** Probes are written on either machine, opened and saved there by hand, and the saved copies committed, as before. Questions are saved up in [17-roadmap.md](17-roadmap.md) and asked a batch at a time.
@@ -57,11 +57,11 @@ What was done on the Mac beforehand:
 - The in-window menu bar, which is what Linux will show, is tested on the Mac in the headless harness, and `DIAGRAND_MENUS=window` shows it in a real window there.
 - A CI workflow (`.github/workflows/ci.yml`) builds, lints and tests on Ubuntu and macOS at every push to `master`. It passes on both.
 
-To build on Linux: `pkg-config` and the fontconfig development package are needed at build time (Fontique links fontconfig); the Wayland, X11 and xkbcommon libraries are loaded at run time. Checking from a Mac needs a stand-in `pkg-config` that answers `-lfontconfig`, since nothing is linked; tests cannot be type-checked that way, because the test harness pulls in a C library that wants a Linux C compiler.
+To build on Linux: `pkg-config` and the fontconfig development package are needed at build time (Fontique links fontconfig); the Wayland and xkbcommon libraries are loaded at run time (and X11's, by a windowing library still built with it: see below). Checking from a Mac needs a stand-in `pkg-config` that answers `-lfontconfig`, since nothing is linked; tests cannot be type-checked that way, because the test harness pulls in a C library that wants a Linux C compiler.
 
 ### Display servers
 
-- One binary supports Wayland and X11; winit chooses Wayland when it is available.
+- **Wayland only.** X11 is not supported (the owner's decision, 2 December 2026): nothing is built, tested or worked round for it. winit is still built as Xilem asks for it, with both, and chooses Wayland when it is available, so on an X11 desktop the program may come up and is on its own there. To be looked at on Linux: building winit without its `x11` feature, so that the program says plainly that it needs Wayland, and CI no longer installs `libx11-dev`. That depends on what Xilem's and Masonry's own features allow at the pinned commit, and cannot be tried from the Mac.
 - GNOME on Wayland does not draw window decorations for the application, so winit draws them itself. The result must be checked on GNOME, KDE and at least one wlroots compositor.
 - Fractional scaling is tested at 1×, 1.25×, 1.5× and 2×.
 - Wayland does not let an application read or set its window position. Only size and maximised state are restored.
@@ -90,11 +90,12 @@ A copy offers several formats at once:
 
 Paste accepts those formats, plus images and plain text from other programs.
 
-Implementation, behind one `Clipboard` trait:
+Implementation, behind one `Clipboard` trait. **It waits for winit 0.31**
+(decided 2 December 2026, once X11 was given up):
 
-- **X11**: selections through `x11rb`, with arbitrary targets.
-- **Wayland**: the standard data-device protocol, using the application's own Wayland connection obtained from winit. The data-control protocols are not enough on their own, because not every compositor offers them to ordinary applications.
-- **After winit 0.31**: winit gains a data-transfer API on both. The custom layer shrinks to a thin wrapper once Xilem has moved to it.
+- winit 0.31 gains a data-transfer API. When Xilem has moved to it, the layer is a thin wrapper over that, on Linux and the Mac alike, and is built then, with the next move of the pin.
+- The other way was the standard data-device protocol on the application's own Wayland connection, obtained from winit (the data-control protocols are not enough on their own, because not every compositor offers them to ordinary applications). It is hard to get right on every compositor and would be thrown away at 0.31, so it is not built. To be looked at again only if the move upstream stalls: see how it stands before deciding.
+- Until then, copy and paste work between Diagrand's own windows (`App::clipboard`) and not with other programs.
 
 The same trait serves the "we need to put plists on the clipboard" requirement
 that started the project: the payload is produced by `write_plist_bytes`.
@@ -102,7 +103,7 @@ that started the project: the payload is produced by `write_plist_bytes`.
 ### Drag and drop
 
 - Inside the application (stencil to canvas, swatch to object, rows in the sidebar): our own drag session ([08-gui-shell-xilem.md](08-gui-shell-xilem.md)).
-- Files dropped from a file manager (images, documents): needs drop events that Masonry's winit driver ignores today. A small patch on the pinned fork covers X11. Wayland support arrives with winit 0.31.
+- Files dropped from a file manager (images, documents): needs drop events that Masonry's winit driver ignores today. Wayland support arrives with winit 0.31, and until then there is none.
 
 ### Fonts
 

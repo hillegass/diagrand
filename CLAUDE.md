@@ -30,10 +30,57 @@ The project began on the owner's Mac, beside OmniGraffle. **From 2 December
 2026 most of the work is done on Linux** (the owner's decision: enough is now
 known of OmniGraffle). What follows from that, wherever this is being read:
 
-- **On Linux, nothing here has yet been seen in a window.** CI has built and tested everything there, so the libraries, the command-line tool and the widgets under the test harness are sound; the window itself has never come up on Wayland or X11. Where these notes say a thing works, they mean on the Mac unless they say otherwise. `Plan/15-platforms.md`, "Moving to Linux", lists what to try first. The three toolkit faults mended in `host.rs` were the Mac's; expect Linux to have its own, and expect them to look alike: a window that stays blank, keys that go nowhere, a program that will not end.
+- **On Linux, nothing here has yet been seen in a window.** CI has built and tested everything there, so the libraries, the command-line tool and the widgets under the test harness are sound; the window itself has never come up on Wayland (X11 is not supported: see the decisions below). Where these notes say a thing works, they mean on the Mac unless they say otherwise. `Plan/15-platforms.md`, "Moving to Linux", lists what to try first. The three toolkit faults mended in `host.rs` were the Mac's; expect Linux to have its own, and expect them to look alike: a window that stays blank, keys that go nowhere, a program that will not end.
 - **OmniGraffle is on the Mac only.** Tests that read its bundled documents skip on Linux (the 80 documents passing through unchanged, its samples in other scripts, the route scores over its documents): before trusting a change to how the model reads or writes, or to the RTF reader, have them run on the Mac. A question for OmniGraffle is added to the list in `Plan/17-roadmap.md`, "What to do next", and asked when the owner is next at the Mac; a probe can be written on either machine.
 - **Each machine can only type-check for the other**, if that. On Linux, leave macOS to CI. On the Mac, the note at the end of "The window" says how to check Linux.
 - The scratch folder's stand-in for `pkg-config`, and the paths under `/Applications`, are the Mac's.
+
+## Picking the work up on the Linux machine
+
+Written on 2 December 2026, the day the owner moved the work. **This file and
+`Plan/` are all a new session has**: the conversations on the Mac and the
+notes Claude kept there for itself do not travel. Whatever is learned from
+now on that the next session needs goes in here, the day it is learned.
+
+What git does not carry, and so is not on the Linux machine unless the owner
+copies it there by hand:
+
+- `examples/` (ignored): the owner's screenshots of OmniGraffle (`Omnigraffle1.png` and `Omnigraffle2.png`, the main window with the Object and the Canvas inspectors; `OmnigraffleExport.png` and `PDFExport.png`, the export sheet's two panes; two pictures of the showcase document). What they showed is built or listed in `Plan/08-gui-shell-xilem.md`, "Looking like OmniGraffle"; ask the owner for them only if a question turns on one. `examples/showcase.graffle` is made again by the example ("Commands").
+- `corpus/local/` (ignored): OmniGraffle's saved copies of `shapes2` and `arrows2` with its own pictures in them. The tests that want them pass without.
+- `corpus/agent.graffle` and `corpus/features/imagetest.graffle` (untracked, the owner's own). The tests pass without them, and the "Git" section's care over `git add -A` matters only where they are.
+- The scratch folder, with the stand-in for `pkg-config`: the Mac's, and not needed where Linux builds for itself.
+
+The first things to do there, in order:
+
+1. **Have what the build needs.** CI installs, on Ubuntu: `pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev fonts-dejavu-core fonts-liberation` (`.github/workflows/ci.yml`). Another distribution's names for them are not known here.
+2. **`cargo test --workspace` before anything else.** It passes on Ubuntu in CI, so a failure is this machine's (its fonts, most likely: see "Drawing" on text and fonts) and worth understanding before the window is tried. Write the count down in "Where things stand".
+3. **`cargo run -p diagrand-app -- corpus/features/flow.graffle`**, and the owner looks. `Plan/15-platforms.md`, "Moving to Linux", lists what to go through by hand. This is the first task on the roadmap and the hardest left.
+
+How to work on the window there:
+
+- **Claude cannot see the screen, and does not capture it.** The owner says what they see, or saves a screenshot where Claude can read it. The pictures the tests paint (`DIAGRAND_APP_DUMP`) are painted with no window system, so they look right even when the real window does not: they show what the program means to draw, not what a compositor does with it.
+- **The toolkit writes a log** (`try_init_tracing`, called in `host.rs`). It was what showed the Mac's faults. Read that function at the pinned commit to see where it writes and how much, and have the owner run the program from a terminal and paste what comes.
+- **Before working round a fault, see whether the toolkit has mended it.** The pin is weeks old and its `main` moves. Two things to look up first: whether Xilem has moved to winit 0.31 (the system's clipboard waits on it, and it is said to bring pop-up windows of the system's own, which the pop-up menus the inspector wants would be better built on); and whether winit can be built without its `x11` feature through Xilem's own features (`Plan/15-platforms.md`, "Display servers").
+- **A fault found and worked round goes in `Plan/21-suggestions-for-linebender.md` that day.**
+- In this file, `sips`, `/Applications/OmniGraffle.app`, the stand-in `pkg-config` and `DIAGRAND_MENUS=window` are the Mac's. On Linux the menu bar in the window is the only one there is. A shell command copied from the Mac's habits may need changing (`sed -i` takes no empty argument on Linux).
+
+## Working with the owner
+
+What the sessions on the Mac learned of how the owner works, beyond the
+decisions below:
+
+- **The owner watches how much is spent.** Work economically: read the part of a file that is needed, do not send out helpers for what a search does, and never run the evaluation tasks or anything else that spends on a model without being told to.
+- **"Commit and push" is said when it is wanted**, and nothing is committed before. When work is finished, say that it is not committed.
+- **Asked to think a thing over before writing code, answer and stop.** The owner then says which way to go, usually in a few words ("Short form. Go ahead and implement it.").
+- **The owner tries things in the window and says what was wrong in a sentence.** Each such sentence has been a rule since, and is written into "The window" with its date. Keep doing that.
+- **Say plainly what has not been seen.** Nearly everything in the window is verified by tests that need no screen; the owner wants to know which things nobody has yet tried with a mouse.
+- **The notes, the plan, comments and commit messages are in plain words**, in the manner of the rest of this file. Keep to it.
+- The owner's name, address and home folder are private: they go in no document that is committed and to no outside service.
+
+Offered to the owner and not yet asked for (do not build them unasked):
+words on hovering over the inspector's colour squares; writing a key small
+only where it is pressed by itself, and with a capital wherever a modifier is
+held; Geometry higher up in the inspector than OmniGraffle has it.
 
 ## The name
 
@@ -59,6 +106,7 @@ These are the owner's decisions. Do not reopen them.
 - Pictures need to be close to OmniGraffle's, not identical. Get the kind of thing, its place and its size right; do not chase the last pixel or the exact curve.
 - A document is data. Nothing in one is ever executed (`Plan/19-security.md`).
 - OmniGraffle the application is not inspected: no class dumps, no strings from its binaries (2 December 2026). What is known of it comes from the files it writes, its manual, and what it does with a document a person opens and saves.
+- **On Linux, Diagrand is for Wayland. X11 is not supported** (2 December 2026). Nothing is built, tested or worked round for X11, and a fault that shows only there is not a fault to mend. The toolkit's windowing library can still speak X11, since we build it as it comes; whether to build it without is to be looked at on Linux (`Plan/15-platforms.md`, "Display servers").
 - Graphviz is left out for now (2 December 2026): automatic layout is our own, and Diagrand starts no other program. Reading and writing DOT files is not Graphviz and stays in the plan. To be looked at again once our own engine can be judged on real diagrams.
 
 ## Layout
@@ -215,7 +263,7 @@ Full account in `Plan/research/reverse-oracle.md`. The essentials:
 - **A new widget goes in `diagrand-masonry-extras` if another Masonry application could use it as it is**, and its Xilem view in `diagrand-ui-kit`. The first must never depend on Xilem or on another crate of Diagrand's: `cargo tree -p diagrand-masonry-extras -e normal --depth 1` must show `masonry` and nothing else. In it, import from `masonry::`, not `xilem::masonry::`.
 - The screen never gets a `PushShadow`: lists are lowered with `with_shadows_as_images` first (`lower.rs`). **A shadow there is worked out by us and not by the renderer's filter**: the silhouette is painted at no more pixels than its softness needs (two to the standard deviation of the blur, half a pixel to the point at the fewest, all three only for a shadow with no blur), only how much of each pixel is covered is kept, and that is blurred by three passes of a box. The renderer's own drop-shadow filter gives the same picture (a test holds the two within a level or so of each other) and took ten to forty times as long. `diagrand render` to PNG still uses the filter.
 - **`diagrand-render` is optimised in debug builds** (`[profile.dev.package.diagrand-render]` in the workspace `Cargo.toml`), alone of our crates. Code that goes pixel by pixel is a hundred times slower unoptimised, and a debug build is what the owner runs. Before deciding that something in the window is slow, time it (a test marked `#[ignore]` that prints, run with `--nocapture`, then thrown away): twice the slow part was not where it was thought to be.
-- Linux cannot be built here (no container or virtual machine), only type-checked: `cargo check --workspace --target x86_64-unknown-linux-gnu`, with `PKG_CONFIG` pointing at a stand-in script that prints `-lfontconfig` and `PKG_CONFIG_ALLOW_CROSS=1`, and without `--all-targets` (the test harness needs a C compiler for Linux). The real build and test run is CI's (`.github/workflows/ci.yml`).
+- **From the Mac**, Linux cannot be built (no container or virtual machine there), only type-checked: `cargo check --workspace --target x86_64-unknown-linux-gnu`, with `PKG_CONFIG` pointing at a stand-in script that prints `-lfontconfig` and `PKG_CONFIG_ALLOW_CROSS=1`, and without `--all-targets` (the test harness needs a C compiler for Linux). The real build and test run is CI's (`.github/workflows/ci.yml`).
 
 ## Learning more from OmniGraffle
 
@@ -317,7 +365,8 @@ Tier 0 and tier 1 are built, and tier 2 is well under way: `diagrand add`
 `canvas` and `apply`, on commands that settle lines and labels, with a table of 38 properties; and
 `check` (22 checks, with fixes), `relations`, `sketch`, `show`, `styles` and
 `diff`, which stand in for looking. As of 2 December 2026, on the Mac: 608 tests pass, clippy and
-rustfmt are clean, and the workspace type-checks for Linux. `new` makes a
+rustfmt are clean, and the workspace type-checks for Linux; that was the
+last state on the Mac before the work moved. `new` makes a
 document from nothing, and `skills/diagrand/SKILL.md` teaches the tool.
 Editing in the window has begun: select by pointing or by a box, drag to
 move, nudge by the arrow keys, resize by handles, draw shapes and lines,
@@ -336,11 +385,23 @@ a marker on the rulers for the pointer; print; `cargo deny` in CI; PDF export
 keeping wide-gamut colours; vector images other than PDF.
 
 What comes next is in `Plan/17-roadmap.md`, "What to do next", settled with
-the owner on 2 December 2026: open the window on Linux; the flowchart test (a
-person draws a flowchart in the window, saves it, and OmniGraffle opens it
-looking the same); a run of the evaluation tasks, which are built and wait
-for the owner's word, since a run spends usage; one layout engine and `build` from DOT; four more
-checks; then the window, as use directs.
+the owner on 2 December 2026: open the window on Linux (Wayland); keep text
+of several styles through an edit; the flowchart test (a person draws a
+flowchart in the window, saves it, and OmniGraffle opens it looking the
+same); a run of the evaluation tasks, which are built and wait for the
+owner's word, since a run spends usage; then the window, as use directs; and
+writing packages. Layout, `build` from DOT and the four checks on that list
+are done.
+
+**Any edit to a text of several styles writes it back in one**, by typing in
+the window or by setting its words, font, size or colour (`retext`): the RTF
+writer knows one style. Nothing warns of it yet. It is second on that list;
+until it is mended, do not add anything else that rewrites a text without
+weighing this.
+
+The system's clipboard waits for Xilem to move to winit 0.31
+(`Plan/15-platforms.md`, "Clipboard"): do not build a Wayland clipboard layer
+by hand.
 
 ## What comes next
 

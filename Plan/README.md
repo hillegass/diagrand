@@ -94,9 +94,9 @@ person and what only by tests.
 
 | Item | State |
 |---|---|
-| Plists, and every container form: zip, package, flat; XML, binary, gzip | Done (`crates/diagrand-format`). Packages are read but not written. |
+| Plists, and every container form: zip, package, flat; XML, binary, gzip | Done (`crates/diagrand-format`). Packages are read but not written; writing them is on the list ([17](17-roadmap.md), "What to do next", 8). |
 | The typed model, with nothing lost on the way through | Done, for schema versions 4 to 16 (`crates/diagrand-model`). Every document shipped with OmniGraffle passes through unchanged. |
-| Text: RTF read, text in one style written, layout with the machine's fonts | Done (`crates/diagrand-text`). Text in several styles is read and kept, not yet written anew. |
+| Text: RTF read, text in one style written, layout with the machine's fonts | Done (`crates/diagrand-text`). Text in several styles is read and kept, not yet written anew, so an edit to one flattens it: second on the list of what to do next ([17](17-roadmap.md)). |
 | Geometry: every built-in outline and arrowhead, routing, labels | Done, drawn for this project (`crates/diagrand-geom`) |
 | Pictures: PNG, SVG, PDF, and the screen, from one display list | Done (`crates/diagrand-render`) |
 | Changing documents: commands, undo, the property table, checks | Done for what a flowchart needs (`crates/diagrand-engine`) |

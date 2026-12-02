@@ -74,7 +74,7 @@ Nine things were learned:
 | **Tree view** | No | Build, for the Layers and Outline tabs. |
 | **Colour well and colour picker** | No | Build. |
 | **Popover** | No | Build on subwindows, for the shape picker and stencil browser. |
-| **Clipboard beyond plain text** | No, and no clipboard at all on Wayland without XWayland | Own clipboard layer ([15-platforms.md](15-platforms.md)). |
+| **Clipboard beyond plain text** | No, and no clipboard at all on Wayland without XWayland | Own clipboard layer, built when Xilem has moved to winit 0.31 and not before ([15-platforms.md](15-platforms.md)). Until then the program's own clip, between its windows. |
 | **Drag and drop between widgets and from other apps** | No | In-app drag sessions are ours. External drops need a `masonry_winit` patch or winit 0.31. |
 | **Custom cursor images** | Named system cursors only | Draw tool cursors in the canvas and hide the system cursor. |
 | **Light and dark themes** | One default theme | Two property sets of our own, chosen from the desktop's colour-scheme setting. |

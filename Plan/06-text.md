@@ -50,6 +50,18 @@ reader therefore gathers each run of such escapes and decodes it as a whole,
 in the character set of the current font, using `encoding_rs`. The RTF writer
 will need the same care, or should write Unicode escapes throughout.
 
+### What is not built, and costs something now
+
+Text of several styles is read, kept and drawn, and cannot be written anew.
+So whatever changes a text writes it in one style: typing in a shape in the
+window, and setting its words, font, size or colour by name
+(`properties::retext`). A shape from OmniGraffle with one bold word loses it
+when touched, without a word said. Until 2 December 2026 the plan left this
+to the rich-text editor, last of all. It is now second on the list of what
+to do next ([17-roadmap.md](17-roadmap.md)): first say so before it happens,
+then have the writer write every style the model holds, so that setting one
+property keeps the others. The editor itself stays where it was.
+
 ## What the format requires
 
 Every piece of text in a document (shape labels, line labels, notes) is a

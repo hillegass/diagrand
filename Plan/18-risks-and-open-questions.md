@@ -17,6 +17,7 @@ Decided on 2026-11-30, but for the last five rows, which are later and dated.
 | **Pictures need to be close to OmniGraffle's, not identical** (1 December 2026) | The kind of thing, its place and its size are got right; the last pixel is not chased. Fidelity scores are floors, not targets. |
 | **Development moves to Linux** (2 December 2026) | Enough is known of OmniGraffle that the work need not sit beside it. The Mac is kept for the oracle, and questions for it are asked in batches ([17-roadmap.md](17-roadmap.md), "What to do next"; [15-platforms.md](15-platforms.md), "Moving to Linux"). |
 | **The application itself is not inspected** (2 December 2026) | No class dumps, no strings from its binaries. What is known of OmniGraffle comes from the files it writes, its manual, and what it does with a document when a person opens and saves it. |
+| **On Linux, Wayland only: X11 is not supported** (2 December 2026) | Nothing is built, tested or worked round for X11. The clipboard layer needs one implementation on Linux, not two; drops from other programs wait for winit 0.31 and need no patch of ours; the first sitting on Linux tries Wayland compositors and nothing else ([15-platforms.md](15-platforms.md)). |
 | **Graphviz is left out for now** (2 December 2026) | Diagrand's own layout engine is built first, and has to exist anyway, since Graphviz could never be required. Whether to run Graphviz's programs where they are installed is looked at again once ours can be judged on real diagrams ([12-automatic-layout.md](12-automatic-layout.md)). So for now Diagrand starts no other program at all. Reading and writing DOT files is another matter and stays: it is a text format and needs nothing of Graphviz's. |
 
 ### Licence
@@ -93,6 +94,7 @@ Ordered by how much they could change the plan.
 |---|---|
 | **What** | Nothing in the stack edits styled text. It has to be built: attributed text, caret movement in bidirectional text, input methods, undo, accessibility. |
 | **Response** | Ship single-style editing first, using the existing plain editor. Build the rich editor headlessly with thorough tests before it gets a widget. |
+| **What has happened** | Single-style editing was shipped, and with it a loss the response did not weigh: any edit to a text of several styles, by typing or by setting a property, writes it back in one. Writing several styles is therefore brought forward, ahead of the editor, with a warning in the meantime ([17-roadmap.md](17-roadmap.md), "What to do next", 2). |
 
 ### 4. Behaviour that is not written down
 
