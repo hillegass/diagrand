@@ -87,6 +87,43 @@ impl Win {
             }
             return;
         }
+        // On the export sheet, how fine a bitmap is to be.
+        if name == "export.ppi" {
+            match text.trim().parse::<f64>() {
+                Ok(per_inch) if (PPI.0..=PPI.1).contains(&per_inch) => {
+                    self.message = None;
+                    self.run(Command::Exporting(ExportDo::Scale(per_inch / 72.0)));
+                }
+                _ => {
+                    self.message = Some(format!(
+                        "a picture has from {} to {} pixels to the inch",
+                        PPI.0, PPI.1
+                    ));
+                }
+            }
+            return;
+        }
+        // Nor are these: the size and the grid of the canvas showing, and
+        // the gaps a layout leaves, which are the window's to remember.
+        if let "canvas.width" | "canvas.height" | "grid.spacing" | "layout.rank" | "layout.gap" =
+            name
+        {
+            let Ok(value) = text.trim().parse::<f64>() else {
+                self.message = Some(format!("{name} is a number of points"));
+                return;
+            };
+            match name {
+                "layout.rank" | "layout.gap" if !(0.0..=10_000.0).contains(&value) => {
+                    self.message = Some("a gap is nought or more".to_owned());
+                }
+                "layout.rank" => self.layout.rank_gap = value,
+                "layout.gap" => self.layout.gap = value,
+                "canvas.width" => self.run(Command::SetCanvas(CanvasSetting::Width(value))),
+                "canvas.height" => self.run(Command::SetCanvas(CanvasSetting::Height(value))),
+                _ => self.run(Command::SetCanvas(CanvasSetting::GridSpacing(value))),
+            }
+            return;
+        }
         let Some(property) = properties::find(name) else {
             return;
         };
@@ -295,6 +332,11 @@ impl Win {
                     canvas,
                     layer,
                     to: LayerSetting::Visible(visible),
+                },
+                LayerDo::Print(prints) => Change::SetLayer {
+                    canvas,
+                    layer,
+                    to: LayerSetting::Prints(prints),
                 },
                 LayerDo::Lock(locked) => Change::SetLayer {
                     canvas,

@@ -18,8 +18,8 @@ use diagrand_model::{Canvas, Document, Point, Rect, Vec2};
 use crate::arrange::{self, Effect};
 pub use crate::arrange::{Along, Axis, EndPlace};
 use crate::create;
-pub use crate::layers::LayerSetting;
 use crate::layers::{self, Did};
+pub use crate::layers::{CanvasSetting, LayerSetting};
 use crate::properties::{self, Value};
 use crate::structure;
 pub use crate::structure::{Clip, Depth};
@@ -77,6 +77,9 @@ pub enum Command {
         graphics: Vec<i64>,
         settings: crate::layout::Settings,
     },
+    /// Changes something about a canvas itself: how it is sized, how
+    /// large it is, its grid.
+    SetCanvas { canvas: usize, to: CanvasSetting },
     /// Gives a line the points it passes through between its ends, in
     /// order from its tail, in place of any it had. None makes it run
     /// straight from end to end. Its ends stay where they are held, and
@@ -819,6 +822,11 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             let (did, removed) = layers::delete_layer(on, *canvas, *layer)?;
             note(&mut report, *canvas, &removed, "removed");
             said(&mut report, *canvas, did);
+        }
+        Command::SetCanvas { canvas, to } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            said(&mut report, *canvas, layers::set_canvas(on, to)?);
         }
         Command::SetLayer { canvas, layer, to } => {
             canvas_at(document, *canvas)?;

@@ -29,6 +29,11 @@ impl Win {
             keys: Keys::Commands,
             picking: None,
             palette: palettes::Palettes::standard().shown(),
+            exporting: None,
+            previews: 0,
+            tab: Tab::Object,
+            folded: std::collections::BTreeSet::new(),
+            layout: layout::Settings::default(),
             tool: Mode::Select,
             shape: SHAPES[0].1,
             made: false,
@@ -306,7 +311,13 @@ impl Win {
         };
         let canvas = open.canvas;
         match report {
-            Report::Done(Gesture::Select(graphics)) => open.selection = graphics,
+            Report::Done(Gesture::Select(graphics)) => {
+                // Something chosen is what the inspector is then about.
+                if !graphics.is_empty() {
+                    self.tab = Tab::Object;
+                }
+                open.selection = graphics;
+            }
             Report::Done(gesture) => {
                 let was_trying = open.tried.take().is_some();
                 let drew = matches!(
@@ -432,6 +443,10 @@ impl Win {
 
     /// Does what a menu, a key or a button asked.
     pub(crate) fn run(&mut self, command: Command) {
+        // While the export sheet is up, it is all there is to do.
+        if self.exporting.is_some() && !matches!(command, Command::Exporting(_)) {
+            return;
+        }
         match command {
             // The program's affair, not a window's (`App::run`).
             Command::Quit | Command::Cut | Command::Copy | Command::Paste | Command::Palette(_) => {
@@ -453,25 +468,81 @@ impl Win {
                     Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
                 ));
             }
+            // The sheet goes up: what is to be exported is chosen there,
+            // with a picture of what it will be, before anything is asked
+            // about where.
             Command::Export => {
-                let Some(open) = &self.open else {
+                if let Some(open) = &self.open {
+                    self.exporting = Some(ExportSheet {
+                        how: Exporting::default(),
+                        page: open.canvas,
+                        preview: None,
+                        asked: 0,
+                    });
+                    self.preview();
+                }
+            }
+            Command::Exporting(what) => {
+                let (Some(sheet), Some(open)) = (&mut self.exporting, &self.open) else {
                     return;
                 };
-                let stem = Path::new(&open.loaded.name)
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "diagram".into());
-                let dialog = rfd::AsyncFileDialog::new()
-                    .set_title("Export the canvas")
-                    .set_file_name(format!("{stem}.png"))
-                    .add_filter("PNG picture", &["png"])
-                    .add_filter("SVG picture", &["svg"])
-                    .add_filter("PDF document", &["pdf"])
-                    .save_file();
-                self.send(Request::Choose(
-                    Purpose::Export,
-                    Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
-                ));
+                let canvases = open.loaded.document.canvases.len();
+                match what {
+                    ExportDo::As(format) => sheet.how.format = format,
+                    ExportDo::Scale(scale) => sheet.how.scale = scale,
+                    ExportDo::Transparent(transparent) => sheet.how.transparent = transparent,
+                    ExportDo::NonPrinting(drawn) => sheet.how.non_printing = drawn,
+                    ExportDo::Whole(whole) => {
+                        sheet.how.whole = whole;
+                        // One canvas alone is the one showing.
+                        sheet.page = open.canvas;
+                    }
+                    ExportDo::Paged(paged) => sheet.how.paged = paged,
+                    ExportDo::Turn(by) => {
+                        let last = canvases.saturating_sub(1);
+                        sheet.page = sheet.page.saturating_add_signed(by).min(last);
+                    }
+                    ExportDo::Cancel => {
+                        self.exporting = None;
+                        return;
+                    }
+                    ExportDo::Go => {
+                        let stem = Path::new(&open.loaded.name)
+                            .file_stem()
+                            .map(|stem| stem.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "diagram".into());
+                        let extension = sheet.how.format.extension();
+                        // A canvas to a file means a folder to hold them,
+                        // which is what is then named.
+                        let folder = sheet.how.makes_folder(canvases);
+                        let dialog = rfd::AsyncFileDialog::new();
+                        let dialog = if folder {
+                            dialog
+                                .set_title("Export every canvas into a folder")
+                                .set_file_name(stem)
+                        } else {
+                            dialog
+                                .set_title("Export")
+                                .set_file_name(format!("{stem}.{extension}"))
+                                .add_filter("Picture", &[extension])
+                        };
+                        let dialog = dialog.save_file();
+                        self.send(Request::Choose(
+                            Purpose::Export,
+                            Box::pin(async move {
+                                let path = dialog.await?.path().to_owned();
+                                Some(if folder {
+                                    path
+                                } else {
+                                    crate::work::ending_in(path, extension)
+                                })
+                            }),
+                        ));
+                        return;
+                    }
+                }
+                // What it shows is what would now be exported.
+                self.preview();
             }
             Command::ZoomIn => self.ask(ViewCommand::ZoomBy(ZOOM_STEP)),
             Command::ZoomOut => self.ask(ViewCommand::ZoomBy(1.0 / ZOOM_STEP)),
@@ -531,6 +602,37 @@ impl Win {
             Command::Rulers => self.rulers = !self.rulers,
             Command::Sidebar => self.sidebar = !self.sidebar,
             Command::Inspector => self.inspector = !self.inspector,
+            Command::Inspect(tab) => self.tab = tab,
+            Command::Fold(title) => {
+                if !self.folded.remove(title) {
+                    self.folded.insert(title);
+                }
+            }
+            Command::LayoutWay(direction) => self.layout.direction = direction,
+            Command::SetCanvas(to) => {
+                if let Some(open) = &self.open {
+                    let canvas = open.canvas;
+                    self.change(&Change::SetCanvas { canvas, to });
+                }
+            }
+            Command::LayOut => {
+                if let Some(open) = &self.open {
+                    // Two or more things selected are laid out by
+                    // themselves; with less, there is nothing to lay out
+                    // but everything.
+                    let chosen = self.chosen();
+                    let change = Change::Layout {
+                        canvas: open.canvas,
+                        graphics: if chosen.len() >= 2 {
+                            chosen
+                        } else {
+                            Vec::new()
+                        },
+                        settings: self.layout,
+                    };
+                    self.change(&change);
+                }
+            }
             Command::AddLayer
             | Command::DeleteLayer
             | Command::AddCanvas
@@ -672,11 +774,21 @@ impl Win {
                 self.send(Request::Open(path));
             }
             Reply::Chosen(Purpose::Export, Some(to)) => {
+                // As the sheet had it, and the sheet is done with. With
+                // no sheet, the name says what kind of picture.
+                let how = self.exporting.take().map_or_else(
+                    || Exporting {
+                        format: Format::of(&to).unwrap_or(Format::Png),
+                        ..Exporting::default()
+                    },
+                    |sheet| sheet.how,
+                );
                 if let Some(open) = &self.open {
                     let request = Request::Export {
                         document: open.loaded.clone(),
                         canvas: open.canvas,
                         to,
+                        how,
                     };
                     self.busy = Some("exporting");
                     self.send(request);
@@ -719,10 +831,24 @@ impl Win {
                     self.want_drawing();
                 }
             }
+            Reply::Previewed { serial, preview } => {
+                if let Some(sheet) = &mut self.exporting
+                    && sheet.asked == serial
+                {
+                    sheet.preview = preview;
+                }
+            }
             Reply::Exported(result) => {
                 self.busy = None;
-                self.message = Some(match result {
-                    Ok(to) => format!("exported to {}", to.display()),
+                self.message = Some(match result.as_deref() {
+                    Ok([to]) => format!("exported to {}", to.display()),
+                    Ok(files) => {
+                        let folder = files
+                            .first()
+                            .and_then(|file| file.parent())
+                            .unwrap_or(Path::new(""));
+                        format!("exported {} files to {}", files.len(), folder.display())
+                    }
                     Err(message) => format!("not exported: {message}"),
                 });
             }
@@ -777,6 +903,23 @@ impl Win {
     }
 
     /// The line of news beside the buttons.
+    /// Asks for a small picture of what the export sheet would now
+    /// export.
+    fn preview(&mut self) {
+        let (Some(open), Some(sheet)) = (&self.open, &mut self.exporting) else {
+            return;
+        };
+        self.previews += 1;
+        sheet.asked = self.previews;
+        let request = Request::Preview {
+            document: open.loaded.clone(),
+            canvas: sheet.page,
+            how: sheet.how,
+            serial: self.previews,
+        };
+        self.send(request);
+    }
+
     /// What the bar along the bottom says: how much is selected of how
     /// much there is, and then what is being done or what came of it.
     pub(crate) fn said(&self) -> String {

@@ -31,6 +31,9 @@ pub struct Options {
     pub background: bool,
     /// Draw layers that are switched off as well.
     pub hidden_layers: bool,
+    /// Draw layers that are marked as not to be printed. The screen does;
+    /// an export does only when asked.
+    pub non_printing: bool,
     /// Draw text.
     pub text: bool,
     /// Draw the canvas's grid, if the canvas shows one. A grid is an aid to
@@ -48,11 +51,19 @@ pub struct Options {
     pub area: Option<kurbo::Rect>,
 }
 
+impl Options {
+    /// Whether a layer is part of the picture.
+    fn draws(&self, layer: &diagrand_model::Layer) -> bool {
+        (layer.visible || self.hidden_layers) && (layer.prints || self.non_printing)
+    }
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {
             background: true,
             hidden_layers: false,
+            non_printing: true,
             text: true,
             grid: false,
             colors: Colors::default(),
@@ -123,7 +134,7 @@ pub fn build_with(
 
     // The model keeps layers front to back, as the sidebar lists them.
     for layer in canvas.layers.iter().rev() {
-        if !layer.visible && !options.hidden_layers {
+        if !options.draws(layer) {
             continue;
         }
         for graphic in &layer.graphics {
@@ -215,7 +226,7 @@ fn area(canvas: &Canvas, options: &Options) -> kurbo::Rect {
     }
     let mut extent: Option<kurbo::Rect> = None;
     for layer in &canvas.layers {
-        if !layer.visible && !options.hidden_layers {
+        if !options.draws(layer) {
             continue;
         }
         for graphic in &layer.graphics {

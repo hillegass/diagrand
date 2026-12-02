@@ -21,7 +21,7 @@ out on purpose ([18-risks-and-open-questions.md](18-risks-and-open-questions.md)
 - **`diagrand layout FILE [OBJECTS] [--direction down|up|right|left] [--rank-gap N] [--gap N]`**, on the command line and in a script.
 - **`diagrand build GRAPH.dot -o FILE`** reads a graph in DOT ([13-import-export.md](13-import-export.md)), makes its shapes and lines by the steps `add` and `connect` take, and lays it out. A DOT file of an order process, with a loop back and a line across four ranks, comes out passing `check` with no warnings: M4's exit.
 
-Not built: the other three engines; rank constraints (`rank=same`); laying out inside a group; auto layout after every change; layout in the window (it is one command away: an entry in the Arrange menu that issues `Command::Layout`); and, of quality, a chain of single steps is not always drawn dead straight, which a fuller method for the last step (Brandes and Köpf's) would mend.
+Not built: the other three engines; rank constraints (`rank=same`); laying out inside a group; auto layout after every change; layout from a menu (it is in the window's inspector, under the Canvas tab, as Lay Out Now); and, of quality, a chain of single steps is not always drawn dead straight, which a fuller method for the last step (Brandes and Köpf's) would mend.
 
 ## What OmniGraffle offers
 

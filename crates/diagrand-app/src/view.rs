@@ -151,7 +151,11 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
     // A panel at each side, with a line between it and the picture.
     let side = win.sidebar.then(|| (sidebar(win, open), edge_down()));
     let inspect = win.inspector.then(|| (edge_down(), inspector(win, open)));
-    Either::B(
+    let sheet = win
+        .exporting
+        .as_ref()
+        .map(|sheet| export_sheet(win, open, sheet));
+    Either::B(xilem::view::zstack((
         flex_col((
             toolbar,
             edge_across(),
@@ -164,7 +168,206 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         ))
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(Length::const_px(0.0)),
+        sheet,
+    )))
+}
+
+/// The sheet pictures of the document are exported from, over a veil that
+/// keeps the pointer off everything else in the window: the kinds of
+/// picture across its top, what can be said of the one chosen at its
+/// left, a small picture of what will be exported at its right, and the
+/// means to go on or to give up along its foot.
+pub(crate) fn export_sheet(
+    win: &Win,
+    open: &Open,
+    sheet: &ExportSheet,
+) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    let how = sheet.how;
+    let document = &open.loaded.document;
+    let canvases = document.canvases.len();
+    let doing = move |what: ExportDo| move |app: &mut App| app.run(id, Command::Exporting(what));
+    let kind = |title: &str, format: Format| {
+        chosen_button(
+            title.to_owned(),
+            how.format == format,
+            doing(ExportDo::As(format)),
+        )
+    };
+    let about = match how.format {
+        Format::Png => "PNG bitmap image (.png)",
+        Format::Svg => "SVG vector drawing (.svg)",
+        Format::Pdf => "PDF vector image (.pdf)",
+    };
+    let check = |title: &str, on: bool, turn: fn(bool) -> ExportDo| {
+        xilem::view::checkbox(title.to_owned(), on, move |app: &mut App, on: bool| {
+            app.run(id, Command::Exporting(turn(on)));
+        })
+        .text_size(crate::rows::TEXT)
+    };
+    // One of two, side by side.
+    let either = |one: &str, other: &str, first: bool, turn: fn(bool) -> ExportDo| {
+        row((
+            chosen_button(one.to_owned(), first, doing(turn(true))),
+            chosen_button(other.to_owned(), !first, doing(turn(false))),
+        ))
+    };
+    // How much is exported: the canvas showing, or all there are.
+    let area = row((
+        heading("Export area:"),
+        either("Current Canvas", "Entire Document", !how.whole, |canvas| {
+            ExportDo::Whole(!canvas)
+        }),
+    ));
+    // Only a PDF has pages, and only several canvases need them.
+    let paging = (how.format == Format::Pdf && how.whole && canvases > 1).then(|| {
+        row((
+            heading("Paging:"),
+            either("Multi-Page", "Individual Files", how.paged, ExportDo::Paged),
+        ))
+    });
+    let folder = how.makes_folder(canvases);
+    let into = folder.then(|| {
+        label("Each canvas has a file of its own, in a folder you name.").color(colors::DIM)
+    });
+    // How fine a bitmap is: so many pixels to the inch, typed. A point
+    // is a seventy-second of an inch, so 72 is a pixel to the point.
+    let bitmap = how.format == Format::Png;
+    let fineness = bitmap.then(|| {
+        row((
+            heading("Resolution:"),
+            typed_field(win, "export.ppi", format!("{:.0}", how.scale * 72.0), 64.0),
+            label("pixels per inch"),
+        ))
+    });
+    let options = flex_col((
+        row((heading("Format:"), label(about))),
+        check(
+            "Transparent background",
+            how.transparent,
+            ExportDo::Transparent,
+        ),
+        area,
+        check(
+            "Include non-printing layers",
+            how.non_printing,
+            ExportDo::NonPrinting,
+        ),
+        paging,
+        into,
+        fineness,
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Start)
+    .gap(Length::const_px(10.0));
+
+    // What will be exported: the name of the file the canvas shown goes
+    // into, how large the picture and the file are, and the picture.
+    let extension = how.format.extension();
+    let name = if folder {
+        crate::work::file_names(document, extension)
+            .into_iter()
+            .nth(sheet.page)
+            .unwrap_or_default()
+    } else {
+        let stem = Path::new(&open.loaded.name)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "diagram".into());
+        format!("{stem}.{extension}")
+    };
+    let size = sheet.preview.as_ref().map(|preview| {
+        let (width, height) = preview.points;
+        let mut size = if bitmap {
+            format!(
+                "{:.0} × {:.0} px",
+                (width * how.scale).ceil(),
+                (height * how.scale).ceil()
+            )
+        } else {
+            format!("{width:.0} × {height:.0} pt")
+        };
+        if let Some(bytes) = preview.bytes {
+            size.push_str("  ·  ");
+            size.push_str(&crate::work::size_text(bytes));
+        }
+        size
+    });
+    let picture = match &sheet.preview {
+        Some(preview) => Either::A(image(preview.picture.clone())),
+        None => Either::B(label("Drawing…").color(colors::DIM)),
+    };
+    // With every canvas exported, each can be turned to and looked at.
+    let turning = (how.whole && canvases > 1).then(|| {
+        let which = if folder { "File" } else { "Page" };
+        row((
+            icon_button(
+                &icons::PREVIOUS,
+                "Previous Canvas",
+                false,
+                doing(ExportDo::Turn(-1)),
+            ),
+            icon_button(
+                &icons::FOLDED,
+                "Next Canvas",
+                false,
+                doing(ExportDo::Turn(1)),
+            ),
+            label(format!("{which} {} of {canvases}", sheet.page + 1)).color(colors::DIM),
+        ))
+    });
+    let shown = flex_col((
+        heading(&name),
+        label(size.unwrap_or_default()).color(colors::DIM),
+        sized_box(picture)
+            .fixed_width(Length::const_px(SHEET_PREVIEW.0))
+            .fixed_height(Length::const_px(SHEET_PREVIEW.1)),
+        turning,
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Start)
+    .gap(Length::const_px(4.0))
+    .padding(Length::const_px(12.0))
+    .background_color(colors::PANEL)
+    .corner_radius(Length::const_px(8.0));
+
+    let go = xilem::view::button(
+        label("Export…").color(colors::ON_STRONG),
+        doing(ExportDo::Go),
     )
+    .background_color(colors::ACCENT);
+    let whole = sized_box(
+        flex_col((
+            flex_row((
+                kind("PNG", Format::Png),
+                kind("SVG", Format::Svg),
+                kind("PDF", Format::Pdf),
+            ))
+            .gap(Length::const_px(4.0)),
+            edge_across(),
+            flex_row((options.flex(1.0), shown))
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .gap(Length::const_px(16.0)),
+            flex_row((
+                xilem::view::FlexSpacer::Flex(1.0),
+                text_button("Cancel", doing(ExportDo::Cancel)),
+                go,
+            )),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(12.0)),
+    )
+    .fixed_width(Length::const_px(SHEET_WIDTH))
+    .padding(Length::const_px(16.0))
+    .background_color(colors::BAR)
+    .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+    .corner_radius(Length::const_px(10.0));
+    // The veil, over all of the window; and the sheet in its middle.
+    let veil = flex_col(flex_row(xilem::view::FlexSpacer::Flex(1.0)).flex(1.0))
+        .background_color(xilem::Color::from_rgba8(0, 0, 0, 0x40));
+    // Room round the sheet takes up what the sheet does not need, so
+    // that it is as tall as what is in it and no taller.
+    let room = || xilem::view::FlexSpacer::Flex(1.0);
+    let middle = flex_col((room(), flex_row((room(), whole, room())), room()));
+    xilem::view::zstack((veil, middle))
 }
 
 /// Waits on the system's menu bar and passes on what is chosen there. Each

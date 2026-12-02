@@ -111,64 +111,129 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         }
         several => format!("{} objects", several.len()),
     };
-    let place = has("width").then(|| {
-        section((
-            heading("Geometry"),
-            pair(("X", "x"), ("Y", "y")),
-            pair(("W", "width"), ("H", "height")),
-        ))
-    });
+    // What is selected, part by part, each part folding. A part is there
+    // only if what is selected has what it is about.
     let fill = has("fill").then(|| {
-        section((
-            titled(
-                "Fill",
-                one_of("fill", &[("None", "none"), ("Solid", "solid")]),
+        let shades = matches!(read("fill").as_deref(), Some("linear" | "radial"));
+        folding(
+            win,
+            "Fill",
+            (
+                one_of(
+                    "fill",
+                    &[
+                        ("None", "none"),
+                        ("Solid", "solid"),
+                        ("Linear", "linear"),
+                        ("Radial", "radial"),
+                    ],
+                ),
+                colours("fill.color"),
+                // A fill that shades goes to a second colour.
+                shades.then(|| named("To", field("fill.color2", 110.0))),
+                shades.then(|| number("Angle", "fill.angle", 15.0)),
             ),
-            colours("fill.color"),
-        ))
+        )
     });
     let stroke = has("stroke").then(|| {
-        section((
-            titled(
-                "Stroke",
+        folding(
+            win,
+            "Stroke",
+            (
                 one_of("stroke", &[("None", "none"), ("Line", "single")]),
+                colours("stroke.color"),
+                number("Width", "stroke.width", 1.0),
+                number("Dash", "stroke.dash", 1.0),
             ),
-            colours("stroke.color"),
-            number("Width", "stroke.width", 1.0),
-        ))
+        )
+    });
+    let shadow = has("shadow").then(|| {
+        folding(
+            win,
+            "Shadow",
+            (
+                one_of("shadow", &[("On", "yes"), ("Off", "no")]),
+                number("Blur", "shadow.blur", 1.0),
+                pair(("X", "shadow.x"), ("Y", "shadow.y")),
+                named("Colour", field("shadow.color", 110.0)),
+            ),
+        )
+    });
+    let shape = has("shape").then(|| {
+        folding(
+            win,
+            "Shape",
+            (
+                one_of(
+                    "shape",
+                    &[
+                        ("Box", "Rectangle"),
+                        ("Rounded", "RoundRect"),
+                        ("Circle", "Circle"),
+                        ("Diamond", "Diamond"),
+                    ],
+                ),
+                number("Corner", "stroke.corner", 2.0),
+            ),
+        )
     });
     let line = has("line.type").then(|| {
         let arrows = [("None", "none"), ("Arrow", "FilledArrow")];
-        section((
-            heading("Line"),
-            one_of(
-                "line.type",
-                &[
-                    ("Straight", "straight"),
-                    ("Curved", "curved"),
-                    ("Square", "orthogonal"),
-                ],
+        folding(
+            win,
+            "Line",
+            (
+                one_of(
+                    "line.type",
+                    &[
+                        ("Straight", "straight"),
+                        ("Curved", "curved"),
+                        ("Square", "orthogonal"),
+                    ],
+                ),
+                named("Head", one_of("head", &arrows)),
+                named("Tail", one_of("tail", &arrows)),
             ),
-            named("Head", one_of("head", &arrows)),
-            named("Tail", one_of("tail", &arrows)),
-        ))
+        )
     });
-    let text = has("font.size").then(|| {
-        section((
-            heading("Text"),
-            number("Size", "font.size", 1.0),
-            one_of(
-                "text.align",
-                &[("Left", "left"), ("Centre", "center"), ("Right", "right")],
+    let font = has("font.size").then(|| {
+        folding(
+            win,
+            "Font",
+            (
+                named("Family", field("font", 160.0)),
+                number("Size", "font.size", 1.0),
+                colours("text.color"),
             ),
-            colours("text.color"),
-        ))
+        )
     });
-    let shadow = has("shadow").then(|| {
-        section(titled(
-            "Shadow",
-            one_of("shadow", &[("On", "yes"), ("Off", "no")]),
-        ))
+    let text_position = has("text.align").then(|| {
+        folding(
+            win,
+            "Text Position",
+            (
+                one_of(
+                    "text.align",
+                    &[("Left", "left"), ("Centre", "center"), ("Right", "right")],
+                ),
+                one_of(
+                    "text.placement",
+                    &[("Top", "top"), ("Middle", "middle"), ("Bottom", "bottom")],
+                ),
+                named("Wrap", one_of("text.wrap", &[("Yes", "yes"), ("No", "no")])),
+            ),
+        )
+    });
+    let geometry = has("x").then(|| {
+        folding(
+            win,
+            "Geometry",
+            (
+                pair(("X", "x"), ("Y", "y")),
+                has("width").then(|| pair(("W", "width"), ("H", "height"))),
+                number("Turn", "rotation", 15.0),
+            ),
+        )
     });
     // The palettes: which is in use, and the means to bring one in, to
     // save the one in use under another name, and to put one that came
@@ -198,27 +263,152 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         let restore = palette
             .restorable
             .then(|| command_button(id, "Restore", Command::Palette(PaletteDo::Restore)));
-        section((
-            heading("Palette"),
-            group(rows),
-            row((
-                command_button(id, "Load…", Command::Palette(PaletteDo::Load)),
-                command_button(id, "Save As…", Command::Palette(PaletteDo::SaveAs)),
-                restore,
-            )),
-        ))
+        folding(
+            win,
+            "Palette",
+            (
+                group(rows),
+                row((
+                    command_button(id, "Load…", Command::Palette(PaletteDo::Load)),
+                    command_button(id, "Save As…", Command::Palette(PaletteDo::SaveAs)),
+                    restore,
+                )),
+            ),
+        )
     };
-    panel(
+    let object = (win.tab == Tab::Object).then(|| {
         (
-            heading(&what),
-            place,
+            label(what).color(colors::DIM),
             fill,
             stroke,
-            line,
-            text,
             shadow,
+            shape,
+            line,
+            font,
+            text_position,
+            geometry,
             palettes,
-        ),
+        )
+    });
+
+    // The canvas showing: its size, its grid, and how it is laid out.
+    let about_canvas = (win.tab == Tab::Canvas).then(|| {
+        let canvas = &open.shown().canvases[open.canvas];
+        let set = move |title: &str, chosen: bool, to: CanvasSetting| {
+            chosen_button(title.to_owned(), chosen, move |app: &mut App| {
+                app.run(id, Command::SetCanvas(to))
+            })
+        };
+        let sized = |sizing: diagrand_model::CanvasSizing| CanvasSetting::Sizing(sizing);
+        let (fixed, flexible, infinite) = (
+            diagrand_model::CanvasSizing::Fixed,
+            diagrand_model::CanvasSizing::Flexible,
+            diagrand_model::CanvasSizing::Infinite,
+        );
+        let whole = |value: f64| format!("{}", (value * 100.0).round() / 100.0);
+        let size = canvas.size.filter(|_| canvas.sizing == fixed).map(|size| {
+            row((
+                label("W"),
+                typed_field(win, "canvas.width", whole(size.width), 72.0),
+                label("H"),
+                typed_field(win, "canvas.height", whole(size.height), 72.0),
+            ))
+        });
+        let canvas_size = folding(
+            win,
+            "Canvas Size",
+            (
+                sharing(vec![
+                    set("Fixed", canvas.sizing == fixed, sized(fixed)),
+                    set("Flexible", canvas.sizing == flexible, sized(flexible)),
+                    set("Infinite", canvas.sizing == infinite, sized(infinite)),
+                ]),
+                size,
+            ),
+        );
+        let grid = &canvas.grid;
+        let grid = folding(
+            win,
+            "Grid",
+            (
+                named(
+                    "Spacing",
+                    row(typed_field(
+                        win,
+                        "grid.spacing",
+                        grid.spacing.map(whole).unwrap_or_default(),
+                        72.0,
+                    )),
+                ),
+                named(
+                    "Snap",
+                    sharing(vec![
+                        set("On", grid.snaps, CanvasSetting::GridSnaps(true)),
+                        set("Off", !grid.snaps, CanvasSetting::GridSnaps(false)),
+                    ]),
+                ),
+                named(
+                    "Lines",
+                    sharing(vec![
+                        set("Shown", grid.visible, CanvasSetting::GridShows(true)),
+                        set("Hidden", !grid.visible, CanvasSetting::GridShows(false)),
+                    ]),
+                ),
+            ),
+        );
+        let way = |title: &str, direction: Direction| {
+            chosen_button(
+                title.to_owned(),
+                win.layout.direction == direction,
+                move |app: &mut App| app.run(id, Command::LayoutWay(direction)),
+            )
+        };
+        let laid_out = folding(
+            win,
+            "Diagram Layout",
+            (
+                sharing(vec![
+                    way("Down", Direction::Down),
+                    way("Up", Direction::Up),
+                    way("Right", Direction::Right),
+                    way("Left", Direction::Left),
+                ]),
+                named(
+                    "Ranks",
+                    row(typed_field(
+                        win,
+                        "layout.rank",
+                        whole(win.layout.rank_gap),
+                        72.0,
+                    )),
+                ),
+                named(
+                    "Between",
+                    row(typed_field(win, "layout.gap", whole(win.layout.gap), 72.0)),
+                ),
+                row(command_button(id, "Lay Out Now", Command::LayOut)),
+            ),
+        );
+        (canvas_size, grid, laid_out)
+    });
+
+    // Across the top, the tabs, the one showing dark; and under them its
+    // name.
+    let tab = |glyph: &Arc<Glyph>, says: &str, tab: Tab| {
+        icon_button(glyph, says, win.tab == tab, move |app: &mut App| {
+            app.run(id, Command::Inspect(tab))
+        })
+    };
+    let tabs = row((
+        tab(&icons::OBJECT, "Object", Tab::Object),
+        tab(&icons::CANVAS, "Canvas", Tab::Canvas),
+    ));
+    let title = match win.tab {
+        Tab::Object => "Object",
+        Tab::Canvas => "Canvas",
+    };
+    panel(
+        (tabs, heading(title), object, about_canvas),
         INSPECTOR_WIDTH,
     )
 }

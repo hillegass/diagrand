@@ -1,4 +1,4 @@
-//! Writes a display list as a one-page PDF.
+//! Writes display lists as a PDF, a page to each.
 //!
 //! Paths, gradients, clips, images and text map onto what PDF has. A blurred
 //! shadow does not: PDF has no blur, so each shadow is painted into a small
@@ -41,22 +41,35 @@ impl std::error::Error for PdfError {}
 
 /// Writes a picture as a PDF of one page, the size of the picture.
 pub fn to_pdf(list: &DisplayList) -> Result<Vec<u8>, PdfError> {
-    let area = list.area;
-    let settings = PageSettings::from_wh(area.width() as f32, area.height() as f32)
-        .ok_or_else(|| PdfError("the picture has no area".into()))?;
+    to_pdf_pages(std::slice::from_ref(list))
+}
+
+/// Writes pictures as one PDF, a page to each in the order given, each
+/// page the size of its picture. A font that several pages use is put in
+/// once.
+pub fn to_pdf_pages(lists: &[DisplayList]) -> Result<Vec<u8>, PdfError> {
+    if lists.is_empty() {
+        return Err(PdfError("there is nothing to put in it".into()));
+    }
     let mut document = Document::new();
-    let mut page = document.start_page_with(settings);
-    let mut surface = page.surface();
     let mut writer = Writer {
         fonts: HashMap::new(),
-        // Points on the canvas to points on the page.
-        view: Affine::translate(-area.origin().to_vec2()),
+        view: Affine::IDENTITY,
     };
-    // PDF cannot blur, so shadows go in as small bitmaps.
-    let list = list.with_shadows_as_images(SHADOW_SCALE);
-    writer.items(&mut surface, &list.items);
-    surface.finish();
-    page.finish();
+    for list in lists {
+        let area = list.area;
+        let settings = PageSettings::from_wh(area.width() as f32, area.height() as f32)
+            .ok_or_else(|| PdfError("the picture has no area".into()))?;
+        let mut page = document.start_page_with(settings);
+        let mut surface = page.surface();
+        // Points on the canvas to points on the page.
+        writer.view = Affine::translate(-area.origin().to_vec2());
+        // PDF cannot blur, so shadows go in as small bitmaps.
+        let list = list.with_shadows_as_images(SHADOW_SCALE);
+        writer.items(&mut surface, &list.items);
+        surface.finish();
+        page.finish();
+    }
     document
         .finish()
         .map_err(|error| PdfError(format!("{error:?}")))

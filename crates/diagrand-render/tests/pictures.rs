@@ -148,6 +148,25 @@ fn a_layer_that_is_switched_off_is_left_out_unless_asked_for() {
         ..Options::default()
     };
     assert_eq!(colors(&all), [WHITE, GREEN, RED]);
+    // A layer marked as not to be printed is drawn unless it is asked
+    // to be left out.
+    let mut marked = canvas.clone();
+    let hidden = Arc::make_mut(&mut marked.layers[1]);
+    hidden.visible = true;
+    hidden.prints = false;
+    let colors = |options: &Options| -> Vec<[u8; 4]> {
+        build(&marked, options, &mut NoText)
+            .items
+            .iter()
+            .filter_map(solid)
+            .collect()
+    };
+    assert_eq!(colors(&Options::default()), [WHITE, GREEN, RED]);
+    let printed = Options {
+        non_printing: false,
+        ..Options::default()
+    };
+    assert_eq!(colors(&printed), [WHITE, RED]);
 }
 
 #[test]
@@ -494,6 +513,10 @@ fn a_pdf_holds_everything_a_picture_can() {
         &mut OneImage(image),
     );
     let pdf = to_pdf(&list).unwrap();
+    // Two pictures make a longer PDF, of two pages, and none makes no PDF.
+    let two = diagrand_render::to_pdf_pages(&[list.clone(), list.clone()]).unwrap();
+    assert!(two.len() > pdf.len());
+    assert!(diagrand_render::to_pdf_pages(&[]).is_err());
     assert!(pdf.starts_with(b"%PDF-"));
     assert!(pdf.len() > 500);
     // The same list twice gives the same file: nothing in it depends on the

@@ -50,7 +50,7 @@ wrote flow.graffle
 - `order FILE OBJECTS --front|--back|--forward|--backward` sends objects forward or back on their layer or in their group; the labels of a line go with it. The report gives each object's place counted from the back.
 - `group FILE OBJECTS [--name NAME]` makes a group of objects that are on one layer and in no group, where the frontmost of them was; `ungroup` takes groups apart. A group to which a line is itself attached is not taken apart.
 - `duplicate FILE OBJECTS [--by DX,DY]` copies objects, each copy in front and 20,20 from its original unless told otherwise. Labels are copied with their lines. A copied line joins the copies of what it joined where those were copied too, and otherwise stays attached where the original is. Copies have no names: a name finds one object.
-- `layer FILE ACTION` changes the layers of a canvas: `add [NAME]` (in front, and made the active one, where new objects go), `delete`, `rename LAYER NAME`, `show`, `hide`, `lock`, `unlock`, `activate` and `move LAYER --front|--back|--to N`. A layer is named by its number from the front, 1 being the front one, as `describe` numbers it, or by its name where only one has it. Deleting a layer deletes what is on it and the lines elsewhere attached to that, and the report lists each. `relayer FILE OBJECTS --to LAYER` moves objects to another layer, in front of what is on it. A locked layer takes nothing, gives nothing up and is not deleted; the refusal says how to unlock it.
+- `layer FILE ACTION` changes the layers of a canvas: `add [NAME]` (in front, and made the active one, where new objects go), `delete`, `rename LAYER NAME`, `show`, `hide`, `lock`, `unlock`, `print`, `no-print`, `activate` and `move LAYER --front|--back|--to N`. A layer is named by its number from the front, 1 being the front one, as `describe` numbers it, or by its name where only one has it. Deleting a layer deletes what is on it and the lines elsewhere attached to that, and the report lists each. `relayer FILE OBJECTS --to LAYER` moves objects to another layer, in front of what is on it. A locked layer takes nothing, gives nothing up and is not deleted; the refusal says how to unlock it.
 - `canvas FILE ACTION` changes the canvases of a document: `add [NAME] [--like CANVAS]`, `delete CANVAS`, `rename CANVAS NAME`. A new canvas has the size, the sizing and the grid of the one the command works on, or of the one `--like` names. A script works on one canvas throughout: after `canvas delete` of an earlier one it is still the same canvas, and a second `apply --canvas` is how another is drawn on. (The plan had these as `add layer` and `add canvas`; a command each holds the whole of what can be done to them.)
 - `show FILE OBJECTS` says everything about each object: the line `describe` gives it, the layer and groups it is in, every property it has as `set` would take it back (a test sets them all back and holds that nothing changed), its text whole, a line's points, a shape's magnets with where each is on the canvas, a group's members, and its note. Not yet: its text as laid out line by line, and its outline.
 - `styles FILE` sorts shapes, lines and labels by how they are drawn (`crates/diagrand-engine/src/styles.rs`). A style is what shows: a fill's colour only where there is a fill, a stroke's only where there is a stroke, a font only where there are words. What every style of a sort has is said once, and each style by what is its own, with how many objects have it and which. A style used once beside one used three times or more is pointed out as a likely slip.
@@ -153,7 +153,7 @@ A selector that matches nothing is an error, so that a command never does nothin
 | Command | Purpose |
 |---|---|
 | `check FILE` | Lint the diagram (see the list of checks below). |
-| `render FILE -o OUT` | PNG, SVG or PDF. Options: `--canvas`, `--scale`, `--region x,y,w,h`, `--object SELECTOR --pad 20`, `--annotate`. *Built for PNG, SVG and PDF, with `--canvas`, `--scale`, `--format`, `--transparent` and `--hidden-layers`. It prints what it wrote, where the picture's corner is on the canvas, what it could not draw as the document asks, and which fonts it had to replace.* |
+| `render FILE -o OUT` | PNG, SVG or PDF. Options: `--canvas`, `--scale`, `--region x,y,w,h`, `--object SELECTOR --pad 20`, `--annotate`. *Built for PNG, SVG and PDF, with `--canvas`, `--scale`, `--format`, `--transparent`, `--hidden-layers` and `--printing-only` (which leaves out layers marked as not printed). It prints what it wrote, where the picture's corner is on the canvas, what it could not draw as the document asks, and which fonts it had to replace.* |
 | `sketch FILE` | A coarse Unicode drawing of the canvas for a quick sense of layout. |
 
 `render --annotate` exists so that an image can be tied back to the text:
@@ -304,7 +304,7 @@ canvas 1 "Flow"
 diagrand check --list says what each check looks for
 ```
 
-- Eighteen checks (`crates/diagrand-engine/src/check.rs`), each with a name that does not change, a severity (warning or note) and a sentence saying what it finds; `check --list` prints the table. Warnings: `text-overflow`, `overlap`, `covered`, `line-through-shape`, `hidden-line`, `loose-end`, `stray-label`, `label-overlap`, `off-canvas`, `dangling`, `duplicate-id`. Notes: `duplicate-name`, `crossing`, `near-miss`, `isolated`, `invisible`, `font-missing`.
+- Twenty-two checks (`crates/diagrand-engine/src/check.rs`), each with a name that does not change, a severity (warning or note) and a sentence saying what it finds; `check --list` prints the table. Warnings: `text-overflow`, `low-contrast`, `overlap`, `covered`, `line-through-shape`, `hidden-line`, `doubled-line`, `loose-end`, `stray-label`, `label-overlap`, `off-canvas`, `dangling`, `duplicate-id`. Notes: `duplicate-name`, `crossing`, `near-miss`, `uneven-gaps`, `odd-size`, `small-text`, `isolated`, `invisible`, `font-missing`.
 - A finding names the objects it is about as a listing names them, says what is wrong in a sentence with the numbers in it, and gives the command that would put it right wherever one command would. A test builds a document with one mistake of each kind that has a fix, runs every fix as printed, and asks that the finding be gone.
 - `--disable NAME` leaves a check out (more than once for more), `--strict` makes any warning exit with status 1, `--canvas` checks one canvas. No more than 12 findings of a kind are printed; a last line says how many more there are.
 - Text is measured with the fonts of the machine, as `render` draws it, so `text-overflow` and `font-missing` can differ from one machine to the next, and the listing says so. Text counts as too long when it passes the edge of its shape's text area, not when it merely runs into the padding. The fix is a size that holds the text with its padding: for text that wraps, the smallest of the shape's own proportions; for text that does not, as much wider or taller as it needs. Text that follows its shape's outline, text that makes its shape grow, and text with no box round it are not measured.
@@ -323,9 +323,15 @@ check: 1 new warning
 wrote flow.graffle
 ```
 
-To build, four more (the owner's choice, 2 December 2026): uneven gaps in a
-row or column, one odd size among like shapes, text too small to read, and
-text too like the fill behind it. Given up or done another way: a one-off
+The last four were the owner's choice (2 December 2026), and each gives the
+command that puts it right:
+
+- `uneven-gaps`: three or more shapes with their middles level, or one above another, whose gaps differ by a little: more than half a point, and no more than a tenth of the gaps or four points. `distribute` evens them. Gaps that differ by more were meant to.
+- `odd-size`: a shape within a tenth, or six points, of the size that three or more of the same outline share exactly. `resize` makes it theirs.
+- `small-text`: text under eight points.
+- `low-contrast`, a warning: text whose colour is too nearly that of what is behind it, which is the shape's fill, or the mean of the two colours of a fill that shades, or the paper where there is no fill. The measure is the contrast ratio of the Web's accessibility guidelines, and the line is drawn at 1.6 to 1: pale grey on white, not merely less than the 4.5 those guidelines ask for comfort. The fix is black or white, whichever stands out more.
+
+None of the four depends on the machine's fonts. Given up or done another way: a one-off
 style is what `styles` shows; a missing image is reported when the document
 is read (`info`, `describe`); page breaks wait for printing; what is on a
 hidden or locked layer is said by `describe`. A `check:` line in `describe`

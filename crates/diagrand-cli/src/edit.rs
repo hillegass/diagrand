@@ -1506,6 +1506,14 @@ pub(crate) fn step_layer(
         LayerAction::Show => (set(LayerSetting::Visible(true)), format!("showed {called}")),
         LayerAction::Hide => (set(LayerSetting::Visible(false)), format!("hid {called}")),
         LayerAction::Lock => (set(LayerSetting::Locked(true)), format!("locked {called}")),
+        LayerAction::Print => (
+            set(LayerSetting::Prints(true)),
+            format!("marked {called} to be printed"),
+        ),
+        LayerAction::NoPrint => (
+            set(LayerSetting::Prints(false)),
+            format!("marked {called} not to be printed"),
+        ),
         LayerAction::Unlock => (
             set(LayerSetting::Locked(false)),
             format!("unlocked {called}"),

@@ -41,6 +41,7 @@ pub(crate) struct Request<'a> {
     pub scale: f64,
     pub transparent: bool,
     pub hidden_layers: bool,
+    pub printing_only: bool,
 }
 
 pub(crate) fn run(request: &Request<'_>, out: &mut String) -> Result<(), Failure> {
@@ -78,6 +79,7 @@ pub(crate) fn run(request: &Request<'_>, out: &mut String) -> Result<(), Failure
     let options = Options {
         background: !request.transparent,
         hidden_layers: request.hidden_layers,
+        non_printing: !request.printing_only,
         text: true,
         grid: false,
         colors: Colors::of(document),

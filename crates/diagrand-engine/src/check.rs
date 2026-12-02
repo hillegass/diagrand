@@ -81,6 +81,10 @@ pub static CHECKS: &[Check] = &[
         "Text needs more room than its shape gives it.",
     )),
     warning(
+        "low-contrast",
+        "Text is too nearly the colour of what is behind it to be read.",
+    ),
+    warning(
         "overlap",
         "Two shapes partly cover each other without being grouped.",
     ),
@@ -133,6 +137,15 @@ pub static CHECKS: &[Check] = &[
         "near-miss",
         "Two objects are almost, but not exactly, lined up.",
     ),
+    note(
+        "uneven-gaps",
+        "Shapes in a row or a column are almost, but not exactly, evenly spaced.",
+    ),
+    note(
+        "odd-size",
+        "A shape is almost, but not exactly, the size of several others like it.",
+    ),
+    note("small-text", "Text is smaller than can be read with ease."),
     note(
         "isolated",
         "A shape has no lines, in a diagram whose other shapes are joined.",
@@ -557,6 +570,7 @@ pub fn check(canvas: &Canvas, fonts: Option<&mut Fonts>) -> Vec<Finding> {
     let scene = Scene::of(canvas);
     let mut all = Vec::new();
     let font_missing = fonts.map(|fonts| text(&scene, fonts, &mut all));
+    low_contrast(&scene, &mut all);
     overlap(&scene, &mut all);
     covered(&scene, &mut all);
     line_through_shape(&scene, &mut all);
@@ -571,6 +585,9 @@ pub fn check(canvas: &Canvas, fonts: Option<&mut Fonts>) -> Vec<Finding> {
     duplicate_name(&scene, &mut all);
     crossing(&scene, &mut all);
     near_miss(&scene, &mut all);
+    uneven_gaps(&scene, &mut all);
+    odd_size(&scene, &mut all);
+    small_text(&scene, &mut all);
     isolated(&scene, &mut all);
     invisible(&scene, &mut all);
     all.extend(font_missing.unwrap_or_default());
@@ -1385,6 +1402,292 @@ fn isolated(scene: &Scene<'_>, all: &mut Vec<Finding>) {
     }
 }
 
+/// How unlike two gaps in a row may be and still look meant to be the
+/// same: a tenth of the gaps themselves, or four points where that is
+/// less. Further apart than that, they were meant to differ.
+fn nearly_even(least: f64, most: f64) -> bool {
+    let spread = most - least;
+    spread > 0.5 && spread <= ((least + most) / 20.0).max(4.0)
+}
+
+fn uneven_gaps(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("uneven-gaps", all);
+    let placed: Vec<(i64, Rect)> = scene
+        .tops
+        .iter()
+        .filter(|top| top.as_line().is_none())
+        .filter_map(|top| Some((top.id, top.bounds()?)))
+        .collect();
+    // Across, shapes whose middles are level; down, those whose middles
+    // are one above another. (`across`: along x.)
+    for across in [true, false] {
+        let along = |bounds: &Rect| {
+            if across {
+                (bounds.x, bounds.max_x())
+            } else {
+                (bounds.y, bounds.max_y())
+            }
+        };
+        let level = |bounds: &Rect| {
+            if across {
+                bounds.y + bounds.height / 2.0
+            } else {
+                bounds.x + bounds.width / 2.0
+            }
+        };
+        let mut left: Vec<&(i64, Rect)> = placed.iter().collect();
+        left.sort_by(|a, b| level(&a.1).total_cmp(&level(&b.1)));
+        // Runs of shapes on one level.
+        let mut from = 0;
+        while from < left.len() {
+            let mut to = from + 1;
+            while to < left.len() && (level(&left[to].1) - level(&left[from].1)).abs() <= 0.01 {
+                to += 1;
+            }
+            let mut row: Vec<&(i64, Rect)> = left[from..to].to_vec();
+            from = to;
+            if row.len() < 3 {
+                continue;
+            }
+            row.sort_by(|a, b| along(&a.1).0.total_cmp(&along(&b.1).0));
+            let gaps: Vec<f64> = row
+                .windows(2)
+                .map(|pair| along(&pair[1].1).0 - along(&pair[0].1).1)
+                .collect();
+            // Shapes that touch or overlap are another matter.
+            if gaps.iter().any(|gap| *gap <= 0.0) {
+                continue;
+            }
+            let least = gaps.iter().copied().fold(f64::INFINITY, f64::min);
+            let most = gaps.iter().copied().fold(0.0, f64::max);
+            if !nearly_even(least, most) {
+                continue;
+            }
+            let ids: Vec<i64> = row.iter().map(|(id, _)| *id).collect();
+            let mut fix = vec!["distribute".to_owned()];
+            fix.extend(ids.iter().map(|id| format!("#{id}")));
+            fix.push(if across { "--across" } else { "--down" }.to_owned());
+            found.add(
+                ids.clone(),
+                format!(
+                    "{} are in a {} with gaps from {} to {}; they were probably meant to be \
+                     evenly spaced",
+                    listed(&ids),
+                    if across { "row" } else { "column" },
+                    number(least),
+                    number(most)
+                ),
+                Some(fix),
+            );
+        }
+    }
+}
+
+fn odd_size(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("odd-size", all);
+    // Shapes that stand by themselves, by their outline.
+    let mut kinds: BTreeMap<&str, Vec<(i64, f64, f64)>> = BTreeMap::new();
+    for top in &scene.tops {
+        if let (Some(shape), Some(bounds)) = (top.as_shape(), top.bounds())
+            && shape.image.is_none()
+        {
+            kinds.entry(shape.shape.as_str()).or_default().push((
+                top.id,
+                bounds.width,
+                bounds.height,
+            ));
+        }
+    }
+    for like in kinds.values() {
+        // The size most of them are, if three or more are exactly it.
+        let mut sizes: Vec<((f64, f64), usize)> = Vec::new();
+        for (_, width, height) in like {
+            match sizes
+                .iter_mut()
+                .find(|(size, _)| (size.0 - width).abs() < 0.01 && (size.1 - height).abs() < 0.01)
+            {
+                Some((_, times)) => *times += 1,
+                None => sizes.push(((*width, *height), 1)),
+            }
+        }
+        let Some(((width, height), times)) = sizes
+            .into_iter()
+            .max_by_key(|(_, times)| *times)
+            .filter(|(_, times)| *times >= 3)
+        else {
+            continue;
+        };
+        // Near enough that it was surely meant to be the same: within a
+        // tenth each way, or six points.
+        let near = |own: f64, usual: f64| (own - usual).abs() <= (usual / 10.0).max(6.0);
+        for (id, own_width, own_height) in like {
+            let same = (own_width - width).abs() < 0.01 && (own_height - height).abs() < 0.01;
+            if same || !near(*own_width, width) || !near(*own_height, height) {
+                continue;
+            }
+            found.add(
+                vec![*id],
+                format!(
+                    "#{id} is {}×{} where {times} others like it are {}×{}",
+                    number(*own_width),
+                    number(*own_height),
+                    number(width),
+                    number(height)
+                ),
+                Some(vec![
+                    "resize".to_owned(),
+                    format!("#{id}"),
+                    "--width".to_owned(),
+                    number(width),
+                    "--height".to_owned(),
+                    number(height),
+                ]),
+            );
+        }
+    }
+}
+
+/// The smallest text that is read with ease, in points.
+const SMALLEST_TEXT: f64 = 8.0;
+
+/// A property of a graphic, as `set` would take it.
+fn read(graphic: &Graphic, name: &str) -> Option<String> {
+    crate::properties::find(name)?.read(graphic)
+}
+
+fn small_text(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("small-text", all);
+    let labels = scene.labels.iter().map(|label| label.graphic);
+    for graphic in scene.solids.iter().map(|solid| solid.graphic).chain(labels) {
+        if read(graphic, "text").is_none_or(|text| text.trim().is_empty()) {
+            continue;
+        }
+        let Some(size) = read(graphic, "font.size").and_then(|size| size.parse::<f64>().ok())
+        else {
+            continue;
+        };
+        if size < SMALLEST_TEXT {
+            found.add(
+                vec![graphic.id],
+                format!(
+                    "the text of #{} is {} points, which is small to read",
+                    graphic.id,
+                    number(size)
+                ),
+                Some(vec![
+                    "set".to_owned(),
+                    format!("#{}", graphic.id),
+                    format!("font.size={}", number(SMALLEST_TEXT)),
+                ]),
+            );
+        }
+    }
+}
+
+/// A colour written `#RRGGBB` or `#RRGGBBAA`, as red, green, blue and how
+/// much of it shows, each from 0 to 1.
+fn colour(written: &str) -> Option<[f64; 4]> {
+    let digits = written.strip_prefix('#')?;
+    let part = |at: usize| {
+        let pair = digits.get(at..at + 2)?;
+        Some(f64::from(u8::from_str_radix(pair, 16).ok()?) / 255.0)
+    };
+    match digits.len() {
+        6 => Some([part(0)?, part(2)?, part(4)?, 1.0]),
+        8 => Some([part(0)?, part(2)?, part(4)?, part(6)?]),
+        _ => None,
+    }
+}
+
+/// One colour laid over another that shows all of itself.
+fn over(top: [f64; 4], under: [f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|part| top[part] * top[3] + under[part] * (1.0 - top[3]))
+}
+
+/// How unlike two colours are in lightness, from 1 (the same) to 21
+/// (black on white): the measure the Web's accessibility guidelines use.
+fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let light = |colour: [f64; 3]| {
+        let linear = colour.map(|part| {
+            if part <= 0.04045 {
+                part / 12.92
+            } else {
+                ((part + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Less contrast than this between text and what is behind it, and the
+/// text is hard to make out at all. (The guidelines ask for 4.5 for
+/// comfort; this is the point of plain mistake, pale grey on white.)
+const LEAST_CONTRAST: f64 = 1.6;
+
+fn low_contrast(scene: &Scene<'_>, all: &mut Vec<Finding>) {
+    let mut found = Found::new("low-contrast", all);
+    // What is behind everything: the canvas's own colour, or white.
+    let paper = scene
+        .canvas
+        .background
+        .as_deref()
+        .filter(|background| background.style.fill.draws)
+        .and_then(|background| colour(&read(background, "fill.color")?))
+        .map_or([1.0, 1.0, 1.0], |fill| over(fill, [1.0, 1.0, 1.0]));
+    let labels = scene.labels.iter().map(|label| label.graphic);
+    for graphic in scene.solids.iter().map(|solid| solid.graphic).chain(labels) {
+        if read(graphic, "text").is_none_or(|text| text.trim().is_empty()) {
+            continue;
+        }
+        let Some(ink) = read(graphic, "text.color").and_then(|written| colour(&written)) else {
+            continue;
+        };
+        // Behind the text: the shape's fill over the paper, or the paper.
+        // A fill that shades from one colour to another is taken at the
+        // mean of the two.
+        let fill = |name: &str| read(graphic, name).and_then(|written| colour(&written));
+        let behind = match read(graphic, "fill").as_deref() {
+            Some("solid") => fill("fill.color").map(|fill| over(fill, paper)),
+            Some("linear" | "radial") => match (fill("fill.color"), fill("fill.color2")) {
+                (Some(a), Some(b)) => {
+                    let (a, b) = (over(a, paper), over(b, paper));
+                    Some([0, 1, 2].map(|part| (a[part] + b[part]) / 2.0))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+        .unwrap_or(paper);
+        let seen = over(ink, behind);
+        let ratio = contrast(seen, behind);
+        if ratio >= LEAST_CONTRAST {
+            continue;
+        }
+        // Black or white, whichever stands out more from what is behind.
+        let better = if contrast([0.0; 3], behind) >= contrast([1.0; 3], behind) {
+            "#000000"
+        } else {
+            "#FFFFFF"
+        };
+        found.add(
+            vec![graphic.id],
+            format!(
+                "the text of #{} is nearly the colour of what is behind it (a contrast of {} \
+                 to 1)",
+                graphic.id,
+                number(ratio)
+            ),
+            Some(vec![
+                "set".to_owned(),
+                format!("#{}", graphic.id),
+                format!("text.color={better}"),
+            ]),
+        );
+    }
+}
+
 fn invisible(scene: &Scene<'_>, all: &mut Vec<Finding>) {
     let mut found = Found::new("invisible", all);
     for solid in &scene.solids {
@@ -1407,6 +1710,41 @@ fn invisible(scene: &Scene<'_>, all: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colours_are_compared_as_the_eye_compares_them() {
+        let (black, white) = ([0.0; 3], [1.0; 3]);
+        assert!((contrast(black, white) - 21.0).abs() < 0.01);
+        assert!((contrast(white, white) - 1.0).abs() < 1e-9);
+        assert_eq!(contrast(black, white), contrast(white, black));
+        // Pale grey on white is past reading; mid grey is not.
+        let grey = |level: u8| [f64::from(level) / 255.0; 3];
+        assert!(contrast(grey(0xE6), white) < LEAST_CONTRAST);
+        assert!(contrast(grey(0x99), white) > LEAST_CONTRAST);
+        // Yellow on white is poor though it is a strong colour; blue is not.
+        assert!(contrast([1.0, 1.0, 0.0], white) < LEAST_CONTRAST);
+        assert!(contrast([0.0, 0.0, 1.0], white) > 8.0);
+
+        assert_eq!(colour("#FF0080"), Some([1.0, 0.0, 128.0 / 255.0, 1.0]));
+        assert_eq!(colour("#00000080").map(|c| c[3]), Some(128.0 / 255.0));
+        assert_eq!(colour("FF0080"), None);
+        assert_eq!(colour("#FFF"), None);
+        // Half of black over white is mid grey; all of it is black.
+        assert_eq!(over([0.0, 0.0, 0.0, 0.5], white), [0.5; 3]);
+        assert_eq!(over([0.0, 0.0, 0.0, 1.0], white), black);
+    }
+
+    #[test]
+    fn gaps_are_nearly_even_when_they_differ_by_little() {
+        assert!(!nearly_even(40.0, 40.0), "even is even");
+        assert!(!nearly_even(40.0, 40.3), "and so is all but even");
+        assert!(nearly_even(40.0, 42.0));
+        assert!(nearly_even(40.0, 44.0));
+        assert!(!nearly_even(40.0, 60.0), "meant to differ");
+        // A tenth of the gaps, where that is more than four points.
+        assert!(nearly_even(200.0, 215.0));
+        assert!(!nearly_even(200.0, 230.0));
+    }
 
     #[test]
     fn every_check_has_a_name_of_its_own_and_says_what_it_finds() {

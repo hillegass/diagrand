@@ -94,7 +94,7 @@ rather have used. Those marked *ours to offer* are written to be given
 | **A colour picker** | `ColorPicker`: saturation and brightness, hue, opacity, reporting as the pointer moves. *Ours to offer.* | to check |
 | **Changing a window's size after it is made, from Xilem** | Xilem states a window's size once. We wrap its driver and ask winit ourselves after each thing the driver does. | to check |
 | **The system's clipboard for anything but plain text** | Not attempted yet: our clipboard is within the program. | to check |
-| **Modal dialogs** | The system's, through `rfd`, shown from a worker thread. | to check |
+| **Modal dialogs and sheets** | For files, the system's, through `rfd`, shown from a worker thread. For our own export sheet, a `zstack` of the window, a veil and the sheet: the veil keeps the pointer off what is under it, but nothing keeps the keys off, so the application has to drop every command itself while the sheet is up. A modal layer that takes the keys as well as the pointer would be the thing. Two smaller points met on the way: a child of a `zstack` is given the whole of the stack to fill, so a sheet meant to be as tall as its contents has to be wrapped in spacers; and `sized_box` can fix a size but cannot say "as large as there is room for", so a veil is a column of a row of a spacer. | to check |
 | **Tabs, a tree view, context menus, submenus, popovers, drag and drop, cursors of our own** | Not built yet; done without. | to check |
 | **Xilem views for Masonry widgets that have none** (number field with stepper, dropdown, tooltip, when we looked on 30 November 2026) | Done without. | to check |
 

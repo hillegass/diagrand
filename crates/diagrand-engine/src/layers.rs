@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use diagrand_model::{Canvas, Document, Graphic, Layer};
+use diagrand_model::{Canvas, CanvasSizing, Document, Graphic, Layer, Size};
 
 use crate::arrange;
 use crate::session::CommandError;
@@ -30,6 +30,124 @@ pub enum LayerSetting {
     Prints(bool),
     /// Make it the layer new graphics are put on.
     Active,
+}
+
+/// Something to change about a canvas itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CanvasSetting {
+    /// Whether it has a set size, grows to hold what is on it, or has no
+    /// edges. One that is to have a set size and has none is given the
+    /// size of what is on it, or 800 by 600 if that is nothing.
+    Sizing(CanvasSizing),
+    /// How wide it is, in points. It has a set size from then on.
+    Width(f64),
+    /// How tall it is.
+    Height(f64),
+    /// How far apart the lines of its grid are, in points.
+    GridSpacing(f64),
+    /// Whether things snap to its grid as they are drawn and moved.
+    GridSnaps(bool),
+    /// Whether its grid is drawn.
+    GridShows(bool),
+}
+
+/// A number as a report gives it: at most two decimals.
+fn number(value: f64) -> String {
+    let text = format!("{:.2}", (value * 100.0).round() / 100.0);
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// Changes one thing about a canvas.
+pub(crate) fn set_canvas(
+    canvas: &mut Canvas,
+    to: &CanvasSetting,
+) -> Result<Vec<Did>, CommandError> {
+    let sizing_name = |sizing: CanvasSizing| match sizing {
+        CanvasSizing::Fixed => "fixed".to_owned(),
+        CanvasSizing::Flexible => "flexible".to_owned(),
+        CanvasSizing::Infinite => "infinite".to_owned(),
+        CanvasSizing::Other(code) => format!("sizing {code}"),
+    };
+    // The size a canvas has when it is first given one: what holds
+    // everything on it, with a margin, in whole tens.
+    let size_now = |canvas: &Canvas| {
+        canvas.size.unwrap_or_else(|| {
+            let (mut right, mut bottom) = (0.0_f64, 0.0_f64);
+            canvas.walk(|graphic, depth| {
+                if let (0, Some(bounds)) = (depth, graphic.bounds()) {
+                    right = right.max(bounds.x + bounds.width);
+                    bottom = bottom.max(bounds.y + bounds.height);
+                }
+            });
+            if right <= 0.0 || bottom <= 0.0 {
+                Size::new(800.0, 600.0)
+            } else {
+                let round = |edge: f64| ((edge + 40.0) / 10.0).ceil() * 10.0;
+                Size::new(round(right), round(bottom))
+            }
+        })
+    };
+    let side = |length: f64| {
+        if length.is_finite() && (1.0..=1_000_000.0).contains(&length) {
+            Ok(length)
+        } else {
+            Err(CommandError::BadValue(
+                "a canvas is at least a point each way, and no more than a million".into(),
+            ))
+        }
+    };
+    let did = match *to {
+        CanvasSetting::Sizing(sizing) => {
+            let before = sizing_name(canvas.sizing);
+            if sizing == CanvasSizing::Fixed && canvas.size.is_none() {
+                canvas.size = Some(size_now(canvas));
+            }
+            canvas.sizing = sizing;
+            ("canvas.sizing", before, sizing_name(sizing))
+        }
+        CanvasSetting::Width(width) => {
+            let width = side(width)?;
+            let size = size_now(canvas);
+            canvas.size = Some(Size::new(width, size.height));
+            canvas.sizing = CanvasSizing::Fixed;
+            ("canvas.width", number(size.width), number(width))
+        }
+        CanvasSetting::Height(height) => {
+            let height = side(height)?;
+            let size = size_now(canvas);
+            canvas.size = Some(Size::new(size.width, height));
+            canvas.sizing = CanvasSizing::Fixed;
+            ("canvas.height", number(size.height), number(height))
+        }
+        CanvasSetting::GridSpacing(spacing) => {
+            if !(spacing.is_finite() && (1.0..=10_000.0).contains(&spacing)) {
+                return Err(CommandError::BadValue(
+                    "the lines of a grid are from 1 to 10000 points apart".into(),
+                ));
+            }
+            let before = canvas
+                .grid
+                .spacing
+                .map_or_else(|| "unset".to_owned(), number);
+            canvas.grid.spacing = Some(spacing);
+            ("grid.spacing", before, number(spacing))
+        }
+        CanvasSetting::GridSnaps(snaps) => {
+            let before = yes_no(canvas.grid.snaps);
+            canvas.grid.snaps = snaps;
+            ("grid.snaps", before, yes_no(snaps))
+        }
+        CanvasSetting::GridShows(shows) => {
+            let before = yes_no(canvas.grid.visible);
+            canvas.grid.visible = shows;
+            ("grid.shows", before, yes_no(shows))
+        }
+    };
+    Ok(if did.1 == did.2 {
+        Vec::new()
+    } else {
+        vec![(did.0, Some(did.1), Some(did.2))]
+    })
 }
 
 fn layer_at(canvas: &Canvas, index: usize, layer: usize) -> Result<&Layer, CommandError> {

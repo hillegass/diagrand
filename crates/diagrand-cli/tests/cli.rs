@@ -1822,6 +1822,116 @@ fn check_says_what_is_wrong_and_each_fix_it_gives_works() {
 }
 
 #[test]
+fn check_finds_what_is_nearly_right_and_what_cannot_be_read() {
+    let directory = scratch("check-fine");
+    let file = directory.join("fine.graffle");
+    let path = file.to_str().unwrap();
+    listing(&["new", path, "--force"]);
+    let script = directory.join("script.txt");
+    fs::write(
+        &script,
+        "# A row of three, the gaps 40 and 42.\n\
+         add shape --name a --at 40,40 --width 100 --height 50\n\
+         add shape --name b --at 180,40 --width 100 --height 50\n\
+         add shape --name c --at 322,40 --width 100 --height 50\n\
+         # One like them, two points narrower.\n\
+         add shape --name narrow --at 600,203 --width 98 --height 50\n\
+         # Words too small to read.\n\
+         add shape --name fine --at 720,300 --width 200 --height 30 --text \"Fine print\" font.size=6\n\
+         # Words nearly the colour of what they are on.\n\
+         add shape Circle --name ghost --at 950,407 --width 120 --height 70 --text Ghost \
+         fill.color=#FFFFFF text.color=#F0F0F0\n\
+         # And on a dark fill, dark words.\n\
+         add shape Circle --name night --at 1100,511 --width 120 --height 70 --text Night \
+         fill.color=#202020 text.color=#303030\n",
+    )
+    .unwrap();
+    listing(&["apply", path, script.to_str().unwrap()]);
+    let arguments = [
+        "check",
+        path,
+        "--disable",
+        "font-missing",
+        "--disable",
+        "text-overflow",
+    ];
+    let report = listing(&arguments);
+    let found = findings(&report);
+    let named = |check: &str| found.iter().filter(|finding| finding.1 == check).count();
+    assert_eq!(named("uneven-gaps"), 1, "{report}");
+    assert_eq!(named("odd-size"), 1, "{report}");
+    assert_eq!(named("small-text"), 1, "{report}");
+    assert_eq!(named("low-contrast"), 2, "{report}");
+    assert_eq!(found.len(), 5, "and nothing else:\n{report}");
+    for part in [
+        "  note uneven-gaps  #1 @a, #2 @b, #3 @c\n      #1, #2 and #3 are in a row with gaps from 40 to 42; they were probably meant to be evenly spaced\n      fix: diagrand distribute ",
+        "  note odd-size  #4 @narrow\n      #4 is 98×50 where 3 others like it are 100×50\n      fix: diagrand resize ",
+        "  note small-text  #5 @fine\n      the text of #5 is 6 points, which is small to read\n      fix: diagrand set ",
+        "  warning low-contrast  #6 @ghost\n      the text of #6 is nearly the colour of what is behind it (a contrast of 1.14 to 1)\n",
+        // On light, black is offered; on dark, white.
+        "'#6' 'text.color=#000000'\n",
+        "'#7' 'text.color=#FFFFFF'\n",
+        "2 warnings, 3 notes\n",
+    ] {
+        assert!(report.contains(part), "{part}{report}");
+    }
+
+    // Each fix runs as printed, and what it was for is found no more.
+    for (_, check, said, fix) in &found {
+        let fix = fix
+            .as_ref()
+            .unwrap_or_else(|| panic!("{check} gave no fix"));
+        let words = shell_words(fix);
+        let words: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+        listing(&words);
+        let after = listing(&arguments);
+        assert!(
+            !after.contains(said.as_str()),
+            "{fix} left: {said}\n{after}"
+        );
+    }
+    let after = listing(&arguments);
+    assert!(
+        after.contains("  nothing found\n0 warnings, 0 notes\n"),
+        "{after}"
+    );
+
+    // What was meant to differ is left alone: gaps far from even, a size
+    // far from the others', small text that is no smaller than eight
+    // points, and grey that can be read.
+    fs::write(
+        &script,
+        "move @c --by 60,0\n\
+         resize @narrow --width 60\n\
+         set @fine font.size=8\n\
+         set @ghost text.color=#808080\n",
+    )
+    .unwrap();
+    listing(&["apply", path, script.to_str().unwrap()]);
+    let after = listing(&arguments);
+    assert!(after.contains("0 warnings, 0 notes\n"), "{after}");
+    // A label on a line is looked at too, against the paper.
+    listing(&["connect", path, "@a", "@fine", "--label", "pale"]);
+    let label = selected(path, &["label"])[0].to_string();
+    listing(&[
+        "set",
+        path,
+        &format!("#{label}"),
+        "text.color=#F4F4F4",
+        "font.size=7",
+    ]);
+    let after = listing(&arguments);
+    assert!(
+        after.contains(&format!("  warning low-contrast  #{label}\n")),
+        "{after}"
+    );
+    assert!(
+        after.contains(&format!("  note small-text  #{label}\n")),
+        "{after}"
+    );
+}
+
+#[test]
 fn check_can_leave_checks_out_and_can_fail_on_a_warning() {
     let directory = scratch("check-strict");
     let copy = copy_of("features/flow.graffle", &directory);
@@ -1895,7 +2005,7 @@ fn check_lists_what_it_looks_for() {
             "{name}: {list}"
         );
     }
-    assert!(list.starts_with("checks (18 in all)\n"));
+    assert!(list.starts_with("checks (22 in all)\n"));
     assert!(list.contains("--disable NAME"));
     // What OmniGraffle saved with a label off its line is found in place.
     let report = listing(&["check", &document("probes/moved2.graffle"), "--canvas", "1"]);
@@ -2421,6 +2531,24 @@ fn layers_are_added_named_hidden_locked_reordered_and_deleted() {
         report.contains("nothing to change; nothing written"),
         "{report}"
     );
+    // A layer marked not to be printed is drawn all the same, unless
+    // only what prints is asked for: then the picture has less in it.
+    let report = listing(&["layer", path, "no-print", "2"]);
+    assert!(report.contains("not to be printed"), "{report}");
+    assert!(report.contains("layer.prints yes → no"), "{report}");
+    let pictured = |name: &str, more: &[&str]| {
+        let to = copy.with_file_name(name);
+        let mut told = vec!["render", path, "-o", to.to_str().unwrap()];
+        told.extend(more);
+        listing(&told);
+        std::fs::read_to_string(&to).unwrap()
+    };
+    let all = pictured("layers-all.svg", &[]);
+    let printed = pictured("layers-printed.svg", &["--printing-only"]);
+    assert!(printed.len() < all.len());
+    listing(&["layer", path, "print", "2"]);
+    assert_eq!(pictured("layers-again.svg", &["--printing-only"]), all);
+
     listing(&["layer", path, "lock", "1"]);
     let described = listing(&["describe", path, "--canvas", "1"]);
     assert!(

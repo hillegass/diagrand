@@ -23,7 +23,7 @@ use diagrand_format::graffle::{
 use diagrand_model::{Canvas, CanvasSizing, Document, Size};
 use diagrand_render::{
     Colors, DisplayList, DocumentImages, Options, Picture, ShapeText, build_with, canvas_area,
-    paint, to_pdf, to_png, to_svg,
+    paint, to_pdf_pages, to_png, to_svg,
 };
 use xilem::core::MessageProxy;
 use xilem::peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat};
@@ -202,18 +202,247 @@ pub fn draw(
     })
 }
 
-/// Writes a picture of one canvas. The kind of picture is told from the end
-/// of the name.
+/// The kinds of picture a canvas is exported as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Png,
+    Svg,
+    Pdf,
+}
+
+impl Format {
+    /// The kind a file's name says it is, by what it ends in.
+    pub fn of(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        [Self::Png, Self::Svg, Self::Pdf]
+            .into_iter()
+            .find(|format| format.extension() == extension)
+    }
+
+    /// What a file of this kind ends in.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Svg => "svg",
+            Self::Pdf => "pdf",
+        }
+    }
+}
+
+/// How pictures of a document are to be exported.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Exporting {
+    /// The kind of picture.
+    pub format: Format,
+    /// For a bitmap, how many pixels there are to a point.
+    pub scale: f64,
+    /// Leave the canvas's background out, so that the picture is clear
+    /// wherever nothing is drawn.
+    pub transparent: bool,
+    /// Draw the layers marked as not to be printed as well.
+    pub non_printing: bool,
+    /// Export every canvas of the document, not the one alone.
+    pub whole: bool,
+    /// Of a whole document as PDF: one file with a page to each canvas,
+    /// where otherwise each canvas has a file of its own.
+    pub paged: bool,
+}
+
+impl Default for Exporting {
+    fn default() -> Self {
+        Self {
+            format: Format::Png,
+            scale: EXPORT_SCALE,
+            transparent: false,
+            non_printing: false,
+            whole: false,
+            paged: true,
+        }
+    }
+}
+
+impl Exporting {
+    fn options(&self, loaded: &Loaded) -> Options {
+        Options {
+            background: !self.transparent,
+            non_printing: self.non_printing,
+            ..options(loaded)
+        }
+    }
+
+    /// Whether exporting a document of so many canvases makes a folder
+    /// with a file in it for each, and not one file.
+    pub fn makes_folder(&self, canvases: usize) -> bool {
+        self.whole && canvases > 1 && !(self.format == Format::Pdf && self.paged)
+    }
+
+    /// The canvases that go into the file a given canvas is exported in:
+    /// itself, or as the pages of one PDF all of them.
+    fn together(&self, canvas: usize, canvases: usize) -> Vec<usize> {
+        if self.whole && !self.makes_folder(canvases) {
+            (0..canvases).collect()
+        } else {
+            vec![canvas]
+        }
+    }
+
+    /// The file that pictures of these canvases make.
+    fn file(
+        &self,
+        loaded: &Loaded,
+        canvases: &[usize],
+        text: &mut ShapeText,
+    ) -> Result<Vec<u8>, String> {
+        let options = self.options(loaded);
+        let mut lists = Vec::new();
+        for canvas in canvases {
+            let canvas = loaded
+                .document
+                .canvases
+                .get(*canvas)
+                .ok_or("there is no such canvas")?;
+            lists.push(list(loaded, canvas, &options, text));
+        }
+        let scale = if self.scale.is_finite() {
+            self.scale.clamp(0.25, 8.0)
+        } else {
+            EXPORT_SCALE
+        };
+        match (self.format, lists.as_slice()) {
+            (Format::Pdf, lists) => to_pdf_pages(lists).map_err(|error| error.to_string()),
+            (Format::Png, [list]) => to_png(list, scale).map_err(|error| error.to_string()),
+            (Format::Svg, [list]) => Ok(to_svg(list).into_bytes()),
+            _ => Err("only a PDF holds more than one canvas".into()),
+        }
+    }
+}
+
+/// The names the files of a document's canvases have in the folder they
+/// are exported into: each its canvas's title, with whatever a file's name
+/// cannot hold taken out, and a number where that leaves nothing or what
+/// another already has.
+pub fn file_names(document: &Document, extension: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (index, canvas) in document.canvases.iter().enumerate() {
+        let cleaned: String = canvas
+            .name
+            .chars()
+            .map(|c| match c {
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+                c if c.is_control() => ' ',
+                c => c,
+            })
+            .take(100)
+            .collect();
+        let cleaned = cleaned.trim().trim_start_matches('.').trim();
+        let mut stem = if cleaned.is_empty() {
+            format!("Canvas {}", index + 1)
+        } else {
+            cleaned.to_owned()
+        };
+        let taken = |stem: &str, names: &[String]| {
+            let name = format!("{stem}.{extension}");
+            names
+                .iter()
+                .any(|other| other.to_lowercase() == name.to_lowercase())
+        };
+        if taken(&stem, &names) {
+            stem = format!("{stem} {}", index + 1);
+        }
+        while taken(&stem, &names) {
+            stem.push('_');
+        }
+        names.push(format!("{stem}.{extension}"));
+    }
+    names
+}
+
+/// A file's name, made to end as files of its kind do: what it ends in
+/// already is kept and the ending put after it, so that a name with a full
+/// stop in it loses nothing.
+pub fn ending_in(path: PathBuf, extension: &str) -> PathBuf {
+    let ends_so = path
+        .extension()
+        .is_some_and(|has| has.eq_ignore_ascii_case(extension));
+    if ends_so {
+        return path;
+    }
+    let mut name = path.into_os_string();
+    name.push(".");
+    name.push(extension);
+    name.into()
+}
+
+/// How large a file is, as a person says it.
+pub fn size_text(bytes: u64) -> String {
+    let bytes = bytes as f64;
+    if bytes < 1000.0 {
+        format!("{bytes:.0} bytes")
+    } else if bytes < 1e6 {
+        format!("{:.1} kB", bytes / 1e3)
+    } else {
+        format!("{:.1} MB", bytes / 1e6)
+    }
+}
+
+/// What an export would give, shown before it is made.
+#[derive(Clone)]
+pub struct Preview {
+    /// The picture, small.
+    pub picture: ImageBrush,
+    /// How large the picture is, in points: a bitmap has this many pixels
+    /// times its scale.
+    pub points: (f64, f64),
+    /// How large the file it would be in is, in bytes, if that could be
+    /// made.
+    pub bytes: Option<u64>,
+}
+
+/// The box a preview is made to fit, in pixels.
+pub const PREVIEW: (f64, f64) = (560.0, 420.0);
+
+/// A small picture of what exporting a canvas so would give, and the size
+/// of the file it would be in.
+pub fn preview(
+    loaded: &Loaded,
+    canvas: usize,
+    how: &Exporting,
+    text: &mut ShapeText,
+) -> Option<Preview> {
+    let canvases = loaded.document.canvases.len();
+    let shown = loaded.document.canvases.get(canvas)?;
+    let list = list(loaded, shown, &how.options(loaded), text);
+    let area = list.area;
+    if area.is_zero_area() {
+        return None;
+    }
+    let scale = (PREVIEW.0 / area.width())
+        .min(PREVIEW.1 / area.height())
+        .min(2.0);
+    let picture = paint(&list, scale).ok()?;
+    let bytes = how
+        .file(loaded, &how.together(canvas, canvases), text)
+        .ok()
+        .map(|file| file.len() as u64);
+    Some(Preview {
+        picture: brush(&picture),
+        points: (area.width(), area.height()),
+        bytes,
+    })
+}
+
+/// Writes pictures of a document, and says which files it wrote: the
+/// canvas given alone in the file named; or every canvas, as the pages of
+/// one PDF there, or each in a file of its own, named for it, in a folder
+/// of that name, which is made if it is not there. The kind of picture is
+/// as `how` says, whatever the name ends in.
 pub fn export(
     loaded: &Loaded,
     canvas: usize,
     to: &Path,
+    how: &Exporting,
     text: &mut ShapeText,
-) -> Result<(), String> {
-    let extension = to
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase);
+) -> Result<Vec<PathBuf>, String> {
     let own = loaded
         .path
         .as_ref()
@@ -221,19 +450,27 @@ pub fn export(
     if own.is_some() && to.canonicalize().ok() == own {
         return Err("the picture would be written over the document itself".into());
     }
-    let canvas = loaded
-        .document
-        .canvases
-        .get(canvas)
-        .ok_or("there is no such canvas")?;
-    let list = list(loaded, canvas, &options(loaded), text);
-    let bytes = match extension.as_deref() {
-        Some("png") => to_png(&list, EXPORT_SCALE).map_err(|error| error.to_string())?,
-        Some("svg") => to_svg(&list).into_bytes(),
-        Some("pdf") => to_pdf(&list).map_err(|error| error.to_string())?,
-        _ => return Err("the name must end in .png, .svg or .pdf".into()),
-    };
-    std::fs::write(to, bytes).map_err(|error| format!("cannot write {}: {error}", to.display()))
+    let canvases = loaded.document.canvases.len();
+    // Everything is made before anything is written.
+    let mut files = Vec::new();
+    if how.makes_folder(canvases) {
+        let names = file_names(&loaded.document, how.format.extension());
+        for (canvas, name) in names.into_iter().enumerate() {
+            files.push((to.join(name), how.file(loaded, &[canvas], text)?));
+        }
+        std::fs::create_dir_all(to)
+            .map_err(|error| format!("cannot make the folder {}: {error}", to.display()))?;
+    } else {
+        let together = how.together(canvas, canvases);
+        files.push((to.to_owned(), how.file(loaded, &together, text)?));
+    }
+    let mut written = Vec::new();
+    for (to, bytes) in files {
+        std::fs::write(&to, bytes)
+            .map_err(|error| format!("cannot write {}: {error}", to.display()))?;
+        written.push(to);
+    }
+    Ok(written)
 }
 
 /// Writes a document back to the file it came from, in the form it came
@@ -410,6 +647,15 @@ pub enum Request {
         document: Arc<Loaded>,
         canvas: usize,
         to: PathBuf,
+        how: Exporting,
+    },
+    /// Make a small picture of what exporting a canvas so would give.
+    /// `serial` comes back with it.
+    Preview {
+        document: Arc<Loaded>,
+        canvas: usize,
+        how: Exporting,
+        serial: u64,
     },
     /// Write a document back to its file.
     Save { document: Arc<Loaded> },
@@ -425,7 +671,12 @@ pub enum Reply {
         canvas: usize,
         drawn: Option<Drawn>,
     },
-    Exported(Result<PathBuf, String>),
+    /// The files that were written.
+    Exported(Result<Vec<PathBuf>, String>),
+    Previewed {
+        serial: u64,
+        preview: Option<Preview>,
+    },
     /// The document that was written, as it stood when it was.
     Saved(Result<Arc<Document>, String>),
 }
@@ -441,6 +692,9 @@ impl fmt::Debug for Reply {
             Self::Opened(Err(message)) => write!(formatter, "Opened(Err({message:?}))"),
             Self::Drawn { serial, canvas, .. } => write!(formatter, "Drawn({serial}, {canvas})"),
             Self::Exported(result) => write!(formatter, "Exported({result:?})"),
+            Self::Previewed { serial, preview } => {
+                write!(formatter, "Previewed({serial}, {})", preview.is_some())
+            }
             Self::Saved(Ok(_)) => write!(formatter, "Saved"),
             Self::Saved(Err(message)) => write!(formatter, "Saved(Err({message:?}))"),
         }
@@ -489,10 +743,17 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
             document,
             canvas,
             to,
-        } => Reply::Exported(
-            text.with(|text| export(&document, canvas, &to, text))
-                .map(|()| to),
-        ),
+            how,
+        } => Reply::Exported(text.with(|text| export(&document, canvas, &to, &how, text))),
+        Request::Preview {
+            document,
+            canvas,
+            how,
+            serial,
+        } => Reply::Previewed {
+            serial,
+            preview: text.with(|text| preview(&document, canvas, &how, text)),
+        },
         Request::Save { document } => {
             Reply::Saved(save(&document).map(|()| document.document.clone()))
         }
@@ -634,28 +895,142 @@ mod tests {
             std::env::temp_dir().join(format!("diagrand-app-export-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
-        for (name, start) in [
-            ("legend.png", &b"\x89PNG"[..]),
-            ("legend.svg", b"<svg"),
-            ("legend.PDF", b"%PDF"),
+        let kind = |format: Format| Exporting {
+            format,
+            ..Exporting::default()
+        };
+        for (name, format, start) in [
+            ("legend.png", Format::Png, &b"\x89PNG"[..]),
+            ("legend.svg", Format::Svg, b"<svg"),
+            ("legend.PDF", Format::Pdf, b"%PDF"),
         ] {
             let to = directory.join(name);
-            export(&loaded, 1, &to, &mut text).unwrap();
+            let written = export(&loaded, 1, &to, &kind(format), &mut text).unwrap();
+            assert_eq!(written, std::slice::from_ref(&to));
             assert!(std::fs::read(&to).unwrap().starts_with(start), "{name}");
         }
-        // A name that says no kind of picture is refused, and so are a
-        // canvas that is not there and the document's own name.
-        assert!(export(&loaded, 0, &directory.join("legend"), &mut text).is_err());
-        assert!(export(&loaded, 0, &directory.join("legend.txt"), &mut text).is_err());
-        assert!(export(&loaded, 9, &directory.join("ninth.png"), &mut text).is_err());
+        // A canvas that is not there is refused, and so is the document's
+        // own name.
+        assert!(
+            export(
+                &loaded,
+                9,
+                &directory.join("ninth.png"),
+                &Exporting::default(),
+                &mut text
+            )
+            .is_err()
+        );
         assert!(!directory.join("ninth.png").exists());
         let copy = directory.join("copy.graffle");
         std::fs::copy(repository_document("features/flow.graffle"), &copy).unwrap();
         let copied = read(&copy).unwrap();
         let before = std::fs::read(&copy).unwrap();
-        assert!(export(&copied, 0, &copy, &mut text).is_err());
+        assert!(export(&copied, 0, &copy, &Exporting::default(), &mut text).is_err());
         assert_eq!(std::fs::read(&copy).unwrap(), before);
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_whole_document_is_exported_as_pages_or_as_files_in_a_folder() {
+        let loaded = flow();
+        let mut text = ShapeText::with_system_fonts();
+        let directory =
+            std::env::temp_dir().join(format!("diagrand-app-export-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let whole = |format: Format, paged: bool| Exporting {
+            format,
+            whole: true,
+            paged,
+            ..Exporting::default()
+        };
+
+        // As PDF, one file with a page to each canvas: longer than either
+        // canvas alone, and the same whichever canvas is showing.
+        let alone = directory.join("alone.pdf");
+        let one = Exporting {
+            format: Format::Pdf,
+            ..Exporting::default()
+        };
+        export(&loaded, 0, &alone, &one, &mut text).unwrap();
+        let paged = directory.join("paged.pdf");
+        let written = export(&loaded, 1, &paged, &whole(Format::Pdf, true), &mut text).unwrap();
+        assert_eq!(written, std::slice::from_ref(&paged));
+        let pages = std::fs::read(&paged).unwrap();
+        assert!(pages.starts_with(b"%PDF"));
+        assert!(pages.len() > std::fs::read(&alone).unwrap().len());
+        assert!(!whole(Format::Pdf, true).makes_folder(2));
+
+        // Otherwise a folder, made for them, with a file to each canvas
+        // named for it.
+        let names = file_names(&loaded.document, "png");
+        assert_eq!(names.len(), 2);
+        assert_ne!(names[0], names[1]);
+        for (format, paged, start) in [
+            (Format::Png, true, &b"\x89PNG"[..]),
+            (Format::Pdf, false, b"%PDF"),
+        ] {
+            let how = whole(format, paged);
+            assert!(how.makes_folder(2));
+            assert!(!how.makes_folder(1), "one canvas needs no folder");
+            let folder = directory.join(format!("all-{}", format.extension()));
+            let written = export(&loaded, 0, &folder, &how, &mut text).unwrap();
+            let expected: Vec<_> = file_names(&loaded.document, format.extension())
+                .into_iter()
+                .map(|name| folder.join(name))
+                .collect();
+            assert_eq!(written, expected);
+            for file in &written {
+                assert!(std::fs::read(file).unwrap().starts_with(start), "{file:?}");
+            }
+        }
+        // Where a file has the folder's name, nothing is written and the
+        // file is as it was.
+        let before = std::fs::read(&alone).unwrap();
+        assert!(export(&loaded, 0, &alone, &whole(Format::Png, true), &mut text).is_err());
+        assert_eq!(std::fs::read(&alone).unwrap(), before);
+
+        // The size the sheet shows is the size of the file there would be.
+        let shown = preview(&loaded, 0, &whole(Format::Pdf, true), &mut text).unwrap();
+        assert_eq!(shown.bytes, Some(pages.len() as u64));
+        let shown = preview(&loaded, 0, &one, &mut text).unwrap();
+        assert_eq!(shown.bytes, Some(before.len() as u64));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn the_files_of_canvases_have_names_a_folder_can_hold() {
+        let mut document = Document::new();
+        document.canvases.clear();
+        let first = flow().document.canvases[0].clone();
+        for name in ["a/b: c", "", "A-b- c", "..hidden", "a/b: c"] {
+            let mut canvas = Canvas::clone(&first);
+            canvas.name = name.to_owned();
+            document.canvases.push(Arc::new(canvas));
+        }
+        let names = file_names(&document, "svg");
+        assert_eq!(names[0], "a-b- c.svg");
+        assert_eq!(names[1], "Canvas 2.svg");
+        // Told apart whether or not the file system minds capitals.
+        assert_eq!(names[2], "A-b- c 3.svg");
+        assert_eq!(names[3], "hidden.svg");
+        assert_eq!(names[4], "a-b- c 5.svg");
+
+        assert_eq!(
+            ending_in("/tmp/my.diagram".into(), "png"),
+            Path::new("/tmp/my.diagram.png")
+        );
+        assert_eq!(
+            ending_in("/tmp/a.PNG".into(), "png"),
+            Path::new("/tmp/a.PNG")
+        );
+        assert_eq!(ending_in("/tmp/a".into(), "pdf"), Path::new("/tmp/a.pdf"));
+        assert_eq!(Format::of(Path::new("a.SVG")), Some(Format::Svg));
+        assert_eq!(Format::of(Path::new("a.txt")), None);
+        assert_eq!(size_text(812), "812 bytes");
+        assert_eq!(size_text(40_640), "40.6 kB");
+        assert_eq!(size_text(3_250_000), "3.2 MB");
     }
 
     #[test]
@@ -727,6 +1102,7 @@ mod tests {
                 document,
                 canvas: 0,
                 to: "/no/such/folder/picture.png".into(),
+                how: Exporting::default(),
             },
             &text,
         );

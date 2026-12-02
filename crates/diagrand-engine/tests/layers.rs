@@ -282,3 +282,81 @@ fn canvases_are_added_and_taken_away() {
     assert!(session.undo() && session.undo());
     assert_eq!(session.document().canvases.len(), 3);
 }
+
+#[test]
+fn a_canvas_is_sized_and_its_grid_set() {
+    use diagrand_engine::session::CanvasSetting;
+    use diagrand_model::CanvasSizing;
+
+    let mut session = session();
+    let set = |session: &mut Session, canvas: usize, to: CanvasSetting| {
+        session.apply(&Command::SetCanvas { canvas, to })
+    };
+    // The first canvas is 800 by 600, and fixed.
+    assert_eq!(canvas(&session).sizing, CanvasSizing::Fixed);
+    let report = set(&mut session, 0, CanvasSetting::Width(1000.0)).unwrap();
+    assert_eq!(report.changes[0].property, "canvas.width");
+    assert_eq!(report.changes[0].before.as_deref(), Some("800"));
+    assert_eq!(report.changes[0].after.as_deref(), Some("1000"));
+    let size = canvas(&session).size.unwrap();
+    assert_eq!((size.width, size.height), (1000.0, 600.0));
+    // The same again is no change, and no step.
+    assert!(
+        set(&mut session, 0, CanvasSetting::Width(1000.0))
+            .unwrap()
+            .changes
+            .is_empty()
+    );
+    set(
+        &mut session,
+        0,
+        CanvasSetting::Sizing(CanvasSizing::Infinite),
+    )
+    .unwrap();
+    assert_eq!(canvas(&session).sizing, CanvasSizing::Infinite);
+    assert!(session.undo() && session.undo());
+    let size = canvas(&session).size.unwrap();
+    assert_eq!(
+        (size.width, canvas(&session).sizing),
+        (800.0, CanvasSizing::Fixed)
+    );
+
+    // The second canvas grows to hold what is on it. Made fixed, it is
+    // given a size that holds it; given a height, it is fixed.
+    let second = |session: &Session| session.document().canvases[1].clone();
+    assert_eq!(second(&session).sizing, CanvasSizing::Flexible);
+    set(&mut session, 1, CanvasSetting::Height(500.0)).unwrap();
+    assert_eq!(second(&session).sizing, CanvasSizing::Fixed);
+    assert_eq!(second(&session).size.map(|size| size.height), Some(500.0));
+
+    // Its grid.
+    let grid = canvas(&session).grid.clone();
+    set(&mut session, 0, CanvasSetting::GridSpacing(25.0)).unwrap();
+    set(&mut session, 0, CanvasSetting::GridSnaps(!grid.snaps)).unwrap();
+    set(&mut session, 0, CanvasSetting::GridShows(!grid.visible)).unwrap();
+    let now = &canvas(&session).grid;
+    assert_eq!(now.spacing, Some(25.0));
+    assert_eq!((now.snaps, now.visible), (!grid.snaps, !grid.visible));
+
+    // What makes no sense is refused, and nothing changes.
+    for to in [
+        CanvasSetting::Width(0.0),
+        CanvasSetting::Height(f64::NAN),
+        CanvasSetting::GridSpacing(0.2),
+        CanvasSetting::GridSpacing(f64::INFINITY),
+    ] {
+        assert!(set(&mut session, 0, to).is_err(), "{to:?}");
+    }
+    assert!(set(&mut session, 9, CanvasSetting::GridSnaps(true)).is_err());
+    assert_eq!(canvas(&session).grid.spacing, Some(25.0));
+
+    // And it is written: the file says what the canvas now is.
+    let (_, file) = (
+        0,
+        read_graffle_file(repository_document("features/flow.graffle")).unwrap(),
+    );
+    let written = file_for(&file, session.document());
+    let again = Document::from_plist(&written.data).unwrap().document;
+    assert_eq!(again.canvases[0].grid.spacing, Some(25.0));
+    assert_eq!(again.canvases[1].sizing, CanvasSizing::Fixed);
+}

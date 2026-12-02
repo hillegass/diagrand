@@ -232,7 +232,60 @@ pub fn paint(list: &DisplayList, scale: f64) -> Result<Picture, RasterError> {
 
 /// Paints a picture and writes it as a PNG file.
 pub fn to_png(list: &DisplayList, scale: f64) -> Result<Vec<u8>, RasterError> {
-    paint(list, scale)?.into_png()
+    // A point is a seventy-second of an inch, so a picture of so many
+    // pixels to the point has seventy-two times that to the inch, and
+    // says so: a program that opens it then knows how large it is meant
+    // to be, and not only how many pixels it has.
+    Ok(with_resolution(
+        paint(list, scale)?.into_png()?,
+        scale * 72.0,
+    ))
+}
+
+/// The check that ends every part of a PNG file: CRC-32, as zlib has it.
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            let low = crc & 1;
+            crc >>= 1;
+            if low == 1 {
+                crc ^= 0xEDB8_8320;
+            }
+        }
+    }
+    !crc
+}
+
+/// A PNG file with its resolution written into it, in pixels per inch:
+/// the `pHYs` part, which goes after the header. A file that is not a PNG
+/// with its header first, or a resolution that is no number, is given
+/// back as it came.
+pub fn with_resolution(mut png: Vec<u8>, pixels_per_inch: f64) -> Vec<u8> {
+    // The signature, then the header: its length, its name, thirteen
+    // bytes and its check.
+    const HEADER_ENDS: usize = 8 + 4 + 4 + 13 + 4;
+    let is_png = png.len() >= HEADER_ENDS && png[12..16] == *b"IHDR";
+    if !is_png || !pixels_per_inch.is_finite() || pixels_per_inch <= 0.0 {
+        return png;
+    }
+    // The file counts in pixels to the metre.
+    let per_metre = (pixels_per_inch / 0.0254)
+        .round()
+        .clamp(1.0, f64::from(u32::MAX)) as u32;
+    let mut part = Vec::with_capacity(21);
+    part.extend_from_slice(b"pHYs");
+    part.extend_from_slice(&per_metre.to_be_bytes());
+    part.extend_from_slice(&per_metre.to_be_bytes());
+    // The unit is the metre.
+    part.push(1);
+    let check = crc32(&part);
+    let mut whole = 9_u32.to_be_bytes().to_vec();
+    whole.extend_from_slice(&part);
+    whole.extend_from_slice(&check.to_be_bytes());
+    png.splice(HEADER_ENDS..HEADER_ENDS, whole);
+    png
 }
 
 fn color_of(color: Rgba) -> AlphaColor<Srgb> {
@@ -262,5 +315,42 @@ fn set_paint(context: &mut RenderContext, brush: &Brush) {
                 .with_stops(stops_of(stops).as_slice());
             context.set_paint(gradient);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Bitmap;
+
+    #[test]
+    fn a_png_says_how_many_pixels_it_has_to_the_inch() {
+        // The check of the part that ends every PNG is well known.
+        assert_eq!(crc32(b"IEND"), 0xAE42_6082);
+        let list = DisplayList {
+            area: kurbo::Rect::new(0.0, 0.0, 10.0, 5.0),
+            items: Vec::new(),
+            omissions: crate::Omissions::default(),
+        };
+        let png = to_png(&list, 2.0).unwrap();
+        // After the header: a part nine bytes long, named pHYs, holding
+        // 144 pixels to the inch each way as pixels to the metre.
+        assert_eq!(png[33..37], 9_u32.to_be_bytes());
+        assert_eq!(&png[37..41], b"pHYs");
+        let across = u32::from_be_bytes(png[41..45].try_into().unwrap());
+        let down = u32::from_be_bytes(png[45..49].try_into().unwrap());
+        assert_eq!((across, down, png[49]), (5669, 5669, 1));
+        assert_eq!(
+            u32::from_be_bytes(png[50..54].try_into().unwrap()),
+            crc32(&png[37..50])
+        );
+        // It is still a picture, of twice as many pixels as points.
+        let read = Bitmap::decode(&png).unwrap();
+        assert_eq!((read.width, read.height), (20, 10));
+        // What is not a PNG, and a resolution that is none, are let be.
+        assert_eq!(with_resolution(b"not a png".to_vec(), 144.0), b"not a png");
+        let plain = paint(&list, 1.0).unwrap().into_png().unwrap();
+        assert_eq!(with_resolution(plain.clone(), f64::NAN), plain);
+        assert_eq!(with_resolution(plain.clone(), 72.0).len(), plain.len() + 21);
     }
 }

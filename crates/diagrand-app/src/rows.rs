@@ -101,11 +101,18 @@ where
     .colors(TooltipColors::LIGHT)
 }
 
-/// A row of a list that can be chosen: flat, and when it is the one
-/// chosen, on a band of grey.
-pub(crate) fn list_row<T, F>(text: T, chosen: bool, callback: F) -> impl WidgetView<App> + use<T, F>
+/// A row of a list that can be chosen: flat, its words at the left, and
+/// when it is the one chosen, on a band of grey. `mark` is a small
+/// picture before the words, if the row has one; `strong` has the words
+/// in bold.
+pub(crate) fn tree_row<F>(
+    mark: Option<&std::sync::Arc<Glyph>>,
+    text: String,
+    chosen: bool,
+    strong: bool,
+    callback: F,
+) -> impl WidgetView<App> + use<F>
 where
-    T: Into<ArcStr>,
     F: Fn(&mut App) + Send + Sync + 'static,
 {
     let behind = if chosen {
@@ -113,33 +120,81 @@ where
     } else {
         colors::PANEL
     };
-    xilem::view::button(label(text), callback)
-        .background_color(behind)
-        .border_color(xilem::Color::TRANSPARENT)
+    let words = if strong { heading(&text) } else { label(text) };
+    xilem::view::button(
+        flex_row((
+            mark.map(|mark| icon(mark.clone(), colors::DIM, "").side(11.0)),
+            words,
+            xilem::view::FlexSpacer::Flex(1.0),
+        ))
+        .gap(Length::const_px(4.0)),
+        callback,
+    )
+    .background_color(behind)
+    .border_color(xilem::Color::TRANSPARENT)
+    .padding(Length::const_px(3.0))
 }
 
-/// A part of a panel, with a line above it to part it from the last: a
-/// title, usually, and the rows that go under it.
-pub(crate) fn section<Seq>(rows: Seq) -> impl WidgetView<App> + use<Seq>
+/// A small picture that is pressed to switch something on or off: dark
+/// when it is on and pale when it is off, with no edge round it. `says`
+/// is what pressing it will do.
+pub(crate) fn icon_toggle<F>(
+    glyph: &std::sync::Arc<Glyph>,
+    says: &str,
+    on: bool,
+    callback: F,
+) -> impl WidgetView<App> + use<F>
+where
+    F: Fn(&mut App) + Send + Sync + 'static,
+{
+    let ink = if on { colors::TEXT } else { colors::DIM };
+    tooltip(
+        xilem::view::button(icon(glyph.clone(), ink, says).side(15.0), callback)
+            .background_color(colors::PANEL)
+            .border_color(xilem::Color::TRANSPARENT)
+            .padding(Length::const_px(1.0)),
+        says,
+    )
+    .colors(TooltipColors::LIGHT)
+}
+
+/// A part of a panel that folds: a line to part it from the last, its
+/// title with a mark that says whether it is open, and under that its
+/// rows when it is. Pressing the title folds it away or opens it again
+/// ([`Command::Fold`]); which are folded is the window's to remember.
+pub(crate) fn folding<Seq>(
+    win: &Win,
+    title: &'static str,
+    rows: Seq,
+) -> impl WidgetView<App> + use<Seq>
 where
     Seq: FlexSequence<App, ()>,
 {
-    flex_col((edge_across(), group(rows)))
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .gap(Length::const_px(BETWEEN / 2.0))
-}
-
-/// A row that begins with the title of its part of the panel, in bold,
-/// and gives what follows the rest of the row.
-pub(crate) fn titled<V>(title: &str, control: V) -> impl WidgetView<App> + use<V>
-where
-    V: WidgetView<App>,
-{
-    flex_row((
-        sized_box(heading(title)).fixed_width(Length::const_px(NAMED)),
-        control.flex(1.0),
+    let id = win.id;
+    let folded = win.folded.contains(title);
+    let mark: &std::sync::Arc<Glyph> = if folded {
+        &icons::FOLDED
+    } else {
+        &icons::UNFOLDED
+    };
+    let head = xilem::view::button(
+        flex_row((
+            icon(mark.clone(), colors::DIM, "").side(12.0),
+            heading(title),
+        ))
+        .gap(Length::const_px(3.0)),
+        move |app: &mut App| app.run(id, Command::Fold(title)),
+    )
+    .background_color(colors::PANEL)
+    .border_color(xilem::Color::TRANSPARENT)
+    .padding(Length::const_px(1.0));
+    flex_col((
+        edge_across(),
+        flex_row((head, xilem::view::FlexSpacer::Flex(1.0))),
+        (!folded).then(|| group(rows)),
     ))
-    .gap(Length::const_px(GAP))
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .gap(Length::const_px(BETWEEN / 2.0))
 }
 
 /// A line across, a pixel thick, between two parts of the window.

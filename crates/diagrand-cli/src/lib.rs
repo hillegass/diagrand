@@ -480,6 +480,9 @@ struct RenderArgs {
     /// Draw layers that are switched off as well.
     #[arg(long)]
     hidden_layers: bool,
+    /// Leave out layers marked as not to be printed.
+    #[arg(long)]
+    printing_only: bool,
 }
 
 /// What `check` is told.
@@ -575,6 +578,10 @@ pub(crate) enum LayerAction {
     Hide,
     Lock,
     Unlock,
+    /// Have the layer left in when the canvas is printed or exported.
+    Print,
+    /// Have it left out then, though it shows on the screen.
+    NoPrint,
     Activate,
     Move,
 }
@@ -583,7 +590,8 @@ pub(crate) enum LayerAction {
 #[derive(clap::Args)]
 struct LayerArgs {
     file: PathBuf,
-    /// What to do: add, delete, rename, show, hide, lock, unlock, activate or move.
+    /// What to do: add, delete, rename, show, hide, lock, unlock, print, no-print,
+    /// activate or move.
     action: LayerAction,
     /// The layer, by number (1 is in front) or by name; for rename, the new name after
     /// it; for add, the new layer's name, if it is to have one.
@@ -1249,6 +1257,7 @@ pub fn run(
                 scale: told.scale,
                 transparent: told.transparent,
                 hidden_layers: told.hidden_layers,
+                printing_only: told.printing_only,
             },
             &mut listing,
         ),

@@ -86,6 +86,12 @@ impl App {
     /// Does in a window what a menu, a key or a button asked. A window that
     /// has gone is asked nothing.
     pub(crate) fn run(&mut self, id: WindowId, command: Command) {
+        // A window with its export sheet up does nothing else until the
+        // sheet is put away; ending the program is still the program's.
+        let sheet_up = self.win(id).is_some_and(|win| win.exporting.is_some());
+        if sheet_up && !matches!(command, Command::Exporting(_) | Command::Quit) {
+            return;
+        }
         match command {
             Command::Quit => self.quit(),
             Command::New => {

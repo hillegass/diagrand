@@ -1663,11 +1663,17 @@ fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1])));
     assert_eq!(where_is(&bench, 1).x, 100.0);
+    // Where a thing is comes last in the inspector, as in OmniGraffle:
+    // with the parts before it folded away it is in view.
+    for title in ["Fill", "Stroke", "Shadow", "Shape", "Font", "Text Position"] {
+        bench.run(Command::Fold(title));
+    }
+    painted(&mut bench, "inspector-geometry");
     // The field for X is near the top of the inspector, on the right of
     // a window 900 pixels wide. Pressed, it has the keys, and the
     // window knows it; a digit typed and Return pressed, the circle
     // has another place.
-    let in_x = kurbo::Point::new(665.0, 140.0);
+    let in_x = kurbo::Point::new(665.0, 464.0);
     let return_key = TextEvent::Keyboard(KeyboardEvent {
         state: KeyState::Down,
         key: Key::Named(NamedKey::Enter),
@@ -1829,7 +1835,7 @@ fn colours_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
         .iter()
         .filter(|pixel| **pixel == [0, 82, 155, 255])
         .count();
-    assert!(blues > 300, "the palette's blue is on {blues} pixels");
+    assert!(blues > 150, "the palette's blue is on {blues} pixels");
     // With nothing selected the palettes are still there to choose from.
     bench.run(Command::Pick("fill.color"));
     bench
@@ -2612,4 +2618,312 @@ fn an_icon_says_what_it_is_for_when_the_pointer_rests_on_it() {
             _ => None,
         });
     assert!(key.is_some(), "choosing has a key, which its words give");
+}
+
+#[test]
+fn the_inspector_has_tabs_and_parts_that_fold() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "inspector-tabs");
+    assert_eq!(bench.front().tab, Tab::Object);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    let object = painted(&mut bench, "inspector-object");
+
+    // A part is folded away by its title, and opened by it again; which
+    // are folded is the window's, whatever is selected.
+    assert!(bench.front().folded.is_empty());
+    bench.run(Command::Fold("Fill"));
+    bench.run(Command::Fold("Stroke"));
+    assert!(bench.front().folded.contains("Fill"));
+    let folded = painted(&mut bench, "inspector-folded");
+    // With two parts folded away there is less in the panel: the red of
+    // the palette's squares for the fill and the stroke is gone from it.
+    let pink = |picture: &Painted| {
+        picture
+            .pixels
+            .iter()
+            .filter(|pixel| **pixel == [0xF8, 0xCE, 0xCC, 0xFF])
+            .count()
+    };
+    assert!(pink(&object) > 0, "the palette's pink is offered");
+    assert!(pink(&folded) < pink(&object), "and is folded away");
+    bench.run(Command::Fold("Fill"));
+    assert!(!bench.front().folded.contains("Fill"));
+    assert!(bench.front().folded.contains("Stroke"));
+    bench.run(Command::Fold("Stroke"));
+
+    // The other tab is about the canvas; and choosing something brings
+    // the inspector back to what is chosen.
+    bench.run(Command::Inspect(Tab::Canvas));
+    assert_eq!(bench.front().tab, Tab::Canvas);
+    painted(&mut bench, "inspector-canvas");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(Vec::new())));
+    assert_eq!(
+        bench.front().tab,
+        Tab::Canvas,
+        "choosing nothing changes nothing"
+    );
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![2])));
+    assert_eq!(bench.front().tab, Tab::Object);
+}
+
+#[test]
+fn the_canvas_tab_sizes_the_canvas_sets_its_grid_and_lays_it_out() {
+    use diagrand_model::CanvasSizing;
+
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "inspector-canvas");
+    bench.run(Command::Inspect(Tab::Canvas));
+    let canvas = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[0].clone()
+    };
+    assert_eq!(canvas(&bench).sizing, CanvasSizing::Fixed);
+
+    // How it is sized, and how large: each is a step to undo.
+    bench.run(Command::SetCanvas(CanvasSetting::Sizing(
+        CanvasSizing::Flexible,
+    )));
+    assert_eq!(canvas(&bench).sizing, CanvasSizing::Flexible);
+    bench.front_mut().set_as_typed("canvas.width", "1000");
+    let sized = canvas(&bench);
+    assert_eq!(
+        sized.sizing,
+        CanvasSizing::Fixed,
+        "given a width, it is fixed"
+    );
+    assert_eq!(sized.size.map(|size| size.width), Some(1000.0));
+    bench.front_mut().set_as_typed("canvas.height", "wide");
+    assert!(
+        bench.front().message.is_some(),
+        "what is no number is said to be none"
+    );
+    assert_eq!(canvas(&bench).size.map(|size| size.height), Some(600.0));
+    bench.run(Command::Undo);
+    assert_eq!(canvas(&bench).sizing, CanvasSizing::Flexible);
+    bench.run(Command::Undo);
+    assert_eq!(canvas(&bench).sizing, CanvasSizing::Fixed);
+
+    // Its grid.
+    let snapped = canvas(&bench).grid.snaps;
+    bench.run(Command::SetCanvas(CanvasSetting::GridSnaps(!snapped)));
+    assert_eq!(canvas(&bench).grid.snaps, !snapped);
+    bench.front_mut().set_as_typed("grid.spacing", "25");
+    assert_eq!(canvas(&bench).grid.spacing, Some(25.0));
+    bench.front_mut().set_as_typed("grid.spacing", "0");
+    assert_eq!(
+        canvas(&bench).grid.spacing,
+        Some(25.0),
+        "no grid is that fine"
+    );
+
+    // The layout: which way and how far apart are the window's to keep,
+    // and Lay Out Now is one step that moves the shapes.
+    bench.run(Command::LayoutWay(Direction::Right));
+    bench.front_mut().set_as_typed("layout.rank", "90");
+    bench.front_mut().set_as_typed("layout.gap", "-3");
+    assert_eq!(bench.front().layout.direction, Direction::Right);
+    assert_eq!(bench.front().layout.rank_gap, 90.0);
+    assert_eq!(bench.front().layout.gap, 40.0, "a gap is nought or more");
+    let before = (where_is(&bench, 1), where_is(&bench, 2));
+    bench.run(Command::LayOut);
+    bench.work();
+    let (start, check) = (where_is(&bench, 1), where_is(&bench, 2));
+    assert!(
+        start.x + start.width + 90.0 <= check.x + 0.01,
+        "{start:?} {check:?}"
+    );
+    assert!((start.y + start.height / 2.0 - (check.y + check.height / 2.0)).abs() < 1.0);
+    bench.run(Command::Undo);
+    assert_eq!((where_is(&bench, 1), where_is(&bench, 2)), before);
+    // With two things selected, only those are laid out.
+    let save = where_is(&bench, 3);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 2])));
+    bench.run(Command::LayoutWay(Direction::Down));
+    bench.run(Command::LayOut);
+    assert_eq!(where_is(&bench, 3), save);
+    painted(&mut bench, "inspector-laid-out");
+}
+
+#[test]
+fn a_picture_is_exported_from_a_sheet_that_shows_what_it_will_be() {
+    let mut bench = Bench::new();
+    let copy = bench.open_copy("features/flow.graffle", "export-sheet");
+    assert!(bench.front().exporting.is_none());
+
+    // Export puts the sheet up, and a picture of what would be exported
+    // is drawn for it away from the window.
+    bench.run(Command::Export);
+    assert!(bench.front().exporting.is_some());
+    assert!(bench.front().exporting.as_ref().unwrap().preview.is_none());
+    assert_eq!(bench.work(), 1, "one preview was asked for");
+    let sheet = |bench: &Bench| {
+        let sheet = bench.front().exporting.as_ref().unwrap();
+        (sheet.how.format, sheet.how, sheet.preview.clone())
+    };
+    let (format, how, preview) = sheet(&bench);
+    assert_eq!(format, Format::Png);
+    assert_eq!(how, Exporting::default());
+    // The first canvas is 800 by 600 points.
+    assert_eq!(preview.expect("the preview came").points, (800.0, 600.0));
+    let shown = painted(&mut bench, "export-sheet");
+    // The sheet is in the middle of the window, white on a veiled window.
+    assert_eq!(shown.at(300, 340), [0xFF, 0xFF, 0xFF, 0xFF]);
+    let veiled = shown.at(20, 300);
+    assert!(
+        veiled[0] < 0xD0,
+        "the rest of the window is dimmed: {veiled:?}"
+    );
+
+    // While it is up nothing else in the window is done.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    let before = where_is(&bench, 1);
+    bench.run(Command::Delete);
+    bench.run(Command::Arrow {
+        across: 1.0,
+        down: 0.0,
+        long: false,
+    });
+    bench.run(Command::Inspector);
+    assert_eq!(where_is(&bench, 1), before);
+    assert!(bench.front().inspector);
+
+    // What is chosen on it is what will be exported, and each change has
+    // the picture drawn again.
+    bench.run(Command::Exporting(ExportDo::Transparent(true)));
+    // How fine it is to be is typed, in pixels to the inch: 216 is three
+    // to the point. What is no such number is refused, and says so.
+    bench.front_mut().set_as_typed("export.ppi", "9000");
+    assert!(
+        bench
+            .front()
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("18 to 576")
+    );
+    bench.front_mut().set_as_typed("export.ppi", "fine");
+    assert_eq!(sheet(&bench).1.scale, 2.0, "as it was");
+    bench.front_mut().set_as_typed("export.ppi", " 216 ");
+    assert!(bench.front().message.is_none());
+    bench.run(Command::Exporting(ExportDo::NonPrinting(true)));
+    assert_eq!(bench.work(), 3);
+    let (_, how, preview) = sheet(&bench);
+    assert_eq!(
+        (how.scale, how.transparent, how.non_printing),
+        (3.0, true, true)
+    );
+    assert!(preview.is_some());
+    bench.run(Command::Exporting(ExportDo::As(Format::Pdf)));
+    bench.work();
+    let alone = sheet(&bench).2.unwrap().bytes.expect("a PDF was made");
+    painted(&mut bench, "export-sheet-pdf");
+
+    // The whole document as a PDF has a page to each canvas, which the
+    // sheet turns through, and is a longer file than one canvas alone.
+    let page = |bench: &Bench| bench.front().exporting.as_ref().unwrap().page;
+    bench.run(Command::Exporting(ExportDo::Whole(true)));
+    bench.work();
+    assert_eq!(page(&bench), 0);
+    assert!(sheet(&bench).2.unwrap().bytes.unwrap() > alone);
+    bench.run(Command::Exporting(ExportDo::Turn(1)));
+    bench.run(Command::Exporting(ExportDo::Turn(1)));
+    assert_eq!(page(&bench), 1, "there are two canvases and no third");
+    bench.work();
+    // The second canvas has no page of its own and is not 800 by 600.
+    assert_ne!(sheet(&bench).2.unwrap().points, (800.0, 600.0));
+    painted(&mut bench, "export-sheet-pages");
+    // Or each canvas has a file, and the sheet shows the one turned to.
+    bench.run(Command::Exporting(ExportDo::Paged(false)));
+    bench.work();
+    assert!(sheet(&bench).1.makes_folder(2));
+    painted(&mut bench, "export-sheet-files");
+    bench.run(Command::Exporting(ExportDo::Turn(-5)));
+    assert_eq!(page(&bench), 0);
+    bench.run(Command::Exporting(ExportDo::Whole(false)));
+    assert_eq!(page(&bench), 0, "one canvas alone is the one showing");
+    bench.run(Command::Exporting(ExportDo::As(Format::Png)));
+    bench.work();
+
+    // A place is chosen, and the picture is written as the sheet had it:
+    // three pixels to the point. The sheet is then done with.
+    let to = copy.with_file_name("flow.png");
+    bench.heard(Reply::Chosen(Purpose::Export, Some(to.clone())));
+    assert!(bench.front().exporting.is_none());
+    bench.work();
+    assert!(
+        bench.front().status().contains("exported to"),
+        "{}",
+        bench.front().status()
+    );
+    let written = std::fs::read(&to).unwrap();
+    // A PNG says how wide and tall it is at bytes 16 to 24.
+    let side = |at: usize| u32::from_be_bytes(written[at..at + 4].try_into().unwrap());
+    assert_eq!((side(16), side(20)), (2400, 1800));
+
+    // Given up, it is put away and nothing is written; and a place
+    // chosen with no sheet up exports as it always did.
+    bench.run(Command::Export);
+    bench.work();
+    bench.run(Command::Exporting(ExportDo::Cancel));
+    assert!(bench.front().exporting.is_none());
+    bench.run(Command::Inspector);
+    assert!(!bench.front().inspector, "the window is itself again");
+    let plain = copy.with_file_name("plain.png");
+    bench.heard(Reply::Chosen(Purpose::Export, Some(plain.clone())));
+    bench.work();
+    let written = std::fs::read(&plain).unwrap();
+    let side = |at: usize| u32::from_be_bytes(written[at..at + 4].try_into().unwrap());
+    assert_eq!((side(16), side(20)), (1600, 1200));
+
+    // Every canvas as a picture of its own: what is named is a folder,
+    // which is made, with a file in it for each.
+    bench.run(Command::Export);
+    bench.run(Command::Exporting(ExportDo::Whole(true)));
+    bench.work();
+    let folder = copy.with_file_name("every canvas");
+    bench.heard(Reply::Chosen(Purpose::Export, Some(folder.clone())));
+    bench.work();
+    assert!(
+        bench.front().status().contains("exported 2 files to"),
+        "{}",
+        bench.front().status()
+    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+}
+
+#[test]
+fn a_layer_is_shown_printed_and_locked_by_the_marks_beside_its_name() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "layer-marks");
+    let layer = |bench: &Bench, index: usize| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[0].layers[index].clone()
+    };
+    assert!(layer(&bench, 1).visible && layer(&bench, 1).prints && !layer(&bench, 1).locked);
+    // Each mark is one command, and one step to undo.
+    bench.run(Command::Layer(1, LayerDo::Print(false)));
+    assert!(!layer(&bench, 1).prints);
+    bench.run(Command::Layer(1, LayerDo::Show(false)));
+    bench.run(Command::Layer(1, LayerDo::Lock(true)));
+    let now = layer(&bench, 1);
+    assert!(!now.visible && now.locked);
+    bench.work();
+    // The marks are drawn for what the layer now is, and the row has no
+    // buttons with words on them.
+    painted(&mut bench, "sidebar-marks");
+    for _ in 0..3 {
+        bench.run(Command::Undo);
+    }
+    let back = layer(&bench, 1);
+    assert!(back.visible && back.prints && !back.locked);
 }

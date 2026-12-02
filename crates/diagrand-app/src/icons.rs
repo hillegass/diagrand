@@ -160,6 +160,110 @@ glyph!(
         .stroke("M5 12h14")
 );
 
+glyph!(
+    /// What is selected: a thing with a handle at each corner.
+    OBJECT,
+    Glyph::new(24.0)
+        .stroke("M7 7h10v10H7z")
+        .fill("M3.5 3.5h5v5h-5zM15.5 3.5h5v5h-5zM3.5 15.5h5v5h-5zM15.5 15.5h5v5h-5z")
+);
+
+glyph!(
+    /// The canvas: a sheet with a band along its top and down its side.
+    CANVAS,
+    Glyph::new(24.0)
+        .stroke(&frame(3.0, 3.0, 21.0, 21.0))
+        .stroke("M3 9h18")
+        .stroke("M9 9v12")
+);
+
+glyph!(
+    /// Back to the one before: a mark pointing the other way.
+    PREVIOUS,
+    Glyph::new(24.0).weight(2.5).stroke("M15 5l-7 7l7 7")
+);
+
+glyph!(
+    /// A part of a panel that is folded away, and on to the next of
+    /// several: a mark pointing along.
+    FOLDED,
+    Glyph::new(24.0).weight(2.5).stroke("M9 5l7 7l-7 7")
+);
+
+glyph!(
+    /// A part of a panel that is open: a mark pointing down.
+    UNFOLDED,
+    Glyph::new(24.0).weight(2.5).stroke("M5 9l7 7l7-7")
+);
+
+glyph!(
+    /// What is on a layer shows: an eye.
+    EYE,
+    Glyph::new(24.0)
+        .stroke("M2.5 12c2.2-4.2 5.6-6.5 9.5-6.5s7.3 2.3 9.5 6.5c-2.2 4.2-5.6 6.5-9.5 6.5s-7.3-2.3-9.5-6.5z")
+        .stroke(&ring(12.0, 12.0, 3.0))
+);
+
+glyph!(
+    /// What is on a layer is hidden: an eye struck through.
+    EYE_OFF,
+    Glyph::new(24.0)
+        .stroke("M2.5 12c2.2-4.2 5.6-6.5 9.5-6.5s7.3 2.3 9.5 6.5c-2.2 4.2-5.6 6.5-9.5 6.5s-7.3-2.3-9.5-6.5z")
+        .stroke("M4 3.5l16 17")
+);
+
+glyph!(
+    /// A layer is locked: a padlock, shut.
+    LOCK,
+    Glyph::new(24.0)
+        .fill(&frame(5.0, 11.0, 19.0, 21.0))
+        .stroke("M8 11V8a4 4 0 0 1 8 0v3")
+);
+
+glyph!(
+    /// A layer can be changed: a padlock, open.
+    UNLOCK,
+    Glyph::new(24.0)
+        .stroke(&frame(5.0, 11.0, 19.0, 21.0))
+        .stroke("M8 11V8a4 4 0 0 1 7.6-1.7")
+);
+
+glyph!(
+    /// A layer is printed: a printer.
+    PRINT,
+    Glyph::new(24.0)
+        .stroke("M7 9V4h10v5")
+        .stroke("M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2")
+        .stroke("M7 14h10v6H7z")
+);
+
+glyph!(
+    /// A layer is left out of what is printed: a printer struck through.
+    PRINT_OFF,
+    Glyph::new(24.0)
+        .stroke("M7 9V4h10v5")
+        .stroke("M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2")
+        .stroke("M7 14h10v6H7z")
+        .stroke("M4 3.5l16 17")
+);
+
+glyph!(
+    /// The layer new things go on: a pencil.
+    PENCIL,
+    Glyph::new(24.0)
+        .stroke("M4 20l1-4.5L16.3 4.2a1.8 1.8 0 0 1 2.5 0l1 1a1.8 1.8 0 0 1 0 2.5L8.5 19z")
+        .stroke("M14.3 6.2l3.5 3.5")
+);
+
+glyph!(
+    /// Move what is selected onto a layer: an arrow into a tray.
+    MOVE_IN,
+    Glyph::new(24.0)
+        .stroke("M12 3v10")
+        .stroke("M8 9.5l4 4l4-4")
+        .stroke("M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4")
+);
+
 /// Every icon, by name: for the picture that shows them all.
 #[cfg(test)]
 pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
@@ -177,5 +281,18 @@ pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
         ("zoom in", ZOOM_IN.clone()),
         ("actual", ACTUAL.clone()),
         ("add", ADD.clone()),
+        ("object", OBJECT.clone()),
+        ("canvas", CANVAS.clone()),
+        ("previous", PREVIOUS.clone()),
+        ("folded", FOLDED.clone()),
+        ("unfolded", UNFOLDED.clone()),
+        ("eye", EYE.clone()),
+        ("eye off", EYE_OFF.clone()),
+        ("lock", LOCK.clone()),
+        ("unlock", UNLOCK.clone()),
+        ("print", PRINT.clone()),
+        ("print off", PRINT_OFF.clone()),
+        ("pencil", PENCIL.clone()),
+        ("move in", MOVE_IN.clone()),
     ]
 }

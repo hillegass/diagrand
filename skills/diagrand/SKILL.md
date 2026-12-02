@@ -138,7 +138,7 @@ diagrand add flow.graffle shape --text "More about saving" --at 40,40 --canvas D
 ```
 
 - A layer is named by its **number from the front (1 is the front one)**, as `describe` numbers it, or by its name. A new layer goes in front and becomes the active one: **new objects go on the active layer**, so `activate` another when you are done with it.
-- A hidden layer is not drawn or exported, but its objects are still there and still listed. A locked layer's objects cannot be changed until it is unlocked.
+- A hidden layer is not drawn or exported, but its objects are still there and still listed. A layer marked `no-print` is drawn unless `render` is given `--printing-only`, which leaves it out as an export from the window does. A locked layer's objects cannot be changed until it is unlocked.
 - A new canvas has the size and grid of the one being worked on (`--like CANVAS` for another's). Every command works on the first canvas unless given `--canvas`; a script works on one canvas throughout.
 - Deleting a layer or a canvas deletes what is on it. The report lists what went.
 
@@ -178,7 +178,7 @@ Changing:
 | `order FILE OBJECTS --front` (or `--back --forward --backward`) | which is drawn on top |
 | `group FILE OBJECTS [--name N]`, `ungroup FILE GROUP` | groups |
 | `duplicate FILE OBJECTS [--by DX,DY]` | copies |
-| `layer FILE add [NAME]`, `layer FILE delete LAYER`, `rename LAYER NAME`, `show`, `hide`, `lock`, `unlock`, `activate LAYER` | a canvas's layers |
+| `layer FILE add [NAME]`, `layer FILE delete LAYER`, `rename LAYER NAME`, `show`, `hide`, `lock`, `unlock`, `print`, `no-print`, `activate LAYER` | a canvas's layers |
 | `layer FILE move LAYER --front` (or `--back`, `--to N`) | which layer is in front of which |
 | `relayer FILE OBJECTS --to LAYER` | objects to another layer |
 | `canvas FILE add [NAME] [--like CANVAS]`, `canvas FILE delete CANVAS`, `canvas FILE rename CANVAS NAME` | a document's canvases |
@@ -216,7 +216,7 @@ right.
 - Before a risky change, write to a copy (`-o next.graffle`) and `diff` the two: it says what really changed, which is the check that you changed only what you meant to.
 - When the diagram should look uniform, run `styles`: every object ought to fall into a few styles.
 - For more than a few shapes, describe the graph in DOT and `build` it, or `connect` everything and run `layout`: it is quicker and neater than placing by hand. Place by hand (`--below`, `--right-of`, then `align` and `distribute`) when the arrangement itself means something.
-- After building, run `check`. Warnings are worth fixing. Notes (`near-miss`, `crossing`, `isolated`) are worth a look.
+- After building, run `check`. Warnings are worth fixing. Notes (`near-miss`, `uneven-gaps`, `odd-size`, `small-text`, `crossing`, `isolated`) are worth a look: most say that something is nearly, but not quite, like its neighbours, and give the command that makes it so.
 - Lines are listed with what they join (`#1 → #2`); a line shown with coordinates instead is attached to nothing.
 - To restyle many objects, one `set` with several objects and several `name=value` words.
 - Colours are `#RRGGBB`. Sizes and places are plain numbers, in points.

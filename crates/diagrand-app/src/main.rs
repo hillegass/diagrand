@@ -33,9 +33,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use diagrand_engine::layout::{self, Direction};
 use diagrand_engine::properties;
 use diagrand_engine::session::{
-    Along, Axis, ChangeReport, Clip, Command as Change, Depth, LayerSetting, Session,
+    Along, Axis, CanvasSetting, ChangeReport, Clip, Command as Change, Depth, LayerSetting, Session,
 };
 use diagrand_model::{Document, Graphic, GraphicKind, RulerScale};
 use diagrand_ui_kit::theme::{self, colors};
@@ -68,15 +69,17 @@ use crate::rows::{
     choice, command_button, group, named, panel, row, sharing, squares, typed_field,
 };
 use crate::rows::{
-    chosen_button, edge_across, edge_down, heading, icon_button, label, list_row, section,
-    text_button, titled,
+    chosen_button, edge_across, edge_down, folding, heading, icon_button, icon_toggle, label,
+    text_button, tree_row,
 };
 use crate::sidebar::{canvas_title, sidebar};
 use crate::tool::{Gesture, Mode};
 #[cfg(test)]
 use crate::view::view;
 use crate::view::windows;
-use crate::work::{Answer, Drawn, Loaded, Purpose, Question, Reply, Request, THUMBNAIL};
+use crate::work::{
+    Answer, Drawn, Exporting, Format, Loaded, Preview, Purpose, Question, Reply, Request, THUMBNAIL,
+};
 
 /// The name of the program, as its menus and windows give it.
 const NAME: &str = "Diagrand";
@@ -90,6 +93,14 @@ const SIDEBAR_WIDTH: f64 = 220.0;
 /// How wide the inspector is, and each of its squares of colour.
 const INSPECTOR_WIDTH: f64 = 290.0;
 const SWATCH: f64 = 20.0;
+
+/// The fewest and the most pixels to the inch a picture is exported at:
+/// a quarter of a pixel to the point, and eight.
+const PPI: (f64, f64) = (18.0, 576.0);
+
+/// How wide the export sheet is, and the box its picture is shown in.
+const SHEET_WIDTH: f64 = 700.0;
+const SHEET_PREVIEW: (f64, f64) = (280.0, 210.0);
 
 /// How many steps Shift makes of one, when moving the picture with the keys.
 const LONG_STEP: f64 = 4.0;
@@ -220,6 +231,67 @@ enum Command {
     Set(&'static str, Setting),
     /// Do something with the palettes colours are picked from.
     Palette(PaletteDo),
+    /// Do something on the sheet that a picture is exported from.
+    Exporting(ExportDo),
+    /// Show another tab of the inspector.
+    Inspect(Tab),
+    /// Fold a part of the inspector away, by its title, or open it again.
+    Fold(&'static str),
+    /// Change something about the canvas showing: its size, its grid.
+    SetCanvas(CanvasSetting),
+    /// Which way a layout is to run, the next time one is made.
+    LayoutWay(Direction),
+    /// Lay the canvas out by its lines: what is selected, if two or more
+    /// things are, and otherwise everything.
+    LayOut,
+}
+
+/// What is done on the export sheet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ExportDo {
+    /// Export as another kind of picture.
+    As(Format),
+    /// So many pixels to the point, for a bitmap.
+    Scale(f64),
+    /// Leave the canvas's background out, or put it in.
+    Transparent(bool),
+    /// Draw the layers marked as not to be printed too, or leave them out.
+    NonPrinting(bool),
+    /// Export every canvas of the document, or only the one showing.
+    Whole(bool),
+    /// Of a whole document as PDF: one file of many pages, or a file to
+    /// each canvas.
+    Paged(bool),
+    /// Show the canvas so many after the one the sheet shows, or before.
+    Turn(isize),
+    /// Put the sheet away and export nothing.
+    Cancel,
+    /// Ask where the picture is to go, and write it there.
+    Go,
+}
+
+/// The sheet pictures of the document are exported from, while it is up:
+/// what is to be exported, and a small picture of what that will be.
+struct ExportSheet {
+    how: Exporting,
+    /// The canvas the small picture is of: the one showing in the window,
+    /// or when the whole document is exported whichever has been turned
+    /// to.
+    page: usize,
+    /// What the worker last drew for it, if it has yet.
+    preview: Option<Preview>,
+    /// The number of the preview last asked for: an older one that comes
+    /// back late is dropped.
+    asked: u64,
+}
+
+/// A tab of the inspector: what its sections are about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    /// What is selected: how it is drawn, where it is.
+    Object,
+    /// The canvas showing: its size, its grid, how it is laid out.
+    Canvas,
 }
 
 /// What can be done with the palettes, which are the program's and not a
@@ -248,6 +320,8 @@ enum LayerDo {
     Show(bool),
     /// Keep what is on it from being changed, or let it be.
     Lock(bool),
+    /// Have what is on it printed and exported, or left out.
+    Print(bool),
     /// Put it at a place among the layers, 0 being the front.
     Place(usize),
 }
@@ -412,6 +486,17 @@ struct Win {
     picking: Option<&'static str>,
     /// The palettes, as the program has them now (`App::palettes`).
     palette: Arc<palettes::Shown>,
+    /// The export sheet, while it is up. Nothing else in the window is
+    /// done until it is put away.
+    exporting: Option<ExportSheet>,
+    /// How many previews the sheet has asked for.
+    previews: u64,
+    /// The tab of the inspector that shows.
+    tab: Tab,
+    /// The parts of the inspector that are folded away, by their titles.
+    folded: std::collections::BTreeSet<&'static str>,
+    /// How the canvas is laid out when it is asked to be.
+    layout: layout::Settings,
     /// The tool in hand, and the outline of the shapes the shape tool
     /// draws.
     tool: Mode,
