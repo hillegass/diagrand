@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use diagrand_geom::route;
 use diagrand_model::{Canvas, Graphic, GraphicKind, Group, Vec2};
 
 use crate::arrange::{self, Effect};
@@ -433,4 +434,213 @@ pub(crate) fn duplicate(
         .filter(|effect| !all.contains(&effect.graphic))
         .collect();
     Ok((made, followed))
+}
+
+/// Graphics taken from a canvas to be put somewhere else: what Copy holds
+/// until Paste. It stands by itself, needing nothing of the canvas it came
+/// from: a line that was attached to something not taken with it has that
+/// end let go, where it met what it was attached to.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Clip {
+    /// Back to front, with the IDs they had where they came from.
+    graphics: Vec<Graphic>,
+    /// The names of the images of the document they came from, which the
+    /// shapes among them refer to by number.
+    images: Vec<String>,
+}
+
+impl Clip {
+    /// Whether there is nothing in it.
+    pub fn is_empty(&self) -> bool {
+        self.graphics.is_empty()
+    }
+
+    /// How many graphics it holds, a group counting as one and a label
+    /// with its line.
+    pub fn len(&self) -> usize {
+        self.graphics
+            .iter()
+            .filter(|graphic| {
+                !graphic
+                    .as_shape()
+                    .is_some_and(|shape| shape.label_of.is_some())
+            })
+            .count()
+    }
+}
+
+/// Takes a copy of graphics off a canvas, changing nothing. The labels of
+/// a line go with it; a label asked for by itself is left behind, since it
+/// is nothing without its line. `images` is the document's list of images.
+pub fn copy(
+    canvas: &Canvas,
+    index: usize,
+    ids: &[i64],
+    images: &[String],
+) -> Result<Clip, CommandError> {
+    let mut chosen: Vec<i64> = Vec::new();
+    for &id in ids {
+        let graphic = canvas.find(id).ok_or(CommandError::NoSuchGraphic {
+            canvas: index,
+            graphic: id,
+        })?;
+        let label = graphic
+            .as_shape()
+            .is_some_and(|shape| shape.label_of.is_some());
+        if !label && !chosen.contains(&id) {
+            chosen.push(id);
+        }
+    }
+    // Not what is inside another of them: it is copied with that.
+    let top: Vec<i64> = chosen
+        .iter()
+        .copied()
+        .filter(|&id| {
+            !chosen
+                .iter()
+                .any(|&other| other != id && canvas.find(other).is_some_and(|o| o.contains(id)))
+        })
+        .collect();
+    let mut lines = BTreeSet::new();
+    let mut inside = BTreeSet::new();
+    for &id in &top {
+        if let Some(graphic) = canvas.find(id) {
+            graphic.walk(0, &mut |inner: &Graphic, _| {
+                inside.insert(inner.id);
+                if inner.as_line().is_some() {
+                    lines.insert(inner.id);
+                }
+            });
+        }
+    }
+    let labels = labels_of(canvas, &lines)
+        .into_iter()
+        .filter(|label| !inside.contains(label));
+    // In the order they are drawn, whatever order they were asked for in.
+    let wanted: BTreeSet<i64> = top.iter().copied().chain(labels).collect();
+    let mut graphics = Vec::new();
+    for layer in canvas.layers.iter().rev() {
+        for graphic in &layer.graphics {
+            if wanted.contains(&graphic.id) {
+                graphics.push(Graphic::clone(graphic));
+            }
+        }
+    }
+    // An end attached to what is not coming is let go where it shows.
+    for graphic in &mut graphics {
+        let ends = route(graphic, canvas).map(|routed| routed.between);
+        let ends = ends.as_ref().map(|path| {
+            let mut points = Vec::new();
+            kurbo::flatten(path, 0.25, |element| {
+                if let kurbo::PathEl::MoveTo(point) | kurbo::PathEl::LineTo(point) = element {
+                    points.push(point);
+                }
+            });
+            points
+        });
+        let GraphicKind::Line(line) = &mut graphic.kind else {
+            continue;
+        };
+        let last = line.points.len().saturating_sub(1);
+        let mut let_go = false;
+        if line
+            .tail
+            .as_ref()
+            .is_some_and(|tail| !inside.contains(&tail.target))
+        {
+            line.tail = None;
+            if let Some(&shown) = ends.as_ref().and_then(|ends| ends.first()) {
+                line.points[0] = shown;
+            }
+            let_go = true;
+        }
+        if line
+            .head
+            .as_ref()
+            .is_some_and(|head| !inside.contains(&head.target))
+        {
+            line.head = None;
+            if let Some(&shown) = ends.as_ref().and_then(|ends| ends.last()) {
+                line.points[last] = shown;
+            }
+            let_go = true;
+        }
+        if let_go {
+            line.forget_route();
+        }
+    }
+    Ok(Clip {
+        graphics,
+        images: images.to_vec(),
+    })
+}
+
+/// Puts what a clip holds on a canvas: on its active layer, in front, with
+/// new IDs and no names, moved by a distance from where it was copied.
+/// `images` is the list of images of the document it is put in: a shape's
+/// picture is kept only where that is the list it was copied under, since
+/// a picture is in a document's file and not in the shape. Returns the IDs
+/// made, and what followed.
+pub(crate) fn paste(
+    canvas: &mut Canvas,
+    index: usize,
+    clip: &Clip,
+    by: Vec2,
+    images: &[String],
+) -> Result<(Vec<i64>, Vec<Effect>), CommandError> {
+    if !(by.x.is_finite() && by.y.is_finite()) {
+        return Err(CommandError::BadValue("a distance must be a number".into()));
+    }
+    let layer = crate::create::active_layer(canvas, index)?;
+    let same_images = clip.images == images;
+    let mut next = crate::create::next_id(canvas);
+    let mut renamed = BTreeMap::new();
+    let mut copies = clip.graphics.clone();
+    for copy in &mut copies {
+        renumber(copy, &mut next, &mut renamed);
+    }
+    let mut made = Vec::new();
+    let mut moves = Vec::new();
+    let mut lines = BTreeSet::new();
+    for mut copy in copies {
+        repoint(&mut copy, &renamed);
+        if !same_images {
+            without_images(&mut copy);
+        }
+        copy.walk(0, &mut |inner: &Graphic, _| {
+            if inner.as_line().is_some() {
+                lines.insert(inner.id);
+            }
+        });
+        let is_label = copy
+            .as_shape()
+            .is_some_and(|shape| shape.label_of.is_some());
+        made.push(copy.id);
+        if !is_label {
+            moves.push((copy.id, by));
+        }
+        crate::create::put(canvas, layer, copy);
+    }
+    let (_, mut changed) = arrange::move_each(canvas, &moves);
+    // Every line is routed afresh: what it was routed round is not here.
+    changed.extend(lines);
+    let all: BTreeSet<i64> = renamed.values().copied().collect();
+    let followed = arrange::settle(canvas, &changed)
+        .into_iter()
+        .filter(|effect| !all.contains(&effect.graphic))
+        .collect();
+    Ok((made, followed))
+}
+
+/// Takes the picture out of every shape of a graphic.
+fn without_images(graphic: &mut Graphic) {
+    match &mut graphic.kind {
+        GraphicKind::Shape(shape) => shape.image = None,
+        GraphicKind::Group(group) | GraphicKind::Table(group) => {
+            for member in &mut group.members {
+                without_images(Arc::make_mut(member));
+            }
+        }
+        _ => {}
+    }
 }

@@ -34,7 +34,7 @@ pub(crate) fn next_id(canvas: &Canvas) -> i64 {
 }
 
 /// The layer new graphics go on, if it may be drawn on.
-fn active_layer(canvas: &Canvas, index: usize) -> Result<usize, CommandError> {
+pub(crate) fn active_layer(canvas: &Canvas, index: usize) -> Result<usize, CommandError> {
     let layer = canvas
         .active_layer
         .min(canvas.layers.len().saturating_sub(1));
@@ -48,7 +48,7 @@ fn active_layer(canvas: &Canvas, index: usize) -> Result<usize, CommandError> {
     }
 }
 
-fn put(canvas: &mut Canvas, layer: usize, graphic: Graphic) {
+pub(crate) fn put(canvas: &mut Canvas, layer: usize, graphic: Graphic) {
     Arc::make_mut(&mut canvas.layers[layer])
         .graphics
         .push(Arc::new(graphic));

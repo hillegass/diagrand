@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use diagrand_engine::session::{ChangeReport, Command as Change, Session};
+use diagrand_engine::session::{ChangeReport, Clip, Command as Change, Session};
 use diagrand_model::{Document, RulerScale};
 use diagrand_ui_kit::{
     Binding, Entry, Item, KeyName, Menu, Shortcut, bindings, menu_bar, shortcuts,
@@ -67,6 +67,9 @@ const SHAPES: [(&str, &str); 4] = [
     ("Circle", "Circle"),
     ("Diamond", "Diamond"),
 ];
+
+/// How far aside each pasting is put from the last, in points.
+const PASTE_STEP: f64 = 20.0;
 
 /// How far an arrow key moves what is selected, in points, and how far
 /// with the key that makes the step a long one.
@@ -119,6 +122,14 @@ enum Command {
     DrawShape(&'static str),
     /// Take the tool that draws a line.
     DrawLine,
+    /// Take the tool that types words.
+    WriteText,
+    /// Take what is selected off the canvas, to be pasted.
+    Cut,
+    /// Take a copy of what is selected, to be pasted.
+    Copy,
+    /// Put on the canvas what was last cut or copied, in any window.
+    Paste,
 }
 
 /// Where the menus are.
@@ -225,6 +236,11 @@ struct Win {
     grid: bool,
     rulers: bool,
     sidebar: bool,
+    /// Whether the program has something cut or copied to paste.
+    can_paste: bool,
+    /// Whether words are being typed on the canvas. While they are, no
+    /// key runs a command by itself: every key is a letter to be typed.
+    typing: bool,
     /// The tool in hand, and the outline of the shapes the shape tool
     /// draws.
     tool: Mode,
@@ -275,6 +291,14 @@ struct App {
     quitting: bool,
     /// Set when the program is to end, for the event loop to see.
     ended: host::Ended,
+    /// What was last cut or copied, in whichever window: every window
+    /// pastes from it. It is the program's own, and not the system's:
+    /// nothing is shared with other programs.
+    clipboard: Option<Arc<Clip>>,
+    /// How many times it has been pasted, which is how many steps aside
+    /// the next pasting is put so as not to lie on the last. What was cut
+    /// is first put back where it was; what was copied, one step aside.
+    pastes: usize,
     #[cfg(target_os = "macos")]
     system_menus: Option<diagrand_ui_kit::NativeMenus>,
 }
@@ -306,6 +330,8 @@ impl App {
             system_commands: Vec::new(),
             quitting: false,
             ended: host::Ended::default(),
+            clipboard: None,
+            pastes: 0,
             #[cfg(target_os = "macos")]
             system_menus: None,
         };
@@ -357,11 +383,36 @@ impl App {
     /// Does in a window what a menu, a key or a button asked. A window that
     /// has gone is asked nothing.
     fn run(&mut self, id: WindowId, command: Command) {
-        if command == Command::Quit {
-            return self.quit();
-        }
-        if let Some(win) = self.win(id) {
-            win.run(command);
+        match command {
+            Command::Quit => self.quit(),
+            // What is cut or copied is the program's, for any window to
+            // paste.
+            Command::Cut | Command::Copy => {
+                let Some(clip) = self.win(id).and_then(|win| win.copied()) else {
+                    return;
+                };
+                self.clipboard = Some(clip);
+                self.pastes = usize::from(command == Command::Copy);
+                for win in &mut self.windows {
+                    win.can_paste = true;
+                }
+                if command == Command::Cut {
+                    self.run(id, Command::Delete);
+                }
+            }
+            Command::Paste => {
+                let (Some(clip), steps) = (self.clipboard.clone(), self.pastes) else {
+                    return;
+                };
+                if self.win(id).is_some_and(|win| win.paste(clip, steps)) {
+                    self.pastes += 1;
+                }
+            }
+            _ => {
+                if let Some(win) = self.win(id) {
+                    win.run(command);
+                }
+            }
         }
     }
 
@@ -438,6 +489,7 @@ impl App {
                 let mut win = Win::new(self.opened);
                 self.opened += 1;
                 (win.grid, win.rulers, win.sidebar) = (grid, rulers, sidebar);
+                win.can_paste = self.clipboard.is_some();
                 win.show(loaded);
                 // A new window comes up in front.
                 self.front = win.id;
@@ -491,6 +543,8 @@ impl Win {
             grid: true,
             rulers: true,
             sidebar: true,
+            can_paste: false,
+            typing: false,
             tool: Mode::Select,
             shape: SHAPES[0].1,
             leaving: None,
@@ -626,6 +680,19 @@ impl Win {
                 text: None,
             },
             Gesture::AddLine { tail, head } => Change::DrawLine { canvas, tail, head },
+            Gesture::SetText { graphic, text } => Change::Set {
+                canvas,
+                graphics: vec![graphic],
+                property: "text".to_owned(),
+                value: diagrand_engine::properties::Value::Text(text),
+            },
+            Gesture::AddText { at, text } => Change::AddText {
+                canvas,
+                at,
+                size: None,
+                text,
+                name: None,
+            },
             Gesture::Move { graphics, by } => Change::Move {
                 canvas,
                 graphics,
@@ -674,7 +741,12 @@ impl Win {
             Report::Done(Gesture::Select(graphics)) => open.selection = graphics,
             Report::Done(gesture) => {
                 let was_trying = std::mem::take(&mut open.trying);
-                let drew = matches!(gesture, Gesture::AddShape { .. } | Gesture::AddLine { .. });
+                let drew = matches!(
+                    gesture,
+                    Gesture::AddShape { .. } | Gesture::AddLine { .. } | Gesture::AddText { .. }
+                );
+                // Words typed with the text tool: it is put down after.
+                let wrote = matches!(gesture, Gesture::SetText { .. });
                 let report = Self::command_for(canvas, shape, gesture)
                     .and_then(|change| self.carry_out(&change));
                 match report {
@@ -697,7 +769,11 @@ impl Win {
                     None if was_trying => self.changed(),
                     None => {}
                 }
+                if wrote && self.tool == Mode::Text {
+                    self.tool = Mode::Select;
+                }
             }
+            Report::Typing(typing) => self.typing = typing,
             Report::Trying(gesture) => {
                 let base = open.session.document().clone();
                 let tried = gesture
@@ -760,6 +836,55 @@ impl Win {
         }
     }
 
+    /// A copy of what is selected, to be pasted: `None` if there is
+    /// nothing in it. A label alone is nothing: it goes with its line.
+    fn copied(&self) -> Option<Arc<Clip>> {
+        let open = self.open.as_ref()?;
+        let clip = open.session.copy(open.canvas, &open.selection).ok()?;
+        (!clip.is_empty()).then_some(clip)
+    }
+
+    /// Puts what was cut or copied on the canvas showing, so many steps
+    /// aside from where it was, and selects it. Returns whether it did.
+    fn paste(&mut self, clip: Arc<Clip>, steps: usize) -> bool {
+        let Some(open) = &self.open else {
+            return false;
+        };
+        let aside = PASTE_STEP * steps as f64;
+        let change = Change::Paste {
+            canvas: open.canvas,
+            clip,
+            by: Vec2::new(aside, aside),
+        };
+        let Some(report) = self.carry_out(&change) else {
+            return false;
+        };
+        self.select_made(&report);
+        self.tool = Mode::Select;
+        true
+    }
+
+    /// Selects what a change made, all but labels, which are their lines'.
+    fn select_made(&mut self, report: &ChangeReport) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let is_label = |id: i64| {
+            canvas
+                .find(id)
+                .and_then(|graphic| graphic.as_shape())
+                .is_some_and(|shape| shape.label_of.is_some())
+        };
+        open.selection = report
+            .changes
+            .iter()
+            .filter(|change| change.property == "created")
+            .filter_map(|change| change.graphic)
+            .filter(|id| !is_label(*id))
+            .collect();
+    }
+
     /// Asks whether the document's changes are to be saved before the
     /// window closes, unless that is being asked already.
     fn ask_before_leaving(&mut self) {
@@ -777,13 +902,14 @@ impl Win {
     fn run(&mut self, command: Command) {
         match command {
             // The program's affair, not a window's (`App::run`).
-            Command::Quit => {}
+            Command::Quit | Command::Cut | Command::Copy | Command::Paste => {}
             Command::Select => self.tool = Mode::Select,
             Command::DrawShape(shape) => {
                 self.tool = Mode::Shape;
                 self.shape = shape;
             }
             Command::DrawLine => self.tool = Mode::Line,
+            Command::WriteText => self.tool = Mode::Text,
             Command::Open => {
                 let dialog = rfd::AsyncFileDialog::new()
                     .set_title("Open a document")
@@ -1089,8 +1215,13 @@ impl Win {
                 .checked(self.tool == Mode::Line)
                 .enabled(has_document)
                 .into(),
+            Entry::new(Command::WriteText, "Text")
+                .shortcut(Shortcut::plain(KeyName::Character('t')))
+                .checked(self.tool == Mode::Text)
+                .enabled(has_document)
+                .into(),
         ]);
-        vec![
+        let mut menus = vec![
             Menu::new(
                 "File",
                 vec![
@@ -1120,6 +1251,18 @@ impl Win {
                         .enabled(can_redo)
                         .into(),
                     Item::Separator,
+                    Entry::new(Command::Cut, "Cut")
+                        .shortcut(Shortcut::primary('x'))
+                        .enabled(selected)
+                        .into(),
+                    Entry::new(Command::Copy, "Copy")
+                        .shortcut(Shortcut::primary('c'))
+                        .enabled(selected)
+                        .into(),
+                    Entry::new(Command::Paste, "Paste")
+                        .shortcut(Shortcut::primary('v'))
+                        .enabled(has_document && self.can_paste)
+                        .into(),
                     Entry::new(Command::Delete, "Delete")
                         .shortcut(Shortcut::plain(KeyName::Backspace))
                         .enabled(selected)
@@ -1150,7 +1293,36 @@ impl Win {
                 ],
             ),
             Menu::new("Canvas", canvases),
-        ]
+        ];
+        if self.typing {
+            // While words are typed every key is a letter: no key runs a
+            // command by itself, and what would undo a change to the
+            // document, or delete what is selected, waits until the
+            // typing is done.
+            for entry in menus.iter_mut().flat_map(|menu| &mut menu.items) {
+                let Item::Entry(entry) = entry else {
+                    continue;
+                };
+                // Cut, Copy and Paste are the editor's too, of the words
+                // and by the same keys: the menus must not take them.
+                let of_the_document = matches!(
+                    entry.command,
+                    Command::Undo
+                        | Command::Redo
+                        | Command::Delete
+                        | Command::Cut
+                        | Command::Copy
+                        | Command::Paste
+                );
+                if of_the_document {
+                    entry.enabled = false;
+                }
+                if of_the_document || entry.shortcut.is_some_and(|shortcut| !shortcut.primary) {
+                    entry.shortcut = None;
+                }
+            }
+        }
+        menus
     }
 
     /// The keys that run commands from the window itself. Where the menus
@@ -1158,6 +1330,13 @@ impl Win {
     fn keys(&self, style: MenuStyle, menus: &[Menu<Command>]) -> Vec<Binding<Command>> {
         let has_document = self.open.is_some();
         let mut keys = Vec::new();
+        if self.typing {
+            // The arrows and the keys that delete are the editor's.
+            if style == MenuStyle::InWindow {
+                keys.extend(bindings(menus));
+            }
+            return keys;
+        }
         for (key, across, down) in [
             (KeyName::ArrowLeft, -1.0, 0.0),
             (KeyName::ArrowRight, 1.0, 0.0),
@@ -1333,6 +1512,7 @@ fn body(win: &Win) -> impl WidgetView<App> + use<> {
             Command::DrawShape(win.shape),
         ),
         tool_button("Line", win.tool == Mode::Line, Command::DrawLine),
+        tool_button("Text", win.tool == Mode::Text, Command::WriteText),
         label(status),
     ))
     .padding(Length::const_px(6.0));
@@ -2709,6 +2889,192 @@ mod tests {
                 .status()
                 .contains("not something a line can join")
         );
+    }
+
+    #[test]
+    fn words_typed_on_the_canvas_become_the_shapes_text() {
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "typing");
+        let text_of = |bench: &Bench, id: i64| {
+            let open = bench.front().open.as_ref().unwrap();
+            let graphic = open.loaded.document.canvases[0].find(id).unwrap();
+            diagrand_engine::properties::find("text")
+                .unwrap()
+                .read(graphic)
+        };
+        let plain_keys = |bench: &Bench| -> Vec<String> {
+            let menus = bench.front().menus();
+            let entries = menus.iter().flat_map(|menu| &menu.items);
+            entries
+                .filter_map(|item| match item {
+                    Item::Entry(entry) if entry.shortcut.is_some_and(|key| !key.primary) => {
+                        Some(entry.label.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(text_of(&bench, 1).as_deref(), Some("Start"));
+        assert_eq!(
+            plain_keys(&bench),
+            ["Delete", "Select", "Rectangle", "Line", "Text"]
+        );
+        let set = |text: &str| Gesture::SetText {
+            graphic: 1,
+            text: text.to_owned(),
+        };
+
+        // Typing begins: no key runs a command by itself, since every key
+        // is a letter, and the picture is drawn without the words.
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![1])));
+        bench.front_mut().pressed(Report::Typing(true));
+        bench.front_mut().pressed(Report::Trying(Some(set(""))));
+        assert_eq!(plain_keys(&bench), [] as [&str; 0]);
+        assert!(!enabled(&bench, Command::Delete));
+        assert_eq!(
+            text_of(&bench, 1).unwrap_or_default(),
+            "",
+            "as it is shown meanwhile"
+        );
+        assert!(!bench.front().open.as_ref().unwrap().edited());
+        let keys = bench
+            .front()
+            .keys(MenuStyle::System, &bench.front().menus());
+        assert!(keys.is_empty(), "the arrows are the editor's");
+
+        // It ends: the words are the shape's, in one step.
+        bench.front_mut().pressed(Report::Done(set("Go")));
+        bench.front_mut().pressed(Report::Typing(false));
+        bench.work();
+        assert_eq!(text_of(&bench, 1).as_deref(), Some("Go"));
+        assert_eq!(plain_keys(&bench).len(), 5);
+        bench.run(Command::Undo);
+        assert_eq!(text_of(&bench, 1).as_deref(), Some("Start"));
+        // Ended with nothing changed, the words show again.
+        bench.front_mut().pressed(Report::Trying(Some(set(""))));
+        bench.front_mut().pressed(Report::Trying(None));
+        assert_eq!(text_of(&bench, 1).as_deref(), Some("Start"));
+        // With every word taken out, the shape has no text.
+        bench.front_mut().pressed(Report::Done(set("")));
+        assert_eq!(text_of(&bench, 1).unwrap_or_default(), "");
+        bench.run(Command::Undo);
+
+        // The text tool: words typed where there was nothing stand there,
+        // are selected, and the tool is put down.
+        bench.run(Command::WriteText);
+        assert_eq!(bench.front().tool, Mode::Text);
+        bench.front_mut().pressed(Report::Done(Gesture::AddText {
+            at: diagrand_model::Point::new(500.0, 400.0),
+            text: "A note".to_owned(),
+        }));
+        let open = bench.front().open.as_ref().unwrap();
+        let [made] = open.selection[..] else {
+            panic!("{:?}", open.selection);
+        };
+        assert_eq!(text_of(&bench, made).as_deref(), Some("A note"));
+        assert_eq!(where_is(&bench, made).x, 500.0);
+        assert_eq!(bench.front().tool, Mode::Select);
+        // Typed over a shape with the text tool, it is put down as well.
+        bench.run(Command::WriteText);
+        bench.front_mut().pressed(Report::Done(set("Begin")));
+        assert_eq!(bench.front().tool, Mode::Select);
+        assert_eq!(text_of(&bench, 1).as_deref(), Some("Begin"));
+    }
+
+    #[test]
+    fn what_is_cut_or_copied_is_pasted_in_any_window() {
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "paste-first");
+        let first = bench.app.front;
+        let count = |bench: &mut Bench, id: WindowId| {
+            let open = bench.app.win(id).unwrap().open.as_ref().unwrap();
+            open.loaded.document.canvases[0].graphics().count()
+        };
+        let all = count(&mut bench, first);
+        // With nothing selected there is nothing to cut or copy, and with
+        // nothing copied nothing to paste.
+        for command in [Command::Cut, Command::Copy, Command::Paste] {
+            assert!(!enabled(&bench, command), "{command:?}");
+        }
+        bench.run(Command::Copy);
+        bench.run(Command::Paste);
+        assert_eq!(count(&mut bench, first), all);
+
+        // #3 copied and pasted: the copy is a step aside, and selected.
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![3])));
+        assert!(enabled(&bench, Command::Copy) && !enabled(&bench, Command::Paste));
+        bench.run(Command::Copy);
+        assert!(enabled(&bench, Command::Paste));
+        assert_eq!(count(&mut bench, first), all, "copying changes nothing");
+        bench.run(Command::Paste);
+        assert_eq!(count(&mut bench, first), all + 1);
+        let [copy] = bench.front().open.as_ref().unwrap().selection[..] else {
+            panic!("the copy is not selected");
+        };
+        let at = where_is(&bench, copy);
+        assert_eq!((at.x, at.y), (60.0 + PASTE_STEP, 330.0 + PASTE_STEP));
+        // Pasted again, the next is a step farther, not on the last.
+        bench.run(Command::Paste);
+        let [second] = bench.front().open.as_ref().unwrap().selection[..] else {
+            panic!("the copy is not selected");
+        };
+        assert_eq!(where_is(&bench, second).x, 60.0 + 2.0 * PASTE_STEP);
+        // Each pasting is a step to undo.
+        bench.run(Command::Undo);
+        bench.run(Command::Undo);
+        assert_eq!(count(&mut bench, first), all);
+
+        // Cut takes it away, with the line attached to it and that line's
+        // label; pasted, it is back where it was.
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![3])));
+        bench.run(Command::Cut);
+        assert_eq!(count(&mut bench, first), all - 3);
+        bench.run(Command::Paste);
+        let [back] = bench.front().open.as_ref().unwrap().selection[..] else {
+            panic!("what was cut is not selected");
+        };
+        let at = where_is(&bench, back);
+        assert_eq!((at.x, at.y), (60.0, 330.0));
+
+        // A second window pastes what the first cut.
+        bench.open_copy("probes/strokes.graffle", "paste-second");
+        let second = bench.app.front;
+        assert_ne!(first, second);
+        assert!(enabled(&bench, Command::Paste));
+        let before = count(&mut bench, second);
+        bench.run(Command::Paste);
+        assert_eq!(count(&mut bench, second), before + 1);
+        assert!(bench.front().open.as_ref().unwrap().edited());
+        // A label by itself is nothing to copy: what was cut stays.
+        bench
+            .app
+            .win(first)
+            .unwrap()
+            .pressed(Report::Done(Gesture::Select(vec![10])));
+        bench.app.run(first, Command::Copy);
+        bench.run(Command::Paste);
+        assert_eq!(count(&mut bench, second), before + 2);
+        // While words are typed, the keys for these are the editor's.
+        bench.front_mut().pressed(Report::Typing(true));
+        let menus = bench.front().menus();
+        let entries = menus.iter().flat_map(|menu| &menu.items);
+        for item in entries {
+            if let Item::Entry(entry) = item
+                && matches!(entry.command, Command::Cut | Command::Copy | Command::Paste)
+            {
+                assert!(
+                    entry.shortcut.is_none() && !entry.enabled,
+                    "{}",
+                    entry.label
+                );
+            }
+        }
     }
 
     #[test]

@@ -46,6 +46,11 @@ pub enum Gesture {
     /// A line was drawn with the line tool, from one place to another:
     /// each a graphic to be attached to, or a point.
     AddLine { tail: EndPlace, head: EndPlace },
+    /// The words of a shape or a label were typed over: what they are now.
+    /// With none, it has no text.
+    SetText { graphic: i64, text: String },
+    /// Words were typed where there was nothing, to stand there alone.
+    AddText { at: Point, text: String },
 }
 
 /// What the pointer does: which tool is in hand.
@@ -58,6 +63,9 @@ pub enum Mode {
     Shape,
     /// Drawing a line, by dragging from where it starts to where it ends.
     Line,
+    /// Typing: into the shape that is pointed at, or where there is
+    /// nothing, new words that stand alone.
+    Text,
 }
 
 /// One of the eight places a selected graphic is resized from: which of its
@@ -194,6 +202,16 @@ pub enum Down {
     /// the new selection if that changed it; on nothing, without the
     /// adding key, it is empty.
     Held { selected: Option<Vec<i64>> },
+    /// It went down on a shape whose words are to be typed over: a second
+    /// time in quick succession, or with the text tool in hand. The tool
+    /// does not hold the pointer. `selected` is as for `Held`.
+    Edit {
+        graphic: i64,
+        selected: Option<Vec<i64>>,
+    },
+    /// It went down on nothing with the text tool in hand: words are to
+    /// be typed there. The tool does not hold the pointer.
+    Write { at: Point },
     /// It went down a second time on a line, which is to have a point
     /// added where it was pointed at. `selected` is as for `Held`.
     Asked {
@@ -294,6 +312,12 @@ fn vertices(graphic: &Graphic, canvas: &Canvas) -> Vec<(usize, Point)> {
             (index, meets.copied().unwrap_or(at))
         })
         .collect()
+}
+
+/// Whether a graphic has words that can be typed over: a shape, which a
+/// label is too.
+fn writable(graphic: &Graphic) -> bool {
+    matches!(graphic.kind, GraphicKind::Shape(_))
 }
 
 /// Whether a line can be attached to a graphic: a shape that is not a
@@ -459,6 +483,24 @@ impl SelectTool {
                 self.press = Press::Lining { from, over: None };
                 return Down::Held { selected: None };
             }
+            Mode::Text => {
+                self.press = Press::Idle;
+                let was = self.selection.clone();
+                let on =
+                    hit(canvas, point, reach).filter(|id| canvas.find(*id).is_some_and(writable));
+                return match on {
+                    Some(graphic) => {
+                        self.selection = vec![graphic];
+                        Down::Edit {
+                            graphic,
+                            selected: (self.selection != was).then(|| self.selection.clone()),
+                        }
+                    }
+                    None => Down::Write {
+                        at: self.snapped(point),
+                    },
+                };
+            }
         }
         // What lies over the picture comes first: a point of the line
         // selected, or a handle of the shape selected.
@@ -519,6 +561,15 @@ impl SelectTool {
             return Down::Held { selected };
         };
         let was = self.selection.clone();
+        // A double click on a shape is to type over its words.
+        if clicks >= 2 && canvas.find(id).is_some_and(writable) {
+            self.selection = vec![id];
+            self.press = Press::Idle;
+            return Down::Edit {
+                graphic: id,
+                selected: (self.selection != was).then(|| self.selection.clone()),
+            };
+        }
         // A double click on a line gives it a point there, to drag by.
         if clicks >= 2
             && canvas
@@ -1596,13 +1647,52 @@ mod tests {
         // Nothing is held: the next press is a new one.
         assert!(!tool.is_pressed());
         assert_eq!(tool.up(), None);
-        // A double click on a shape is two clicks on it.
+        // A double click on a shape is to type over its words, and holds
+        // nothing either. So is one on a label; one on a group is not.
         assert_eq!(
             tool.down(canvas, ON_START, 4.0, false, 2),
-            Down::Held {
+            Down::Edit {
+                graphic: 1,
                 selected: Some(vec![1])
             }
         );
+        assert!(!tool.is_pressed());
+        let on_label = route(canvas.find(6).unwrap(), canvas)
+            .unwrap()
+            .label_center(0.5, 0.0)
+            .unwrap();
+        assert!(matches!(
+            tool.down(canvas, on_label, 2.0, false, 2),
+            Down::Edit { graphic: 9, .. }
+        ));
+        assert_eq!(
+            tool.down(canvas, Point::new(380.0, 220.0), 4.0, false, 2),
+            Down::Held {
+                selected: Some(vec![12])
+            }
+        );
+        tool.up();
+
+        // With the text tool one press is enough, and on nothing it is to
+        // type new words there.
+        tool.set_mode(Mode::Text);
+        assert_eq!(
+            tool.down(canvas, ON_CHECK, 4.0, false, 1),
+            Down::Edit {
+                graphic: 2,
+                selected: Some(vec![2])
+            }
+        );
+        assert_eq!(
+            tool.down(canvas, NOWHERE, 4.0, false, 1),
+            Down::Write { at: NOWHERE }
+        );
+        // A line has no words of its own: the press there is on nothing.
+        assert!(matches!(
+            tool.down(canvas, Point::new(140.0, 150.0), 4.0, false, 1),
+            Down::Write { .. }
+        ));
+        assert!(!tool.is_pressed());
     }
 
     #[test]

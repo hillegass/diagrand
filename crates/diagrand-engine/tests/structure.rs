@@ -4,7 +4,9 @@
 
 use diagrand_corpus::repository_document;
 use diagrand_engine::save::file_for;
-use diagrand_engine::session::{Along, Axis, ChangeReport, Command, CommandError, Depth, Session};
+use diagrand_engine::session::{
+    Along, Axis, ChangeReport, Clip, Command, CommandError, Depth, Session,
+};
 use diagrand_format::graffle::{GraffleFile, read_graffle_file};
 use diagrand_geom::route;
 use diagrand_model::{Canvas, Document, Graphic, GraphicKind, Point, Rect, TextFit, Vec2};
@@ -737,4 +739,105 @@ fn a_line_is_given_a_point_to_pass_through() {
         let error = session.apply(&command).unwrap_err();
         assert!(matches!(error, CommandError::BadValue(_)), "{error:?}");
     }
+}
+
+#[test]
+fn what_is_copied_can_be_pasted_here_or_in_another_document() {
+    let (mut session, _) = open();
+    let before = session.document().canvases[0].graphics().count();
+    // The circle #1, the diamond #2 and the line #5 between them; and the
+    // line #6 from the diamond to #3, which is not coming, with its label.
+    let clip = session.copy(0, &[1, 2, 5, 6]).unwrap();
+    assert_eq!(clip.len(), 4);
+    assert_eq!(
+        session.document().canvases[0].graphics().count(),
+        before,
+        "copying changes nothing"
+    );
+    assert!(!session.can_undo());
+    // A label by itself is nothing to copy, and nor is what is not there.
+    assert!(session.copy(0, &[9]).unwrap().is_empty());
+    assert!(session.copy(0, &[99]).is_err() && session.copy(7, &[1]).is_err());
+
+    let paste = |clip: &std::sync::Arc<Clip>, by: Vec2| Command::Paste {
+        canvas: 0,
+        clip: clip.clone(),
+        by,
+    };
+    let report = session.apply(&paste(&clip, Vec2::new(300.0, 0.0))).unwrap();
+    let made: Vec<i64> = report
+        .changes
+        .iter()
+        .filter(|change| change.property == "created")
+        .filter_map(|change| change.graphic)
+        .collect();
+    // Four graphics and the label of #6: five in all, with new IDs.
+    assert_eq!(made.len(), 5);
+    let canvas = &session.document().canvases[0];
+    let find = |id: i64| canvas.find(id).unwrap();
+    let shapes: Vec<i64> = made
+        .iter()
+        .copied()
+        .filter(|id| {
+            find(*id)
+                .as_shape()
+                .is_some_and(|shape| shape.label_of.is_none())
+        })
+        .collect();
+    let lines: Vec<i64> = made
+        .iter()
+        .copied()
+        .filter(|id| find(*id).as_line().is_some())
+        .collect();
+    assert_eq!((shapes.len(), lines.len()), (2, 2));
+    // The copies are where the originals are, moved; and have no names.
+    let circle = find(shapes[0]);
+    assert_eq!(circle.bounds().unwrap(), Rect::new(400.0, 40.0, 80.0, 80.0));
+    assert!(circle.name.is_none());
+    // The line between the two copies joins the copies, not the originals.
+    let between = find(lines[1]).as_line().unwrap();
+    assert_eq!(between.tail.as_ref().map(|end| end.target), Some(shapes[0]));
+    assert_eq!(between.head.as_ref().map(|end| end.target), Some(shapes[1]));
+    // The other line's head was on #3, which did not come: it is let go
+    // where it met #3 (the outside of its stroke, two points wide, a
+    // point above its box at y = 330), moved with the rest. Its label
+    // came with it.
+    let loose = find(lines[0]).as_line().unwrap();
+    assert_eq!(loose.tail.as_ref().map(|end| end.target), Some(shapes[1]));
+    assert!(loose.head.is_none());
+    assert_eq!(loose.points.last(), Some(&Point::new(440.0, 329.0)));
+    let label = made
+        .iter()
+        .copied()
+        .find(|id| {
+            find(*id)
+                .as_shape()
+                .is_some_and(|shape| shape.label_of.is_some())
+        })
+        .unwrap();
+    let on = find(label).as_shape().unwrap().label_of.as_ref().unwrap();
+    assert_eq!(on.line, lines[0]);
+    // One step: undone, none of it is there.
+    assert!(session.undo());
+    assert_eq!(session.document().canvases[0].graphics().count(), before);
+
+    // Into another canvas, and into another document altogether.
+    let mut other = Session::new(Document::new());
+    let report = other
+        .apply(&Command::Paste {
+            canvas: 0,
+            clip: clip.clone(),
+            by: Vec2::ZERO,
+        })
+        .unwrap();
+    assert_eq!(report.changes.len(), 5);
+    let pasted = &other.document().canvases[0];
+    assert_eq!(pasted.graphics().count(), 5);
+    assert!(pasted.find(1).is_some(), "numbered from the start there");
+    // What is pasted can be found by a check to be whole.
+    assert!(
+        diagrand_engine::check::check(pasted, None)
+            .iter()
+            .all(|found| { found.check != "dangling" && found.check != "duplicate-id" })
+    );
 }

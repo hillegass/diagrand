@@ -16,9 +16,12 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use diagrand_engine::hit::label_place;
+use diagrand_geom::outline;
 use diagrand_model::{Canvas, RulerScale};
 use diagrand_render::DisplayList;
 use kurbo::{Affine, Axis, Line, Point, Rect, Size, Stroke, Vec2};
+use xilem::TextAlign;
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::masonry::accesskit::{Node, Role};
 use xilem::masonry::core::keyboard::Key;
@@ -28,10 +31,17 @@ use xilem::masonry::core::{
     PropertiesMut, PropertiesRef, RegisterCtx, ScrollDelta, TextEvent, Widget, WidgetMut,
     render_text,
 };
+use xilem::masonry::core::{
+    ActionCtx, ErasedAction, NewWidget, Update, UpdateCtx, WidgetId, WidgetPod,
+};
 use xilem::masonry::imaging::Painter;
+use xilem::masonry::layout::{LenDef, SizeDef};
 use xilem::masonry::layout::{LenReq, Length};
+use xilem::masonry::parley::FontFamily;
 use xilem::masonry::parley::{GenericFamily, Layout, StyleProperty};
+use xilem::masonry::properties::{CaretColor, ContentColor};
 use xilem::masonry::theme;
+use xilem::masonry::widgets::{InsertNewline, TextAction, TextArea};
 use xilem::peniko::Color;
 use xilem::{Pod, ViewCtx};
 
@@ -95,6 +105,86 @@ pub enum Report {
     Trying(Option<Gesture>),
     /// What it came to.
     Done(Gesture),
+    /// Words are being typed on the canvas, or no longer are. While they
+    /// are, the keys are the editor's: a key that would run a command by
+    /// itself must not.
+    Typing(bool),
+}
+
+/// Words being typed, in the editor that lies over the picture.
+#[derive(Debug, Clone, PartialEq)]
+struct Typing {
+    /// Whose they are.
+    target: Written,
+    /// What the words were when typing began, and what they are now.
+    was: String,
+    text: String,
+    /// The room they have on the canvas, in points.
+    room: diagrand_model::Rect,
+    /// Whether they are broken to the room's width, or run on.
+    wraps: bool,
+    /// Where across the room they are set: 0 for the left, 1 for the right.
+    across: f64,
+    /// Where upright in the room: 0 for the top, 1 for the bottom.
+    down: f64,
+    /// The magnification the editor's type was set for.
+    zoom: f64,
+}
+
+/// What words being typed belong to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Written {
+    /// A shape or a label that is there.
+    Over(i64),
+    /// Nothing yet: new words, to stand at a place.
+    At(diagrand_model::Point),
+}
+
+/// How the words of a graphic are set, as far as the editor can follow.
+struct Set {
+    text: String,
+    font: String,
+    size: f64,
+    color: Color,
+    align: TextAlign,
+}
+
+/// The type OmniGraffle sets words in when nothing says otherwise.
+const DEFAULT_FONT: (&str, f64) = ("Helvetica Neue", 16.0);
+
+/// How wide the editor is for words that have no room given them yet, and
+/// the least it is ever given, in pixels.
+const EDITOR_WIDTHS: (f64, f64) = (240.0, 24.0);
+
+/// Reads how a graphic's words are set, through the same table the tool's
+/// `set` command uses.
+fn set_of(graphic: Option<&diagrand_model::Graphic>) -> Set {
+    let read = |name: &str| {
+        let graphic = graphic?;
+        diagrand_engine::properties::find(name)?.read(graphic)
+    };
+    let color = read("text.color")
+        .and_then(|hex| {
+            let digits = hex.strip_prefix('#')?;
+            let part = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
+            Some(Color::from_rgb8(part(0)?, part(2)?, part(4)?))
+        })
+        .unwrap_or(Color::BLACK);
+    let align = match read("text.align").as_deref() {
+        Some("left") => TextAlign::Left,
+        Some("right") => TextAlign::Right,
+        Some("justify") => TextAlign::Justify,
+        _ => TextAlign::Center,
+    };
+    Set {
+        text: read("text").unwrap_or_default(),
+        font: read("font").unwrap_or_else(|| DEFAULT_FONT.0.to_owned()),
+        size: read("font.size")
+            .and_then(|size| size.parse().ok())
+            .unwrap_or(DEFAULT_FONT.1),
+        color,
+        align,
+    }
 }
 
 /// How near the pointer must be to a graphic or a handle to have it, in
@@ -142,6 +232,11 @@ pub struct DiagramWidget {
     /// Whether the space bar is held: a drag then moves the picture,
     /// whatever is under the pointer.
     space: bool,
+    /// The editor words are typed in. It lies over the picture where the
+    /// words belong while they are typed, and is put away otherwise.
+    editor: WidgetPod<TextArea<true>>,
+    /// The words being typed, if any are.
+    typing: Option<Typing>,
 }
 
 impl DiagramWidget {
@@ -162,6 +257,11 @@ impl DiagramWidget {
             tool: SelectTool::default(),
             trying: None,
             space: false,
+            editor: NewWidget::new(
+                TextArea::new_editable("").with_insert_newline(InsertNewline::OnEnter),
+            )
+            .to_pod(),
+            typing: None,
         }
     }
 
@@ -431,8 +531,192 @@ impl DiagramWidget {
     }
 }
 
+/// Puts the editor away, if words are being typed, and reports what was
+/// typed. A macro, since each of the toolkit's contexts is a type of its
+/// own.
+macro_rules! put_away {
+    ($widget:ident, $ctx:ident) => {{
+        let reports = $widget.end_typing();
+        if !reports.is_empty() {
+            for report in reports {
+                $ctx.submit_action::<CanvasAction>(CanvasAction::Press(report));
+            }
+            $ctx.set_stashed(&mut $widget.editor, true);
+        }
+    }};
+}
+
+impl DiagramWidget {
+    /// Begins typing: over the words of a shape or a label, or at a place
+    /// where there is nothing. The editor is set as the words are, as
+    /// nearly as it can be, and laid over where they belong.
+    fn begin_typing(&mut self, ctx: &mut EventCtx<'_>, target: Written, canvas: &Canvas) {
+        let graphic = match target {
+            Written::Over(id) => canvas.find(id),
+            Written::At(_) => None,
+        };
+        let set = set_of(graphic);
+        let (room, wraps, down) = match (target, graphic) {
+            (Written::At(at), _) => (diagrand_model::Rect::new(at.x, at.y, 0.0, 0.0), false, 0.0),
+            (Written::Over(_), Some(graphic)) => {
+                let Some(shape) = graphic.as_shape() else {
+                    return;
+                };
+                // The room the outline gives to words, less the padding
+                // kept clear; for a label, where its line carries it.
+                let area = if shape.label_of.is_some() {
+                    label_place(graphic, canvas).unwrap_or(shape.bounds)
+                } else {
+                    outline(shape, graphic.style.stroke.corner_radius, Some(canvas)).text_area
+                };
+                let side = shape.text.side_padding.max(0.0);
+                let upright = shape.text.vertical_padding.max(0.0);
+                let room = diagrand_model::Rect::new(
+                    area.x + side,
+                    area.y + upright,
+                    (area.width - 2.0 * side).max(0.0),
+                    (area.height - 2.0 * upright).max(0.0),
+                );
+                let placement = diagrand_engine::properties::find("text.placement")
+                    .and_then(|property| property.read(graphic));
+                let down = match placement.as_deref() {
+                    Some("top") => 0.0,
+                    Some("bottom") => 1.0,
+                    _ => 0.5,
+                };
+                (room, shape.wraps, down)
+            }
+            (Written::Over(_), None) => return,
+        };
+        let across = match set.align {
+            TextAlign::Center => 0.5,
+            TextAlign::Right => 1.0,
+            _ => 0.0,
+        };
+        self.typing = Some(Typing {
+            target,
+            was: set.text.clone(),
+            text: set.text.clone(),
+            room,
+            wraps,
+            across,
+            down,
+            zoom: self.zoom,
+        });
+        // The editor's type is in pixels: as big as the words show.
+        let size = (set.size * self.zoom) as f32;
+        ctx.mutate_child_later(&mut self.editor, move |mut area| {
+            TextArea::reset_text(&mut area, &set.text);
+            TextArea::insert_style(&mut area, StyleProperty::FontSize(size));
+            TextArea::insert_style(
+                &mut area,
+                StyleProperty::FontFamily(FontFamily::Source(
+                    format!("{}, sans-serif", set.font).into(),
+                )),
+            );
+            TextArea::set_text_alignment(&mut area, set.align);
+            TextArea::set_word_wrap(&mut area, wraps);
+            area.insert_prop(ContentColor::new(set.color));
+            area.insert_prop(CaretColor { color: set.color });
+            // All of it is selected, so that typing replaces it.
+            TextArea::select_byte_range(&mut area, 0, set.text.len());
+        });
+        ctx.set_stashed(&mut self.editor, false);
+        ctx.set_focus(self.editor.id());
+        ctx.request_layout();
+        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Typing(true)));
+        if let Written::Over(graphic) = target {
+            // The words show in the editor, and are not to show under it
+            // as well: the picture is drawn without them meanwhile.
+            ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Trying(Some(
+                Gesture::SetText {
+                    graphic,
+                    text: String::new(),
+                },
+            ))));
+        }
+    }
+
+    /// Ends typing, if words are being typed, and says what to report:
+    /// what the words are now, if they are not what they were.
+    fn end_typing(&mut self) -> Vec<Report> {
+        let Some(typing) = self.typing.take() else {
+            return Vec::new();
+        };
+        let came_to = match typing.target {
+            Written::Over(graphic) if typing.text != typing.was => {
+                Some(Report::Done(Gesture::SetText {
+                    graphic,
+                    text: typing.text,
+                }))
+            }
+            // Nothing was changed: the picture shows the words again.
+            Written::Over(_) => Some(Report::Trying(None)),
+            Written::At(at) if !typing.text.trim().is_empty() => {
+                Some(Report::Done(Gesture::AddText {
+                    at,
+                    text: typing.text,
+                }))
+            }
+            Written::At(_) => None,
+        };
+        came_to.into_iter().chain([Report::Typing(false)]).collect()
+    }
+
+    /// Whether words are being typed.
+    #[cfg(test)]
+    fn is_typing(&self) -> bool {
+        self.typing.is_some()
+    }
+}
+
 impl Widget for DiagramWidget {
     type Action = CanvasAction;
+
+    fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
+        match event {
+            // The editor is put away until there are words to type.
+            Update::WidgetAdded => ctx.set_stashed(&mut self.editor, true),
+            // The keys have gone elsewhere: to a button, to another part
+            // of the window. What was typed is kept.
+            Update::ChildFocusChanged(false) => {
+                put_away!(self, ctx);
+                ctx.request_layout();
+            }
+            _ => {}
+        }
+    }
+
+    fn on_action(
+        &mut self,
+        ctx: &mut ActionCtx<'_>,
+        _props: &mut PropertiesMut<'_>,
+        action: &ErasedAction,
+        source: WidgetId,
+    ) {
+        if source != self.editor.id() {
+            return;
+        }
+        // What the editor says is this widget's business and nobody
+        // else's.
+        ctx.set_handled();
+        match action.downcast_ref::<TextAction>() {
+            Some(TextAction::Changed(text)) => {
+                if let Some(typing) = &mut self.typing {
+                    typing.text = text.clone();
+                }
+                // More words, or fewer, sit elsewhere in their room.
+                ctx.request_layout();
+            }
+            // Escape ends the typing, and keeps what was typed.
+            Some(TextAction::Cancelled) => {
+                put_away!(self, ctx);
+                ctx.request_focus();
+                ctx.request_layout();
+            }
+            _ => {}
+        }
+    }
 
     fn on_pointer_event(
         &mut self,
@@ -440,8 +724,23 @@ impl Widget for DiagramWidget {
         _props: &mut PropertiesMut<'_>,
         event: &PointerEvent,
     ) {
+        // What the pointer does in the editor is the editor's affair: it
+        // puts the caret, drags across words to select them, and selects
+        // a word at a double click. The toolkit passes each such event on
+        // to this widget afterwards, as the editor's parent, and it must
+        // not be taken for a press on the canvas, which ends the typing.
+        if ctx.target() != ctx.widget_id() {
+            return;
+        }
+        if self.typing.is_some() {
+            // The editor lies where the picture is, which this may move.
+            ctx.request_layout();
+        }
         match event {
             PointerEvent::Down(PointerButtonEvent { state, button, .. }) => {
+                // A press outside the editor ends the typing, and is then
+                // whatever it would have been.
+                put_away!(self, ctx);
                 ctx.capture_pointer();
                 ctx.request_focus();
                 let at = ctx.local_position(state.position);
@@ -456,14 +755,21 @@ impl Widget for DiagramWidget {
                     let reach = REACH / self.zoom;
                     let extend = state.modifiers.shift();
                     let down = self.tool.down(&canvas, point, reach, extend, state.count);
-                    let (selected, asked) = match down {
-                        Down::Held { selected } => (selected, None),
-                        Down::Asked { gesture, selected } => (selected, Some(gesture)),
+                    let (selected, asked, written) = match down {
+                        Down::Held { selected } => (selected, None, None),
+                        Down::Asked { gesture, selected } => (selected, Some(gesture), None),
+                        Down::Edit { graphic, selected } => {
+                            (selected, None, Some(Written::Over(graphic)))
+                        }
+                        Down::Write { at } => (None, None, Some(Written::At(at))),
                     };
                     if let Some(selected) = selected {
                         ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
                             Gesture::Select(selected),
                         )));
+                    }
+                    if let Some(written) = written {
+                        self.begin_typing(ctx, written, &canvas);
                     }
                     if let Some(gesture) = asked {
                         ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
@@ -591,7 +897,9 @@ impl Widget for DiagramWidget {
         }
     }
 
-    fn register_children(&mut self, _ctx: &mut RegisterCtx<'_>) {}
+    fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
+        ctx.register_child(&mut self.editor);
+    }
 
     fn measure(
         &mut self,
@@ -615,6 +923,38 @@ impl Widget for DiagramWidget {
                 self.fit();
                 ctx.submit_action::<CanvasAction>(CanvasAction::Zoom(self.zoom));
             }
+        }
+        // The editor's type was set for one magnification. At another,
+        // the typing is over.
+        if self
+            .typing
+            .as_ref()
+            .is_some_and(|typing| typing.zoom != self.zoom)
+        {
+            put_away!(self, ctx);
+        }
+        if let Some(typing) = &self.typing {
+            // The editor is as wide as the words' room, or for words that
+            // run on as wide as they are, and as tall as they need.
+            let room = self.view().transform_rect_bbox(Rect::from(typing.room));
+            let wide = if typing.wraps {
+                LenDef::Fixed(Length::const_px(room.width().max(EDITOR_WIDTHS.1)))
+            } else {
+                LenDef::MaxContent
+            };
+            let auto = SizeDef::new(wide, LenDef::MaxContent);
+            let mut needs = ctx.compute_size(&mut self.editor, auto, size.into());
+            if !typing.wraps {
+                needs.width = needs.width.max(EDITOR_WIDTHS.1);
+            }
+            ctx.run_layout(&mut self.editor, needs);
+            // Set in the room as the words are: to one side or in the
+            // middle, at the top, the middle or the bottom.
+            let corner = Point::new(
+                room.x0 + (room.width() - needs.width) * typing.across,
+                room.y0 + (room.height() - needs.height) * typing.down,
+            );
+            ctx.place_child(&mut self.editor, corner);
         }
         ctx.set_clip_path(size.to_rect());
     }
@@ -695,7 +1035,7 @@ impl Widget for DiagramWidget {
     }
 
     fn children_ids(&self) -> ChildrenIds {
-        ChildrenIds::new()
+        ChildrenIds::from_slice(&[self.editor.id()])
     }
 }
 
@@ -927,7 +1267,7 @@ mod tests {
             .into_iter()
             .filter_map(|report| match report {
                 Report::Done(gesture) => Some(gesture),
-                Report::Trying(_) => None,
+                Report::Trying(_) | Report::Typing(_) => None,
             })
             .collect()
     }
@@ -1145,6 +1485,246 @@ mod tests {
                 head: EndPlace::On(2)
             }]
         );
+    }
+
+    /// Presses the pointer where it is, as the second press of a double
+    /// click, and lets it go.
+    fn double_click(harness: &mut TestHarness<DiagramWidget>, at: Point) {
+        use xilem::masonry::core::{PointerInfo, PointerState, PointerType};
+        harness.mouse_move(at);
+        let state = PointerState {
+            position: (at.x, at.y).into(),
+            count: 2,
+            ..PointerState::default()
+        };
+        let pointer = PointerInfo {
+            pointer_id: None,
+            persistent_device_id: None,
+            pointer_type: PointerType::Mouse,
+        };
+        harness.process_pointer_event(PointerEvent::Down(PointerButtonEvent {
+            pointer,
+            button: Some(PointerButton::Primary),
+            state: state.clone(),
+        }));
+        harness.process_pointer_event(PointerEvent::Up(PointerButtonEvent {
+            pointer,
+            button: Some(PointerButton::Primary),
+            state,
+        }));
+    }
+
+    fn typing(harness: &mut TestHarness<DiagramWidget>) -> bool {
+        harness.edit_root_widget(|widget| widget.widget.is_typing())
+    }
+
+    #[test]
+    fn a_double_click_on_a_shape_types_over_its_words() {
+        use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent, NamedKey};
+
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        reports(&mut harness);
+        let set = |graphic: i64, text: &str| Gesture::SetText {
+            graphic,
+            text: text.to_owned(),
+        };
+        // The circle #1 says "Start". Double-clicked, it is selected, the
+        // window is told that words are being typed, and the picture is
+        // to be drawn without the words, which the editor now shows.
+        double_click(&mut harness, view * START_AT);
+        assert!(typing(&mut harness));
+        assert_eq!(
+            reports(&mut harness),
+            [
+                Report::Done(Gesture::Select(vec![1])),
+                Report::Typing(true),
+                Report::Trying(Some(set(1, ""))),
+            ]
+        );
+        // All the words are selected, so what is typed takes their place.
+        harness.keyboard_type_chars("Go");
+        assert_eq!(
+            reports(&mut harness),
+            [],
+            "nothing is said until it is done"
+        );
+        // To look at the editor over the shape, ask for the picture.
+        if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+            let picture = harness.render();
+            picture
+                .save(std::path::Path::new(&directory).join("typing.png"))
+                .unwrap();
+        }
+        // Escape ends it, and the words are what was typed.
+        let escape = TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Escape),
+            ..KeyboardEvent::default()
+        });
+        harness.process_text_event(escape.clone());
+        assert!(!typing(&mut harness));
+        assert_eq!(
+            reports(&mut harness),
+            [Report::Done(set(1, "Go")), Report::Typing(false)]
+        );
+
+        // Typing begun and ended with nothing typed changes nothing: the
+        // picture is to show the words again.
+        double_click(&mut harness, view * START_AT);
+        reports(&mut harness);
+        harness.process_text_event(escape);
+        assert_eq!(
+            reports(&mut harness),
+            [Report::Trying(None), Report::Typing(false)]
+        );
+
+        // A press somewhere else ends the typing too, and is then what it
+        // would have been: here it chooses the diamond #2.
+        double_click(&mut harness, view * START_AT);
+        harness.keyboard_type_chars("Begin");
+        reports(&mut harness);
+        harness.mouse_move(view * Point::new(140.0, 220.0));
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        assert!(!typing(&mut harness));
+        assert_eq!(
+            reports(&mut harness),
+            [
+                Report::Done(set(1, "Begin")),
+                Report::Typing(false),
+                Report::Done(Gesture::Select(vec![2])),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_pointer_selects_words_in_the_editor() {
+        use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent, NamedKey};
+
+        // Large, so that the words are big enough to point at.
+        let mut harness = editing(900, 900);
+        let (_, view) = view_of(&mut harness);
+        reports(&mut harness);
+        let escape = TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Escape),
+            ..KeyboardEvent::default()
+        });
+        let came_to = |harness: &mut TestHarness<DiagramWidget>| {
+            reports(harness)
+                .into_iter()
+                .find_map(|report| match report {
+                    Report::Done(Gesture::SetText { text, .. }) => Some(text),
+                    _ => None,
+                })
+        };
+        // #3 says "Save record", in the middle of (60,330) 160×60.
+        let middle = view * Point::new(140.0, 360.0);
+        double_click(&mut harness, middle);
+        assert!(typing(&mut harness));
+        reports(&mut harness);
+
+        // A double click on the first word selects that word, and the
+        // typing goes on: what is typed next takes the word's place.
+        let on_first_word = middle - Vec2::new(22.0, 0.0);
+        double_click(&mut harness, on_first_word);
+        assert!(
+            typing(&mut harness),
+            "a press in the editor is the editor's"
+        );
+        assert_eq!(reports(&mut harness), []);
+        harness.keyboard_type_chars("Keep");
+        harness.process_text_event(escape.clone());
+        assert_eq!(came_to(&mut harness).as_deref(), Some("Keep record"));
+
+        // A drag from the middle of the words out past their end selects
+        // from there to the end: the editor keeps the pointer until it is
+        // let go, wherever it goes. (The document is not changed here: the
+        // widget is still shown "Save record".) Where the middle falls
+        // depends on the font, so only so much is held.
+        double_click(&mut harness, middle);
+        harness.mouse_move(middle);
+        harness.mouse_button_press(Some(PointerButton::Primary));
+        harness.mouse_move(middle + Vec2::new(300.0, 0.0));
+        harness.mouse_button_release(Some(PointerButton::Primary));
+        assert!(
+            typing(&mut harness),
+            "the editor's drag is not the canvas's"
+        );
+        harness.keyboard_type_chars("!");
+        harness.process_text_event(escape.clone());
+        let text = came_to(&mut harness).unwrap();
+        assert!(
+            text.starts_with('S') && text.ends_with('!') && text.len() < "Save record".len(),
+            "{text:?}"
+        );
+        // The picture was not moved by it, as a drag on the canvas would.
+        assert_eq!(view_of(&mut harness).1, view);
+
+        // One press puts the caret there, and typing adds to the words.
+        double_click(&mut harness, middle);
+        harness.mouse_move(middle + Vec2::new(8.0, 0.0));
+        harness.mouse_button_press(Some(PointerButton::Primary));
+        harness.mouse_button_release(Some(PointerButton::Primary));
+        assert!(typing(&mut harness));
+        harness.keyboard_type_chars("x");
+        harness.process_text_event(escape);
+        let text = came_to(&mut harness).unwrap();
+        assert!(
+            text.len() == "Save record".len() + 1 && text.contains('x'),
+            "{text:?}"
+        );
+    }
+
+    #[test]
+    fn the_text_tool_types_where_it_is_pointed() {
+        use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent, NamedKey};
+
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_mode(&mut widget, Mode::Text);
+        });
+        reports(&mut harness);
+        let escape = TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Escape),
+            ..KeyboardEvent::default()
+        });
+        // Where there is nothing, new words: the canvas snaps to its grid,
+        // so they stand at a crossing.
+        harness.mouse_move(view * Point::new(502.0, 398.0));
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        assert!(typing(&mut harness));
+        assert_eq!(reports(&mut harness), [Report::Typing(true)]);
+        harness.keyboard_type_chars("A note");
+        harness.process_text_event(escape.clone());
+        assert_eq!(
+            reports(&mut harness),
+            [
+                Report::Done(Gesture::AddText {
+                    at: diagrand_model::Point::new(500.0, 400.0),
+                    text: "A note".to_owned()
+                }),
+                Report::Typing(false)
+            ]
+        );
+        // With nothing typed, nothing is made.
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        harness.process_text_event(escape.clone());
+        assert_eq!(
+            reports(&mut harness),
+            [Report::Typing(true), Report::Typing(false)]
+        );
+        // On a shape, one press is enough to type over its words.
+        harness.mouse_move(view * START_AT);
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        assert!(typing(&mut harness));
+        harness.process_text_event(escape);
     }
 
     #[test]

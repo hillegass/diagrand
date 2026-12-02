@@ -20,7 +20,7 @@ pub use crate::arrange::{Along, Axis, EndPlace};
 use crate::create;
 use crate::properties::{self, Value};
 use crate::structure;
-pub use crate::structure::Depth;
+pub use crate::structure::{Clip, Depth};
 
 /// One edit to a document.
 #[derive(Debug, Clone, PartialEq)]
@@ -119,6 +119,14 @@ pub enum Command {
         canvas: usize,
         points: Vec<Point>,
         name: Option<String>,
+    },
+    /// Puts on a canvas what was copied from one ([`Session::copy`]): on
+    /// its active layer, in front, with new IDs, moved by a distance from
+    /// where it was copied.
+    Paste {
+        canvas: usize,
+        clip: Arc<Clip>,
+        by: Vec2,
     },
     /// Draws a line as it is drawn by hand, from one place to another:
     /// each a graphic, which that end is attached to, or a point. It has
@@ -350,6 +358,20 @@ impl Session {
     /// The document as it now stands. Cheap to keep: it is a shared snapshot.
     pub fn document(&self) -> &Arc<Document> {
         &self.document
+    }
+
+    /// Takes a copy of graphics of a canvas, to be put somewhere by
+    /// [`Command::Paste`]: here or in another document. Nothing changes.
+    pub fn copy(&self, canvas: usize, graphics: &[i64]) -> Result<Arc<Clip>, CommandError> {
+        let on = self
+            .document
+            .canvases
+            .get(canvas)
+            .ok_or(CommandError::NoSuchCanvas {
+                canvas,
+                count: self.document.canvases.len(),
+            })?;
+        structure::copy(on, canvas, graphics, &self.document.images).map(Arc::new)
     }
 
     /// Applies a command. If it changes anything, that becomes one undo step
@@ -635,6 +657,14 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             canvas_at(document, *canvas)?;
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
             let (made, followed) = structure::duplicate(on, *canvas, graphics, *by)?;
+            note(&mut report, *canvas, &made, "created");
+            record(&mut report, *canvas, Vec::new(), followed);
+        }
+        Command::Paste { canvas, clip, by } => {
+            canvas_at(document, *canvas)?;
+            let images = document.images.clone();
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (made, followed) = structure::paste(on, *canvas, clip, *by, &images)?;
             note(&mut report, *canvas, &made, "created");
             record(&mut report, *canvas, Vec::new(), followed);
         }

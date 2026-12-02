@@ -181,3 +181,4 @@ it is small.
 - Magnets placed by rule (every side, every corner) and not one by one.
 - Styles that are named and shared, so that changing one changes every shape that uses it.
 - A text form of a document that can be kept in version control and merged.
+- Copy and Paste through the system's clipboard in OmniGraffle's own form, so that shapes pass between the two programs, with a picture and plain text beside it for every other program. Diagrand's clipboard is its own for now (`App::clipboard`), and nothing leaves the program.
