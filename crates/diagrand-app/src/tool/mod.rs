@@ -1,0 +1,406 @@
+//! The tools: what the pointer does on the canvas.
+//!
+//! This is plain logic with nothing of the toolkit in it. The canvas widget
+//! tells the tool in hand where the pointer went down, where it is dragged
+//! and when it is let go, all in the canvas's own coordinates. The tool
+//! says what the press would come to if it ended now ([`Tool::trying`]),
+//! so that the window can show the document as it would be, and at the end
+//! what it did come to ([`Tool::up`]). The document is not changed here:
+//! what a press comes to is a [`Gesture`], which the window turns into a
+//! command.
+//!
+//! There is one file to a tool: [`select`] chooses, moves and resizes what
+//! is there; [`shape`] and [`line`] draw; [`text`] says where words are to
+//! be typed. Each is given the pointer as it stands ([`Pointer`]) and says
+//! the same few things about a press: what it holds, what it is over, what
+//! it would come to. [`Tool`] is the one in hand, and passes each thing on.
+//!
+//! What is drawn over the picture ([`Tool::overlay`]) is worked out from
+//! the canvas it is given and nothing else. While something is being
+//! dragged the window gives the canvas as it would be, so the boxes and the
+//! picture agree.
+
+use diagrand_engine::hit::{hit, hits, label_place, touched};
+use diagrand_engine::session::EndPlace;
+use diagrand_geom::{Frame, route};
+use diagrand_model::{BezPath, Canvas, Graphic, GraphicKind, Point, Rect, Vec2};
+
+mod line;
+mod select;
+mod shape;
+#[cfg(test)]
+mod tests;
+mod text;
+
+pub use select::Handle;
+
+/// What a press of the pointer came to, or would come to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Gesture {
+    /// Other graphics are selected now.
+    Select(Vec<i64>),
+    /// The selected graphics were dragged by a distance.
+    Move { graphics: Vec<i64>, by: Vec2 },
+    /// A graphic was given new bounds by one of its handles.
+    Resize { graphic: i64, bounds: Rect },
+    /// A point of a line, counting from 0 at its tail, was dragged to a
+    /// place.
+    MovePoint { line: i64, point: usize, to: Point },
+    /// A line is to have one more point to pass through, at a place.
+    AddPoint { line: i64, at: Point },
+    /// An end of a line, its head or else its tail, was dragged onto a
+    /// graphic, to be attached to it, or to a place where there is none,
+    /// to be attached to nothing.
+    SetEnd { line: i64, head: bool, to: EndPlace },
+    /// A label was slid along its line to a place on it: 0 at the line's
+    /// tail, 1 at its head.
+    SlideLabel { label: i64, position: f64 },
+    /// A shape was drawn: a box dragged out with the shape tool.
+    AddShape { bounds: Rect },
+    /// A line was drawn with the line tool, from one place to another:
+    /// each a graphic to be attached to, or a point.
+    AddLine { tail: EndPlace, head: EndPlace },
+    /// The words of a shape or a label were typed over: what they are now.
+    /// With none, it has no text.
+    SetText { graphic: i64, text: String },
+    /// Words were typed where there was nothing, to stand there alone.
+    AddText { at: Point, text: String },
+}
+
+/// What the pointer does: which tool is in hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// Choosing, moving and resizing what is there.
+    #[default]
+    Select,
+    /// Drawing a shape, by dragging out its box.
+    Shape,
+    /// Drawing a line, by dragging from where it starts to where it ends.
+    Line,
+    /// Typing: into the shape that is pointed at, or where there is
+    /// nothing, new words that stand alone.
+    Text,
+}
+
+/// What came of the pointer going down.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Down {
+    /// The tool now holds the pointer: it went down on something, or on
+    /// nothing, from where a drag draws a box to choose by. `selected` is
+    /// the new selection if that changed it; on nothing, without the
+    /// adding key, it is empty.
+    Held { selected: Option<Vec<i64>> },
+    /// It went down on a shape whose words are to be typed over: a second
+    /// time in quick succession, or with the text tool in hand. The tool
+    /// does not hold the pointer. `selected` is as for `Held`.
+    Edit {
+        graphic: i64,
+        selected: Option<Vec<i64>>,
+    },
+    /// It went down on nothing with the text tool in hand: words are to
+    /// be typed there. The tool does not hold the pointer.
+    Write { at: Point },
+    /// It went down a second time on a line, which is to have a point
+    /// added where it was pointed at. `selected` is as for `Held`.
+    Asked {
+        gesture: Gesture,
+        selected: Option<Vec<i64>>,
+    },
+}
+
+/// What to draw over the picture.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Overlay {
+    /// A box round each selected graphic that is not a line.
+    pub boxes: Vec<Rect>,
+    /// The box that has handles: that of the one graphic selected, if it
+    /// can be resized.
+    pub handles: Option<Rect>,
+    /// Each selected line, as it runs: it is drawn over itself to show
+    /// that it is chosen.
+    pub lines: Vec<BezPath>,
+    /// The points of the one line selected that can be dragged.
+    pub points: Vec<Point>,
+    /// The box being dragged out to choose by.
+    pub band: Option<Rect>,
+    /// The box of what an end of a line being dragged would be attached
+    /// to if it were let go now.
+    pub target: Option<Rect>,
+}
+
+/// The pointer while it is held down, as every tool sees it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Pointer {
+    /// Where it went down, and where it is now.
+    from: Point,
+    to: Point,
+    /// Whether the key that constrains a drag is held.
+    constrain: bool,
+    /// How far it must go before a press is a drag, in points.
+    slack: f64,
+    /// How far apart the lines of the grid are, if the canvas has things
+    /// snap to it: as it was when the pointer went down.
+    grid: Option<f64>,
+}
+
+impl Pointer {
+    /// How far it has been dragged, once that is far enough to count.
+    fn dragged(&self) -> Option<Vec2> {
+        let by = self.to - self.from;
+        (by.hypot() > self.slack).then_some(by)
+    }
+
+    /// Whether it is, near enough, where it went down.
+    fn dragged_nowhere(&self) -> bool {
+        (self.to - self.from).hypot() <= self.slack
+    }
+
+    /// A place brought to the grid, if things snap to it, and otherwise to
+    /// whole points.
+    fn snapped(&self, point: Point) -> Point {
+        Point::new(settled(point.x, self.grid), settled(point.y, self.grid))
+    }
+}
+
+/// What the tool in hand is doing with the pointer while it is held down.
+#[derive(Debug, Clone, PartialEq)]
+enum Press {
+    /// Nothing.
+    Idle,
+    /// Choosing, moving, resizing: whatever the selection tool is doing.
+    Select(select::Press),
+    /// Dragging out the box of a new shape.
+    Shape,
+    /// Drawing a new line.
+    Line(line::Press),
+}
+
+/// The tool in hand, and what is selected.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tool {
+    selection: Vec<i64>,
+    press: Press,
+    pointer: Pointer,
+    /// Which tool is in hand.
+    mode: Mode,
+}
+
+impl Default for Tool {
+    fn default() -> Self {
+        Self {
+            selection: Vec::new(),
+            press: Press::Idle,
+            pointer: Pointer {
+                from: Point::ZERO,
+                to: Point::ZERO,
+                constrain: false,
+                slack: 0.0,
+                grid: None,
+            },
+            mode: Mode::Select,
+        }
+    }
+}
+
+/// Whether a graphic has words that can be typed over: a shape, which a
+/// label is too.
+fn writable(graphic: &Graphic) -> bool {
+    matches!(graphic.kind, GraphicKind::Shape(_))
+}
+
+/// Whether a line can be attached to a graphic: a shape that is not a
+/// label, a group or a table.
+fn joinable(graphic: &Graphic) -> bool {
+    match &graphic.kind {
+        GraphicKind::Shape(shape) => shape.label_of.is_none(),
+        GraphicKind::Group(_) | GraphicKind::Table(_) => true,
+        _ => false,
+    }
+}
+
+/// A number brought to the nearest line of a grid, or with no grid to the
+/// nearest whole point.
+fn settled(value: f64, grid: Option<f64>) -> f64 {
+    match grid {
+        Some(spacing) => (value / spacing).round() * spacing,
+        None => value.round(),
+    }
+}
+
+/// What a line could be attached to at a place, if anything: the
+/// frontmost shape, group or table there, leaving out `but`.
+fn joint_at(canvas: &Canvas, point: Point, but: &[i64]) -> Option<i64> {
+    hits(canvas, point, 0.0, false)
+        .into_iter()
+        .find(|id| !but.contains(id) && canvas.find(*id).is_some_and(joinable))
+}
+
+/// The box a graphic is drawn in, by its ID.
+fn extent_of(canvas: &Canvas, id: i64) -> Option<Rect> {
+    canvas
+        .find(id)
+        .and_then(Frame::of)
+        .map(|frame| frame.extent())
+}
+
+impl Tool {
+    #[cfg(test)]
+    pub fn selection(&self) -> &[i64] {
+        &self.selection
+    }
+
+    /// Takes the selection from the window, which keeps it. A press in
+    /// progress goes on.
+    pub fn set_selection(&mut self, selection: Vec<i64>) {
+        self.selection = selection;
+    }
+
+    /// Takes another tool in hand. A press in progress is given up.
+    pub fn set_mode(&mut self, mode: Mode) {
+        if mode != self.mode {
+            self.mode = mode;
+            self.press = Press::Idle;
+        }
+    }
+
+    /// Whether the tool holds the pointer.
+    pub fn is_pressed(&self) -> bool {
+        self.press != Press::Idle
+    }
+
+    /// The pointer goes down at a point of the canvas. `reach` is how near
+    /// a miss still counts, in points: a few pixels, at whatever the
+    /// magnification is. `extend` is whether the key that adds to a
+    /// selection is held, and `clicks` how many times in quick succession
+    /// the pointer has gone down here: 2 for a double click.
+    pub fn down(
+        &mut self,
+        canvas: &Canvas,
+        point: Point,
+        reach: f64,
+        extend: bool,
+        clicks: u8,
+    ) -> Down {
+        self.pointer = Pointer {
+            from: point,
+            to: point,
+            constrain: false,
+            slack: reach,
+            grid: canvas
+                .grid
+                .snaps
+                .then_some(canvas.grid.spacing)
+                .flatten()
+                .filter(|spacing| spacing.is_finite() && *spacing > 0.0),
+        };
+        let pointer = &self.pointer;
+        match self.mode {
+            Mode::Select => {
+                let (press, down) = select::down(
+                    pointer,
+                    &mut self.selection,
+                    canvas,
+                    point,
+                    reach,
+                    extend,
+                    clicks,
+                );
+                self.press = press.map_or(Press::Idle, Press::Select);
+                down
+            }
+            // A tool that draws takes the press wherever it lands.
+            Mode::Shape => {
+                self.press = Press::Shape;
+                Down::Held { selected: None }
+            }
+            Mode::Line => {
+                self.press = Press::Line(line::down(pointer, canvas, point));
+                Down::Held { selected: None }
+            }
+            Mode::Text => {
+                self.press = Press::Idle;
+                text::down(pointer, &mut self.selection, canvas, point, reach)
+            }
+        }
+    }
+
+    /// The pointer moves, held down. `constrain` is whether the key that
+    /// keeps a drag straight, or a resizing in proportion, is held now.
+    pub fn drag(&mut self, point: Point, constrain: bool) {
+        if self.is_pressed() {
+            self.pointer.to = point;
+            self.pointer.constrain = constrain;
+        }
+    }
+
+    /// Looks at the canvas for what the drag has come to, which is to be
+    /// done after each [`drag`](Self::drag). For an end of a line, or a
+    /// line being drawn, it finds what the pointer is over that the end
+    /// could be attached to. For a box being dragged out it chooses what
+    /// the box touches, with what was kept from before, and returns the
+    /// selection if that changed it.
+    pub fn follow(&mut self, canvas: &Canvas) -> Option<Vec<i64>> {
+        match &mut self.press {
+            Press::Select(press) => {
+                select::follow(press, &self.pointer, &mut self.selection, canvas)
+            }
+            Press::Line(press) => {
+                press.follow(&self.pointer, canvas);
+                None
+            }
+            Press::Idle | Press::Shape => None,
+        }
+    }
+
+    /// What the press would come to if the pointer were let go now: the
+    /// change to the document, if the drag has gone far enough to make
+    /// one.
+    pub fn trying(&self) -> Option<Gesture> {
+        let pointer = &self.pointer;
+        match &self.press {
+            Press::Idle => None,
+            Press::Select(press) => select::trying(press, pointer, pointer.dragged()?),
+            Press::Shape => pointer.dragged().and(shape::trying(pointer)),
+            Press::Line(press) => pointer.dragged().and(press.trying(pointer)),
+        }
+    }
+
+    /// The pointer is let go. Returns what the press came to, if it came to
+    /// anything: a change to the document, or one graphic fewer selected.
+    pub fn up(&mut self) -> Option<Gesture> {
+        let change = self.trying();
+        let press = std::mem::replace(&mut self.press, Press::Idle);
+        if change.is_some() {
+            return change;
+        }
+        // Not a drag. Pointed at with the adding key when it was selected
+        // already, a graphic is selected no longer.
+        if let Press::Select(press) = press
+            && let Some(id) = select::dropped(&press)
+            && self.pointer.dragged_nowhere()
+        {
+            self.selection.retain(|other| *other != id);
+            return Some(Gesture::Select(self.selection.clone()));
+        }
+        None
+    }
+
+    /// The press is given up: nothing comes of it.
+    pub fn cancel(&mut self) {
+        self.press = Press::Idle;
+    }
+
+    /// What to draw over a canvas to show what is selected on it, and what
+    /// the tool in hand is doing.
+    pub fn overlay(&self, canvas: &Canvas) -> Overlay {
+        let selecting = match &self.press {
+            Press::Select(press) => Some(press),
+            _ => None,
+        };
+        let mut overlay = select::overlay(selecting, &self.pointer, &self.selection, canvas);
+        if let Press::Line(press) = &self.press {
+            overlay.target = press.over().and_then(|target| extent_of(canvas, target));
+        }
+        overlay
+    }
+}

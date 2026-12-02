@@ -1,0 +1,816 @@
+//! Tests of the tools: each is fed where the pointer goes.
+
+use diagrand_corpus::repository_document;
+use diagrand_engine::session::{Command, Session};
+use diagrand_format::graffle::read_graffle_file;
+use diagrand_model::Document;
+
+use super::select::{pieces, share_along};
+use super::*;
+
+/// The first canvas of the flow document: `#1` a circle at (100,40)
+/// 80×80, `#2` a diamond at (80,180) 120×80, `#3` at (60,330) 160×60,
+/// the group `#12` at (300,190), lines `#5` to `#7` and their labels.
+///
+/// The canvas has things snap to its grid of 10 points. That is turned
+/// off here, so that these tests are of where the pointer went;
+/// [`snapping`] gives the document as it is.
+fn flow() -> Document {
+    let mut document = snapping();
+    std::sync::Arc::make_mut(&mut document.canvases[0])
+        .grid
+        .snaps = false;
+    document
+}
+
+fn snapping() -> Document {
+    let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+    Document::from_plist(&file.data).unwrap().document
+}
+
+const ON_START: Point = Point::new(140.0, 80.0);
+const ON_CHECK: Point = Point::new(140.0, 220.0);
+const NOWHERE: Point = Point::new(500.0, 500.0);
+
+#[test]
+fn pointing_selects_and_pointing_at_nothing_deselects() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    let down = tool.down(canvas, ON_START, 4.0, false, 1);
+    assert_eq!(
+        down,
+        Down::Held {
+            selected: Some(vec![1])
+        }
+    );
+    // Let go without dragging: nothing more comes of it.
+    assert_eq!(tool.up(), None);
+    assert_eq!(tool.selection(), [1]);
+    // Pointing at it again changes nothing.
+    assert_eq!(
+        tool.down(canvas, ON_START, 4.0, false, 1),
+        Down::Held { selected: None }
+    );
+    tool.up();
+    // Another takes its place; with the key held, it is added.
+    tool.down(canvas, ON_CHECK, 4.0, false, 1);
+    tool.up();
+    assert_eq!(tool.selection(), [2]);
+    let down = tool.down(canvas, ON_START, 4.0, true, 1);
+    assert_eq!(
+        down,
+        Down::Held {
+            selected: Some(vec![2, 1])
+        }
+    );
+    tool.up();
+    // Pointed at again with the key, one is taken away: when the
+    // pointer is let go, not when it goes down.
+    assert_eq!(
+        tool.down(canvas, ON_CHECK, 4.0, true, 1),
+        Down::Held { selected: None }
+    );
+    assert_eq!(tool.selection(), [2, 1]);
+    assert_eq!(tool.up(), Some(Gesture::Select(vec![1])));
+    assert_eq!(tool.selection(), [1]);
+    // Nothing there: the selection goes, unless the key is held.
+    assert_eq!(
+        tool.down(canvas, NOWHERE, 4.0, true, 1),
+        Down::Held { selected: None }
+    );
+    assert_eq!(tool.up(), None);
+    assert_eq!(tool.selection(), [1]);
+    assert_eq!(
+        tool.down(canvas, NOWHERE, 4.0, false, 1),
+        Down::Held {
+            selected: Some(vec![])
+        }
+    );
+    assert_eq!(tool.up(), None);
+    assert!(!tool.is_pressed());
+    // A group is chosen whole, and a label is itself.
+    tool.down(canvas, Point::new(380.0, 220.0), 4.0, false, 1);
+    tool.up();
+    assert_eq!(tool.selection(), [12]);
+    let on_label = route(canvas.find(6).unwrap(), canvas)
+        .unwrap()
+        .label_center(0.5, 0.0)
+        .unwrap();
+    tool.down(canvas, on_label, 2.0, false, 1);
+    tool.up();
+    assert_eq!(tool.selection(), [9]);
+}
+
+#[test]
+fn dragging_from_nothing_draws_a_box_that_chooses_what_it_touches() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // From above and left of the circle #1, at (100,40) 80×80.
+    tool.down(canvas, Point::new(70.0, 30.0), 4.0, false, 1);
+    assert!(tool.is_pressed());
+    assert_eq!(tool.overlay(canvas).band, None, "no box before a drag");
+    // Not yet as far as the circle, though inside the corner of the
+    // circle's own box: nothing is chosen.
+    tool.drag(Point::new(105.0, 45.0), false);
+    assert_eq!(tool.follow(canvas), None);
+    assert_eq!(
+        tool.overlay(canvas).band,
+        Some(Rect::new(70.0, 30.0, 35.0, 15.0))
+    );
+    // Into the circle, without going round it: it is chosen, and said
+    // once.
+    tool.drag(Point::new(150.0, 100.0), false);
+    assert_eq!(tool.follow(canvas), Some(vec![1]));
+    assert_eq!(tool.follow(canvas), None);
+    // On down into the diamond #2, across the line #5 between them.
+    tool.drag(Point::new(150.0, 200.0), false);
+    assert_eq!(tool.follow(canvas), Some(vec![1, 2, 5]));
+    // Drawn back, what it no longer touches is let go.
+    tool.drag(Point::new(150.0, 100.0), false);
+    assert_eq!(tool.follow(canvas), Some(vec![1]));
+    // A box changes nothing in the document, and is gone when the
+    // pointer is let go; what it chose stays chosen.
+    assert_eq!(tool.trying(), None);
+    assert_eq!(tool.up(), None);
+    assert_eq!(tool.overlay(canvas).band, None);
+    assert_eq!(tool.selection(), [1]);
+
+    // With the adding key, what was chosen before is kept, whichever
+    // way the box is dragged: here up and to the left, into #3.
+    tool.down(canvas, Point::new(230.0, 400.0), 4.0, true, 1);
+    tool.drag(Point::new(210.0, 380.0), true);
+    assert_eq!(tool.follow(canvas), Some(vec![1, 3]));
+    tool.drag(Point::new(232.0, 401.0), true);
+    assert_eq!(tool.follow(canvas), Some(vec![1]));
+    tool.up();
+    assert_eq!(tool.selection(), [1]);
+    // Given up, the press is over.
+    tool.down(canvas, NOWHERE, 4.0, false, 1);
+    tool.cancel();
+    assert!(!tool.is_pressed());
+}
+
+#[test]
+fn where_the_canvas_snaps_what_is_dragged_lands_on_the_grid() {
+    let document = snapping();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // The circle #1 is at (100,40): moved, its corner lands on a line
+    // of the grid, every 10 points.
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(ON_START + Vec2::new(33.0, -13.4), false);
+    let moved = |x, y| {
+        Some(Gesture::Move {
+            graphics: vec![1],
+            by: Vec2::new(x, y),
+        })
+    };
+    assert_eq!(tool.trying(), moved(30.0, -10.0));
+    // Too little to reach the next line, it does not move at all.
+    tool.drag(ON_START + Vec2::new(4.0, 4.9), false);
+    assert_eq!(tool.trying(), None);
+    // Kept straight, it does not shift the other way to find a line.
+    tool.drag(ON_START + Vec2::new(36.0, 9.0), true);
+    assert_eq!(tool.up(), moved(40.0, 0.0));
+
+    // A handle takes its edges to the grid and leaves the others: the
+    // bottom right corner of #3, at (60,330) 160×60.
+    tool.down(canvas, Point::new(140.0, 360.0), 4.0, false, 1);
+    tool.up();
+    tool.down(canvas, Point::new(220.0, 390.0), 4.0, false, 1);
+    tool.drag(Point::new(257.0, 404.0), false);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::Resize {
+            graphic: 3,
+            bounds: Rect::new(60.0, 330.0, 200.0, 70.0)
+        })
+    );
+    // An end of a line let go where there is nothing lands on the grid
+    // too: the head of #5.
+    tool.down(canvas, Point::new(140.0, 150.0), 4.0, false, 1);
+    tool.up();
+    tool.down(canvas, Point::new(140.0, 180.0), 4.0, false, 1);
+    tool.drag(Point::new(403.0, 447.0), false);
+    tool.follow(canvas);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::SetEnd {
+            line: 5,
+            head: true,
+            to: EndPlace::Free(Point::new(400.0, 450.0))
+        })
+    );
+}
+
+#[test]
+fn the_shape_tool_drags_out_the_box_of_a_new_shape() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    tool.set_selection(vec![1]);
+    tool.set_mode(Mode::Shape);
+    // Even on a shape, the press draws: it does not choose or move.
+    assert_eq!(
+        tool.down(canvas, ON_START, 4.0, false, 1),
+        Down::Held { selected: None }
+    );
+    assert_eq!(tool.trying(), None);
+    // Up and to the left as well as down and to the right.
+    tool.drag(ON_START + Vec2::new(-60.4, -30.2), false);
+    assert_eq!(
+        tool.trying(),
+        Some(Gesture::AddShape {
+            bounds: Rect::new(80.0, 50.0, 60.0, 30.0)
+        })
+    );
+    tool.drag(ON_START + Vec2::new(100.0, 50.0), false);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::AddShape {
+            bounds: Rect::new(140.0, 80.0, 100.0, 50.0)
+        })
+    );
+    // A press with no drag draws nothing, and nor does a box with no
+    // width.
+    tool.down(canvas, NOWHERE, 4.0, false, 1);
+    assert_eq!(tool.up(), None);
+    tool.down(canvas, NOWHERE, 4.0, false, 1);
+    tool.drag(NOWHERE + Vec2::new(0.2, 50.0), false);
+    assert_eq!(tool.up(), None);
+    assert_eq!(tool.selection(), [1], "and the selection is left alone");
+
+    // Where the canvas snaps, the box's corners are on the grid.
+    let document = snapping();
+    let canvas = &document.canvases[0];
+    tool.down(canvas, Point::new(502.0, 498.0), 4.0, false, 1);
+    tool.drag(Point::new(588.0, 544.0), false);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::AddShape {
+            bounds: Rect::new(500.0, 500.0, 90.0, 40.0)
+        })
+    );
+}
+
+#[test]
+fn the_line_tool_draws_from_shape_to_shape_or_place_to_place() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    tool.set_mode(Mode::Line);
+    let line = |tail, head| Some(Gesture::AddLine { tail, head });
+    // From on the circle #1 to on #3: attached at both ends, and #3 is
+    // marked while the pointer is over it.
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(Point::new(100.0, 360.0), false);
+    tool.follow(canvas);
+    assert_eq!(
+        tool.overlay(canvas).target,
+        Some(Rect::new(60.0, 330.0, 160.0, 60.0))
+    );
+    assert_eq!(tool.up(), line(EndPlace::On(1), EndPlace::On(3)));
+    // From a shape to where there is nothing, and from nothing to a
+    // shape.
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(NOWHERE + Vec2::new(0.3, 0.3), false);
+    tool.follow(canvas);
+    assert_eq!(tool.overlay(canvas).target, None);
+    assert_eq!(tool.up(), line(EndPlace::On(1), EndPlace::Free(NOWHERE)));
+    tool.down(canvas, NOWHERE, 4.0, false, 1);
+    tool.drag(ON_CHECK, false);
+    tool.follow(canvas);
+    assert_eq!(tool.up(), line(EndPlace::Free(NOWHERE), EndPlace::On(2)));
+    // Dragged about inside the shape it starts on, it ends there, at
+    // a place: a line does not join a thing to itself.
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(ON_START + Vec2::new(10.0, 10.0), false);
+    tool.follow(canvas);
+    assert_eq!(
+        tool.up(),
+        line(EndPlace::On(1), EndPlace::Free(Point::new(150.0, 90.0)))
+    );
+    // A press with no drag draws nothing.
+    tool.down(canvas, NOWHERE, 4.0, false, 1);
+    assert_eq!(tool.up(), None);
+    // Another tool in hand gives up a press in progress.
+    tool.down(canvas, NOWHERE, 4.0, false, 1);
+    tool.set_mode(Mode::Select);
+    assert!(!tool.is_pressed());
+}
+
+#[test]
+fn dragging_moves_what_is_selected_by_whole_points() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    // A twitch of the hand is not a drag.
+    tool.drag(ON_START + Vec2::new(2.0, 1.0), false);
+    assert_eq!(tool.trying(), None);
+    assert_eq!(tool.clone().up(), None);
+    // Farther is, and what it would come to is known as it goes.
+    tool.drag(ON_START + Vec2::new(30.4, -12.6), false);
+    let moved = Gesture::Move {
+        graphics: vec![1],
+        by: Vec2::new(30.0, -13.0),
+    };
+    assert_eq!(tool.trying(), Some(moved.clone()));
+    assert_eq!(tool.up(), Some(moved));
+    assert!(!tool.is_pressed());
+    assert_eq!(tool.trying(), None);
+
+    // Several go together, dragged by any one of them.
+    tool.down(canvas, ON_CHECK, 4.0, true, 1);
+    tool.up();
+    tool.down(canvas, ON_CHECK, 4.0, false, 1);
+    tool.drag(ON_CHECK + Vec2::new(0.0, 50.0), false);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::Move {
+            graphics: vec![1, 2],
+            by: Vec2::new(0.0, 50.0)
+        })
+    );
+    // Given up, a drag comes to nothing.
+    tool.down(canvas, ON_CHECK, 4.0, false, 1);
+    tool.drag(ON_CHECK + Vec2::new(90.0, 0.0), false);
+    tool.cancel();
+    assert_eq!(tool.up(), None);
+}
+
+#[test]
+fn the_key_keeps_a_drag_straight_and_still_selects() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    // Mostly across: across only.
+    tool.drag(ON_START + Vec2::new(60.0, 22.0), true);
+    assert_eq!(
+        tool.trying(),
+        Some(Gesture::Move {
+            graphics: vec![1],
+            by: Vec2::new(60.0, 0.0)
+        })
+    );
+    // Mostly down: down only. And let go of the key, free again.
+    tool.drag(ON_START + Vec2::new(-30.0, 80.0), true);
+    assert_eq!(
+        tool.trying(),
+        Some(Gesture::Move {
+            graphics: vec![1],
+            by: Vec2::new(0.0, 80.0)
+        })
+    );
+    tool.drag(ON_START + Vec2::new(-30.0, 80.0), false);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::Move {
+            graphics: vec![1],
+            by: Vec2::new(-30.0, 80.0)
+        })
+    );
+    // The key held from the start, on a shape already selected: a drag
+    // moves it and leaves it selected.
+    tool.down(canvas, ON_START, 4.0, true, 1);
+    tool.drag(ON_START + Vec2::new(5.0, 40.0), true);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::Move {
+            graphics: vec![1],
+            by: Vec2::new(0.0, 40.0)
+        })
+    );
+    assert_eq!(tool.selection(), [1]);
+}
+
+#[test]
+fn a_handle_resizes_the_one_shape_selected() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // #3 is at (60,330), 160 by 60.
+    tool.down(canvas, Point::new(140.0, 360.0), 4.0, false, 1);
+    tool.up();
+    let bounds = Rect::new(60.0, 330.0, 160.0, 60.0);
+    assert_eq!(tool.overlay(canvas).handles, Some(bounds));
+    assert_eq!(tool.overlay(canvas).boxes, [bounds]);
+    // Its bottom right corner, dragged out.
+    let corner = Point::new(220.0, 390.0);
+    assert_eq!(
+        tool.down(canvas, corner + Vec2::new(2.0, 2.0), 4.0, false, 1),
+        Down::Held { selected: None }
+    );
+    tool.drag(corner + Vec2::new(42.0, 22.0), false);
+    let resized = Gesture::Resize {
+        graphic: 3,
+        bounds: Rect::new(60.0, 330.0, 200.0, 80.0),
+    };
+    assert_eq!(tool.trying(), Some(resized.clone()));
+    assert_eq!(tool.up(), Some(resized));
+    // The middle of its left edge moves that edge alone, and stops
+    // short of the right one.
+    tool.down(canvas, Point::new(60.0, 360.0), 4.0, false, 1);
+    tool.drag(Point::new(100.0, 300.0), false);
+    assert_eq!(
+        tool.trying(),
+        Some(Gesture::Resize {
+            graphic: 3,
+            bounds: Rect::new(100.0, 330.0, 120.0, 60.0)
+        })
+    );
+    tool.drag(Point::new(900.0, 360.0), false);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::Resize {
+            graphic: 3,
+            bounds: Rect::new(219.0, 330.0, 1.0, 60.0)
+        })
+    );
+    // Two shapes together have no handles.
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.up();
+    tool.down(canvas, ON_CHECK, 4.0, true, 1);
+    tool.up();
+    assert_eq!(tool.overlay(canvas).handles, None);
+    assert_eq!(tool.overlay(canvas).boxes.len(), 2);
+}
+
+#[test]
+fn the_key_keeps_a_shape_in_proportion_when_a_corner_is_dragged() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // #3 is at (60,330), 160 by 60: eight to three.
+    tool.down(canvas, Point::new(140.0, 360.0), 4.0, false, 1);
+    tool.up();
+    let corner = Point::new(220.0, 390.0);
+    // Dragged 80 across and 5 down: half as wide again, so half as
+    // tall again, whatever the pointer did down the page.
+    tool.down(canvas, corner, 4.0, false, 1);
+    tool.drag(corner + Vec2::new(80.0, 5.0), true);
+    assert_eq!(
+        tool.trying(),
+        Some(Gesture::Resize {
+            graphic: 3,
+            bounds: Rect::new(60.0, 330.0, 240.0, 90.0)
+        })
+    );
+    // Without the key the two sides are free.
+    tool.drag(corner + Vec2::new(80.0, 5.0), false);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::Resize {
+            graphic: 3,
+            bounds: Rect::new(60.0, 330.0, 240.0, 65.0)
+        })
+    );
+    // From the top left, the bottom right corner is the one that stays.
+    let corner = Point::new(60.0, 330.0);
+    tool.down(canvas, corner, 4.0, false, 1);
+    tool.drag(corner + Vec2::new(-3.0, -30.0), true);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::Resize {
+            graphic: 3,
+            bounds: Rect::new(-20.0, 300.0, 240.0, 90.0)
+        })
+    );
+    // The middle of an edge has one way to go, key or no key.
+    let edge = Point::new(220.0, 360.0);
+    tool.down(canvas, edge, 4.0, false, 1);
+    tool.drag(edge + Vec2::new(40.0, 30.0), true);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::Resize {
+            graphic: 3,
+            bounds: Rect::new(60.0, 330.0, 200.0, 60.0)
+        })
+    );
+}
+
+#[test]
+fn a_line_is_shown_as_it_runs_and_its_points_are_dragged() {
+    let mut session = Session::new(flow());
+    // A line of its own, through a point in the middle.
+    let line = session
+        .apply(&Command::AddLine {
+            canvas: 0,
+            points: vec![
+                Point::new(300.0, 500.0),
+                Point::new(400.0, 540.0),
+                Point::new(500.0, 500.0),
+            ],
+            name: None,
+        })
+        .unwrap()
+        .changes[0]
+        .graphic
+        .unwrap();
+    let document = session.document().clone();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    tool.down(canvas, Point::new(350.0, 520.0), 4.0, false, 1);
+    tool.up();
+    assert_eq!(tool.selection(), [line]);
+    // No box: the line itself, and its three points.
+    let overlay = tool.overlay(canvas);
+    assert!(overlay.boxes.is_empty() && overlay.handles.is_none());
+    assert_eq!(overlay.lines.len(), 1);
+    assert_eq!(
+        overlay.points,
+        [
+            Point::new(300.0, 500.0),
+            Point::new(400.0, 540.0),
+            Point::new(500.0, 500.0)
+        ]
+    );
+    // The middle one, dragged; with the key, straight up.
+    tool.down(canvas, Point::new(401.0, 541.0), 4.0, false, 1);
+    tool.drag(Point::new(431.0, 471.0), false);
+    assert_eq!(
+        tool.trying(),
+        Some(Gesture::MovePoint {
+            line,
+            point: 1,
+            to: Point::new(430.0, 470.0)
+        })
+    );
+    tool.drag(Point::new(431.0, 471.0), true);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::MovePoint {
+            line,
+            point: 1,
+            to: Point::new(400.0, 470.0)
+        })
+    );
+    // Dragged anywhere else along it, the whole line moves.
+    tool.down(canvas, Point::new(350.0, 520.0), 4.0, false, 1);
+    tool.drag(Point::new(350.0, 560.0), false);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::Move {
+            graphics: vec![line],
+            by: Vec2::new(0.0, 40.0)
+        })
+    );
+
+    // A line attached at both ends is caught by its ends, where it
+    // meets the shapes: #5 joins the circle to the diamond, and shows
+    // from (140,120) to (140,180).
+    tool.down(canvas, Point::new(140.0, 150.0), 4.0, false, 1);
+    tool.up();
+    assert_eq!(tool.selection(), [5]);
+    let overlay = tool.overlay(canvas);
+    assert_eq!(overlay.lines.len(), 1);
+    assert!(overlay.boxes.is_empty());
+    assert_eq!(overlay.points.len(), 2);
+    assert!(overlay.points[0].distance(Point::new(140.0, 120.0)) < 0.5);
+    assert!(overlay.points[1].distance(Point::new(140.0, 180.0)) < 0.5);
+}
+
+#[test]
+fn an_end_of_a_line_is_dragged_onto_a_shape_or_off_one() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    tool.down(canvas, Point::new(140.0, 150.0), 4.0, false, 1);
+    tool.up();
+    let (tail_at, head_at) = (Point::new(140.0, 120.0), Point::new(140.0, 180.0));
+    let end = |head, to| Some(Gesture::SetEnd { line: 5, head, to });
+
+    // The head of #5, where it meets the diamond, dragged out to where
+    // there is nothing: it is let go there, at a whole point.
+    assert_eq!(
+        tool.down(canvas, head_at, 4.0, false, 1),
+        Down::Held { selected: None }
+    );
+    assert_eq!(tool.trying(), None, "not before it is dragged");
+    tool.drag(Point::new(400.3, 449.6), false);
+    assert_eq!(tool.follow(canvas), None);
+    assert_eq!(
+        tool.trying(),
+        end(true, EndPlace::Free(Point::new(400.0, 450.0)))
+    );
+    assert_eq!(tool.overlay(canvas).target, None);
+    // On over #3, at (60,330) 160×60: it would be attached to it, and
+    // the shape is marked.
+    tool.drag(Point::new(100.0, 360.0), false);
+    tool.follow(canvas);
+    assert_eq!(
+        tool.overlay(canvas).target,
+        Some(Rect::new(60.0, 330.0, 160.0, 60.0))
+    );
+    assert_eq!(tool.up(), end(true, EndPlace::On(3)));
+    assert_eq!(tool.overlay(canvas).target, None);
+
+    // The tail dragged into the diamond the head is on is not attached
+    // to it: a line does not join a thing to itself.
+    tool.down(canvas, tail_at, 4.0, false, 1);
+    tool.drag(Point::new(140.0, 220.0), false);
+    tool.follow(canvas);
+    assert_eq!(
+        tool.up(),
+        end(false, EndPlace::Free(Point::new(140.0, 220.0)))
+    );
+    // Nor is an end attached to a label or to another line: here over
+    // the label #9 on the line #6.
+    let on_label = route(canvas.find(6).unwrap(), canvas)
+        .unwrap()
+        .label_center(0.5, 0.0)
+        .unwrap();
+    tool.down(canvas, tail_at, 4.0, false, 1);
+    tool.drag(on_label, false);
+    tool.follow(canvas);
+    assert!(matches!(
+        tool.up(),
+        Some(Gesture::SetEnd {
+            to: EndPlace::Free(_),
+            ..
+        })
+    ));
+    // Dragged back over the circle it is on, it stays on it.
+    tool.down(canvas, tail_at, 4.0, false, 1);
+    tool.drag(ON_START, false);
+    tool.follow(canvas);
+    assert_eq!(tool.up(), end(false, EndPlace::On(1)));
+    // Pressed and let go, an end does nothing.
+    tool.down(canvas, head_at, 4.0, false, 1);
+    assert_eq!(tool.up(), None);
+}
+
+#[test]
+fn a_label_is_slid_along_its_line() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    // Line #6 runs straight down from the diamond to #3: what shows of
+    // it is from y = 260 to y = 330, at x = 140. Its label #9 is half
+    // way along.
+    let routed = route(canvas.find(6).unwrap(), canvas).unwrap();
+    let middle = routed.label_center(0.5, 0.0).unwrap();
+    let mut tool = Tool::default();
+    assert_eq!(
+        tool.down(canvas, middle, 2.0, false, 1),
+        Down::Held {
+            selected: Some(vec![9])
+        }
+    );
+    // It has a box where it is drawn, and nothing to resize it by.
+    let overlay = tool.overlay(canvas);
+    assert_eq!(overlay.boxes.len(), 1);
+    assert!(overlay.boxes[0].center().distance(middle) < 0.01);
+    assert!(overlay.handles.is_none() && overlay.lines.is_empty());
+
+    // Dragged down the line, and a little to one side, which does not
+    // matter: it goes to the place on the line nearest the pointer.
+    let length = pieces(&routed.between)
+        .windows(2)
+        .map(|pair| pair[0].distance(pair[1]))
+        .sum::<f64>();
+    tool.drag(middle + Vec2::new(9.0, length / 4.0), false);
+    assert_eq!(
+        tool.trying(),
+        Some(Gesture::SlideLabel {
+            label: 9,
+            position: 0.75
+        })
+    );
+    // Past the end of the line it stops at the end.
+    tool.drag(middle + Vec2::new(0.0, 500.0), false);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::SlideLabel {
+            label: 9,
+            position: 1.0
+        })
+    );
+    // Back where it was, nothing comes of it.
+    tool.down(canvas, middle, 2.0, false, 1);
+    tool.drag(middle + Vec2::new(30.0, 0.2), false);
+    assert_eq!(tool.up(), None);
+
+    // With a shape, a label is selected but not moved: it goes where
+    // its line goes.
+    tool.down(canvas, ON_START, 4.0, true, 1);
+    tool.up();
+    assert_eq!(tool.selection(), [9, 1]);
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(ON_START + Vec2::new(40.0, 0.0), false);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::Move {
+            graphics: vec![1],
+            by: Vec2::new(40.0, 0.0)
+        })
+    );
+}
+
+#[test]
+fn the_way_along_a_bent_line_is_measured_along_it() {
+    // Three across, then four down: seven in all.
+    let along = [
+        Point::new(0.0, 0.0),
+        Point::new(3.0, 0.0),
+        Point::new(3.0, 4.0),
+    ];
+    assert_eq!(share_along(&along, Point::new(0.0, 0.0)), 0.0);
+    assert_eq!(share_along(&along, Point::new(3.0, 4.0)), 1.0);
+    assert!((share_along(&along, Point::new(1.5, -9.0)) - 1.5 / 7.0).abs() < 1e-9);
+    assert!((share_along(&along, Point::new(8.0, 2.0)) - 5.0 / 7.0).abs() < 1e-9);
+    assert_eq!(share_along(&along, Point::new(-5.0, -5.0)), 0.0);
+    assert_eq!(share_along(&[], Point::ZERO), 0.0);
+}
+
+#[test]
+fn a_double_click_on_a_line_asks_for_a_point_there() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // #5 runs straight down at x = 140.
+    let down = tool.down(canvas, Point::new(140.4, 150.2), 4.0, false, 2);
+    assert_eq!(
+        down,
+        Down::Asked {
+            gesture: Gesture::AddPoint {
+                line: 5,
+                at: Point::new(140.0, 150.0)
+            },
+            selected: Some(vec![5])
+        }
+    );
+    // Nothing is held: the next press is a new one.
+    assert!(!tool.is_pressed());
+    assert_eq!(tool.up(), None);
+    // A double click on a shape is to type over its words, and holds
+    // nothing either. So is one on a label; one on a group is not.
+    assert_eq!(
+        tool.down(canvas, ON_START, 4.0, false, 2),
+        Down::Edit {
+            graphic: 1,
+            selected: Some(vec![1])
+        }
+    );
+    assert!(!tool.is_pressed());
+    let on_label = route(canvas.find(6).unwrap(), canvas)
+        .unwrap()
+        .label_center(0.5, 0.0)
+        .unwrap();
+    assert!(matches!(
+        tool.down(canvas, on_label, 2.0, false, 2),
+        Down::Edit { graphic: 9, .. }
+    ));
+    assert_eq!(
+        tool.down(canvas, Point::new(380.0, 220.0), 4.0, false, 2),
+        Down::Held {
+            selected: Some(vec![12])
+        }
+    );
+    tool.up();
+
+    // With the text tool one press is enough, and on nothing it is to
+    // type new words there.
+    tool.set_mode(Mode::Text);
+    assert_eq!(
+        tool.down(canvas, ON_CHECK, 4.0, false, 1),
+        Down::Edit {
+            graphic: 2,
+            selected: Some(vec![2])
+        }
+    );
+    assert_eq!(
+        tool.down(canvas, NOWHERE, 4.0, false, 1),
+        Down::Write { at: NOWHERE }
+    );
+    // A line has no words of its own: the press there is on nothing.
+    assert!(matches!(
+        tool.down(canvas, Point::new(140.0, 150.0), 4.0, false, 1),
+        Down::Write { .. }
+    ));
+    assert!(!tool.is_pressed());
+}
+
+#[test]
+fn every_handle_is_on_the_edge_it_moves() {
+    let bounds = Rect::new(10.0, 20.0, 100.0, 40.0);
+    let places: Vec<Point> = Handle::ALL.iter().map(|h| h.place(&bounds)).collect();
+    assert_eq!(places[0], Point::new(10.0, 20.0));
+    assert_eq!(places[1], Point::new(60.0, 20.0));
+    assert_eq!(places[4], Point::new(110.0, 60.0));
+    assert_eq!(places[7], Point::new(10.0, 40.0));
+    for handle in Handle::ALL {
+        let pulled = handle.pulled(&bounds, Vec2::new(6.0, 6.0), false);
+        // An edge the handle is on moves; one it is not on stays.
+        let moved_left = pulled.x != bounds.x;
+        let moved_right = pulled.max_x() != bounds.max_x();
+        let moved_top = pulled.y != bounds.y;
+        let moved_bottom = pulled.max_y() != bounds.max_y();
+        assert_eq!(moved_left, handle.across == -1, "{handle:?}");
+        assert_eq!(moved_right, handle.across == 1, "{handle:?}");
+        assert_eq!(moved_top, handle.down == -1, "{handle:?}");
+        assert_eq!(moved_bottom, handle.down == 1, "{handle:?}");
+    }
+}

@@ -1,0 +1,573 @@
+//! The selection tool: choosing graphics by pointing at them or by dragging
+//! a box round them, moving them by dragging, resizing one by its handles,
+//! moving the points of a line and putting its ends on shapes, and sliding
+//! a label along its line.
+
+use super::*;
+
+/// One of the eight places a selected graphic is resized from: which of its
+/// edges move with the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Handle {
+    /// -1 for the left edge, 1 for the right, 0 for neither.
+    pub across: i8,
+    /// -1 for the top edge, 1 for the bottom, 0 for neither.
+    pub down: i8,
+}
+
+impl Handle {
+    /// All eight, from the top left round the edge.
+    pub const ALL: [Handle; 8] = [
+        Handle::at(-1, -1),
+        Handle::at(0, -1),
+        Handle::at(1, -1),
+        Handle::at(1, 0),
+        Handle::at(1, 1),
+        Handle::at(0, 1),
+        Handle::at(-1, 1),
+        Handle::at(-1, 0),
+    ];
+
+    const fn at(across: i8, down: i8) -> Self {
+        Self { across, down }
+    }
+
+    /// Where the handle is on a box.
+    pub fn place(self, of: &Rect) -> Point {
+        Point::new(
+            of.x + of.width * f64::from(self.across + 1) / 2.0,
+            of.y + of.height * f64::from(self.down + 1) / 2.0,
+        )
+    }
+
+    /// The box with this handle's edges moved by a distance. No edge
+    /// passes the one opposite: the box is never less than a point across.
+    ///
+    /// With `in_proportion`, a corner keeps the box the shape it was: it
+    /// grows or shrinks by whichever of the two ways the pointer has gone
+    /// farther, about the corner opposite.
+    pub(super) fn pulled(self, from: &Rect, by: Vec2, in_proportion: bool) -> Rect {
+        const LEAST: f64 = 1.0;
+        let (mut left, mut right) = (from.x, from.max_x());
+        let (mut top, mut bottom) = (from.y, from.max_y());
+        match self.across {
+            -1 => left = (left + by.x).min(right - LEAST),
+            1 => right = (right + by.x).max(left + LEAST),
+            _ => {}
+        }
+        match self.down {
+            -1 => top = (top + by.y).min(bottom - LEAST),
+            1 => bottom = (bottom + by.y).max(top + LEAST),
+            _ => {}
+        }
+        let is_corner = self.across != 0 && self.down != 0;
+        if in_proportion && is_corner && from.width > 0.0 && from.height > 0.0 {
+            let grown = ((right - left) / from.width).max((bottom - top) / from.height);
+            let (width, height) = (from.width * grown, from.height * grown);
+            // The corner opposite the handle stays where it is.
+            if self.across < 0 {
+                left = right - width;
+            } else {
+                right = left + width;
+            }
+            if self.down < 0 {
+                top = bottom - height;
+            } else {
+                bottom = top + height;
+            }
+        }
+        Rect::new(left, top, right - left, bottom - top)
+    }
+}
+
+/// What the selection tool is doing with the pointer while it is held
+/// down.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Press {
+    /// Dragging what is selected. `graphics` is what of it can be moved:
+    /// all but labels, which go where their lines go. `drop` is a graphic
+    /// to take out of the selection if the press ends without a drag: one
+    /// that was pointed at with the adding key held when it was already
+    /// selected.
+    Moving {
+        graphics: Vec<i64>,
+        drop: Option<i64>,
+        /// The top left corner of the graphic that was pointed at, which
+        /// is what lands on the grid where the canvas has things snap.
+        anchor: Option<Point>,
+    },
+    /// Sliding a label along its line. `along` is the line as it shows, in
+    /// straight pieces, and `was` where on it the label sat.
+    Sliding {
+        label: i64,
+        along: Vec<Point>,
+        was: f64,
+    },
+    /// Dragging a handle of the one graphic selected.
+    Resizing {
+        graphic: i64,
+        handle: Handle,
+        bounds: Rect,
+    },
+    /// Dragging a point of the one line selected that is not an end.
+    Pointing { line: i64, point: usize, was: Point },
+    /// Dragging an end of the one line selected: its head, or else its
+    /// tail. `over` is what the pointer is over that the end could be
+    /// attached to.
+    Ending {
+        line: i64,
+        head: bool,
+        over: Option<i64>,
+    },
+    /// Dragging a box out from a place where there was nothing, to choose
+    /// whatever it touches. `had` is what was selected before and is kept:
+    /// nothing, unless the adding key was held.
+    Banding { had: Vec<i64> },
+}
+
+// Whether a graphic has a size of its own to change: a shape that is not a
+/// label, a group or a table, standing upright.
+fn sizable(graphic: &Graphic) -> bool {
+    let upright = graphic.rotation == 0.0;
+    match &graphic.kind {
+        GraphicKind::Shape(shape) => shape.label_of.is_none() && upright,
+        GraphicKind::Group(_) | GraphicKind::Table(_) => upright,
+        _ => false,
+    }
+}
+
+/// The points of a line that can be dragged, each with its number and
+/// where it is caught at: the points it passes through, and its two ends.
+/// An end that is attached is caught where the line meets what it is
+/// attached to, which is where it shows, and not at the middle of that,
+/// where it is aimed.
+fn vertices(graphic: &Graphic, canvas: &Canvas) -> Vec<(usize, Point)> {
+    let Some(line) = graphic.as_line() else {
+        return Vec::new();
+    };
+    let last = line.points.len().saturating_sub(1);
+    let shown = route(graphic, canvas).map(|routed| pieces(&routed.between));
+    let shown = shown.as_deref().unwrap_or(&[]);
+    line.points
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(index, at)| {
+            let meets = if index == 0 && line.tail.is_some() {
+                shown.first()
+            } else if index == last && line.head.is_some() {
+                shown.last()
+            } else {
+                None
+            };
+            (index, meets.copied().unwrap_or(at))
+        })
+        .collect()
+}
+
+fn label_line(graphic: &Graphic) -> Option<i64> {
+    graphic
+        .as_shape()
+        .and_then(|shape| shape.label_of.as_ref())
+        .map(|label| label.line)
+}
+
+/// A path in straight pieces: the points it passes through.
+pub(super) fn pieces(path: &BezPath) -> Vec<Point> {
+    let mut points = Vec::new();
+    kurbo::flatten(path, 0.25, |element| match element {
+        kurbo::PathEl::MoveTo(point) | kurbo::PathEl::LineTo(point) => points.push(point),
+        _ => {}
+    });
+    points
+}
+
+/// How far along a run of straight pieces the place nearest a point is,
+/// from 0 at its start to 1 at its end.
+pub(super) fn share_along(along: &[Point], point: Point) -> f64 {
+    let mut total = 0.0;
+    let mut nearest = (f64::INFINITY, 0.0);
+    for pair in along.windows(2) {
+        let (from, to) = (pair[0], pair[1]);
+        let length = from.distance(to);
+        if length > 0.0 {
+            let step = to - from;
+            let t = ((point - from).dot(step) / (length * length)).clamp(0.0, 1.0);
+            let distance = (from + step * t).distance(point);
+            if distance < nearest.0 {
+                nearest = (distance, total + length * t);
+            }
+        }
+        total += length;
+    }
+    if total > 0.0 { nearest.1 / total } else { 0.0 }
+}
+
+/// A distance in whole points. Things dragged by hand land on whole
+/// numbers, which is where someone would have put them.
+fn whole(by: Vec2) -> Vec2 {
+    Vec2::new(by.x.round(), by.y.round())
+}
+
+/// A distance kept to the one of across and down that is the greater.
+fn straight(by: Vec2) -> Vec2 {
+    if by.x.abs() >= by.y.abs() {
+        Vec2::new(by.x, 0.0)
+    } else {
+        Vec2::new(0.0, by.y)
+    }
+}
+
+/// The one graphic selected.
+fn only<'a>(selection: &[i64], canvas: &'a Canvas) -> Option<&'a Graphic> {
+    let [only] = selection else {
+        return None;
+    };
+    canvas.find(*only)
+}
+
+/// The one graphic selected, with its box, if it can be resized.
+fn resizable<'a>(selection: &[i64], canvas: &'a Canvas) -> Option<(&'a Graphic, Rect)> {
+    let graphic = only(selection, canvas).filter(|graphic| sizable(graphic))?;
+    Some((graphic, graphic.bounds()?))
+}
+
+/// The pointer goes down with the selection tool in hand. Returns what the
+/// tool now holds, if it holds the pointer, and what came of it.
+pub(super) fn down(
+    _pointer: &Pointer,
+    selection: &mut Vec<i64>,
+    canvas: &Canvas,
+    point: Point,
+    reach: f64,
+    extend: bool,
+    clicks: u8,
+) -> (Option<Press>, Down) {
+    // What lies over the picture comes first: a point of the line
+    // selected, or a handle of the shape selected.
+    if let Some(line) = only(selection, canvas) {
+        let points = vertices(line, canvas);
+        let last = points.len().saturating_sub(1);
+        let nearest = points
+            .into_iter()
+            .map(|(index, at)| (at.distance(point), index, at))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((distance, index, was)) = nearest
+            && distance <= reach
+        {
+            // An end can be put on a shape, or taken off one; a point
+            // on the way is only moved.
+            let press = if index == 0 || index == last {
+                Press::Ending {
+                    line: line.id,
+                    head: index == last,
+                    over: None,
+                }
+            } else {
+                Press::Pointing {
+                    line: line.id,
+                    point: index,
+                    was,
+                }
+            };
+            return (Some(press), Down::Held { selected: None });
+        }
+    }
+    if let Some((graphic, bounds)) = resizable(selection, canvas) {
+        let nearest = Handle::ALL
+            .into_iter()
+            .map(|handle| (handle.place(&bounds).distance(point), handle))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((distance, handle)) = nearest
+            && distance <= reach
+        {
+            let press = Press::Resizing {
+                graphic: graphic.id,
+                handle,
+                bounds,
+            };
+            return (Some(press), Down::Held { selected: None });
+        }
+    }
+    let Some(id) = hit(canvas, point, reach) else {
+        // On nothing: what was selected goes, unless the adding key
+        // is held, and a drag from here draws a box to choose by.
+        let selected = (!extend && !selection.is_empty()).then(|| {
+            selection.clear();
+            Vec::new()
+        });
+        let press = Press::Banding {
+            had: selection.clone(),
+        };
+        return (Some(press), Down::Held { selected });
+    };
+    let was = selection.clone();
+    // A double click on a shape is to type over its words.
+    if clicks >= 2 && canvas.find(id).is_some_and(writable) {
+        *selection = vec![id];
+        let down = Down::Edit {
+            graphic: id,
+            selected: (*selection != was).then(|| selection.clone()),
+        };
+        return (None, down);
+    }
+    // A double click on a line gives it a point there, to drag by.
+    if clicks >= 2
+        && canvas
+            .find(id)
+            .is_some_and(|found| found.as_line().is_some())
+    {
+        *selection = vec![id];
+        let down = Down::Asked {
+            gesture: Gesture::AddPoint {
+                line: id,
+                at: Point::new(point.x.round(), point.y.round()),
+            },
+            selected: (*selection != was).then(|| selection.clone()),
+        };
+        return (None, down);
+    }
+    let mut drop = None;
+    if extend {
+        // The key adds what is not selected. What is selected already
+        // is taken away, but only when the pointer is let go without
+        // having dragged: with the same key held, a drag moves it.
+        if selection.contains(&id) {
+            drop = Some(id);
+        } else {
+            selection.push(id);
+        }
+    } else if !selection.contains(&id) {
+        *selection = vec![id];
+    }
+    // A label alone is slid along its line. It cannot be moved any
+    // other way, since it goes where its line goes: so among other
+    // things selected it stays put while they are dragged.
+    let line_of = |id: i64| canvas.find(id).and_then(label_line);
+    let sliding = (*selection == [id])
+        .then(|| line_of(id))
+        .flatten()
+        .and_then(|line| {
+            let routed = route(canvas.find(line)?, canvas)?;
+            let label = canvas.find(id)?.as_shape()?.label_of.as_ref()?;
+            Some(Press::Sliding {
+                label: id,
+                along: pieces(&routed.between),
+                was: label.position,
+            })
+        });
+    let press = sliding.unwrap_or_else(|| Press::Moving {
+        graphics: selection
+            .iter()
+            .copied()
+            .filter(|other| line_of(*other).is_none())
+            .collect(),
+        drop,
+        anchor: canvas
+            .find(id)
+            .and_then(Graphic::bounds)
+            .map(|bounds| Point::new(bounds.x, bounds.y)),
+    });
+    let down = Down::Held {
+        selected: (*selection != was).then(|| selection.clone()),
+    };
+    (Some(press), down)
+}
+
+/// The box dragged out so far, if one is being dragged.
+fn band(press: &Press, pointer: &Pointer) -> Option<Rect> {
+    let by = pointer.dragged()?;
+    matches!(press, Press::Banding { .. }).then(|| {
+        Rect::new(
+            pointer.from.x.min(pointer.to.x),
+            pointer.from.y.min(pointer.to.y),
+            by.x.abs(),
+            by.y.abs(),
+        )
+    })
+}
+
+/// Looks at the canvas for what the drag has come to. For an end of a line
+/// it finds what the pointer is over that the end could be attached to.
+/// For a box being dragged out it chooses what the box touches, with what
+/// was kept from before, and returns the selection if that changed it.
+pub(super) fn follow(
+    press: &mut Press,
+    pointer: &Pointer,
+    selection: &mut Vec<i64>,
+    canvas: &Canvas,
+) -> Option<Vec<i64>> {
+    if let Press::Ending { line, head, over } = press {
+        // Not the line itself, which is under the pointer too, and not
+        // what its other end is on: a line does not join a thing to
+        // itself.
+        let far = canvas
+            .find(*line)
+            .and_then(Graphic::as_line)
+            .and_then(|ends| {
+                let other = if *head { &ends.tail } else { &ends.head };
+                other.as_ref().map(|connection| connection.target)
+            });
+        let but = [Some(*line), far].into_iter().flatten().collect::<Vec<_>>();
+        *over = pointer
+            .dragged()
+            .and_then(|_| joint_at(canvas, pointer.to, &but));
+        return None;
+    }
+    let Press::Banding { had } = &*press else {
+        return None;
+    };
+    let mut chosen = had.clone();
+    if let Some(band) = band(press, pointer) {
+        for id in touched(canvas, &band) {
+            if !chosen.contains(&id) {
+                chosen.push(id);
+            }
+        }
+    }
+    (chosen != *selection).then(|| {
+        *selection = chosen.clone();
+        chosen
+    })
+}
+
+/// What the press would come to if the pointer were let go now, having
+/// been dragged by a distance.
+pub(super) fn trying(press: &Press, pointer: &Pointer, by: Vec2) -> Option<Gesture> {
+    match press {
+        // A box chooses; it changes nothing in the document.
+        Press::Banding { .. } => None,
+        Press::Moving {
+            graphics, anchor, ..
+        } => {
+            // Straight across or straight down, with the key held.
+            let by = if pointer.constrain { straight(by) } else { by };
+            // Where things snap to the grid, what was pointed at lands
+            // on it; the way it is not moving, it stays as it is.
+            let by = match (pointer.grid, anchor) {
+                (Some(_), Some(anchor)) => {
+                    let lands = pointer.snapped(*anchor + by) - *anchor;
+                    Vec2::new(
+                        if by.x == 0.0 { 0.0 } else { lands.x },
+                        if by.y == 0.0 { 0.0 } else { lands.y },
+                    )
+                }
+                _ => whole(by),
+            };
+            (by != Vec2::ZERO && !graphics.is_empty()).then(|| Gesture::Move {
+                graphics: graphics.clone(),
+                by,
+            })
+        }
+        Press::Sliding { label, along, was } => {
+            // To the place on the line nearest the pointer, to the
+            // nearest hundredth of the way along.
+            let position = (share_along(along, pointer.to) * 100.0).round() / 100.0;
+            ((position - was).abs() > 0.004).then_some(Gesture::SlideLabel {
+                label: *label,
+                position,
+            })
+        }
+        Press::Resizing {
+            graphic,
+            handle,
+            bounds,
+        } => {
+            let pulled = handle.pulled(bounds, by, pointer.constrain);
+            // To whole points, as a move is; or, where things snap to
+            // the grid, the edges that are dragged go to its lines. A
+            // shape kept in proportion cannot have both, and is.
+            let grid = pointer.grid.filter(|_| !pointer.constrain);
+            let edge = |value: f64, dragged: bool| settled(value, grid.filter(|_| dragged));
+            let left = edge(pulled.x, handle.across < 0);
+            let top = edge(pulled.y, handle.down < 0);
+            let right = edge(pulled.max_x(), handle.across > 0);
+            let bottom = edge(pulled.max_y(), handle.down > 0);
+            let pulled = Rect::new(
+                left.min(right - 1.0),
+                top.min(bottom - 1.0),
+                (right - left).max(1.0),
+                (bottom - top).max(1.0),
+            );
+            (pulled != *bounds).then_some(Gesture::Resize {
+                graphic: *graphic,
+                bounds: pulled,
+            })
+        }
+        Press::Pointing { line, point, was } => {
+            let by = if pointer.constrain { straight(by) } else { by };
+            let to = match pointer.grid {
+                Some(_) => pointer.snapped(*was + by),
+                None => *was + whole(by),
+            };
+            (to != *was).then_some(Gesture::MovePoint {
+                line: *line,
+                point: *point,
+                to,
+            })
+        }
+        // Onto what the pointer is over, or else to where it is.
+        Press::Ending { line, head, over } => Some(Gesture::SetEnd {
+            line: *line,
+            head: *head,
+            to: match over {
+                Some(target) => EndPlace::On(*target),
+                None => EndPlace::Free(pointer.snapped(pointer.to)),
+            },
+        }),
+    }
+}
+
+/// The graphic to take out of the selection if a press ends without a
+/// drag: one pointed at with the adding key when it was selected already.
+pub(super) fn dropped(press: &Press) -> Option<i64> {
+    match press {
+        Press::Moving { drop, .. } => *drop,
+        _ => None,
+    }
+}
+
+/// What to draw over a canvas to show what is selected on it, and what the
+/// selection tool is doing, if it holds the pointer.
+pub(super) fn overlay(
+    press: Option<&Press>,
+    pointer: &Pointer,
+    selection: &[i64],
+    canvas: &Canvas,
+) -> Overlay {
+    let mut overlay = Overlay::default();
+    for id in selection {
+        let Some(graphic) = canvas.find(*id) else {
+            continue;
+        };
+        if graphic.as_line().is_some() {
+            if let Some(routed) = route(graphic, canvas) {
+                overlay.lines.push(routed.path);
+            }
+        } else if label_line(graphic).is_some() {
+            // A label, where it is drawn.
+            overlay.boxes.extend(label_place(graphic, canvas));
+        } else if let Some(frame) = Frame::of(graphic) {
+            overlay.boxes.push(frame.extent());
+        }
+    }
+    if let Some(only) = only(selection, canvas) {
+        overlay.points = vertices(only, canvas)
+            .into_iter()
+            .map(|(_, at)| at)
+            .collect();
+    }
+    // While it is being moved, a shape has no handles to catch at.
+    let moving = matches!(press, Some(Press::Moving { .. })) && pointer.dragged().is_some();
+    if !moving {
+        overlay.handles = resizable(selection, canvas).map(|(_, bounds)| bounds);
+    }
+    overlay.band = press.and_then(|press| band(press, pointer));
+    if let Some(Press::Ending {
+        over: Some(target), ..
+    }) = press
+    {
+        overlay.target = extent_of(canvas, *target);
+    }
+    overlay
+}

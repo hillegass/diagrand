@@ -47,7 +47,7 @@ use xilem::{Pod, ViewCtx};
 
 use crate::replay::{Extents, Images, replay};
 use crate::ruler::marks;
-use crate::select::{Down, Gesture, Handle, Mode, SelectTool};
+use crate::tool::{Down, Gesture, Handle, Mode, Tool};
 
 /// The smallest and largest magnification: 5% and 6,400%.
 const ZOOM_RANGE: (f64, f64) = (0.05, 64.0);
@@ -226,7 +226,7 @@ pub struct DiagramWidget {
     /// moved.
     canvas: Option<Arc<Canvas>>,
     /// What is selected, and what the pointer is doing to it.
-    tool: SelectTool,
+    tool: Tool,
     /// What the window was last told the press in hand would come to.
     trying: Option<Gesture>,
     /// Whether the space bar is held: a drag then moves the picture,
@@ -254,7 +254,7 @@ impl DiagramWidget {
             rulers: None,
             numbers: HashMap::new(),
             canvas: None,
-            tool: SelectTool::default(),
+            tool: Tool::default(),
             trying: None,
             space: false,
             editor: NewWidget::new(

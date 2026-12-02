@@ -21,8 +21,8 @@ mod menus;
 mod replay;
 mod rows;
 mod ruler;
-mod select;
 mod sidebar;
+mod tool;
 mod view;
 mod window;
 mod work;
@@ -63,8 +63,8 @@ use crate::inspector::{colours_of, inspector};
 use crate::rows::{
     choice, command_button, group, named, panel, row, sharing, squares, typed_field,
 };
-use crate::select::{Gesture, Mode};
 use crate::sidebar::{canvas_title, sidebar};
+use crate::tool::{Gesture, Mode};
 #[cfg(test)]
 use crate::view::view;
 use crate::view::windows;
