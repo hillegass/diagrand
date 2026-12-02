@@ -387,6 +387,22 @@ impl Session {
         Ok(report)
     }
 
+    /// Applies several commands as one: all of them or, if any cannot be
+    /// done, none; and one undo step for the lot.
+    pub fn apply_all(&mut self, commands: &[Command]) -> Result<ChangeReport, CommandError> {
+        let mut edited = Document::clone(&self.document);
+        let mut report = ChangeReport::default();
+        for command in commands {
+            report.changes.extend(run(&mut edited, command)?.changes);
+        }
+        if !report.changes.is_empty() {
+            let before = std::mem::replace(&mut self.document, Arc::new(edited));
+            self.undo.push(before);
+            self.redo.clear();
+        }
+        Ok(report)
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

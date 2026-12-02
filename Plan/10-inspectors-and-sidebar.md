@@ -6,6 +6,18 @@ the document is edited. Both are Xilem components over the session
 with every option the manual lists, is in
 [research/manual-2-inspectors-stencils.md](research/manual-2-inspectors-stencils.md).
 
+## What is built
+
+A first inspector and the Arrange menu (1 December 2026), both on what the
+engine already had:
+
+- **The inspector** is a panel down the right of the window (`inspector` in `crates/diagrand-app/src/main.rs`; View ▸ Inspector shows and hides it). For what is selected it shows, and changes: whether there is a fill and its colour; whether there is a stroke, its colour and its width; a line's kind and whether each end has an arrowhead; the size of the words, how they are aligned and their colour; and whether there is a shadow. It says what a property is for the first thing selected that has it, and marks that choice.
+- Everything in it runs one command, `Command::Set(name, Setting)`, where `name` is a name in the engine's property table: the same thing `diagrand set` does. A property goes to as much of the selection as has it, so with shapes and lines selected a fill goes to the shapes. A colour given to what has no fill, or no stroke, turns that on in the same step (`Session::apply_all`: several commands, one undo).
+- It has **no fields to type in**: colours are picked from nine squares, numbers go up and down by buttons, and the rest are choices. A field to type in needs the keys kept from the menus while it is typed in, as typing on the canvas does, and that is not yet built for anything but the canvas.
+- **The Arrange menu**: to the front and the back and a step either way, Group and Ungroup, the six alignments, and spacing evenly across and down; with Duplicate and Select All in the Edit menu. Each is the engine's command of the same name on what is selected, less labels.
+
+Not built: everything else in this file. In particular number and text fields, a colour picker, gradients, dashes, the corner radius, the geometry of the selection, the canvas and document inspectors, the style tray, and the lists of layers and objects as more than a list.
+
 ## How an inspector works
 
 Every inspector follows one pattern.

@@ -23,8 +23,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use diagrand_engine::session::{ChangeReport, Clip, Command as Change, Session};
-use diagrand_model::{Document, RulerScale};
+use diagrand_engine::properties;
+use diagrand_engine::session::{
+    Along, Axis, ChangeReport, Clip, Command as Change, Depth, Session,
+};
+use diagrand_model::{Document, Graphic, GraphicKind, RulerScale};
 use diagrand_ui_kit::{
     Binding, Entry, Item, KeyName, Menu, Shortcut, bindings, menu_bar, shortcuts,
 };
@@ -55,6 +58,17 @@ const DOCUMENT_KINDS: [&str; 3] = ["graffle", "gstencil", "gtemplate"];
 
 /// How wide the list of canvases and layers is, in pixels.
 const SIDEBAR_WIDTH: f64 = 220.0;
+
+/// How wide the inspector is, and each of its squares of colour.
+const INSPECTOR_WIDTH: f64 = 290.0;
+const SWATCH: f64 = 20.0;
+
+/// The colours the inspector offers: white, greys and black, and a few of
+/// the colours diagrams are drawn in.
+const SWATCHES: [&str; 9] = [
+    "#FFFFFF", "#D9D9D9", "#000000", "#F4CCCC", "#FCE5CD", "#FFF2CC", "#D9EAD3", "#CFE2F3",
+    "#D9D2E9",
+];
 
 /// How many steps Shift makes of one, when moving the picture with the keys.
 const LONG_STEP: f64 = 4.0;
@@ -130,6 +144,33 @@ enum Command {
     Copy,
     /// Put on the canvas what was last cut or copied, in any window.
     Paste,
+    /// Select everything on the canvas that may be changed.
+    SelectAll,
+    /// Make a copy of what is selected, a step aside.
+    Duplicate,
+    /// Move what is selected toward the front or the back.
+    Order(Depth),
+    /// Make one group of what is selected, or take groups apart.
+    Group,
+    Ungroup,
+    /// Line up what is selected with the first of it.
+    Align(Along),
+    /// Space what is selected evenly, in a row or a column.
+    Distribute(Axis),
+    /// Show or hide the panel that says how what is selected is drawn.
+    Inspector,
+    /// Give a property of what is selected a value, by the name the
+    /// engine's table of properties has for it.
+    Set(&'static str, Setting),
+}
+
+/// A value for a property, as the inspector gives one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Setting {
+    /// The value written out, as `diagrand set` takes it.
+    To(&'static str),
+    /// So much more than it is now, or with a negative number less.
+    Step(f64),
 }
 
 /// Where the menus are.
@@ -236,6 +277,8 @@ struct Win {
     grid: bool,
     rulers: bool,
     sidebar: bool,
+    /// Whether the panel that says how what is selected is drawn shows.
+    inspector: bool,
     /// Whether the program has something cut or copied to paste.
     can_paste: bool,
     /// Whether words are being typed on the canvas. While they are, no
@@ -543,6 +586,7 @@ impl Win {
             grid: true,
             rulers: true,
             sidebar: true,
+            inspector: true,
             can_paste: false,
             typing: false,
             tool: Mode::Select,
@@ -836,6 +880,184 @@ impl Win {
         }
     }
 
+    /// What is selected, all but labels: a label goes where its line
+    /// goes, and is not moved, copied or arranged by itself.
+    fn chosen(&self) -> Vec<i64> {
+        let Some(open) = &self.open else {
+            return Vec::new();
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let is_label = |id: &i64| {
+            canvas
+                .find(*id)
+                .and_then(|graphic| graphic.as_shape())
+                .is_some_and(|shape| shape.label_of.is_some())
+        };
+        open.selection
+            .iter()
+            .copied()
+            .filter(|id| !is_label(id))
+            .collect()
+    }
+
+    /// Gives a property of what is selected a value: of as much of it as
+    /// the property belongs to, so that with shapes and lines selected a
+    /// colour for filling goes to the shapes. It is one step to undo.
+    fn set(&mut self, name: &'static str, setting: Setting) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let Some(property) = properties::find(name) else {
+            return;
+        };
+        let canvas = open.canvas;
+        let on = &open.loaded.document.canvases[canvas];
+        let having = |property: &properties::Property| -> Vec<(i64, String)> {
+            open.selection
+                .iter()
+                .filter_map(|id| Some((*id, property.read(on.find(*id)?)?)))
+                .collect()
+        };
+        let now = having(property);
+        let Some((_, first)) = now.first() else {
+            return;
+        };
+        let value = match setting {
+            Setting::To(text) => property.parse(text),
+            Setting::Step(by) => {
+                let stepped = first.parse::<f64>().unwrap_or(0.0) + by;
+                Ok(properties::Value::Number(match property.kind {
+                    properties::Kind::Number { least, most } => stepped.clamp(least, most),
+                    _ => stepped,
+                }))
+            }
+        };
+        let value = match value {
+            Ok(value) => value,
+            Err(message) => {
+                self.message = Some(message);
+                return;
+            }
+        };
+        let mut changes = Vec::new();
+        // A colour given to what is not filled, or has no stroke, is no
+        // use unless that is turned on as well.
+        let turn_on = match name {
+            "fill.color" => Some(("fill", "none", "solid")),
+            "stroke.color" | "stroke.width" => Some(("stroke", "none", "single")),
+            _ => None,
+        };
+        if let Some((switch, off, on_value)) = turn_on
+            && let Some(switch_property) = properties::find(switch)
+        {
+            let dark: Vec<i64> = having(switch_property)
+                .into_iter()
+                .filter(|(id, is)| is == off && now.iter().any(|(other, _)| other == id))
+                .map(|(id, _)| id)
+                .collect();
+            if !dark.is_empty() {
+                changes.push(Change::Set {
+                    canvas,
+                    graphics: dark,
+                    property: switch.to_owned(),
+                    value: properties::Value::Choice(on_value.to_owned()),
+                });
+            }
+        }
+        changes.push(Change::Set {
+            canvas,
+            graphics: now.iter().map(|(id, _)| *id).collect(),
+            property: name.to_owned(),
+            value,
+        });
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        match open.session.apply_all(&changes) {
+            Ok(report) if report.changes.is_empty() => {}
+            Ok(_) => {
+                self.message = None;
+                self.changed();
+            }
+            Err(error) => self.message = Some(error.to_string()),
+        }
+    }
+
+    /// Carries out one of the commands that arrange what is selected, by
+    /// the engine's command of the same name.
+    fn arrange(&mut self, command: Command) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let (canvas, graphics) = (open.canvas, self.chosen());
+        if graphics.is_empty() {
+            return;
+        }
+        match command {
+            Command::Duplicate => {
+                let copy = Change::Duplicate {
+                    canvas,
+                    graphics,
+                    by: Vec2::new(PASTE_STEP, PASTE_STEP),
+                };
+                if let Some(report) = self.carry_out(&copy) {
+                    self.select_made(&report);
+                }
+            }
+            Command::Order(to) => {
+                self.change(&Change::Order {
+                    canvas,
+                    graphics,
+                    to,
+                });
+            }
+            Command::Group => {
+                let group = Change::Group {
+                    canvas,
+                    graphics,
+                    name: None,
+                };
+                if let Some(report) = self.carry_out(&group) {
+                    self.select_made(&report);
+                }
+            }
+            Command::Ungroup => {
+                // What was in the groups is what is selected afterwards.
+                let on = &open.loaded.document.canvases[canvas];
+                let freed: Vec<i64> = graphics
+                    .iter()
+                    .filter_map(|id| on.find(*id))
+                    .flat_map(|group| group.members().iter().map(|member| member.id))
+                    .collect();
+                if self.change(&Change::Ungroup { canvas, graphics })
+                    && let Some(open) = &mut self.open
+                {
+                    let on = &open.loaded.document.canvases[canvas];
+                    open.selection = freed
+                        .into_iter()
+                        .filter(|id| on.find(*id).is_some())
+                        .collect();
+                }
+            }
+            Command::Align(along) => {
+                self.change(&Change::Align {
+                    canvas,
+                    graphics,
+                    along,
+                });
+            }
+            Command::Distribute(axis) => {
+                self.change(&Change::Distribute {
+                    canvas,
+                    graphics,
+                    axis,
+                    gap: None,
+                });
+            }
+            _ => {}
+        }
+    }
+
     /// A copy of what is selected, to be pasted: `None` if there is
     /// nothing in it. A label alone is nothing: it goes with its line.
     fn copied(&self) -> Option<Arc<Clip>> {
@@ -955,30 +1177,39 @@ impl Win {
                     let steps = if long { LONG_STEP } else { 1.0 };
                     return self.run(Command::Pan(across * steps, down * steps));
                 }
-                // What is selected is moved, all but labels, which go
-                // where their lines go.
-                let canvas = &open.loaded.document.canvases[open.canvas];
-                let is_label = |id: &i64| {
-                    canvas
-                        .find(*id)
-                        .and_then(|graphic| graphic.as_shape())
-                        .is_some_and(|shape| shape.label_of.is_some())
-                };
-                let graphics: Vec<i64> = open
-                    .selection
-                    .iter()
-                    .copied()
-                    .filter(|id| !is_label(id))
-                    .collect();
+                let (canvas, graphics) = (open.canvas, self.chosen());
                 if !graphics.is_empty() {
                     let far = if long { NUDGE.1 } else { NUDGE.0 };
                     self.change(&Change::Move {
-                        canvas: open.canvas,
+                        canvas,
                         graphics,
                         by: Vec2::new(across, down) * far,
                     });
                 }
             }
+            Command::SelectAll => {
+                if let Some(open) = &mut self.open {
+                    // Front to back by layer, back to front within one:
+                    // all that shows and is not locked.
+                    let canvas = &open.loaded.document.canvases[open.canvas];
+                    open.selection = canvas
+                        .layers
+                        .iter()
+                        .rev()
+                        .filter(|layer| layer.visible && !layer.locked)
+                        .flat_map(|layer| &layer.graphics)
+                        .filter(|graphic| !graphic.locked)
+                        .map(|graphic| graphic.id)
+                        .collect();
+                    self.tool = Mode::Select;
+                }
+            }
+            Command::Duplicate
+            | Command::Order(_)
+            | Command::Group
+            | Command::Ungroup
+            | Command::Align(_)
+            | Command::Distribute(_) => self.arrange(command),
             Command::Grid => {
                 self.grid = !self.grid;
                 // Every canvas is now drawn wrongly; each is drawn again
@@ -988,6 +1219,8 @@ impl Win {
             }
             Command::Rulers => self.rulers = !self.rulers,
             Command::Sidebar => self.sidebar = !self.sidebar,
+            Command::Inspector => self.inspector = !self.inspector,
+            Command::Set(name, setting) => self.set(name, setting),
             Command::Canvas(canvas) => self.turn_to(canvas),
             Command::PreviousCanvas => {
                 if let Some(open) = &self.open {
@@ -1188,6 +1421,38 @@ impl Win {
                 );
             }
         }
+        // Arranging: what needs one thing selected, or two, or three.
+        let chosen = self.chosen().len();
+        let arranging = |command, label: &str, needs: usize| -> Entry<Command> {
+            Entry::new(command, label).enabled(chosen >= needs)
+        };
+        let arrange: Vec<Item<Command>> = vec![
+            arranging(Command::Order(Depth::Front), "Bring to Front", 1)
+                .shortcut(Shortcut::primary('f').with_shift())
+                .into(),
+            arranging(Command::Order(Depth::Forward), "Bring Forward", 1).into(),
+            arranging(Command::Order(Depth::Backward), "Send Backward", 1).into(),
+            arranging(Command::Order(Depth::Back), "Send to Back", 1)
+                .shortcut(Shortcut::primary('b').with_shift())
+                .into(),
+            Item::Separator,
+            arranging(Command::Group, "Group", 2)
+                .shortcut(Shortcut::primary('g').with_shift())
+                .into(),
+            arranging(Command::Ungroup, "Ungroup", 1)
+                .shortcut(Shortcut::primary('u').with_shift())
+                .into(),
+            Item::Separator,
+            arranging(Command::Align(Along::Left), "Align Left Edges", 2).into(),
+            arranging(Command::Align(Along::Center), "Align Centers", 2).into(),
+            arranging(Command::Align(Along::Right), "Align Right Edges", 2).into(),
+            arranging(Command::Align(Along::Top), "Align Top Edges", 2).into(),
+            arranging(Command::Align(Along::Middle), "Align Middles", 2).into(),
+            arranging(Command::Align(Along::Bottom), "Align Bottom Edges", 2).into(),
+            Item::Separator,
+            arranging(Command::Distribute(Axis::Across), "Space Evenly Across", 3).into(),
+            arranging(Command::Distribute(Axis::Down), "Space Evenly Down", 3).into(),
+        ];
         // The tools, the one in hand ticked. A letter alone takes one.
         let mut tools: Vec<Item<Command>> = vec![
             Entry::new(Command::Select, "Select")
@@ -1267,9 +1532,19 @@ impl Win {
                         .shortcut(Shortcut::plain(KeyName::Backspace))
                         .enabled(selected)
                         .into(),
+                    Entry::new(Command::Duplicate, "Duplicate")
+                        .shortcut(Shortcut::primary('d'))
+                        .enabled(selected)
+                        .into(),
+                    Item::Separator,
+                    Entry::new(Command::SelectAll, "Select All")
+                        .shortcut(Shortcut::primary('a'))
+                        .enabled(has_document)
+                        .into(),
                 ],
             ),
             Menu::new("Tools", tools),
+            Menu::new("Arrange", arrange),
             Menu::new(
                 "View",
                 vec![
@@ -1289,6 +1564,10 @@ impl Win {
                     Entry::new(Command::Sidebar, "Sidebar")
                         .shortcut(Shortcut::primary('1'))
                         .checked(self.sidebar)
+                        .into(),
+                    Entry::new(Command::Inspector, "Inspector")
+                        .shortcut(Shortcut::primary('i').with_shift())
+                        .checked(self.inspector)
                         .into(),
                 ],
             ),
@@ -1313,6 +1592,13 @@ impl Win {
                         | Command::Cut
                         | Command::Copy
                         | Command::Paste
+                        | Command::SelectAll
+                        | Command::Duplicate
+                        | Command::Order(_)
+                        | Command::Group
+                        | Command::Ungroup
+                        | Command::Align(_)
+                        | Command::Distribute(_)
                 );
                 if of_the_document {
                     entry.enabled = false;
@@ -1472,6 +1758,153 @@ fn sidebar(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
     .fixed_width(Length::const_px(SIDEBAR_WIDTH))
 }
 
+/// The panel that says how what is selected is drawn, and changes it: its
+/// fill, its stroke, its line, its words. Each thing in it runs
+/// [`Command::Set`], which is the engine's `set` by another road.
+fn inspector(id: WindowId, open: &Open) -> impl WidgetView<App> + use<> {
+    let canvas = &open.loaded.document.canvases[open.canvas];
+    let selected: Vec<&Graphic> = open
+        .selection
+        .iter()
+        .filter_map(|id| canvas.find(*id))
+        .collect();
+    // What a property is now: for the first of what is selected that has
+    // it.
+    let read = |name: &str| -> Option<String> {
+        let property = properties::find(name)?;
+        selected.iter().find_map(|graphic| property.read(graphic))
+    };
+    let set = move |title: String, name: &'static str, to: Setting| {
+        text_button(title, move |app: &mut App| {
+            app.run(id, Command::Set(name, to));
+        })
+    };
+    // One of several, the one it is now marked.
+    let choice = |name: &'static str, options: &[(&str, &'static str)]| {
+        let now = read(name);
+        let buttons: Vec<_> = options
+            .iter()
+            .map(|(title, value)| {
+                let mark = if now.as_deref() == Some(*value) {
+                    "▸ "
+                } else {
+                    ""
+                };
+                set(format!("{mark}{title}"), name, Setting::To(value))
+            })
+            .collect();
+        flex_row(buttons).gap(Length::const_px(4.0))
+    };
+    // A row of colours to pick from.
+    let colours = |name: &'static str| {
+        let squares: Vec<_> = SWATCHES
+            .into_iter()
+            .map(|hex| {
+                let part = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0);
+                let colour = xilem::Color::from_rgb8(part(1), part(3), part(5));
+                sized_box(
+                    text_button(String::new(), move |app: &mut App| {
+                        app.run(id, Command::Set(name, Setting::To(hex)));
+                    })
+                    .background_color(colour),
+                )
+                .fixed_width(Length::const_px(SWATCH))
+                .fixed_height(Length::const_px(SWATCH))
+            })
+            .collect();
+        flex_row(squares).gap(Length::const_px(3.0))
+    };
+    // A number, with a button to make it less and one to make it more.
+    let stepper = |title: &str, name: &'static str, step: f64| {
+        read(name).map(|now| {
+            flex_row((
+                label(format!("{title} {now}")),
+                set("−".to_owned(), name, Setting::Step(-step)),
+                set("+".to_owned(), name, Setting::Step(step)),
+            ))
+            .gap(Length::const_px(4.0))
+        })
+    };
+    let what = match selected.as_slice() {
+        [] => "Nothing is selected".to_owned(),
+        [one] => {
+            let kind = match &one.kind {
+                GraphicKind::Line(_) => "Line",
+                GraphicKind::Group(_) => "Group",
+                GraphicKind::Table(_) => "Table",
+                GraphicKind::Shape(shape) if shape.label_of.is_some() => "Label",
+                _ => "Shape",
+            };
+            format!("{kind} #{}", one.id)
+        }
+        several => format!("{} objects", several.len()),
+    };
+    let has = |name: &str| read(name).is_some();
+    let fill = has("fill").then(|| {
+        flex_col((
+            flex_row((
+                label("Fill"),
+                choice("fill", &[("None", "none"), ("Solid", "solid")]),
+            )),
+            colours("fill.color"),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+    });
+    let stroke = has("stroke").then(|| {
+        flex_col((
+            flex_row((
+                label("Stroke"),
+                choice("stroke", &[("None", "none"), ("Line", "single")]),
+            )),
+            colours("stroke.color"),
+            stepper("Width", "stroke.width", 1.0),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+    });
+    let line = has("line.type").then(|| {
+        let arrows = [("None", "none"), ("Arrow", "FilledArrow")];
+        flex_col((
+            label("Line"),
+            choice(
+                "line.type",
+                &[
+                    ("Straight", "straight"),
+                    ("Curved", "curved"),
+                    ("Square", "orthogonal"),
+                ],
+            ),
+            flex_row((label("Head"), choice("head", &arrows))),
+            flex_row((label("Tail"), choice("tail", &arrows))),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+    });
+    let text = has("font.size").then(|| {
+        flex_col((
+            label("Text"),
+            stepper("Size", "font.size", 1.0),
+            choice(
+                "text.align",
+                &[("Left", "left"), ("Centre", "center"), ("Right", "right")],
+            ),
+            colours("text.color"),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+    });
+    let shadow = has("shadow").then(|| {
+        flex_row((
+            label("Shadow"),
+            choice("shadow", &[("On", "yes"), ("Off", "no")]),
+        ))
+    });
+    sized_box(portal(
+        flex_col((label(what), fill, stroke, line, text, shadow))
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .gap(Length::const_px(12.0))
+            .padding(Length::const_px(8.0)),
+    ))
+    .fixed_width(Length::const_px(INSPECTOR_WIDTH))
+}
+
 /// Everything in a window below the menus.
 fn body(win: &Win) -> impl WidgetView<App> + use<> {
     let id = win.id;
@@ -1555,10 +1988,11 @@ fn body(win: &Win) -> impl WidgetView<App> + use<> {
         None => Either::B(flex_col(label("Drawing…"))),
     };
     let side = win.sidebar.then(|| sidebar(id, open));
+    let inspect = win.inspector.then(|| inspector(id, open));
     Either::B(
         flex_col((
             toolbar,
-            flex_row((side, picture.flex(1.0)))
+            flex_row((side, picture.flex(1.0), inspect))
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
                 .flex(1.0),
         ))
@@ -2731,6 +3165,14 @@ mod tests {
         assert!(empty.colours(0..200, 13) > 2, "no menu titles");
 
         bench.open("features/flow.graffle");
+        // With a shape and a line selected the inspector has every part.
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![1, 5])));
+        painted(&mut bench, "window-inspector");
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(Vec::new())));
         let open = painted(&mut bench, "window-open");
         assert!(open.colours(0..200, 13) > 2, "no menu titles");
         // The page is showing, to the right of the list of canvases.
@@ -2750,7 +3192,7 @@ mod tests {
 
         // With the system's menu bar there is none in the window, and
         // everything sits higher.
-        let top = |picture: &Painted| (0..600).find(|&y| picture.at(600, y) == PAGE);
+        let top = |picture: &Painted| (0..600).find(|&y| picture.at(300, y) == PAGE);
         bench.app.menus = MenuStyle::System;
         let system = painted(&mut bench, "window-system-menus");
         assert!(
@@ -3075,6 +3517,168 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_arrange_menu_runs_the_engines_commands_on_what_is_selected() {
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "arrange");
+        let select = |bench: &mut Bench, ids: &[i64]| {
+            bench
+                .front_mut()
+                .pressed(Report::Done(Gesture::Select(ids.to_vec())));
+        };
+        let selection = |bench: &Bench| bench.front().open.as_ref().unwrap().selection.clone();
+        let count = |bench: &Bench| {
+            let open = bench.front().open.as_ref().unwrap();
+            open.loaded.document.canvases[0].graphics().count()
+        };
+        // With nothing selected none of it can be done; with one thing,
+        // what needs only one.
+        assert!(!enabled(&bench, Command::Duplicate));
+        assert!(!enabled(&bench, Command::Order(Depth::Front)));
+        select(&mut bench, &[1]);
+        assert!(enabled(&bench, Command::Order(Depth::Front)));
+        assert!(!enabled(&bench, Command::Group));
+        assert!(!enabled(&bench, Command::Align(Along::Left)));
+
+        // Select All chooses everything that may be changed, labels too.
+        bench.run(Command::SelectAll);
+        assert_eq!(selection(&bench).len(), count(&bench));
+        // Aligned by their left edges with the first, the circle #1 at
+        // x = 100: the diamond and #3 come to it. A label is not moved by
+        // itself, so being selected makes no difference to it.
+        select(&mut bench, &[1, 2, 3, 9]);
+        assert!(enabled(&bench, Command::Distribute(Axis::Down)));
+        bench.run(Command::Align(Along::Left));
+        assert_eq!(where_is(&bench, 2).x, 100.0);
+        assert_eq!(where_is(&bench, 3).x, 100.0);
+        bench.run(Command::Undo);
+        assert_eq!(where_is(&bench, 2).x, 80.0);
+
+        // Duplicated, the copy is a step aside and is what is selected.
+        select(&mut bench, &[3]);
+        let before = count(&bench);
+        bench.run(Command::Duplicate);
+        assert_eq!(count(&bench), before + 1);
+        let [copy] = selection(&bench)[..] else {
+            panic!("the copy is not selected");
+        };
+        assert_eq!(where_is(&bench, copy).x, 60.0 + PASTE_STEP);
+
+        // Grouped, the two are one, which is selected; ungrouped, they
+        // are two again, and both selected.
+        select(&mut bench, &[3, copy]);
+        bench.run(Command::Group);
+        let [group] = selection(&bench)[..] else {
+            panic!("the group is not selected");
+        };
+        assert_eq!(count(&bench), before);
+        bench.run(Command::Ungroup);
+        let mut freed = selection(&bench);
+        freed.sort_unstable();
+        assert_eq!(freed, [3, copy]);
+        assert!(
+            bench
+                .front()
+                .open
+                .as_ref()
+                .unwrap()
+                .loaded
+                .document
+                .canvases[0]
+                .find(group)
+                .is_none()
+        );
+
+        // Sent to the back, #3's copy is the first thing on its layer.
+        select(&mut bench, &[copy]);
+        bench.run(Command::Order(Depth::Back));
+        let open = bench.front().open.as_ref().unwrap();
+        let flow = open.loaded.document.canvases[0]
+            .layers
+            .iter()
+            .find(|layer| layer.graphics.iter().any(|graphic| graphic.id == copy))
+            .unwrap();
+        assert_eq!(flow.graphics[0].id, copy);
+        // While words are typed none of this has a key, nor can be run.
+        bench.front_mut().pressed(Report::Typing(true));
+        for command in [Command::SelectAll, Command::Duplicate, Command::Group] {
+            assert!(!enabled(&bench, command), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn the_inspector_sets_properties_of_what_is_selected() {
+        let mut bench = Bench::new();
+        bench.open_copy("features/flow.graffle", "inspector");
+        let read = |bench: &Bench, id: i64, name: &str| {
+            let open = bench.front().open.as_ref().unwrap();
+            let graphic = open.loaded.document.canvases[0].find(id).unwrap();
+            properties::find(name).unwrap().read(graphic)
+        };
+        let select = |bench: &mut Bench, ids: &[i64]| {
+            bench
+                .front_mut()
+                .pressed(Report::Done(Gesture::Select(ids.to_vec())));
+        };
+        let set = |name, to| Command::Set(name, Setting::To(to));
+        // With nothing selected, nothing is set.
+        bench.run(set("fill.color", "#F4CCCC"));
+        assert!(!bench.front().open.as_ref().unwrap().edited());
+
+        // A colour for the circle #1, and a wider stroke by steps.
+        select(&mut bench, &[1]);
+        bench.run(set("fill.color", "#F4CCCC"));
+        assert_eq!(read(&bench, 1, "fill.color").as_deref(), Some("#F4CCCC"));
+        assert_eq!(read(&bench, 1, "stroke.width").as_deref(), Some("1"));
+        bench.run(Command::Set("stroke.width", Setting::Step(1.0)));
+        bench.run(Command::Set("stroke.width", Setting::Step(1.0)));
+        assert_eq!(read(&bench, 1, "stroke.width").as_deref(), Some("3"));
+        // A number stops at the least it can be.
+        for _ in 0..6 {
+            bench.run(Command::Set("stroke.width", Setting::Step(-1.0)));
+        }
+        assert_eq!(read(&bench, 1, "stroke.width").as_deref(), Some("0"));
+
+        // The note #11 has no fill: given a colour it is filled as well,
+        // and the two are one step to undo.
+        select(&mut bench, &[11]);
+        assert_eq!(read(&bench, 11, "fill").as_deref(), Some("none"));
+        bench.run(set("fill.color", "#FFF2CC"));
+        assert_eq!(read(&bench, 11, "fill").as_deref(), Some("solid"));
+        assert_eq!(read(&bench, 11, "fill.color").as_deref(), Some("#FFF2CC"));
+        bench.run(Command::Undo);
+        assert_eq!(read(&bench, 11, "fill").as_deref(), Some("none"));
+
+        // With a shape and a line selected, each property goes to what
+        // has it: the kind of line to the line, the fill to the shape.
+        select(&mut bench, &[2, 5]);
+        bench.run(set("line.type", "curved"));
+        assert_eq!(read(&bench, 5, "line.type").as_deref(), Some("curved"));
+        bench.run(set("fill", "none"));
+        assert_eq!(read(&bench, 2, "fill").as_deref(), Some("none"));
+        bench.run(set("head", "none"));
+        assert_eq!(read(&bench, 5, "head").as_deref(), Some("none"));
+        // Words: bigger, and to the left.
+        select(&mut bench, &[3]);
+        let size: f64 = read(&bench, 3, "font.size").unwrap().parse().unwrap();
+        bench.run(Command::Set("font.size", Setting::Step(1.0)));
+        bench.run(set("text.align", "left"));
+        assert_eq!(
+            read(&bench, 3, "font.size")
+                .unwrap()
+                .parse::<f64>()
+                .unwrap(),
+            size + 1.0
+        );
+        assert_eq!(read(&bench, 3, "text.align").as_deref(), Some("left"));
+        assert_eq!(read(&bench, 3, "text").as_deref(), Some("Save record"));
+
+        // The panel is shown and hidden from the View menu.
+        assert!(bench.front().inspector);
+        bench.run(Command::Inspector);
+        assert!(!bench.front().inspector);
     }
 
     #[test]
