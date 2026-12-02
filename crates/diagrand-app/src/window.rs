@@ -1,0 +1,722 @@
+//! One window: showing a document, drawing it, changing it by the engine's
+//! commands, and what it does when a command is run or work comes back.
+
+use super::*;
+
+impl Win {
+    /// A window with nothing in it.
+    pub(crate) fn new(place: usize) -> Self {
+        Self {
+            id: WindowId::next(),
+            place,
+            open: None,
+            arrivals: Vec::new(),
+            drawing: 0,
+            accept_from: 0,
+            in_flight: 0,
+            again: false,
+            work: None,
+            waiting: Vec::new(),
+            busy: None,
+            zoom: 1.0,
+            command: (0, ViewCommand::Fit),
+            message: None,
+            grid: true,
+            rulers: true,
+            sidebar: true,
+            inspector: true,
+            can_paste: false,
+            keys: Keys::Commands,
+            picking: None,
+            tool: Mode::Select,
+            shape: SHAPES[0].1,
+            saving_as: None,
+            leaving: None,
+            stays: false,
+        }
+    }
+
+    /// Where on the screen the window is first put. `None` leaves the first
+    /// window to the system.
+    pub(crate) fn position(&self) -> Option<LogicalPosition<f64>> {
+        (self.place > 0).then(|| {
+            let step = ((self.place - 1) % CASCADE_LENGTH) as f64 * CASCADE.1;
+            LogicalPosition::new(CASCADE.0 + step, CASCADE.0 + step)
+        })
+    }
+
+    /// Asks for some work.
+    pub(crate) fn send(&mut self, request: Request) {
+        match &self.work {
+            Some(work) => {
+                // The worker lasts as long as the window; if it is gone the
+                // program is closing.
+                let _ = work.send(request);
+            }
+            None => self.waiting.push(request),
+        }
+    }
+
+    /// Takes on the worker, and gives it what was asked before it came.
+    pub(crate) fn employ(&mut self, work: UnboundedSender<Request>) {
+        for request in self.waiting.drain(..) {
+            let _ = work.send(request);
+        }
+        self.work = Some(work);
+    }
+
+    /// Shows a document that has been read.
+    pub(crate) fn show(&mut self, mut loaded: Loaded) {
+        let canvases = loaded.document.canvases.len();
+        self.redraw();
+        let session = Session::new(Document::clone(&loaded.document));
+        loaded.document = session.document().clone();
+        self.open = Some(Open {
+            saved: session.document().clone(),
+            session,
+            selection: Vec::new(),
+            colours: colours_of(&loaded.document),
+            stale_thumbnails: false,
+            tried: None,
+            loaded: Arc::new(loaded),
+            canvas: 0,
+            drawn: vec![None; canvases],
+            asked: vec![0; canvases],
+        });
+        self.message = None;
+        self.want_drawing();
+    }
+
+    /// Asks for the canvas that is showing to be drawn, unless it has been
+    /// or has been asked for.
+    pub(crate) fn want_drawing(&mut self) {
+        let drawing = self.drawing;
+        let grid = self.grid;
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let canvas = open.canvas;
+        let current = matches!(&open.drawn[canvas], Some((number, _)) if *number == drawing);
+        if current || open.asked[canvas] == drawing {
+            return;
+        }
+        // During a drag the pointer may move faster than a canvas can be
+        // drawn. One drawing is in hand at a time: the next is asked for
+        // when it comes back, and is then of wherever the drag has got to.
+        if open.tried.is_some() && self.in_flight > 0 {
+            self.again = true;
+            return;
+        }
+        self.in_flight += 1;
+        open.asked[canvas] = drawing;
+        // What is drawn is what is shown: what is being tried, if anything.
+        let document = match &open.tried {
+            Some(tried) => Arc::new(Loaded {
+                document: tried.clone(),
+                ..Loaded::clone(&open.loaded)
+            }),
+            None => open.loaded.clone(),
+        };
+        let request = Request::Draw {
+            document,
+            serial: drawing,
+            canvas,
+            grid,
+            // The small pictures of the layers do not change with the
+            // grid, only with the document.
+            thumbnails: open.drawn[canvas].is_none() || open.stale_thumbnails,
+        };
+        open.stale_thumbnails = false;
+        self.send(request);
+    }
+
+    /// Changes the document. Says why if it cannot be done. Returns whether
+    /// anything changed.
+    pub(crate) fn change(&mut self, change: &Change) -> bool {
+        self.carry_out(change).is_some()
+    }
+
+    /// Changes the document, and returns what was changed if anything was.
+    pub(crate) fn carry_out(&mut self, change: &Change) -> Option<ChangeReport> {
+        let open = self.open.as_mut()?;
+        match open.session.apply(change) {
+            Ok(report) if report.changes.is_empty() => None,
+            Ok(report) => {
+                self.message = None;
+                self.changed();
+                Some(report)
+            }
+            Err(error) => {
+                self.message = Some(error.to_string());
+                None
+            }
+        }
+    }
+
+    /// What is to be drawn has changed for good: the canvas showing is
+    /// drawn again, and no drawing asked for before is of any use.
+    pub(crate) fn redraw(&mut self) {
+        self.drawing += 1;
+        self.accept_from = self.drawing;
+    }
+
+    /// The command that does to the document what a gesture asks. `None`
+    /// for one that only selects.
+    pub(crate) fn command_for(canvas: usize, shape: &str, gesture: Gesture) -> Option<Change> {
+        Some(match gesture {
+            Gesture::Select(_) => return None,
+            Gesture::AddShape { bounds } => Change::AddShape {
+                canvas,
+                shape: shape.to_owned(),
+                bounds,
+                name: None,
+                text: None,
+            },
+            Gesture::AddLine { tail, head } => Change::DrawLine { canvas, tail, head },
+            Gesture::SetText { graphic, text } => Change::Set {
+                canvas,
+                graphics: vec![graphic],
+                property: "text".to_owned(),
+                value: diagrand_engine::properties::Value::Text(text),
+            },
+            Gesture::AddText { at, text } => Change::AddText {
+                canvas,
+                at,
+                size: None,
+                text,
+                name: None,
+            },
+            Gesture::Move { graphics, by } => Change::Move {
+                canvas,
+                graphics,
+                by,
+            },
+            Gesture::Resize { graphic, bounds } => Change::ResizeByHand {
+                canvas,
+                graphic,
+                bounds,
+            },
+            Gesture::MovePoint { line, point, to } => Change::MoveLinePoint {
+                canvas,
+                line,
+                point,
+                to,
+            },
+            Gesture::AddPoint { line, at } => Change::AddLinePoint { canvas, line, at },
+            Gesture::SetEnd { line, head, to } => Change::SetLineEnd {
+                canvas,
+                line,
+                head,
+                to,
+            },
+            Gesture::SlideLabel { label, position } => Change::Set {
+                canvas,
+                graphics: vec![label],
+                property: "label.position".to_owned(),
+                value: diagrand_engine::properties::Value::Number(position),
+            },
+        })
+    }
+
+    /// Takes in news of a press of the pointer on the canvas.
+    ///
+    /// While something is dragged, the document is shown as the drag would
+    /// leave it: the command is tried on a copy, and the canvas drawn from
+    /// that. The session is not touched until the pointer is let go, when
+    /// the command is carried out once, as one step to undo.
+    pub(crate) fn pressed(&mut self, report: Report) {
+        let shape = self.shape;
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let canvas = open.canvas;
+        match report {
+            Report::Done(Gesture::Select(graphics)) => open.selection = graphics,
+            Report::Done(gesture) => {
+                let was_trying = open.tried.take().is_some();
+                let drew = matches!(
+                    gesture,
+                    Gesture::AddShape { .. } | Gesture::AddLine { .. } | Gesture::AddText { .. }
+                );
+                // Words typed with the text tool: it is put down after.
+                let wrote = matches!(gesture, Gesture::SetText { .. });
+                let report = Self::command_for(canvas, shape, gesture)
+                    .and_then(|change| self.carry_out(&change));
+                match report {
+                    // What was drawn is selected, and the tool that drew it
+                    // is put down: the next press chooses and moves.
+                    Some(report) if drew => {
+                        let made = report
+                            .changes
+                            .iter()
+                            .filter(|change| change.property == "created")
+                            .filter_map(|change| change.graphic)
+                            .collect();
+                        if let Some(open) = &mut self.open {
+                            open.selection = made;
+                        }
+                        self.tool = Mode::Select;
+                    }
+                    Some(_) => {}
+                    // Nothing came of it: show the document as it is.
+                    None if was_trying => self.changed(),
+                    None => {}
+                }
+                if wrote && self.tool == Mode::Text {
+                    self.tool = Mode::Select;
+                }
+            }
+            // Words are being typed on the canvas, or no longer are. (If
+            // the keys have gone on to a field meanwhile, they stay its.)
+            Report::Typing(true) => self.keys = Keys::Canvas,
+            Report::Typing(false) => {
+                if self.keys == Keys::Canvas {
+                    self.keys = Keys::Commands;
+                }
+            }
+            Report::Trying(gesture) => {
+                let base = open.session.document().clone();
+                let tried = gesture
+                    .and_then(|gesture| Self::command_for(canvas, shape, gesture))
+                    .and_then(|change| {
+                        let mut scratch = Session::new(Document::clone(&base));
+                        scratch.apply(&change).ok()?;
+                        Some(scratch.document().clone())
+                    });
+                self.show_tried(tried);
+            }
+        }
+    }
+
+    /// Takes in the document as the session now has it: after a change, an
+    /// undo or a redo. What is showing is drawn again.
+    pub(crate) fn changed(&mut self) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let document = open.session.document().clone();
+        open.loaded = Arc::new(Loaded {
+            document,
+            ..Loaded::clone(&open.loaded)
+        });
+        // A canvas may have been added or taken away: then no drawing
+        // that was kept is of the canvas it was kept for.
+        let canvases = open.loaded.document.canvases.len();
+        if open.drawn.len() != canvases {
+            open.drawn = vec![None; canvases];
+            open.asked = vec![0; canvases];
+            open.canvas = open.canvas.min(canvases - 1);
+            open.selection.clear();
+        }
+        // What is selected may be gone, or on a layer that has been
+        // hidden or locked, where nothing can be selected.
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let within_reach: Vec<i64> = canvas
+            .layers
+            .iter()
+            .filter(|layer| layer.visible && !layer.locked)
+            .flat_map(|layer| &layer.graphics)
+            .map(|graphic| graphic.id)
+            .collect();
+        open.selection.retain(|id| within_reach.contains(id));
+        open.colours = colours_of(&open.loaded.document);
+        open.stale_thumbnails = true;
+        open.tried = None;
+        self.redraw();
+        self.want_drawing();
+    }
+
+    pub(crate) fn ask(&mut self, command: ViewCommand) {
+        self.command = (self.command.0 + 1, command);
+    }
+
+    pub(crate) fn turn_to(&mut self, canvas: usize) {
+        if let Some(open) = &mut self.open
+            && canvas < open.drawn.len()
+            && canvas != open.canvas
+        {
+            open.canvas = canvas;
+            // A selection is of one canvas.
+            open.selection.clear();
+            self.want_drawing();
+        }
+    }
+
+    /// Asks whether the document's changes are to be saved before the
+    /// window closes, unless that is being asked already.
+    pub(crate) fn ask_before_leaving(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        if self.leaving.is_none() {
+            let name = open.loaded.name.clone();
+            self.leaving = Some(Leaving::Asked);
+            self.send(Request::Ask(Question { name }));
+        }
+    }
+
+    /// Does what a menu, a key or a button asked.
+    pub(crate) fn run(&mut self, command: Command) {
+        match command {
+            // The program's affair, not a window's (`App::run`).
+            Command::Quit | Command::Cut | Command::Copy | Command::Paste => {}
+            Command::Select => self.tool = Mode::Select,
+            Command::DrawShape(shape) => {
+                self.tool = Mode::Shape;
+                self.shape = shape;
+            }
+            Command::DrawLine => self.tool = Mode::Line,
+            Command::WriteText => self.tool = Mode::Text,
+            Command::Open => {
+                let dialog = rfd::AsyncFileDialog::new()
+                    .set_title("Open a document")
+                    .add_filter("OmniGraffle documents", &DOCUMENT_KINDS)
+                    .pick_file();
+                self.send(Request::Choose(
+                    Purpose::Open,
+                    Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
+                ));
+            }
+            Command::Export => {
+                let Some(open) = &self.open else {
+                    return;
+                };
+                let stem = Path::new(&open.loaded.name)
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "diagram".into());
+                let dialog = rfd::AsyncFileDialog::new()
+                    .set_title("Export the canvas")
+                    .set_file_name(format!("{stem}.png"))
+                    .add_filter("PNG picture", &["png"])
+                    .add_filter("SVG picture", &["svg"])
+                    .add_filter("PDF document", &["pdf"])
+                    .save_file();
+                self.send(Request::Choose(
+                    Purpose::Export,
+                    Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
+                ));
+            }
+            Command::ZoomIn => self.ask(ViewCommand::ZoomBy(ZOOM_STEP)),
+            Command::ZoomOut => self.ask(ViewCommand::ZoomBy(1.0 / ZOOM_STEP)),
+            Command::ActualSize => self.ask(ViewCommand::ActualSize),
+            Command::Fit => self.ask(ViewCommand::Fit),
+            Command::Pan(across, down) => {
+                self.ask(ViewCommand::PanBy(Vec2::new(across, down) * LINE));
+            }
+            Command::Arrow { across, down, long } => {
+                let Some(open) = &self.open else {
+                    return;
+                };
+                if open.selection.is_empty() {
+                    let steps = if long { LONG_STEP } else { 1.0 };
+                    return self.run(Command::Pan(across * steps, down * steps));
+                }
+                let (canvas, graphics) = (open.canvas, self.chosen());
+                if !graphics.is_empty() {
+                    let far = if long { NUDGE.1 } else { NUDGE.0 };
+                    self.change(&Change::Move {
+                        canvas,
+                        graphics,
+                        by: Vec2::new(across, down) * far,
+                    });
+                }
+            }
+            Command::SelectAll => {
+                if let Some(open) = &mut self.open {
+                    // Front to back by layer, back to front within one:
+                    // all that shows and is not locked.
+                    let canvas = &open.loaded.document.canvases[open.canvas];
+                    open.selection = canvas
+                        .layers
+                        .iter()
+                        .rev()
+                        .filter(|layer| layer.visible && !layer.locked)
+                        .flat_map(|layer| &layer.graphics)
+                        .filter(|graphic| !graphic.locked)
+                        .map(|graphic| graphic.id)
+                        .collect();
+                    self.tool = Mode::Select;
+                }
+            }
+            Command::Duplicate
+            | Command::Order(_)
+            | Command::Group
+            | Command::Ungroup
+            | Command::Align(_)
+            | Command::Distribute(_) => self.arrange(command),
+            Command::Grid => {
+                self.grid = !self.grid;
+                // Every canvas is now drawn wrongly; each is drawn again
+                // when it is next shown.
+                self.redraw();
+                self.want_drawing();
+            }
+            Command::Rulers => self.rulers = !self.rulers,
+            Command::Sidebar => self.sidebar = !self.sidebar,
+            Command::Inspector => self.inspector = !self.inspector,
+            Command::AddLayer
+            | Command::DeleteLayer
+            | Command::AddCanvas
+            | Command::DeleteCanvas
+            | Command::Layer(..)
+            | Command::MoveHere(_) => self.layers(command),
+            Command::Pick(name) => {
+                self.picking = (self.picking != Some(name)).then_some(name);
+            }
+            Command::Set(name, setting) => self.set(name, setting),
+            Command::Canvas(canvas) => self.turn_to(canvas),
+            Command::PreviousCanvas => {
+                if let Some(open) = &self.open {
+                    self.turn_to(open.canvas.saturating_sub(1));
+                }
+            }
+            Command::NextCanvas => {
+                if let Some(open) = &self.open {
+                    self.turn_to(open.canvas + 1);
+                }
+            }
+            Command::Save => {
+                let Some(open) = &self.open else {
+                    return;
+                };
+                if open.loaded.path.is_none() {
+                    // It has never been saved: where is it to go?
+                    return self.run(Command::SaveAs);
+                }
+                if open.edited() {
+                    let request = Request::Save {
+                        document: open.loaded.clone(),
+                    };
+                    self.busy = Some("saving");
+                    self.send(request);
+                }
+            }
+            Command::SaveAs => {
+                if let Some(open) = &self.open {
+                    // The system's dialog asks, and the answer comes back
+                    // as a place chosen (`heard`).
+                    let suggested = match &open.loaded.path {
+                        Some(_) => open.loaded.name.clone(),
+                        None => format!("{}.graffle", open.loaded.name),
+                    };
+                    self.send(Request::AskWhere(suggested));
+                }
+            }
+            // The program's affair: it may need another window.
+            Command::New => {}
+            Command::Undo => {
+                if self.open.as_mut().is_some_and(|open| open.session.undo()) {
+                    self.message = None;
+                    self.changed();
+                }
+            }
+            Command::Redo => {
+                if self.open.as_mut().is_some_and(|open| open.session.redo()) {
+                    self.message = None;
+                    self.changed();
+                }
+            }
+            Command::Delete => {
+                if let Some(open) = &self.open
+                    && !open.selection.is_empty()
+                {
+                    // The lines attached to what goes go with it.
+                    let change = Change::Delete {
+                        canvas: open.canvas,
+                        graphics: open.selection.clone(),
+                        keep_lines: false,
+                    };
+                    self.change(&change);
+                }
+            }
+        }
+    }
+
+    /// Takes in what came of some work.
+    pub(crate) fn heard(&mut self, reply: Reply) {
+        match reply {
+            // An answer nobody is waiting for is let go.
+            Reply::Answered(_) if self.leaving != Some(Leaving::Asked) => {}
+            Reply::Answered(Answer::Save) => {
+                self.leaving = Some(Leaving::Saving);
+                self.run(Command::Save);
+                let untitled = self
+                    .open
+                    .as_ref()
+                    .is_some_and(|open| open.loaded.path.is_none());
+                if self.busy != Some("saving") && !untitled {
+                    // There was nothing to write after all. (A document
+                    // with no place yet is being asked for one, and the
+                    // window waits on that.)
+                    self.leaving = Some(Leaving::Gone);
+                }
+            }
+            Reply::Answered(Answer::Discard) => self.leaving = Some(Leaving::Gone),
+            Reply::Answered(Answer::Cancel) => {
+                self.leaving = None;
+                self.stays = true;
+            }
+            // The dialog asking where to save was dismissed. If the
+            // document was being saved in order to be closed, it stays.
+            Reply::Chosen(Purpose::SaveAs, None) => {
+                if self.leaving.take().is_some() {
+                    self.stays = true;
+                }
+            }
+            Reply::Chosen(Purpose::SaveAs, Some(path)) => {
+                if let Some(open) = &self.open {
+                    // Written there as it stands; it is the window's
+                    // document's place only once that has been done.
+                    let request = Request::Save {
+                        document: Arc::new(Loaded {
+                            path: Some(path.clone()),
+                            ..Loaded::clone(&open.loaded)
+                        }),
+                    };
+                    self.saving_as = Some(path);
+                    self.busy = Some("saving");
+                    self.send(request);
+                }
+            }
+            // A dialog for opening or exporting that was dismissed.
+            Reply::Chosen(_, None) => {}
+            Reply::Chosen(Purpose::Open, Some(path)) => {
+                self.busy = Some("opening");
+                self.send(Request::Open(path));
+            }
+            Reply::Chosen(Purpose::Export, Some(to)) => {
+                if let Some(open) = &self.open {
+                    let request = Request::Export {
+                        document: open.loaded.clone(),
+                        canvas: open.canvas,
+                        to,
+                    };
+                    self.busy = Some("exporting");
+                    self.send(request);
+                }
+            }
+            Reply::Opened(result) => {
+                self.busy = None;
+                match result {
+                    // A window with nothing in it takes the document. One
+                    // that has a document keeps it, and the new one is set
+                    // aside for a window of its own.
+                    Ok(loaded) if self.open.is_none() => self.show(*loaded),
+                    Ok(loaded) => self.arrivals.push(*loaded),
+                    Err(message) => self.message = Some(message),
+                }
+            }
+            Reply::Drawn {
+                serial,
+                canvas,
+                drawn,
+            } => {
+                self.in_flight = self.in_flight.saturating_sub(1);
+                let Some(open) = &mut self.open else {
+                    return;
+                };
+                // Not for a document since closed, or a setting since
+                // changed; and not older than what is showing.
+                let wanted = serial >= self.accept_from
+                    && canvas < open.drawn.len()
+                    && !matches!(&open.drawn[canvas], Some((shown, _)) if *shown >= serial);
+                if wanted && let Some(mut drawn) = drawn {
+                    if drawn.thumbnails.is_empty()
+                        && let Some((_, before)) = open.drawn[canvas].take()
+                    {
+                        drawn.thumbnails = before.thumbnails;
+                    }
+                    open.drawn[canvas] = Some((serial, drawn));
+                }
+                if std::mem::take(&mut self.again) {
+                    self.want_drawing();
+                }
+            }
+            Reply::Exported(result) => {
+                self.busy = None;
+                self.message = Some(match result {
+                    Ok(to) => format!("exported to {}", to.display()),
+                    Err(message) => format!("not exported: {message}"),
+                });
+            }
+            Reply::Saved(result) => {
+                self.busy = None;
+                match result {
+                    Ok(written) => {
+                        if let Some(open) = &mut self.open {
+                            // What was written is what the file now holds,
+                            // whatever has been changed since.
+                            open.saved = written;
+                            // Saved somewhere new, that is where it is.
+                            if let Some(path) = self.saving_as.take() {
+                                let name = path
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| open.loaded.name.clone());
+                                open.loaded = Arc::new(Loaded {
+                                    name,
+                                    path: Some(path),
+                                    ..Loaded::clone(&open.loaded)
+                                });
+                            }
+                        }
+                        self.message = Some("saved".to_owned());
+                        // Saved in order to be closed.
+                        if self.leaving == Some(Leaving::Saving) {
+                            self.leaving = Some(Leaving::Gone);
+                        }
+                    }
+                    Err(message) => {
+                        self.saving_as = None;
+                        self.message = Some(format!("not saved: {message}"));
+                        // It cannot be closed without losing what it was
+                        // asked to save.
+                        if self.leaving.take().is_some() {
+                            self.stays = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What the window is called: the document, then the program.
+    pub(crate) fn title(&self) -> String {
+        match &self.open {
+            Some(open) if open.edited() => format!("{} — edited — {NAME}", open.loaded.name),
+            Some(open) => format!("{} — {NAME}", open.loaded.name),
+            None => NAME.to_owned(),
+        }
+    }
+
+    /// The line of news beside the buttons.
+    pub(crate) fn status(&self) -> String {
+        let mut status = String::new();
+        if let Some(open) = &self.open {
+            status.push_str(&open.loaded.name);
+            if let Some((_, drawn)) = &open.drawn[open.canvas] {
+                let size = drawn.picture.area;
+                status.push_str(&format!(
+                    " — {:.0} × {:.0} pt — {:.0}%",
+                    size.width(),
+                    size.height(),
+                    self.zoom * 100.0
+                ));
+                let left_out = drawn.picture.omissions.count();
+                if left_out > 0 {
+                    status.push_str(&format!(
+                        " — {left_out} objects not drawn as the document asks"
+                    ));
+                }
+            }
+        }
+        for news in [self.busy, self.message.as_deref()].into_iter().flatten() {
+            if !status.is_empty() {
+                status.push_str(" — ");
+            }
+            status.push_str(news);
+        }
+        status
+    }
+}

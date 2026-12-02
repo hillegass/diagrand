@@ -1,0 +1,235 @@
+//! The program: its windows, which of them is in front, what is cut or
+//! copied, and ending.
+
+use super::*;
+
+impl AppState for App {
+    fn keep_running(&self) -> bool {
+        // The toolkit asks this after everything that changes the program,
+        // but acts on the answer only when a window next has something to
+        // say. The event loop is told as well, and acts at once (`host`).
+        if !self.running {
+            self.ended.set();
+        }
+        self.running
+    }
+}
+
+impl App {
+    /// The program with one window and nothing in it.
+    pub(crate) fn new(menus: MenuStyle) -> Self {
+        let first = Win::new(0);
+        let mut app = Self {
+            running: true,
+            front: first.id,
+            windows: vec![first],
+            opened: 1,
+            menus,
+            menu_events: None,
+            started: false,
+            system_commands: Vec::new(),
+            quitting: false,
+            ended: host::Ended::default(),
+            clipboard: None,
+            pastes: 0,
+            #[cfg(target_os = "macos")]
+            system_menus: None,
+        };
+        if menus == MenuStyle::System {
+            app.connect_system_menus();
+        }
+        app
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn connect_system_menus(&mut self) {
+        let (sender, receiver) = xilem::tokio::sync::mpsc::unbounded_channel();
+        self.menu_events = Some(Arc::new(Mutex::new(receiver)));
+        self.system_menus = Some(diagrand_ui_kit::NativeMenus::new(NAME, move |index| {
+            let _ = sender.send(index);
+        }));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn connect_system_menus(&mut self) {
+        self.menus = MenuStyle::InWindow;
+    }
+
+    /// Puts the menus in the system's menu bar, if that is where they go
+    /// and the program has started.
+    pub(crate) fn show_system_menus(&mut self, menus: &[Menu<Command>]) {
+        #[cfg(target_os = "macos")]
+        if self.started
+            && let Some(system) = &mut self.system_menus
+        {
+            self.system_commands = system.show(menus);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = menus;
+    }
+
+    pub(crate) fn win(&mut self, id: WindowId) -> Option<&mut Win> {
+        self.windows.iter_mut().find(|win| win.id == id)
+    }
+
+    /// The window in front.
+    pub(crate) fn front(&self) -> Option<&Win> {
+        self.windows
+            .iter()
+            .find(|win| win.id == self.front)
+            .or(self.windows.last())
+    }
+
+    /// Does in a window what a menu, a key or a button asked. A window that
+    /// has gone is asked nothing.
+    pub(crate) fn run(&mut self, id: WindowId, command: Command) {
+        match command {
+            Command::Quit => self.quit(),
+            Command::New => {
+                // An empty window takes the new document; one with a
+                // document keeps it, and the new one gets its own.
+                if let Some(win) = self.win(id) {
+                    if win.open.is_none() {
+                        win.show(work::fresh());
+                    } else {
+                        win.arrivals.push(work::fresh());
+                    }
+                }
+                self.settle();
+            }
+            // What is cut or copied is the program's, for any window to
+            // paste.
+            Command::Cut | Command::Copy => {
+                let Some(clip) = self.win(id).and_then(|win| win.copied()) else {
+                    return;
+                };
+                self.clipboard = Some(clip);
+                self.pastes = usize::from(command == Command::Copy);
+                for win in &mut self.windows {
+                    win.can_paste = true;
+                }
+                if command == Command::Cut {
+                    self.run(id, Command::Delete);
+                }
+            }
+            Command::Paste => {
+                let (Some(clip), steps) = (self.clipboard.clone(), self.pastes) else {
+                    return;
+                };
+                if self.win(id).is_some_and(|win| win.paste(clip, steps)) {
+                    self.pastes += 1;
+                }
+            }
+            _ => {
+                if let Some(win) = self.win(id) {
+                    win.run(command);
+                }
+            }
+        }
+    }
+
+    /// Takes in what came of some work a window asked for.
+    pub(crate) fn heard(&mut self, id: WindowId, reply: Reply) {
+        if let Some(win) = self.win(id) {
+            win.heard(reply);
+        }
+        self.leave();
+        self.settle();
+    }
+
+    /// Closes the windows that have nothing more in the way of closing,
+    /// and goes on with ending the program if that was asked: unless a
+    /// window said it is staying, which calls the ending off.
+    pub(crate) fn leave(&mut self) {
+        let mut stayed = false;
+        for win in &mut self.windows {
+            stayed |= std::mem::take(&mut win.stays);
+        }
+        let gone: Vec<WindowId> = self
+            .windows
+            .iter()
+            .filter(|win| win.leaving == Some(Leaving::Gone))
+            .map(|win| win.id)
+            .collect();
+        for id in gone {
+            self.remove(id);
+        }
+        if stayed {
+            self.quitting = false;
+        }
+        if self.quitting && self.running {
+            self.quit();
+        }
+    }
+
+    /// Ends the program. A document with changes that are not saved is
+    /// asked about first, one at a time; the program ends when none is
+    /// left, and not at all if any question is cancelled.
+    pub(crate) fn quit(&mut self) {
+        self.quitting = true;
+        if self.windows.iter().any(|win| win.leaving.is_some()) {
+            // A question is being asked: what is answered comes back here.
+            return;
+        }
+        let edited = |win: &&mut Win| win.open.as_ref().is_some_and(Open::edited);
+        match self.windows.iter_mut().find(edited) {
+            Some(win) => {
+                // Its window comes to the menus' attention, since the
+                // question is about it.
+                self.front = win.id;
+                win.ask_before_leaving();
+            }
+            None => self.running = false,
+        }
+    }
+
+    /// Hears that a window has come to the front, or left it.
+    pub(crate) fn focused(&mut self, id: WindowId, focused: bool) {
+        if focused && self.windows.iter().any(|win| win.id == id) {
+            self.front = id;
+        }
+    }
+
+    /// Gives each document that was read for a window which already had one
+    /// a window of its own, looked at the way the window it came from is.
+    pub(crate) fn settle(&mut self) {
+        for index in 0..self.windows.len() {
+            let from = &mut self.windows[index];
+            let arrivals = std::mem::take(&mut from.arrivals);
+            let (grid, rulers, sidebar) = (from.grid, from.rulers, from.sidebar);
+            for loaded in arrivals {
+                let mut win = Win::new(self.opened);
+                self.opened += 1;
+                (win.grid, win.rulers, win.sidebar) = (grid, rulers, sidebar);
+                win.can_paste = self.clipboard.is_some();
+                win.show(loaded);
+                // A new window comes up in front.
+                self.front = win.id;
+                self.windows.push(win);
+            }
+        }
+    }
+
+    /// A window was asked to close. One whose document has changes that
+    /// are not in its file asks first whether to save them, and closes when
+    /// that is answered, if it is not cancelled.
+    pub(crate) fn close(&mut self, id: WindowId) {
+        if let Some(win) = self.win(id)
+            && win.open.as_ref().is_some_and(Open::edited)
+        {
+            win.ask_before_leaving();
+            return;
+        }
+        self.remove(id);
+    }
+
+    /// Closes a window. With the last one the program ends.
+    pub(crate) fn remove(&mut self, id: WindowId) {
+        self.windows.retain(|win| win.id != id);
+        match self.windows.last() {
+            None => self.running = false,
+            Some(last) if self.front == id => self.front = last.id,
+            Some(_) => {}
+        }
+    }
+}

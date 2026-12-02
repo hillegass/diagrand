@@ -1,0 +1,294 @@
+//! A window's menus, and the keys that run commands from the window
+//! itself.
+
+use super::*;
+
+impl Win {
+    /// The menus, as they stand now.
+    pub(crate) fn menus(&self) -> Vec<Menu<Command>> {
+        let open = self.open.as_ref();
+        let has_document = open.is_some();
+        let canvas_at = open.map_or(0, |open| open.canvas);
+        let canvas_count = open.map_or(0, |open| open.drawn.len());
+        let view = |command, label: &str, key: char| -> Item<Command> {
+            Entry::new(command, label)
+                .shortcut(Shortcut::primary(key))
+                .enabled(has_document)
+                .into()
+        };
+        let edited = open.is_some_and(Open::edited);
+        let untitled = open.is_some_and(|open| open.loaded.path.is_none());
+        let can_undo = open.is_some_and(|open| open.session.can_undo());
+        let can_redo = open.is_some_and(|open| open.session.can_redo());
+        let selected = open.is_some_and(|open| !open.selection.is_empty());
+        let mut canvases: Vec<Item<Command>> = vec![
+            Entry::new(Command::PreviousCanvas, "Previous Canvas")
+                .shortcut(Shortcut {
+                    primary: true,
+                    shift: false,
+                    key: KeyName::ArrowUp,
+                })
+                .enabled(canvas_at > 0)
+                .into(),
+            Entry::new(Command::NextCanvas, "Next Canvas")
+                .shortcut(Shortcut {
+                    primary: true,
+                    shift: false,
+                    key: KeyName::ArrowDown,
+                })
+                .enabled(canvas_at + 1 < canvas_count)
+                .into(),
+        ];
+        if let Some(open) = open {
+            canvases.push(Item::Separator);
+            for (index, canvas) in open.loaded.document.canvases.iter().enumerate() {
+                canvases.push(
+                    Entry::new(Command::Canvas(index), canvas_title(index, &canvas.name))
+                        .checked(index == open.canvas)
+                        .into(),
+                );
+            }
+        }
+        // Arranging: what needs one thing selected, or two, or three.
+        let chosen = self.chosen().len();
+        let arranging = |command, label: &str, needs: usize| -> Entry<Command> {
+            Entry::new(command, label).enabled(chosen >= needs)
+        };
+        let arrange: Vec<Item<Command>> = vec![
+            arranging(Command::Order(Depth::Front), "Bring to Front", 1)
+                .shortcut(Shortcut::primary('f').with_shift())
+                .into(),
+            arranging(Command::Order(Depth::Forward), "Bring Forward", 1).into(),
+            arranging(Command::Order(Depth::Backward), "Send Backward", 1).into(),
+            arranging(Command::Order(Depth::Back), "Send to Back", 1)
+                .shortcut(Shortcut::primary('b').with_shift())
+                .into(),
+            Item::Separator,
+            arranging(Command::Group, "Group", 2)
+                .shortcut(Shortcut::primary('g').with_shift())
+                .into(),
+            arranging(Command::Ungroup, "Ungroup", 1)
+                .shortcut(Shortcut::primary('u').with_shift())
+                .into(),
+            Item::Separator,
+            arranging(Command::Align(Along::Left), "Align Left Edges", 2).into(),
+            arranging(Command::Align(Along::Center), "Align Centers", 2).into(),
+            arranging(Command::Align(Along::Right), "Align Right Edges", 2).into(),
+            arranging(Command::Align(Along::Top), "Align Top Edges", 2).into(),
+            arranging(Command::Align(Along::Middle), "Align Middles", 2).into(),
+            arranging(Command::Align(Along::Bottom), "Align Bottom Edges", 2).into(),
+            Item::Separator,
+            arranging(Command::Distribute(Axis::Across), "Space Evenly Across", 3).into(),
+            arranging(Command::Distribute(Axis::Down), "Space Evenly Down", 3).into(),
+        ];
+        // The tools, the one in hand ticked. A letter alone takes one.
+        let mut tools: Vec<Item<Command>> = vec![
+            Entry::new(Command::Select, "Select")
+                .shortcut(Shortcut::plain(KeyName::Character('v')))
+                .checked(self.tool == Mode::Select)
+                .enabled(has_document)
+                .into(),
+            Item::Separator,
+        ];
+        for (index, (title, shape)) in SHAPES.into_iter().enumerate() {
+            let entry = Entry::new(Command::DrawShape(shape), title)
+                .checked(self.tool == Mode::Shape && self.shape == shape)
+                .enabled(has_document);
+            tools.push(match index {
+                0 => entry
+                    .shortcut(Shortcut::plain(KeyName::Character('s')))
+                    .into(),
+                _ => entry.into(),
+            });
+        }
+        tools.extend([
+            Item::Separator,
+            Entry::new(Command::DrawLine, "Line")
+                .shortcut(Shortcut::plain(KeyName::Character('c')))
+                .checked(self.tool == Mode::Line)
+                .enabled(has_document)
+                .into(),
+            Entry::new(Command::WriteText, "Text")
+                .shortcut(Shortcut::plain(KeyName::Character('t')))
+                .checked(self.tool == Mode::Text)
+                .enabled(has_document)
+                .into(),
+        ]);
+        let mut menus = vec![
+            Menu::new(
+                "File",
+                vec![
+                    Entry::new(Command::New, "New")
+                        .shortcut(Shortcut::primary('n'))
+                        .into(),
+                    Entry::new(Command::Open, "Open…")
+                        .shortcut(Shortcut::primary('o'))
+                        .into(),
+                    Entry::new(Command::Save, "Save")
+                        .shortcut(Shortcut::primary('s'))
+                        .enabled(edited || untitled)
+                        .into(),
+                    Entry::new(Command::SaveAs, "Save As…")
+                        .shortcut(Shortcut::primary('s').with_shift())
+                        .enabled(has_document)
+                        .into(),
+                    Item::Separator,
+                    Entry::new(Command::Export, "Export…")
+                        .shortcut(Shortcut::primary('e'))
+                        .enabled(has_document)
+                        .into(),
+                ],
+            ),
+            Menu::new(
+                "Edit",
+                vec![
+                    Entry::new(Command::Undo, "Undo")
+                        .shortcut(Shortcut::primary('z'))
+                        .enabled(can_undo)
+                        .into(),
+                    Entry::new(Command::Redo, "Redo")
+                        .shortcut(Shortcut::primary('z').with_shift())
+                        .enabled(can_redo)
+                        .into(),
+                    Item::Separator,
+                    Entry::new(Command::Cut, "Cut")
+                        .shortcut(Shortcut::primary('x'))
+                        .enabled(selected)
+                        .into(),
+                    Entry::new(Command::Copy, "Copy")
+                        .shortcut(Shortcut::primary('c'))
+                        .enabled(selected)
+                        .into(),
+                    Entry::new(Command::Paste, "Paste")
+                        .shortcut(Shortcut::primary('v'))
+                        .enabled(has_document && self.can_paste)
+                        .into(),
+                    Entry::new(Command::Delete, "Delete")
+                        .shortcut(Shortcut::plain(KeyName::Backspace))
+                        .enabled(selected)
+                        .into(),
+                    Entry::new(Command::Duplicate, "Duplicate")
+                        .shortcut(Shortcut::primary('d'))
+                        .enabled(selected)
+                        .into(),
+                    Item::Separator,
+                    Entry::new(Command::SelectAll, "Select All")
+                        .shortcut(Shortcut::primary('a'))
+                        .enabled(has_document)
+                        .into(),
+                ],
+            ),
+            Menu::new("Tools", tools),
+            Menu::new("Arrange", arrange),
+            Menu::new(
+                "View",
+                vec![
+                    view(Command::ZoomIn, "Zoom In", '='),
+                    view(Command::ZoomOut, "Zoom Out", '-'),
+                    view(Command::ActualSize, "Actual Size", '0'),
+                    view(Command::Fit, "Fit in Window", '9'),
+                    Item::Separator,
+                    Entry::new(Command::Grid, "Grid")
+                        .shortcut(Shortcut::primary('\''))
+                        .checked(self.grid)
+                        .into(),
+                    Entry::new(Command::Rulers, "Rulers")
+                        .shortcut(Shortcut::primary('r'))
+                        .checked(self.rulers)
+                        .into(),
+                    Entry::new(Command::Sidebar, "Sidebar")
+                        .shortcut(Shortcut::primary('1'))
+                        .checked(self.sidebar)
+                        .into(),
+                    Entry::new(Command::Inspector, "Inspector")
+                        .shortcut(Shortcut::primary('i').with_shift())
+                        .checked(self.inspector)
+                        .into(),
+                ],
+            ),
+            Menu::new("Canvas", canvases),
+        ];
+        if self.is_typing() {
+            // While words are typed every key is a letter: no key runs a
+            // command by itself, and what would undo a change to the
+            // document, or delete what is selected, waits until the
+            // typing is done.
+            for entry in menus.iter_mut().flat_map(|menu| &mut menu.items) {
+                let Item::Entry(entry) = entry else {
+                    continue;
+                };
+                // Cut, Copy and Paste are the editor's too, of the words
+                // and by the same keys: the menus must not take them.
+                let of_the_document = matches!(
+                    entry.command,
+                    Command::Undo
+                        | Command::Redo
+                        | Command::Delete
+                        | Command::Cut
+                        | Command::Copy
+                        | Command::Paste
+                        | Command::SelectAll
+                        | Command::Duplicate
+                        | Command::Order(_)
+                        | Command::Group
+                        | Command::Ungroup
+                        | Command::Align(_)
+                        | Command::Distribute(_)
+                );
+                if of_the_document {
+                    entry.enabled = false;
+                }
+                if of_the_document || entry.shortcut.is_some_and(|shortcut| !shortcut.primary) {
+                    entry.shortcut = None;
+                }
+            }
+        }
+        menus
+    }
+
+    /// The keys that run commands from the window itself. Where the menus
+    /// are the system's, it runs their shortcuts; here are the rest.
+    pub(crate) fn keys(&self, style: MenuStyle, menus: &[Menu<Command>]) -> Vec<Binding<Command>> {
+        let has_document = self.open.is_some();
+        let mut keys = Vec::new();
+        if self.is_typing() {
+            // The arrows and the keys that delete are the editor's.
+            if style == MenuStyle::InWindow {
+                keys.extend(bindings(menus));
+            }
+            return keys;
+        }
+        for (key, across, down) in [
+            (KeyName::ArrowLeft, -1.0, 0.0),
+            (KeyName::ArrowRight, 1.0, 0.0),
+            (KeyName::ArrowUp, 0.0, -1.0),
+            (KeyName::ArrowDown, 0.0, 1.0),
+        ] {
+            for long in [false, true] {
+                let shortcut = Shortcut::plain(key);
+                keys.push(Binding {
+                    shortcut: if long {
+                        shortcut.with_shift()
+                    } else {
+                        shortcut
+                    },
+                    command: Command::Arrow { across, down, long },
+                    enabled: has_document,
+                });
+            }
+        }
+        // The other key that deletes.
+        keys.push(Binding {
+            shortcut: Shortcut::plain(KeyName::Delete),
+            command: Command::Delete,
+            enabled: self
+                .open
+                .as_ref()
+                .is_some_and(|open| !open.selection.is_empty()),
+        });
+        if style == MenuStyle::InWindow {
+            keys.extend(bindings(menus));
+        }
+        keys
+    }
+}

@@ -1,0 +1,2105 @@
+//! Tests of the window: the program driven with no screen.
+
+use diagrand_corpus::repository_document;
+use diagrand_ui_kit::command::{Row, number};
+use xilem::tokio::sync::mpsc::unbounded_channel;
+
+use super::*;
+use crate::work::{Type, carry_out};
+
+/// The program with workers that work when told to.
+struct Bench {
+    app: App,
+    /// Each window's worker: where its requests are sent, and where
+    /// they arrive.
+    workers: Vec<(
+        WindowId,
+        UnboundedSender<Request>,
+        UnboundedReceiver<Request>,
+    )>,
+    text: Type,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let mut bench = Self {
+            app: App::new(MenuStyle::InWindow),
+            workers: Vec::new(),
+            text: Type::default(),
+        };
+        bench.staff();
+        bench
+    }
+
+    /// Gives every window that has no worker one of the bench's.
+    fn staff(&mut self) {
+        for win in &mut self.app.windows {
+            if !self.workers.iter().any(|(id, ..)| *id == win.id) {
+                let (sender, requests) = unbounded_channel();
+                win.employ(sender.clone());
+                self.workers.push((win.id, sender, requests));
+            }
+        }
+    }
+
+    /// Carries out everything asked for so far, and whatever that leads
+    /// to. Returns how many requests there were.
+    fn work(&mut self) -> usize {
+        let mut done = 0;
+        loop {
+            self.staff();
+            let mut replies = Vec::new();
+            for (id, _, requests) in &mut self.workers {
+                while let Ok(request) = requests.try_recv() {
+                    done += 1;
+                    if let Some(reply) = carry_out(request, &self.text) {
+                        replies.push((*id, reply));
+                    }
+                }
+            }
+            if replies.is_empty() {
+                return done;
+            }
+            for (id, reply) in replies {
+                self.app.heard(id, reply);
+            }
+        }
+    }
+
+    /// The window in front.
+    fn front(&self) -> &Win {
+        self.app.front().unwrap()
+    }
+
+    fn run(&mut self, command: Command) {
+        self.app.run(self.app.front, command);
+    }
+
+    /// What the window in front hears from its worker.
+    fn heard(&mut self, reply: Reply) {
+        self.app.heard(self.app.front, reply);
+    }
+
+    /// Chooses a document in the front window's Open dialog.
+    fn open(&mut self, document: &str) {
+        let path = repository_document(document);
+        self.heard(Reply::Chosen(Purpose::Open, Some(path)));
+        self.work();
+    }
+
+    fn titles(&self) -> Vec<String> {
+        self.app.windows.iter().map(Win::title).collect()
+    }
+
+    /// Opens a copy of a document that a test may change, and returns
+    /// where the copy is.
+    fn open_copy(&mut self, document: &str, test: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("diagrand-app-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let copy = directory.join(Path::new(document).file_name().unwrap());
+        std::fs::copy(repository_document(document), &copy).unwrap();
+        self.heard(Reply::Chosen(Purpose::Open, Some(copy.clone())));
+        self.work();
+        copy
+    }
+
+    /// The window in front, to change.
+    fn front_mut(&mut self) -> &mut Win {
+        let front = self.app.front;
+        self.app.win(front).unwrap()
+    }
+}
+
+fn picture(win: &Win) -> Option<&Arc<diagrand_render::DisplayList>> {
+    let open = win.open.as_ref()?;
+    open.drawn[open.canvas]
+        .as_ref()
+        .map(|(_, drawn)| &drawn.picture)
+}
+
+#[test]
+fn a_chosen_document_is_read_and_drawn_away_from_the_window() {
+    let mut bench = Bench::new();
+    assert_eq!(bench.titles(), ["Diagrand"]);
+    let path = repository_document("features/flow.graffle");
+    bench.heard(Reply::Chosen(Purpose::Open, Some(path)));
+    // Nothing has happened yet but the asking.
+    assert!(bench.front().open.is_none());
+    assert_eq!(bench.front().status(), "opening");
+    // Reading leads to drawing the first canvas.
+    assert_eq!(bench.work(), 2);
+    // The window that had nothing in it took the document.
+    assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+    assert!(picture(bench.front()).is_some());
+    assert!(
+        bench
+            .front()
+            .status()
+            .starts_with("flow.graffle — 800 × 600 pt")
+    );
+    let open = bench.front().open.as_ref().unwrap();
+    let (_, drawn) = open.drawn[0].as_ref().unwrap();
+    assert_eq!(
+        drawn.thumbnails.len(),
+        open.loaded.document.canvases[0].layers.len()
+    );
+    // A dialog closed without choosing asks for nothing.
+    bench.heard(Reply::Chosen(Purpose::Open, None));
+    bench.heard(Reply::Chosen(Purpose::Export, None));
+    assert_eq!(bench.work(), 0);
+}
+
+#[test]
+fn another_document_opens_in_another_window() {
+    let mut bench = Bench::new();
+    bench.open("features/flow.graffle");
+    let first = bench.app.front;
+    let first_picture = picture(bench.front()).unwrap().clone();
+    bench.run(Command::NextCanvas);
+    bench.run(Command::Rulers);
+    bench.work();
+
+    // Opening a second document leaves the first where it was.
+    bench.open("probes/strokes.graffle");
+    assert_eq!(
+        bench.titles(),
+        ["flow.graffle — Diagrand", "strokes.graffle — Diagrand"]
+    );
+    let second = bench.app.front;
+    assert_ne!(first, second, "the new window is in front");
+    assert!(picture(bench.front()).is_some(), "and it is drawn");
+    // It is looked at the way the window it came from is, and is put
+    // where it does not hide that one.
+    assert!(!bench.front().rulers);
+    assert!(bench.app.windows[0].position().is_none());
+    assert!(bench.front().position().is_some());
+    // The first window still shows what it showed.
+    let old = &bench.app.windows[0];
+    assert_eq!(old.open.as_ref().unwrap().canvas, 1);
+    assert!(old.busy.is_none());
+    assert!(!Arc::ptr_eq(&first_picture, picture(old).unwrap()));
+
+    // Each window is asked its own things.
+    bench.app.run(first, Command::PreviousCanvas);
+    assert_eq!(bench.app.windows[0].open.as_ref().unwrap().canvas, 0);
+    assert_eq!(bench.app.windows[1].open.as_ref().unwrap().canvas, 0);
+    bench.app.run(second, Command::ZoomIn);
+    assert_eq!(
+        bench.app.windows[0].command.0 + 1,
+        bench.app.windows[1].command.0
+    );
+
+    // The same document can be opened twice, for two views of it.
+    bench.open("features/flow.graffle");
+    assert_eq!(bench.app.windows.len(), 3);
+    assert_ne!(
+        bench.app.windows[1].position(),
+        bench.app.windows[2].position()
+    );
+}
+
+#[test]
+fn the_front_window_is_the_one_last_brought_forward() {
+    let mut bench = Bench::new();
+    bench.open("features/flow.graffle");
+    bench.open("probes/strokes.graffle");
+    let (first, second) = (bench.app.windows[0].id, bench.app.windows[1].id);
+    assert_eq!(bench.app.front, second);
+
+    // Leaving the front changes nothing until another window comes to it.
+    bench.app.focused(second, false);
+    assert_eq!(bench.app.front, second);
+    bench.app.focused(first, true);
+    assert_eq!(bench.front().title(), "flow.graffle — Diagrand");
+    // The system's menus are the front window's.
+    bench.run(Command::NextCanvas);
+    assert_eq!(bench.app.windows[0].open.as_ref().unwrap().canvas, 1);
+    assert_eq!(bench.app.windows[1].open.as_ref().unwrap().canvas, 0);
+    // A window that is not there cannot come to the front.
+    bench.app.focused(WindowId::next(), true);
+    assert_eq!(bench.app.front, first);
+}
+
+#[test]
+fn closing_windows_leaves_the_rest_and_the_last_ends_the_program() {
+    let mut bench = Bench::new();
+    bench.open("features/flow.graffle");
+    bench.open("probes/strokes.graffle");
+    let (first, second) = (bench.app.windows[0].id, bench.app.windows[1].id);
+
+    bench.app.close(second);
+    assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+    assert_eq!(bench.app.front, first);
+    assert!(bench.app.running);
+    // What a closed window's worker still has to say is let go.
+    bench.app.heard(second, Reply::Chosen(Purpose::Open, None));
+    bench.app.run(second, Command::ZoomIn);
+    bench
+        .app
+        .heard(second, Reply::Opened(Err("too late".into())));
+    assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+    assert!(bench.front().message.is_none());
+
+    bench.app.close(first);
+    assert!(bench.app.windows.is_empty());
+    assert!(!bench.app.running);
+}
+
+#[test]
+fn each_canvas_is_drawn_once_when_first_shown() {
+    let mut bench = Bench::new();
+    bench.open("features/flow.graffle");
+    let first = picture(bench.front()).unwrap().clone();
+
+    bench.run(Command::NextCanvas);
+    assert!(
+        picture(bench.front()).is_none(),
+        "not drawn until the work is done"
+    );
+    assert_eq!(bench.work(), 1);
+    let second = picture(bench.front()).unwrap().clone();
+    assert!(!Arc::ptr_eq(&first, &second));
+    // There is no third canvas.
+    bench.run(Command::NextCanvas);
+    assert_eq!(bench.front().open.as_ref().unwrap().canvas, 1);
+
+    // Going back asks for nothing: the picture was kept.
+    bench.run(Command::PreviousCanvas);
+    bench.run(Command::PreviousCanvas);
+    assert_eq!(bench.work(), 0);
+    assert!(Arc::ptr_eq(&first, picture(bench.front()).unwrap()));
+    bench.run(Command::Canvas(1));
+    bench.run(Command::Canvas(7));
+    assert_eq!(bench.work(), 0);
+    assert!(Arc::ptr_eq(&second, picture(bench.front()).unwrap()));
+}
+
+#[test]
+fn switching_the_grid_draws_again_and_keeps_the_small_pictures() {
+    let mut bench = Bench::new();
+    bench.open("features/flow.graffle");
+    let before = picture(bench.front()).unwrap().clone();
+    let thumbnails = |win: &Win| {
+        let open = win.open.as_ref().unwrap();
+        open.drawn[open.canvas].as_ref().unwrap().1.thumbnails.len()
+    };
+    let layers = thumbnails(bench.front());
+    assert!(layers > 0);
+
+    bench.run(Command::Grid);
+    // The old picture stays up until the new one comes.
+    assert!(Arc::ptr_eq(&before, picture(bench.front()).unwrap()));
+    assert_eq!(bench.work(), 1);
+    assert!(!Arc::ptr_eq(&before, picture(bench.front()).unwrap()));
+    assert_eq!(thumbnails(bench.front()), layers);
+
+    // A drawing that comes back for a setting since changed is dropped.
+    let stale = bench.front().drawing;
+    bench.run(Command::Grid);
+    let shown = picture(bench.front()).unwrap().clone();
+    bench.heard(Reply::Drawn {
+        serial: stale,
+        canvas: 0,
+        drawn: Some(Drawn {
+            picture: before.clone(),
+            of: bench
+                .front()
+                .open
+                .as_ref()
+                .unwrap()
+                .loaded
+                .document
+                .canvases[0]
+                .clone(),
+            thumbnails: Vec::new(),
+        }),
+    });
+    assert!(Arc::ptr_eq(&shown, picture(bench.front()).unwrap()));
+}
+
+#[test]
+fn what_goes_wrong_is_said_and_nothing_is_lost() {
+    let mut bench = Bench::new();
+    bench.open("features/flow.graffle");
+    bench.heard(Reply::Chosen(
+        Purpose::Open,
+        Some("/no/such/document.graffle".into()),
+    ));
+    bench.work();
+    // The document that was open still is, and no window was made for
+    // the one that could not be read.
+    assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+    assert!(bench.front().status().contains("cannot open"));
+
+    bench.heard(Reply::Chosen(
+        Purpose::Export,
+        Some("/no/such/folder/flow.png".into()),
+    ));
+    assert!(bench.front().status().contains("exporting"));
+    bench.work();
+    assert!(bench.front().status().contains("not exported"));
+
+    let to = std::env::temp_dir().join(format!("diagrand-app-{}.svg", std::process::id()));
+    bench.heard(Reply::Chosen(Purpose::Export, Some(to.clone())));
+    bench.work();
+    assert!(bench.front().status().contains("exported to"));
+    assert!(std::fs::read(&to).unwrap().starts_with(b"<svg"));
+    let _ = std::fs::remove_file(&to);
+}
+
+#[test]
+fn requests_made_before_the_worker_comes_are_kept_for_it() {
+    let mut win = Win::new(0);
+    win.show(work::read(&repository_document("features/flow.graffle")).unwrap());
+    assert_eq!(win.waiting.len(), 1);
+    let (sender, mut requests) = unbounded_channel();
+    win.employ(sender);
+    assert!(win.waiting.is_empty());
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::Draw {
+            canvas: 0,
+            grid: true,
+            thumbnails: true,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn menus_say_what_can_be_done_now() {
+    let mut bench = Bench::new();
+    let entry = |win: &Win, wanted: Command| {
+        let menus = win.menus();
+        let (rows, commands) = number(&menus);
+        rows.iter()
+            .flat_map(|menu| &menu.rows)
+            .find_map(|row| match row {
+                Row::Entry {
+                    index,
+                    enabled,
+                    checked,
+                    ..
+                } if commands[*index] == wanted => Some((*enabled, *checked)),
+                _ => None,
+            })
+    };
+    // With nothing open there is nothing to export or magnify.
+    assert_eq!(entry(bench.front(), Command::Open), Some((true, None)));
+    assert_eq!(entry(bench.front(), Command::Export), Some((false, None)));
+    assert_eq!(entry(bench.front(), Command::ZoomIn), Some((false, None)));
+    assert_eq!(entry(bench.front(), Command::Canvas(0)), None);
+
+    bench.open("features/flow.graffle");
+    assert_eq!(entry(bench.front(), Command::Export), Some((true, None)));
+    assert_eq!(
+        entry(bench.front(), Command::Canvas(0)),
+        Some((true, Some(true)))
+    );
+    assert_eq!(
+        entry(bench.front(), Command::Canvas(1)),
+        Some((true, Some(false)))
+    );
+    assert_eq!(
+        entry(bench.front(), Command::PreviousCanvas),
+        Some((false, None))
+    );
+    assert_eq!(
+        entry(bench.front(), Command::NextCanvas),
+        Some((true, None))
+    );
+    assert_eq!(
+        entry(bench.front(), Command::Rulers),
+        Some((true, Some(true)))
+    );
+    bench.run(Command::Rulers);
+    bench.run(Command::NextCanvas);
+    assert_eq!(
+        entry(bench.front(), Command::Rulers),
+        Some((true, Some(false)))
+    );
+    assert_eq!(
+        entry(bench.front(), Command::NextCanvas),
+        Some((false, None))
+    );
+
+    // In the window, every shortcut in the menus is a key; with the
+    // system's menu bar only the keys that are in no menu are.
+    let menus = bench.front().menus();
+    let in_window = bench.front().keys(MenuStyle::InWindow, &menus);
+    assert!(in_window.iter().any(|key| key.command == Command::Open));
+    let beside_system = bench.front().keys(MenuStyle::System, &menus);
+    assert_eq!(beside_system.len(), 9);
+    assert!(
+        beside_system
+            .iter()
+            .all(|key| matches!(key.command, Command::Arrow { .. } | Command::Delete))
+    );
+    // No key is bound twice.
+    for (index, key) in in_window.iter().enumerate() {
+        assert!(
+            !in_window[..index]
+                .iter()
+                .any(|other| other.shortcut == key.shortcut),
+            "{:?} is bound twice",
+            key.shortcut
+        );
+    }
+}
+
+#[test]
+fn a_document_is_changed_undone_and_saved() {
+    let mut bench = Bench::new();
+    let copy = bench.open_copy("features/flow.graffle", "edit");
+    let before = picture(bench.front()).unwrap().clone();
+    assert_eq!(where_is(&bench, 3).x, 60.0);
+    for command in [Command::Save, Command::Undo, Command::Redo, Command::Delete] {
+        assert!(!enabled(&bench, command), "{command:?}");
+    }
+
+    // A change is made with the engine's own command, and the canvas is
+    // drawn again, small pictures and all.
+    let moved = Change::Move {
+        canvas: 0,
+        graphics: vec![3],
+        by: Vec2::new(40.0, 0.0),
+    };
+    assert!(bench.front_mut().change(&moved));
+    assert_eq!(where_is(&bench, 3).x, 100.0);
+    assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+    assert_eq!(bench.work(), 1);
+    let after = picture(bench.front()).unwrap().clone();
+    assert!(!Arc::ptr_eq(&before, &after));
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(open.drawn[0].as_ref().unwrap().1.thumbnails.len(), 2);
+    assert!(enabled(&bench, Command::Save) && enabled(&bench, Command::Undo));
+    assert!(!enabled(&bench, Command::Redo));
+
+    // Undone, the document is as its file has it again.
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 3).x, 60.0);
+    assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+    assert!(enabled(&bench, Command::Redo) && !enabled(&bench, Command::Save));
+    bench.run(Command::Redo);
+    assert_eq!(where_is(&bench, 3).x, 100.0);
+    bench.work();
+
+    // What cannot be done is said, and changes nothing.
+    let label = Change::Move {
+        canvas: 0,
+        graphics: vec![9],
+        by: Vec2::new(5.0, 5.0),
+    };
+    assert!(!bench.front_mut().change(&label));
+    assert!(
+        bench.front().status().contains("label of line #6"),
+        "{}",
+        bench.front().status()
+    );
+
+    // What is selected is deleted; a line it was joined to is let go.
+    bench.front_mut().open.as_mut().unwrap().selection = vec![1];
+    assert!(enabled(&bench, Command::Delete));
+    bench.run(Command::Delete);
+    let open = bench.front().open.as_ref().unwrap();
+    assert!(open.loaded.document.canvases[0].find(1).is_none());
+    assert!(open.selection.is_empty());
+    assert!(!enabled(&bench, Command::Delete));
+    bench.work();
+
+    // Saved, the file holds the document and the window says so.
+    let read_before = std::fs::read(&copy).unwrap();
+    bench.run(Command::Save);
+    assert_eq!(bench.front().status().rsplit(" — ").next(), Some("saving"));
+    assert_eq!(bench.work(), 1);
+    assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+    assert!(bench.front().status().ends_with("saved"));
+    assert_ne!(std::fs::read(&copy).unwrap(), read_before);
+    let again = crate::work::read(&copy).unwrap();
+    assert!(again.document.canvases[0].find(1).is_none());
+    assert_eq!(
+        again.document.canvases[0]
+            .find(3)
+            .unwrap()
+            .bounds()
+            .unwrap()
+            .x,
+        100.0
+    );
+    // Nothing more to save; and undoing past the save makes it edited
+    // again.
+    bench.run(Command::Save);
+    assert_eq!(bench.work(), 0);
+    bench.run(Command::Undo);
+    assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+
+    // A window with changes unsaved does not close when it is asked
+    // to: it asks whether to save them, once however often it is told.
+    let front = bench.app.front;
+    bench.work();
+    bench.app.close(front);
+    bench.app.close(front);
+    assert_eq!(bench.app.windows.len(), 1);
+    assert_eq!(bench.work(), 1, "one question");
+    // Cancelled, it stays as it was, and can be asked again.
+    bench.heard(Reply::Answered(Answer::Cancel));
+    assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+    assert!(bench.app.running);
+    // An answer nobody is waiting for does nothing.
+    bench.heard(Reply::Answered(Answer::Discard));
+    assert_eq!(bench.app.windows.len(), 1);
+    // Told to save, it writes the file, and closes when that is done.
+    bench.app.close(front);
+    assert_eq!(bench.work(), 1);
+    let before = std::fs::read(&copy).unwrap();
+    bench.app.heard(front, Reply::Answered(Answer::Save));
+    assert_eq!(bench.app.windows.len(), 1, "not before it is written");
+    bench.work();
+    assert!(bench.app.windows.is_empty() && !bench.app.running);
+    assert_ne!(std::fs::read(&copy).unwrap(), before);
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
+#[test]
+fn quitting_asks_about_each_document_with_changes() {
+    // With nothing to lose the program ends at once.
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "quit-clean");
+    bench.run(Command::Quit);
+    assert!(!bench.app.running);
+    // The event loop is told when the toolkit asks whether to go on,
+    // and not before.
+    assert!(!bench.app.ended.is_set());
+    assert!(!bench.app.keep_running() && bench.app.ended.is_set());
+
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "quit-first");
+    let first = bench.app.front;
+    let copy = bench.open_copy("features/flow.graffle", "quit-second");
+    let second = bench.app.front;
+    let moved = Change::Move {
+        canvas: 0,
+        graphics: vec![3],
+        by: Vec2::new(40.0, 0.0),
+    };
+    for id in [first, second] {
+        assert!(bench.app.win(id).unwrap().change(&moved));
+    }
+    bench.work();
+    let leaving = |bench: &mut Bench, id| bench.app.win(id).unwrap().leaving;
+
+    // The first document with changes is asked about, and its window
+    // is the one the menus now speak for.
+    bench.app.run(second, Command::Quit);
+    assert!(bench.app.running && bench.app.quitting);
+    assert_eq!(bench.app.front, first);
+    assert_eq!(leaving(&mut bench, first), Some(Leaving::Asked));
+    assert_eq!(leaving(&mut bench, second), None, "one at a time");
+    // Not saved: that window goes, and the next is asked about.
+    bench.app.heard(first, Reply::Answered(Answer::Discard));
+    assert_eq!(bench.app.windows.len(), 1);
+    assert_eq!(leaving(&mut bench, second), Some(Leaving::Asked));
+    // Cancelled: the program goes on, with that window as it was.
+    bench.app.heard(second, Reply::Answered(Answer::Cancel));
+    assert!(bench.app.running && !bench.app.quitting);
+    assert_eq!(leaving(&mut bench, second), None);
+    assert_eq!(bench.app.windows.len(), 1);
+    // Closing a window later does not end the program by itself
+    // because it was once asked to: here it is the last, so it does.
+    let before = std::fs::read(&copy).unwrap();
+    bench.app.run(second, Command::Quit);
+    bench.app.heard(second, Reply::Answered(Answer::Discard));
+    assert!(!bench.app.running);
+    assert_eq!(std::fs::read(&copy).unwrap(), before, "nothing was written");
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
+#[test]
+fn what_the_pointer_did_on_the_canvas_changes_the_document() {
+    let mut bench = Bench::new();
+    let copy = bench.open_copy("features/flow.graffle", "gesture");
+    let bounds = |bench: &Bench, id: i64| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[0]
+            .find(id)
+            .unwrap()
+            .bounds()
+            .unwrap()
+    };
+    // Choosing changes no document.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    assert_eq!(bench.front().open.as_ref().unwrap().selection, [3]);
+    assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+    assert_eq!(bench.work(), 0);
+
+    // A drag moves, and the line to what moved follows.
+    bench.front_mut().pressed(Report::Done(Gesture::Move {
+        graphics: vec![3],
+        by: Vec2::new(40.0, 20.0),
+    }));
+    assert_eq!(bounds(&bench, 3).origin(), kurbo::Point::new(100.0, 350.0));
+    assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+    assert_eq!(bench.work(), 1);
+    // What was selected still is.
+    assert_eq!(bench.front().open.as_ref().unwrap().selection, [3]);
+
+    // A handle resizes; one undo takes back one press.
+    bench.front_mut().pressed(Report::Done(Gesture::Resize {
+        graphic: 3,
+        bounds: diagrand_model::Rect::new(100.0, 350.0, 200.0, 80.0),
+    }));
+    assert_eq!(bounds(&bench, 3).width, 200.0);
+    bench.run(Command::Undo);
+    assert_eq!(
+        bounds(&bench, 3),
+        diagrand_model::Rect::new(100.0, 350.0, 160.0, 60.0)
+    );
+    bench.run(Command::Undo);
+    assert_eq!(bounds(&bench, 3).x, 60.0);
+
+    // Turning to another canvas lets the selection go.
+    bench.run(Command::NextCanvas);
+    assert!(bench.front().open.as_ref().unwrap().selection.is_empty());
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
+#[test]
+fn a_drag_is_shown_as_it_goes_and_changes_the_document_once() {
+    let mut bench = Bench::new();
+    let copy = bench.open_copy("features/flow.graffle", "trying");
+    let shown = |bench: &Bench, id: i64| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.shown().canvases[0]
+            .find(id)
+            .unwrap()
+            .bounds()
+            .unwrap()
+            .x
+    };
+    let held = |bench: &Bench, id: i64| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.session.document().canvases[0]
+            .find(id)
+            .unwrap()
+            .bounds()
+            .unwrap()
+            .x
+    };
+    let moved = |by: f64| Gesture::Move {
+        graphics: vec![3],
+        by: Vec2::new(by, 0.0),
+    };
+    let before = picture(bench.front()).unwrap().clone();
+
+    // Part way through a drag: what is shown is the document as the
+    // drag would leave it, drawn again; the document itself is as it
+    // was, and there is nothing to undo or to save.
+    bench.front_mut().pressed(Report::Trying(Some(moved(10.0))));
+    assert_eq!((shown(&bench, 3), held(&bench, 3)), (70.0, 60.0));
+    assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+    assert!(!bench.front().open.as_ref().unwrap().session.can_undo());
+    assert_eq!(bench.work(), 1);
+    let part_way = picture(bench.front()).unwrap().clone();
+    assert!(!Arc::ptr_eq(&before, &part_way));
+
+    // The pointer moves on faster than the canvas is drawn: one
+    // drawing is in hand at a time, and the next is of wherever the
+    // drag has got to by then.
+    for by in [20.0, 30.0, 40.0, 50.0] {
+        bench.front_mut().pressed(Report::Trying(Some(moved(by))));
+    }
+    assert_eq!(shown(&bench, 3), 110.0);
+    assert_eq!(bench.work(), 2);
+    assert!(!Arc::ptr_eq(&part_way, picture(bench.front()).unwrap()));
+
+    // Let go: the change is made once, and one undo takes it back.
+    bench.front_mut().pressed(Report::Done(moved(50.0)));
+    assert_eq!((shown(&bench, 3), held(&bench, 3)), (110.0, 110.0));
+    assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+    bench.work();
+    bench.run(Command::Undo);
+    assert_eq!(held(&bench, 3), 60.0);
+    assert!(!bench.front().open.as_ref().unwrap().session.can_undo());
+    bench.work();
+
+    // Dragged back to where it began, the document is shown as it is.
+    bench.front_mut().pressed(Report::Trying(Some(moved(25.0))));
+    bench.front_mut().pressed(Report::Trying(None));
+    assert_eq!((shown(&bench, 3), held(&bench, 3)), (60.0, 60.0));
+    assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+    bench.work();
+
+    // A point of a line is dragged the same way. #7's ends are both
+    // attached, so nothing comes of trying to move one.
+    bench.front_mut().pressed(Report::Done(Gesture::MovePoint {
+        line: 7,
+        point: 0,
+        to: kurbo::Point::new(10.0, 10.0),
+    }));
+    assert!(
+        bench.front().status().contains("attached"),
+        "{}",
+        bench.front().status()
+    );
+    assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
+#[test]
+fn a_label_slides_along_its_line_and_can_be_deleted_alone() {
+    let mut bench = Bench::new();
+    let copy = bench.open_copy("features/flow.graffle", "label");
+    // The label #9 is half way along line #6.
+    let label = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        let canvas = &open.shown().canvases[0];
+        let graphic = canvas.find(9).unwrap();
+        let attached = graphic.as_shape().unwrap().label_of.clone().unwrap();
+        let carried = diagrand_geom::route(canvas.find(6).unwrap(), canvas)
+            .unwrap()
+            .label_center(attached.position, attached.offset)
+            .unwrap();
+        (
+            attached.position,
+            graphic.bounds().unwrap().center(),
+            carried,
+        )
+    };
+    assert_eq!(label(&bench).0, 0.5);
+    let slid = |position: f64| Gesture::SlideLabel { label: 9, position };
+
+    // Shown as it is slid, without the document changing.
+    bench.front_mut().pressed(Report::Trying(Some(slid(0.8))));
+    let (position, at, carried) = label(&bench);
+    assert_eq!(position, 0.8);
+    assert!(at.distance(carried) < 0.01, "{at:?} against {carried:?}");
+    assert_eq!(bench.titles(), ["flow.graffle — Diagrand"]);
+    bench.work();
+
+    // Let go: it is there, on its line, and one undo puts it back.
+    bench.front_mut().pressed(Report::Done(slid(0.25)));
+    let (position, at, carried) = label(&bench);
+    assert_eq!(position, 0.25);
+    assert!(at.distance(carried) < 0.01);
+    assert_eq!(bench.titles(), ["flow.graffle — edited — Diagrand"]);
+    bench.work();
+    bench.run(Command::Undo);
+    assert_eq!(label(&bench).0, 0.5);
+
+    // Selected and deleted, the label goes and its line stays.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![9])));
+    bench.run(Command::Delete);
+    let open = bench.front().open.as_ref().unwrap();
+    let canvas = &open.loaded.document.canvases[0];
+    assert!(canvas.find(9).is_none() && canvas.find(6).is_some());
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
+/// A place for messages to go when there is no window to take them.
+#[derive(Debug)]
+struct Nowhere;
+
+impl xilem::core::RawProxy for Nowhere {
+    fn send_message(
+        &self,
+        _path: Arc<[xilem::core::ViewId]>,
+        _message: xilem::core::SendMessage,
+    ) -> Result<(), xilem::core::ProxyError> {
+        Ok(())
+    }
+
+    fn dyn_debug(&self) -> &dyn std::fmt::Debug {
+        self
+    }
+}
+
+/// A picture of a window: the colour at each place.
+struct Painted {
+    width: u32,
+    pixels: Vec<[u8; 4]>,
+}
+
+impl Painted {
+    fn at(&self, x: u32, y: u32) -> [u8; 4] {
+        self.pixels[(y * self.width + x) as usize]
+    }
+
+    /// The places along a row that are a colour.
+    fn along(&self, y: u32, colour: [u8; 4]) -> Vec<u32> {
+        (0..self.width)
+            .filter(|&x| self.at(x, y) == colour)
+            .collect()
+    }
+
+    /// How many colours there are along part of a row.
+    fn colours(&self, x: std::ops::Range<u32>, y: u32) -> usize {
+        x.map(|x| self.at(x, y))
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    }
+}
+
+/// The front window's contents as first built, painted with no window.
+fn painted(bench: &mut Bench, name: &str) -> Painted {
+    use masonry_testing::{TestHarness, TestHarnessParams};
+    use xilem::core::View as _;
+    use xilem::masonry::core::Widget as _;
+    use xilem::masonry::properties::Dimensions;
+    use xilem::masonry::widgets::Passthrough;
+
+    let runtime = Arc::new(xilem::tokio::runtime::Runtime::new().unwrap());
+    let mut ctx = xilem::ViewCtx::new(Arc::new(Nowhere), runtime);
+    let contents = view(bench.app.menus, bench.front());
+    let (pod, _state) = contents.build(&mut ctx, &mut bench.app);
+    let mut harness = TestHarness::create_with(
+        xilem::masonry::theme::default_property_set(),
+        Passthrough::new(pod.new_widget)
+            .prepare()
+            .with_props(Dimensions::MAX),
+        TestHarnessParams::default().with_size((900, 600)),
+    );
+    let picture = harness.render();
+    if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+        picture
+            .save(Path::new(&directory).join(format!("{name}.png")))
+            .unwrap();
+    }
+    // Building the window gave it a worker of its own. The bench's is
+    // put back, so that work is still done when told.
+    let front = bench.app.front;
+    if let Some((_, sender, _)) = bench.workers.iter().find(|(id, ..)| *id == front) {
+        let sender = sender.clone();
+        bench.app.win(front).unwrap().employ(sender);
+    }
+    Painted {
+        width: picture.width(),
+        pixels: picture.pixels().map(|pixel| pixel.0).collect(),
+    }
+}
+
+/// Builds a window's contents with no screen, sends them an event, and
+/// passes what the widgets report to the views, as the toolkit does.
+/// Returns how many reports there were.
+///
+/// Every one must be answered with an action. That is what has the
+/// toolkit ask the program again what it shows; any other answer leaves
+/// the windows and the menu bar as they were until something else
+/// happens, which once left the menus speaking for the wrong window.
+fn told(bench: &mut Bench, id: WindowId, event: xilem::masonry::core::TextEvent) -> usize {
+    driven(
+        bench,
+        id,
+        vec![Box::new(move |harness| {
+            harness.process_text_event(event);
+        })],
+    )
+}
+
+/// The window's contents under test: the toolkit's own wrapper round
+/// what the program builds.
+type Shown = masonry_testing::TestHarness<xilem::masonry::widgets::Passthrough>;
+
+/// One thing done to a window under test.
+type Step = Box<dyn FnOnce(&mut Shown)>;
+
+/// As [`told`], for anything that can be done to a window: each step
+/// is carried out, and what the widgets then report is passed to the
+/// views. The views are not built again between the steps. Returns how
+/// many reports the last step led to.
+fn driven(bench: &mut Bench, id: WindowId, steps: Vec<Step>) -> usize {
+    use masonry_testing::{TestHarness, TestHarnessParams};
+    use xilem::core::{DynMessage, MessageCtx, MessageResult, View as _, ViewPathTracker as _};
+    use xilem::masonry::core::Widget as _;
+    use xilem::masonry::properties::Dimensions;
+    use xilem::masonry::widgets::Passthrough;
+
+    let runtime = Arc::new(xilem::tokio::runtime::Runtime::new().unwrap());
+    let mut ctx = xilem::ViewCtx::new(Arc::new(Nowhere), runtime);
+    let contents = view(bench.app.menus, bench.app.win(id).unwrap());
+    let (pod, mut state) = contents.build(&mut ctx, &mut bench.app);
+    let mut harness = TestHarness::create_with(
+        xilem::masonry::theme::default_property_set(),
+        Passthrough::new(pod.new_widget)
+            .prepare()
+            .with_props(Dimensions::MAX),
+        TestHarnessParams::default().with_size((900, 600)),
+    );
+    host::give_keys(harness.render_root());
+    // What laying the window out reported (the canvas, its
+    // magnification) is passed on too, but not counted.
+    let mut reports = 0;
+    for step in std::iter::once(None).chain(steps.into_iter().map(Some)) {
+        if let Some(step) = step {
+            step(&mut harness);
+            reports = 0;
+        }
+        while let Some((action, widget)) = harness.pop_action_erased() {
+            let path = ctx.get_id_path(widget).expect("a widget of a view").clone();
+            let mut message =
+                MessageCtx::new(std::mem::take(ctx.environment()), path, DynMessage(action));
+            let answer = harness.edit_root_widget(|mut root| {
+                let mut inside = Passthrough::child_mut(&mut root);
+                contents.message(&mut state, &mut message, inside.downcast(), &mut bench.app)
+            });
+            assert!(
+                matches!(answer, MessageResult::Action(())),
+                "answered {answer:?}"
+            );
+            reports += 1;
+        }
+    }
+    reports
+}
+
+/// Where a graphic of the first canvas is, in the window in front.
+fn where_is(bench: &Bench, id: i64) -> diagrand_model::Rect {
+    let open = bench.front().open.as_ref().unwrap();
+    open.loaded.document.canvases[0]
+        .find(id)
+        .unwrap()
+        .bounds()
+        .unwrap()
+}
+
+/// Whether the menus of the window in front let a command be run.
+fn enabled(bench: &Bench, command: Command) -> bool {
+    bench
+        .front()
+        .menus()
+        .iter()
+        .flat_map(|menu| menu.items.iter())
+        .find_map(|item| match item {
+            Item::Entry(entry) if entry.command == command => Some(entry.enabled),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn the_menus_follow_the_window_in_front() {
+    use xilem::masonry::core::TextEvent;
+
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "front");
+    let first = bench.app.front;
+    bench.open_copy("probes/strokes.graffle", "front");
+    let second = bench.app.front;
+    assert_ne!(first, second);
+
+    // Something is changed in the first window, the second comes to the
+    // front, and then the first again.
+    assert!(bench.app.win(first).unwrap().change(&Change::Move {
+        canvas: 0,
+        graphics: vec![3],
+        by: Vec2::new(40.0, 0.0),
+    }));
+    bench.work();
+    assert_eq!(
+        told(&mut bench, first, TextEvent::WindowFocusChange(false)),
+        1
+    );
+    assert_eq!(
+        told(&mut bench, second, TextEvent::WindowFocusChange(true)),
+        1
+    );
+    assert_eq!(bench.app.front, second);
+    assert!(!enabled(&bench, Command::Undo), "nothing to undo there");
+    assert_eq!(
+        told(&mut bench, second, TextEvent::WindowFocusChange(false)),
+        1
+    );
+    assert_eq!(
+        told(&mut bench, first, TextEvent::WindowFocusChange(true)),
+        1
+    );
+    assert_eq!(bench.app.front, first);
+    // Undo is the first window's again, and undoes what was done there.
+    assert!(enabled(&bench, Command::Undo));
+    bench.app.run(bench.app.front, Command::Undo);
+    let open = bench.app.win(first).unwrap().open.as_ref().unwrap();
+    assert!(!open.edited() && !open.session.can_undo());
+}
+
+#[test]
+fn the_whole_window_is_laid_out() {
+    const PAGE: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
+    let mut bench = Bench::new();
+    let empty = painted(&mut bench, "window-empty");
+    // The menu bar runs along the top, with its titles in it.
+    assert!(empty.colours(0..200, 13) > 2, "no menu titles");
+
+    bench.open("features/flow.graffle");
+    // With a shape and a line selected the inspector has every part.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 5])));
+    painted(&mut bench, "window-inspector");
+    bench.run(Command::Pick("fill.color"));
+    painted(&mut bench, "window-picker");
+    bench.run(Command::Pick("fill.color"));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(Vec::new())));
+    let open = painted(&mut bench, "window-open");
+    assert!(open.colours(0..200, 13) > 2, "no menu titles");
+    // The page is showing, to the right of the list of canvases.
+    // (Along a row that passes under the small pictures of the layers,
+    // which are pages too.)
+    let page = open.along(440, PAGE);
+    assert!(page.len() > 300, "the page is {} pixels wide", page.len());
+    assert!(
+        f64::from(page[0]) > SIDEBAR_WIDTH,
+        "the page starts at {}",
+        page[0]
+    );
+
+    // Without the list, the page has the width to itself.
+    bench.run(Command::Sidebar);
+    let wide = painted(&mut bench, "window-no-sidebar");
+    let wider = wide.along(440, PAGE).len();
+    assert!(wider > page.len(), "{wider} against {}", page.len());
+
+    // With the system's menu bar there is none in the window, and
+    // everything sits higher.
+    let top = |picture: &Painted| (0..600).find(|&y| picture.at(300, y) == PAGE);
+    bench.app.menus = MenuStyle::System;
+    let system = painted(&mut bench, "window-system-menus");
+    assert!(
+        top(&system) < top(&wide),
+        "{:?}",
+        (top(&system), top(&wide))
+    );
+}
+
+#[test]
+fn an_end_of_a_line_dragged_to_another_shape_joins_it() {
+    use diagrand_engine::session::EndPlace;
+
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "line-end");
+    let head_of = |bench: &Bench, id: i64| {
+        let open = bench.front().open.as_ref().unwrap();
+        let line = open.shown().canvases[0].find(id).unwrap();
+        line.as_line()
+            .unwrap()
+            .head
+            .as_ref()
+            .map(|head| head.target)
+    };
+    // #5 runs from the circle #1 to the diamond #2.
+    assert_eq!(head_of(&bench, 5), Some(2));
+    let onto = |to| Gesture::SetEnd {
+        line: 5,
+        head: true,
+        to,
+    };
+    // While its head is dragged the window shows it as it would be,
+    // and the document is not yet changed.
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(onto(EndPlace::On(3)))));
+    assert_eq!(head_of(&bench, 5), Some(3));
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+    // Let go over #3, it is attached to it: one step, which undoes.
+    bench
+        .front_mut()
+        .pressed(Report::Done(onto(EndPlace::On(3))));
+    bench.work();
+    assert_eq!(head_of(&bench, 5), Some(3));
+    assert!(bench.front().open.as_ref().unwrap().edited());
+    // Dragged off to nowhere, it is attached to nothing.
+    let nowhere = EndPlace::Free(diagrand_model::Point::new(400.0, 450.0));
+    bench.front_mut().pressed(Report::Done(onto(nowhere)));
+    assert_eq!(head_of(&bench, 5), None);
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    assert_eq!(head_of(&bench, 5), Some(2));
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+    // What cannot be is said, and changes nothing: joined to itself.
+    bench
+        .front_mut()
+        .pressed(Report::Done(onto(EndPlace::On(1))));
+    assert_eq!(head_of(&bench, 5), Some(2));
+    assert!(bench.front().status().contains("itself"));
+}
+
+#[test]
+fn a_tool_draws_once_and_what_it_drew_is_selected() {
+    use diagrand_engine::session::EndPlace;
+
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "tools");
+    let ticked = |bench: &Bench| -> Vec<String> {
+        let menus = bench.front().menus();
+        let tools = menus.iter().find(|menu| menu.title == "Tools").unwrap();
+        tools
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Entry(entry) if entry.checked == Some(true) => Some(entry.label.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(ticked(&bench), ["Select"]);
+    // The shape tool, set to draw circles.
+    bench.run(Command::DrawShape("Circle"));
+    assert_eq!(bench.front().tool, Mode::Shape);
+    assert_eq!(ticked(&bench), ["Circle"]);
+    // As its box is dragged out the shape shows, and is not yet made.
+    let drawn = Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(500.0, 400.0, 90.0, 60.0),
+    };
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(drawn.clone())));
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+    bench.front_mut().pressed(Report::Done(drawn));
+    bench.work();
+    // Made, it is selected, and the tool is put down.
+    let open = bench.front().open.as_ref().unwrap();
+    let [made] = open.selection[..] else {
+        panic!("{:?}", open.selection);
+    };
+    let shape = open.loaded.document.canvases[0].find(made).unwrap();
+    assert_eq!(shape.as_shape().unwrap().shape, "Circle");
+    assert_eq!(where_is(&bench, made).width, 90.0);
+    assert_eq!(bench.front().tool, Mode::Select);
+    assert_eq!(ticked(&bench), ["Select"]);
+
+    // The line tool, from the new circle to #3.
+    bench.run(Command::DrawLine);
+    assert_eq!(ticked(&bench), ["Line"]);
+    bench.front_mut().pressed(Report::Done(Gesture::AddLine {
+        tail: EndPlace::On(made),
+        head: EndPlace::On(3),
+    }));
+    let open = bench.front().open.as_ref().unwrap();
+    let [line] = open.selection[..] else {
+        panic!("{:?}", open.selection);
+    };
+    let joins = open.loaded.document.canvases[0].find(line).unwrap();
+    let joins = joins.as_line().unwrap();
+    assert_eq!(joins.tail.as_ref().map(|tail| tail.target), Some(made));
+    assert_eq!(joins.head.as_ref().map(|head| head.target), Some(3));
+    assert_eq!(bench.front().tool, Mode::Select);
+    // Each was one step: undone, neither is there.
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+    // What cannot be drawn is said, and the tool stays in hand.
+    bench.run(Command::DrawLine);
+    bench.front_mut().pressed(Report::Done(Gesture::AddLine {
+        tail: EndPlace::On(1),
+        head: EndPlace::On(9),
+    }));
+    assert_eq!(bench.front().tool, Mode::Line);
+    assert!(
+        bench
+            .front()
+            .status()
+            .contains("not something a line can join")
+    );
+}
+
+#[test]
+fn words_typed_on_the_canvas_become_the_shapes_text() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "typing");
+    let text_of = |bench: &Bench, id: i64| {
+        let open = bench.front().open.as_ref().unwrap();
+        let graphic = open.shown().canvases[0].find(id).unwrap();
+        diagrand_engine::properties::find("text")
+            .unwrap()
+            .read(graphic)
+    };
+    let plain_keys = |bench: &Bench| -> Vec<String> {
+        let menus = bench.front().menus();
+        let entries = menus.iter().flat_map(|menu| &menu.items);
+        entries
+            .filter_map(|item| match item {
+                Item::Entry(entry) if entry.shortcut.is_some_and(|key| !key.primary) => {
+                    Some(entry.label.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(text_of(&bench, 1).as_deref(), Some("Start"));
+    assert_eq!(
+        plain_keys(&bench),
+        ["Delete", "Select", "Rectangle", "Line", "Text"]
+    );
+    let set = |text: &str| Gesture::SetText {
+        graphic: 1,
+        text: text.to_owned(),
+    };
+
+    // Typing begins: no key runs a command by itself, since every key
+    // is a letter, and the picture is drawn without the words.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    bench.front_mut().pressed(Report::Typing(true));
+    bench.front_mut().pressed(Report::Trying(Some(set(""))));
+    assert_eq!(plain_keys(&bench), [] as [&str; 0]);
+    assert!(!enabled(&bench, Command::Delete));
+    assert_eq!(
+        text_of(&bench, 1).unwrap_or_default(),
+        "",
+        "as it is shown meanwhile"
+    );
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+    let keys = bench
+        .front()
+        .keys(MenuStyle::System, &bench.front().menus());
+    assert!(keys.is_empty(), "the arrows are the editor's");
+
+    // It ends: the words are the shape's, in one step.
+    bench.front_mut().pressed(Report::Done(set("Go")));
+    bench.front_mut().pressed(Report::Typing(false));
+    bench.work();
+    assert_eq!(text_of(&bench, 1).as_deref(), Some("Go"));
+    assert_eq!(plain_keys(&bench).len(), 5);
+    bench.run(Command::Undo);
+    assert_eq!(text_of(&bench, 1).as_deref(), Some("Start"));
+    // Ended with nothing changed, the words show again.
+    bench.front_mut().pressed(Report::Trying(Some(set(""))));
+    bench.front_mut().pressed(Report::Trying(None));
+    assert_eq!(text_of(&bench, 1).as_deref(), Some("Start"));
+    // With every word taken out, the shape has no text.
+    bench.front_mut().pressed(Report::Done(set("")));
+    assert_eq!(text_of(&bench, 1).unwrap_or_default(), "");
+    bench.run(Command::Undo);
+
+    // The text tool: words typed where there was nothing stand there,
+    // are selected, and the tool is put down.
+    bench.run(Command::WriteText);
+    assert_eq!(bench.front().tool, Mode::Text);
+    bench.front_mut().pressed(Report::Done(Gesture::AddText {
+        at: diagrand_model::Point::new(500.0, 400.0),
+        text: "A note".to_owned(),
+    }));
+    let open = bench.front().open.as_ref().unwrap();
+    let [made] = open.selection[..] else {
+        panic!("{:?}", open.selection);
+    };
+    assert_eq!(text_of(&bench, made).as_deref(), Some("A note"));
+    assert_eq!(where_is(&bench, made).x, 500.0);
+    assert_eq!(bench.front().tool, Mode::Select);
+    // Typed over a shape with the text tool, it is put down as well.
+    bench.run(Command::WriteText);
+    bench.front_mut().pressed(Report::Done(set("Begin")));
+    assert_eq!(bench.front().tool, Mode::Select);
+    assert_eq!(text_of(&bench, 1).as_deref(), Some("Begin"));
+}
+
+#[test]
+fn what_is_cut_or_copied_is_pasted_in_any_window() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "paste-first");
+    let first = bench.app.front;
+    let count = |bench: &mut Bench, id: WindowId| {
+        let open = bench.app.win(id).unwrap().open.as_ref().unwrap();
+        open.loaded.document.canvases[0].graphics().count()
+    };
+    let all = count(&mut bench, first);
+    // With nothing selected there is nothing to cut or copy, and with
+    // nothing copied nothing to paste.
+    for command in [Command::Cut, Command::Copy, Command::Paste] {
+        assert!(!enabled(&bench, command), "{command:?}");
+    }
+    bench.run(Command::Copy);
+    bench.run(Command::Paste);
+    assert_eq!(count(&mut bench, first), all);
+
+    // #3 copied and pasted: the copy is a step aside, and selected.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    assert!(enabled(&bench, Command::Copy) && !enabled(&bench, Command::Paste));
+    bench.run(Command::Copy);
+    assert!(enabled(&bench, Command::Paste));
+    assert_eq!(count(&mut bench, first), all, "copying changes nothing");
+    bench.run(Command::Paste);
+    assert_eq!(count(&mut bench, first), all + 1);
+    let [copy] = bench.front().open.as_ref().unwrap().selection[..] else {
+        panic!("the copy is not selected");
+    };
+    let at = where_is(&bench, copy);
+    assert_eq!((at.x, at.y), (60.0 + PASTE_STEP, 330.0 + PASTE_STEP));
+    // Pasted again, the next is a step farther, not on the last.
+    bench.run(Command::Paste);
+    let [second] = bench.front().open.as_ref().unwrap().selection[..] else {
+        panic!("the copy is not selected");
+    };
+    assert_eq!(where_is(&bench, second).x, 60.0 + 2.0 * PASTE_STEP);
+    // Each pasting is a step to undo.
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    assert_eq!(count(&mut bench, first), all);
+
+    // Cut takes it away, with the line attached to it and that line's
+    // label; pasted, it is back where it was.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    bench.run(Command::Cut);
+    assert_eq!(count(&mut bench, first), all - 3);
+    bench.run(Command::Paste);
+    let [back] = bench.front().open.as_ref().unwrap().selection[..] else {
+        panic!("what was cut is not selected");
+    };
+    let at = where_is(&bench, back);
+    assert_eq!((at.x, at.y), (60.0, 330.0));
+
+    // A second window pastes what the first cut.
+    bench.open_copy("probes/strokes.graffle", "paste-second");
+    let second = bench.app.front;
+    assert_ne!(first, second);
+    assert!(enabled(&bench, Command::Paste));
+    let before = count(&mut bench, second);
+    bench.run(Command::Paste);
+    assert_eq!(count(&mut bench, second), before + 1);
+    assert!(bench.front().open.as_ref().unwrap().edited());
+    // A label by itself is nothing to copy: what was cut stays.
+    bench
+        .app
+        .win(first)
+        .unwrap()
+        .pressed(Report::Done(Gesture::Select(vec![10])));
+    bench.app.run(first, Command::Copy);
+    bench.run(Command::Paste);
+    assert_eq!(count(&mut bench, second), before + 2);
+    // While words are typed, the keys for these are the editor's.
+    bench.front_mut().pressed(Report::Typing(true));
+    let menus = bench.front().menus();
+    let entries = menus.iter().flat_map(|menu| &menu.items);
+    for item in entries {
+        if let Item::Entry(entry) = item
+            && matches!(entry.command, Command::Cut | Command::Copy | Command::Paste)
+        {
+            assert!(
+                entry.shortcut.is_none() && !entry.enabled,
+                "{}",
+                entry.label
+            );
+        }
+    }
+}
+
+#[test]
+fn the_arrange_menu_runs_the_engines_commands_on_what_is_selected() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "arrange");
+    let select = |bench: &mut Bench, ids: &[i64]| {
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(ids.to_vec())));
+    };
+    let selection = |bench: &Bench| bench.front().open.as_ref().unwrap().selection.clone();
+    let count = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[0].graphics().count()
+    };
+    // With nothing selected none of it can be done; with one thing,
+    // what needs only one.
+    assert!(!enabled(&bench, Command::Duplicate));
+    assert!(!enabled(&bench, Command::Order(Depth::Front)));
+    select(&mut bench, &[1]);
+    assert!(enabled(&bench, Command::Order(Depth::Front)));
+    assert!(!enabled(&bench, Command::Group));
+    assert!(!enabled(&bench, Command::Align(Along::Left)));
+
+    // Select All chooses everything that may be changed, labels too.
+    bench.run(Command::SelectAll);
+    assert_eq!(selection(&bench).len(), count(&bench));
+    // Aligned by their left edges with the first, the circle #1 at
+    // x = 100: the diamond and #3 come to it. A label is not moved by
+    // itself, so being selected makes no difference to it.
+    select(&mut bench, &[1, 2, 3, 9]);
+    assert!(enabled(&bench, Command::Distribute(Axis::Down)));
+    bench.run(Command::Align(Along::Left));
+    assert_eq!(where_is(&bench, 2).x, 100.0);
+    assert_eq!(where_is(&bench, 3).x, 100.0);
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 2).x, 80.0);
+
+    // Duplicated, the copy is a step aside and is what is selected.
+    select(&mut bench, &[3]);
+    let before = count(&bench);
+    bench.run(Command::Duplicate);
+    assert_eq!(count(&bench), before + 1);
+    let [copy] = selection(&bench)[..] else {
+        panic!("the copy is not selected");
+    };
+    assert_eq!(where_is(&bench, copy).x, 60.0 + PASTE_STEP);
+
+    // Grouped, the two are one, which is selected; ungrouped, they
+    // are two again, and both selected.
+    select(&mut bench, &[3, copy]);
+    bench.run(Command::Group);
+    let [group] = selection(&bench)[..] else {
+        panic!("the group is not selected");
+    };
+    assert_eq!(count(&bench), before);
+    bench.run(Command::Ungroup);
+    let mut freed = selection(&bench);
+    freed.sort_unstable();
+    assert_eq!(freed, [3, copy]);
+    assert!(
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .find(group)
+            .is_none()
+    );
+
+    // Sent to the back, #3's copy is the first thing on its layer.
+    select(&mut bench, &[copy]);
+    bench.run(Command::Order(Depth::Back));
+    let open = bench.front().open.as_ref().unwrap();
+    let flow = open.loaded.document.canvases[0]
+        .layers
+        .iter()
+        .find(|layer| layer.graphics.iter().any(|graphic| graphic.id == copy))
+        .unwrap();
+    assert_eq!(flow.graphics[0].id, copy);
+    // While words are typed none of this has a key, nor can be run.
+    bench.front_mut().pressed(Report::Typing(true));
+    for command in [Command::SelectAll, Command::Duplicate, Command::Group] {
+        assert!(!enabled(&bench, command), "{command:?}");
+    }
+}
+
+#[test]
+fn the_inspector_sets_properties_of_what_is_selected() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "inspector");
+    let read = |bench: &Bench, id: i64, name: &str| {
+        let open = bench.front().open.as_ref().unwrap();
+        let graphic = open.loaded.document.canvases[0].find(id).unwrap();
+        properties::find(name).unwrap().read(graphic)
+    };
+    let select = |bench: &mut Bench, ids: &[i64]| {
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(ids.to_vec())));
+    };
+    let set = |name, to| Command::Set(name, Setting::To(to));
+    // With nothing selected, nothing is set.
+    bench.run(set("fill.color", "#F4CCCC"));
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+
+    // A colour for the circle #1, and a wider stroke by steps.
+    select(&mut bench, &[1]);
+    bench.run(set("fill.color", "#F4CCCC"));
+    assert_eq!(read(&bench, 1, "fill.color").as_deref(), Some("#F4CCCC"));
+    assert_eq!(read(&bench, 1, "stroke.width").as_deref(), Some("1"));
+    bench.run(Command::Set("stroke.width", Setting::Step(1.0)));
+    bench.run(Command::Set("stroke.width", Setting::Step(1.0)));
+    assert_eq!(read(&bench, 1, "stroke.width").as_deref(), Some("3"));
+    // A number stops at the least it can be.
+    for _ in 0..6 {
+        bench.run(Command::Set("stroke.width", Setting::Step(-1.0)));
+    }
+    assert_eq!(read(&bench, 1, "stroke.width").as_deref(), Some("0"));
+
+    // The note #11 has no fill: given a colour it is filled as well,
+    // and the two are one step to undo.
+    select(&mut bench, &[11]);
+    assert_eq!(read(&bench, 11, "fill").as_deref(), Some("none"));
+    bench.run(set("fill.color", "#FFF2CC"));
+    assert_eq!(read(&bench, 11, "fill").as_deref(), Some("solid"));
+    assert_eq!(read(&bench, 11, "fill.color").as_deref(), Some("#FFF2CC"));
+    bench.run(Command::Undo);
+    assert_eq!(read(&bench, 11, "fill").as_deref(), Some("none"));
+
+    // With a shape and a line selected, each property goes to what
+    // has it: the kind of line to the line, the fill to the shape.
+    select(&mut bench, &[2, 5]);
+    bench.run(set("line.type", "curved"));
+    assert_eq!(read(&bench, 5, "line.type").as_deref(), Some("curved"));
+    bench.run(set("fill", "none"));
+    assert_eq!(read(&bench, 2, "fill").as_deref(), Some("none"));
+    bench.run(set("head", "none"));
+    assert_eq!(read(&bench, 5, "head").as_deref(), Some("none"));
+    // Words: bigger, and to the left.
+    select(&mut bench, &[3]);
+    let size: f64 = read(&bench, 3, "font.size").unwrap().parse().unwrap();
+    bench.run(Command::Set("font.size", Setting::Step(1.0)));
+    bench.run(set("text.align", "left"));
+    assert_eq!(
+        read(&bench, 3, "font.size")
+            .unwrap()
+            .parse::<f64>()
+            .unwrap(),
+        size + 1.0
+    );
+    assert_eq!(read(&bench, 3, "text.align").as_deref(), Some("left"));
+    assert_eq!(read(&bench, 3, "text").as_deref(), Some("Save record"));
+
+    // The panel is shown and hidden from the View menu.
+    assert!(bench.front().inspector);
+    bench.run(Command::Inspector);
+    assert!(!bench.front().inspector);
+}
+
+#[test]
+fn a_field_of_the_inspector_is_typed_in() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "fields");
+    let read = |bench: &Bench, id: i64, name: &str| {
+        let open = bench.front().open.as_ref().unwrap();
+        let graphic = open.loaded.document.canvases[0].find(id).unwrap();
+        properties::find(name).unwrap().read(graphic)
+    };
+    let plain_keys = |bench: &Bench| {
+        let menus = bench.front().menus();
+        let entries = menus.iter().flat_map(|menu| &menu.items);
+        entries
+            .filter(|item| {
+                matches!(item, Item::Entry(entry)
+                    if entry.shortcut.is_some_and(|key| !key.primary))
+            })
+            .count()
+    };
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    assert!(plain_keys(&bench) > 0);
+
+    // The keys come to the field for the width of #3, which is 160.
+    // From then on no key runs a command by itself: a digit deleted
+    // must not delete the shape.
+    bench.front_mut().field_focus("width", true);
+    assert!(bench.front().is_typing());
+    assert_eq!(plain_keys(&bench), 0);
+    assert!(!enabled(&bench, Command::Delete));
+    // Typing changes nothing yet; Return sets it.
+    bench.front_mut().field_typed("width", "20".to_owned());
+    bench.front_mut().field_typed("width", "200".to_owned());
+    assert_eq!(read(&bench, 3, "width").as_deref(), Some("160"));
+    bench.front_mut().field_entered("width", "200");
+    assert_eq!(read(&bench, 3, "width").as_deref(), Some("200"));
+    assert!(bench.front().is_typing(), "the field keeps the keys");
+    // What is no number is said to be none, and changes nothing.
+    bench.front_mut().field_entered("width", "wide");
+    assert_eq!(read(&bench, 3, "width").as_deref(), Some("200"));
+    assert!(!bench.front().status().is_empty());
+    // Typed and then left, a field is set as it was left.
+    bench.front_mut().field_typed("width", " 180 ".to_owned());
+    bench.front_mut().field_focus("width", false);
+    assert_eq!(read(&bench, 3, "width").as_deref(), Some("180"));
+    assert!(!bench.front().is_typing());
+    assert!(plain_keys(&bench) > 0);
+    // Left with nothing typed, nothing is set: no step to undo.
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+    bench.front_mut().field_focus("width", true);
+    bench.front_mut().field_focus("width", false);
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+
+    // Any colour can be typed, with how much of it shows or without.
+    bench.front_mut().field_focus("fill.color", true);
+    bench.front_mut().field_entered("fill.color", "#3A7BD5");
+    assert_eq!(read(&bench, 3, "fill.color").as_deref(), Some("#3A7BD5"));
+    bench.front_mut().field_focus("fill.color", false);
+    // And one picked from the squares is set the same way.
+    bench.run(Command::Set(
+        "stroke.color",
+        Setting::Color([0x12, 0x34, 0x56, 0xFF]),
+    ));
+    assert_eq!(read(&bench, 3, "stroke.color").as_deref(), Some("#123456"));
+
+    // The colours the document uses are offered, the typed one among
+    // them now, and none of those that are offered anyway.
+    let colours = &bench.front().open.as_ref().unwrap().colours;
+    assert!(colours.contains(&[0x3A, 0x7B, 0xD5, 0xFF]), "{colours:?}");
+    assert!(colours.contains(&[0x12, 0x34, 0x56, 0xFF]));
+    assert!(!colours.contains(&[0xFF, 0xFF, 0xFF, 0xFF]));
+    assert!(colours.len() <= SWATCHES.len());
+    assert_eq!(rgba("#FFF2CC80"), Some([0xFF, 0xF2, 0xCC, 0x80]));
+    assert_eq!(rgba("FFF2CC"), None);
+    assert_eq!(rgba("#FFF"), None);
+}
+
+#[test]
+fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
+    use xilem::masonry::core::TextEvent;
+    use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
+
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "field-keys");
+    let front = bench.app.front;
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    assert_eq!(where_is(&bench, 1).x, 100.0);
+    // The field for X is at the top of the inspector, on the right of
+    // a window 900 pixels wide. Pressed, it has the keys, and the
+    // window knows it; a digit typed and Return pressed, the circle
+    // has another place.
+    let in_x = kurbo::Point::new(665.0, 124.0);
+    let return_key = TextEvent::Keyboard(KeyboardEvent {
+        state: KeyState::Down,
+        key: Key::Named(NamedKey::Enter),
+        ..KeyboardEvent::default()
+    });
+    driven(
+        &mut bench,
+        front,
+        vec![
+            Box::new(move |harness| {
+                harness.mouse_move(in_x);
+                harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+                harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+            }),
+            Box::new(|harness| harness.keyboard_type_chars("5")),
+            Box::new(move |harness| {
+                harness.process_text_event(return_key);
+            }),
+        ],
+    );
+    assert_eq!(
+        bench.front().keys,
+        Keys::Field(Field {
+            name: "x",
+            draft: None
+        }),
+        "the field for X has the keys"
+    );
+    assert!(bench.front().is_typing());
+    let x = where_is(&bench, 1).x;
+    assert!(x != 100.0 && x.to_string().contains('5'), "{x}");
+}
+
+#[test]
+fn a_colour_is_tried_as_it_is_picked_and_given_when_let_go() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "picker");
+    // What the window shows, which while a colour is tried is not
+    // what the document holds.
+    let shown = |bench: &Bench, id: i64, name: &str| {
+        let open = bench.front().open.as_ref().unwrap();
+        let graphic = open.shown().canvases[0].find(id).unwrap();
+        properties::find(name).unwrap().read(graphic)
+    };
+    let edited = |bench: &Bench| bench.front().open.as_ref().unwrap().edited();
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    let was = shown(&bench, 1, "fill.color");
+    // The picker for one colour is opened, and closed by the same
+    // command; opening another's closes it.
+    bench.run(Command::Pick("fill.color"));
+    assert_eq!(bench.front().picking, Some("fill.color"));
+    bench.run(Command::Pick("stroke.color"));
+    assert_eq!(bench.front().picking, Some("stroke.color"));
+    bench.run(Command::Pick("stroke.color"));
+    assert_eq!(bench.front().picking, None);
+
+    // While the pointer is held in the picker the colour shows, and
+    // the document is not changed.
+    bench
+        .front_mut()
+        .picked("fill.color", [0x3A, 0x7B, 0xD5, 0xFF], false);
+    assert_eq!(shown(&bench, 1, "fill.color").as_deref(), Some("#3A7BD5"));
+    bench
+        .front_mut()
+        .picked("fill.color", [0x10, 0x20, 0x30, 0xFF], false);
+    assert_eq!(shown(&bench, 1, "fill.color").as_deref(), Some("#102030"));
+    assert!(!edited(&bench));
+    // Let go, it is given: one step, however far the pointer went.
+    bench
+        .front_mut()
+        .picked("fill.color", [0x10, 0x20, 0x30, 0xFF], true);
+    bench.work();
+    assert!(edited(&bench));
+    bench.run(Command::Undo);
+    assert_eq!(shown(&bench, 1, "fill.color"), was);
+    assert!(!edited(&bench));
+
+    // Let go on the colour it had, nothing is changed, and the
+    // colours tried on the way are gone from the window.
+    let same = rgba(was.as_deref().unwrap()).unwrap();
+    bench
+        .front_mut()
+        .picked("fill.color", [0xFF, 0x00, 0x00, 0xFF], false);
+    bench.front_mut().picked("fill.color", same, true);
+    assert_eq!(shown(&bench, 1, "fill.color"), was);
+    assert!(!edited(&bench));
+    // A colour with only some of it showing is kept so.
+    bench
+        .front_mut()
+        .picked("fill.color", [0xFF, 0x00, 0x00, 0x80], true);
+    assert_eq!(shown(&bench, 1, "fill.color").as_deref(), Some("#FF000080"));
+
+    // What has no fill is filled by picking a colour for it, in the
+    // same step, though it was tried on the way.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![11])));
+    assert_eq!(shown(&bench, 11, "fill").as_deref(), Some("none"));
+    bench
+        .front_mut()
+        .picked("fill.color", [0xFF, 0xF2, 0xCC, 0xFF], false);
+    assert_eq!(shown(&bench, 11, "fill").as_deref(), Some("solid"));
+    bench
+        .front_mut()
+        .picked("fill.color", [0xFF, 0xF2, 0xCC, 0xFF], true);
+    assert_eq!(shown(&bench, 11, "fill").as_deref(), Some("solid"));
+    bench.run(Command::Undo);
+    assert_eq!(shown(&bench, 11, "fill").as_deref(), Some("none"));
+}
+
+#[test]
+fn a_new_document_is_made_and_saved_where_it_is_told() {
+    let directory = std::env::temp_dir().join(format!("diagrand-app-new-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut bench = Bench::new();
+    // An empty window takes the new document: one canvas, with a page.
+    bench.run(Command::New);
+    bench.work();
+    assert_eq!(bench.titles(), ["Untitled — Diagrand"]);
+    assert!(picture(bench.front()).is_some(), "and it is drawn");
+    let open = bench.front().open.as_ref().unwrap();
+    assert!(open.loaded.path.is_none() && !open.edited());
+    assert!(open.loaded.document.canvases[0].size.is_some());
+    // It can be saved at once, though nothing is changed, since it is
+    // nowhere yet; and saving it asks where.
+    assert!(enabled(&bench, Command::Save) && enabled(&bench, Command::SaveAs));
+    bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(100.0, 100.0, 120.0, 60.0),
+    }));
+    bench.work();
+    assert_eq!(bench.titles(), ["Untitled — edited — Diagrand"]);
+    bench.run(Command::Save);
+    assert_eq!(bench.work(), 1, "the question of where");
+    assert!(bench.front().open.as_ref().unwrap().edited(), "not yet");
+    // Dismissed, nothing is written and it is still nowhere.
+    bench.heard(Reply::Chosen(Purpose::SaveAs, None));
+    assert!(bench.front().open.as_ref().unwrap().loaded.path.is_none());
+    // Told where, it is written there, and that is its name.
+    let first = directory.join("first.graffle");
+    bench.run(Command::Save);
+    bench.work();
+    bench.heard(Reply::Chosen(Purpose::SaveAs, Some(first.clone())));
+    bench.work();
+    assert_eq!(bench.titles(), ["first.graffle — Diagrand"]);
+    let read = crate::work::read(&first).unwrap();
+    assert_eq!(read.document.canvases[0].graphics().count(), 1);
+    // Saved again after a change, it goes to the same place unasked.
+    bench.run(Command::SelectAll);
+    bench.run(Command::Duplicate);
+    bench.run(Command::Save);
+    bench.work();
+    assert_eq!(
+        crate::work::read(&first).unwrap().document.canvases[0]
+            .graphics()
+            .count(),
+        2
+    );
+
+    // Saved as something else, the first file is left as it was, and
+    // the window is of the second from then on.
+    let second = directory.join("second.graffle");
+    bench.run(Command::Duplicate);
+    bench.run(Command::SaveAs);
+    bench.work();
+    bench.heard(Reply::Chosen(Purpose::SaveAs, Some(second.clone())));
+    bench.work();
+    assert_eq!(bench.titles(), ["second.graffle — Diagrand"]);
+    let count = |path: &Path| {
+        crate::work::read(path).unwrap().document.canvases[0]
+            .graphics()
+            .count()
+    };
+    assert_eq!((count(&first), count(&second)), (2, 3));
+
+    // With a document open, a new one gets a window of its own.
+    bench.run(Command::New);
+    bench.work();
+    assert_eq!(
+        bench.titles(),
+        ["second.graffle — Diagrand", "Untitled — Diagrand"]
+    );
+    // Changed and closed, it asks whether to save; told to, it asks
+    // where; and only when it has been written does the window go.
+    let untitled = bench.app.front;
+    bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(10.0, 10.0, 50.0, 50.0),
+    }));
+    bench.work();
+    bench.app.close(untitled);
+    bench.work();
+    bench.app.heard(untitled, Reply::Answered(Answer::Save));
+    bench.work();
+    assert_eq!(bench.app.windows.len(), 2, "it waits to be told where");
+    let third = directory.join("third.graffle");
+    bench.app.heard(
+        untitled,
+        Reply::Chosen(Purpose::SaveAs, Some(third.clone())),
+    );
+    bench.work();
+    assert_eq!(bench.app.windows.len(), 1);
+    assert_eq!(count(&third), 1);
+    // Had the question of where been dismissed, it would have stayed.
+    bench.run(Command::New);
+    bench.work();
+    let another = bench.app.front;
+    bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(10.0, 10.0, 50.0, 50.0),
+    }));
+    bench.app.close(another);
+    bench.app.heard(another, Reply::Answered(Answer::Save));
+    bench
+        .app
+        .heard(another, Reply::Chosen(Purpose::SaveAs, None));
+    assert_eq!(bench.app.windows.len(), 2);
+    assert!(bench.app.win(another).unwrap().leaving.is_none());
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn the_sidebar_manages_layers_and_canvases() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "layers");
+    let layers = |bench: &Bench| -> Vec<String> {
+        let open = bench.front().open.as_ref().unwrap();
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        canvas
+            .layers
+            .iter()
+            .map(|layer| layer.name.clone())
+            .collect()
+    };
+    let active = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[open.canvas].active_layer
+    };
+    let selection = |bench: &Bench| bench.front().open.as_ref().unwrap().selection.clone();
+    assert_eq!(layers(&bench), ["Notes", "Flow"]);
+
+    // A layer is added in front and is the one in hand; named by the
+    // field for it; and what is drawn next goes on it.
+    bench.run(Command::AddLayer);
+    assert_eq!(layers(&bench), ["Layer 3", "Notes", "Flow"]);
+    assert_eq!(active(&bench), 0);
+    bench.front_mut().field_focus("layer.name", true);
+    bench.front_mut().field_entered("layer.name", "Sketches");
+    bench.front_mut().field_focus("layer.name", false);
+    assert_eq!(layers(&bench)[0], "Sketches");
+    bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(500.0, 400.0, 90.0, 60.0),
+    }));
+    let [made] = selection(&bench)[..] else {
+        panic!("the new shape is not selected");
+    };
+    let on = |bench: &Bench, layer: usize| -> Vec<i64> {
+        let open = bench.front().open.as_ref().unwrap();
+        let layer = &open.loaded.document.canvases[open.canvas].layers[layer];
+        layer.graphics.iter().map(|graphic| graphic.id).collect()
+    };
+    assert_eq!(on(&bench, 0), [made]);
+
+    // What is selected is moved to another layer.
+    bench.run(Command::MoveHere(1));
+    assert!(on(&bench, 0).is_empty() && on(&bench, 1).contains(&made));
+    // Hidden, a layer's graphics cannot stay selected; locked, the
+    // same; and each is one step to undo.
+    assert_eq!(selection(&bench), [made]);
+    bench.run(Command::Layer(1, LayerDo::Show(false)));
+    assert!(selection(&bench).is_empty());
+    bench.run(Command::Layer(1, LayerDo::Show(true)));
+    bench.run(Command::Layer(1, LayerDo::Lock(true)));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![made])));
+    bench.run(Command::Layer(1, LayerDo::Lock(false)));
+    // Another is taken in hand, and moved to the front.
+    bench.run(Command::Layer(2, LayerDo::Activate));
+    assert_eq!(active(&bench), 2);
+    bench.run(Command::Layer(2, LayerDo::Place(0)));
+    assert_eq!(layers(&bench), ["Flow", "Sketches", "Notes"]);
+    assert_eq!(active(&bench), 0);
+    // The layer in hand is deleted, with what is on it.
+    bench.run(Command::Layer(1, LayerDo::Activate));
+    bench.run(Command::DeleteLayer);
+    assert_eq!(layers(&bench), ["Flow", "Notes"]);
+    bench.work();
+
+    // A canvas is added, like the one showing, and is the one shown;
+    // it is named by its field; something is drawn on it.
+    assert_eq!(bench.front().open.as_ref().unwrap().canvas, 0);
+    bench.run(Command::AddCanvas);
+    bench.work();
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(open.canvas, 2);
+    assert_eq!(open.loaded.document.canvases.len(), 3);
+    assert_eq!(open.drawn.len(), 3);
+    assert!(picture(bench.front()).is_some(), "the new canvas is drawn");
+    assert_eq!(
+        open.loaded.document.canvases[2].size,
+        open.loaded.document.canvases[0].size
+    );
+    bench.front_mut().field_entered("canvas.name", "Appendix");
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(open.loaded.document.canvases[2].name, "Appendix");
+    bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(10.0, 10.0, 50.0, 50.0),
+    }));
+    bench.work();
+    // Deleted, the window shows a canvas that is still there; undone,
+    // it is back with what was on it.
+    bench.run(Command::DeleteCanvas);
+    bench.work();
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!((open.canvas, open.loaded.document.canvases.len()), (1, 2));
+    assert!(picture(bench.front()).is_some());
+    bench.run(Command::Undo);
+    bench.work();
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(open.loaded.document.canvases.len(), 3);
+    assert_eq!(open.loaded.document.canvases[2].graphics().count(), 1);
+}
+
+#[test]
+fn what_is_only_being_tried_is_never_saved() {
+    let mut bench = Bench::new();
+    let copy = bench.open_copy("features/flow.graffle", "tried-not-saved");
+    let text_in = |path: &Path| {
+        let read = crate::work::read(path).unwrap();
+        let graphic = read.document.canvases[0].find(1).unwrap().clone();
+        properties::find("text").unwrap().read(&graphic)
+    };
+    // A change is made, so that there is something to save; then
+    // words begin to be typed over the circle, which is shown without
+    // its words meanwhile.
+    bench.front_mut().pressed(Report::Done(Gesture::Move {
+        graphics: vec![3],
+        by: Vec2::new(10.0, 0.0),
+    }));
+    bench.front_mut().pressed(Report::Typing(true));
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(Gesture::SetText {
+            graphic: 1,
+            text: String::new(),
+        })));
+    let open = bench.front().open.as_ref().unwrap();
+    assert!(open.tried.is_some());
+    assert!(!Arc::ptr_eq(open.shown(), &open.loaded.document));
+    assert!(Arc::ptr_eq(&open.loaded.document, open.session.document()));
+    // Saved in the middle of that, the file has the circle's words:
+    // what was written is the document, not what is being tried.
+    bench.run(Command::Save);
+    bench.work();
+    assert_eq!(text_in(&copy).as_deref(), Some("Start"));
+    // And what is tried is still what is shown.
+    assert!(bench.front().open.as_ref().unwrap().tried.is_some());
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
+#[test]
+fn arrow_keys_move_what_is_selected_or_else_the_view() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "arrows");
+    let arrow = |across, down, long| Command::Arrow { across, down, long };
+    // With nothing selected an arrow moves the view over the picture.
+    let before = bench.front().command.0;
+    bench.run(arrow(1.0, 0.0, false));
+    bench.run(arrow(0.0, -1.0, true));
+    assert_eq!(
+        bench.front().command,
+        (
+            before + 2,
+            ViewCommand::PanBy(Vec2::new(0.0, -LINE * LONG_STEP))
+        )
+    );
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+
+    // With something selected it moves that: a point, or ten. The
+    // label #9 among them stays on its line. #3 is at (60,330).
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3, 9])));
+    bench.run(arrow(1.0, 0.0, false));
+    bench.run(arrow(0.0, -1.0, true));
+    let at = where_is(&bench, 3);
+    assert_eq!((at.x, at.y), (61.0, 320.0));
+    assert_eq!(bench.front().command.0, before + 2, "the view stayed");
+    // Each press is a step to undo.
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 3).y, 330.0);
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 3).x, 60.0);
+    // A label alone is not moved by the arrows, and nor is the view.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![9])));
+    bench.run(arrow(1.0, 0.0, false));
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+    assert_eq!(bench.front().command.0, before + 2);
+}
+
+#[test]
+fn an_arrow_key_pressed_in_the_window_nudges_and_shift_makes_it_far() {
+    use xilem::masonry::core::TextEvent;
+    use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, Modifiers, NamedKey};
+
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "arrow-keys");
+    let front = bench.app.front;
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    let press = |key, modifiers| {
+        TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(key),
+            modifiers,
+            ..KeyboardEvent::default()
+        })
+    };
+    // #3 is at (60,330). The keys go through the window's own views.
+    let right = press(NamedKey::ArrowRight, Modifiers::default());
+    assert_eq!(told(&mut bench, front, right), 1);
+    assert_eq!(where_is(&bench, 3).x, 61.0);
+    let far_down = press(NamedKey::ArrowDown, Modifiers::SHIFT);
+    assert_eq!(told(&mut bench, front, far_down), 1);
+    let at = where_is(&bench, 3);
+    assert_eq!((at.x, at.y), (61.0, 340.0));
+}
+
+#[test]
+fn keys_and_buttons_ask_the_view() {
+    let mut bench = Bench::new();
+    bench.open("features/flow.graffle");
+    let before = bench.front().command.0;
+    bench.run(Command::ZoomIn);
+    assert_eq!(
+        bench.front().command,
+        (before + 1, ViewCommand::ZoomBy(ZOOM_STEP))
+    );
+    bench.run(Command::Pan(-1.0, 0.0));
+    assert_eq!(
+        bench.front().command,
+        (before + 2, ViewCommand::PanBy(Vec2::new(-LINE, 0.0)))
+    );
+    // Asking the same again is asking anew.
+    bench.run(Command::Fit);
+    bench.run(Command::Fit);
+    assert_eq!(bench.front().command, (before + 4, ViewCommand::Fit));
+}
