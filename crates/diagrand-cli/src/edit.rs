@@ -294,9 +294,9 @@ fn advice(error: &diagrand_engine::session::CommandError) -> String {
     }
 }
 
-/// Finds the objects named on a command line. Each argument is `#ID` or
-/// `@name`, or several of those separated by commas. Returns their IDs in
-/// the order given, each once.
+/// Finds the objects named on a command line. Each argument is `#ID`,
+/// `@name` or a selector ([`crate::select`]), or several of those
+/// separated by commas. Returns their IDs in the order given, each once.
 pub(crate) fn resolve(canvas: &Canvas, objects: &[String]) -> Result<Vec<i64>, Failure> {
     let mut named: Vec<(&Graphic, &str)> = Vec::new();
     let mut all: Vec<&Graphic> = Vec::new();
@@ -362,7 +362,7 @@ pub(crate) fn resolve(canvas: &Canvas, objects: &[String]) -> Result<Vec<i64>, F
             add(by_name(name)?);
             continue;
         }
-        for token in argument.split(',').map(str::trim) {
+        for token in crate::select::split(argument) {
             if let Some(digits) = token.strip_prefix('#') {
                 let id: i64 = digits.parse().map_err(|_| {
                     Failure::new(format!(
@@ -381,11 +381,21 @@ pub(crate) fn resolve(canvas: &Canvas, objects: &[String]) -> Result<Vec<i64>, F
             } else if let Some(name) = token.strip_prefix('@') {
                 add(by_name(name)?);
             } else {
-                return Err(Failure::new(format!(
-                    "{} does not name an object",
-                    crate::text::quote(token)
-                ))
-                .hint(how));
+                // By what it is, not by which it is. To match nothing is
+                // a fault: a command would otherwise do nothing and seem
+                // to have worked.
+                let matched = crate::select::select(canvas, token)?;
+                if matched.is_empty() {
+                    return Err(Failure::new(format!(
+                        "{} matches nothing on this canvas",
+                        crate::text::quote(token)
+                    ))
+                    .hint(
+                        "diagrand describe FILE lists what is there, and diagrand selectors \
+                         says how objects are selected",
+                    ));
+                }
+                matched.into_iter().for_each(&mut add);
             }
         }
     }
@@ -513,9 +523,18 @@ pub(crate) fn step_set(edit: &mut Edit<'_>, arguments: &[String]) -> Result<Stri
     let mut objects = Vec::new();
     let mut assignments = Vec::new();
     for argument in arguments {
-        let names_object = argument.starts_with('#') || argument.starts_with('@');
+        // A setting is a property's name, an = and a value. A selector
+        // may have an = in it too, but not after a plain name:
+        // `shape[fill=none]`.
+        let plain = |name: &str| {
+            let name = name.trim();
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+        };
         match argument.split_once('=') {
-            Some((name, value)) if !names_object => assignments.push((name.trim(), value)),
+            Some((name, value)) if plain(name) => assignments.push((name.trim(), value)),
             _ => objects.push(argument.clone()),
         }
     }
@@ -1209,7 +1228,7 @@ pub(crate) struct LayerPlace {
 
 /// The layer of a canvas that a word names: by its number, 1 being the one
 /// in front, or by its name. Returns its place, counting from 0.
-fn layer_named(canvas: &Canvas, word: &str) -> Result<usize, Failure> {
+pub(crate) fn layer_named(canvas: &Canvas, word: &str) -> Result<usize, Failure> {
     let listing = || {
         let names: Vec<String> = canvas
             .layers

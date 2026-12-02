@@ -1633,11 +1633,15 @@ fn a_field_of_the_inspector_is_typed_in() {
 
     // The colours the document uses are offered, the typed one among
     // them now, and none of those that are offered anyway.
-    let colours = &bench.front().open.as_ref().unwrap().colours;
+    let front = bench.front();
+    let colours = used_besides(
+        &front.open.as_ref().unwrap().colours,
+        &front.palette.colours,
+    );
     assert!(colours.contains(&[0x3A, 0x7B, 0xD5, 0xFF]), "{colours:?}");
     assert!(colours.contains(&[0x12, 0x34, 0x56, 0xFF]));
     assert!(!colours.contains(&[0xFF, 0xFF, 0xFF, 0xFF]));
-    assert!(colours.len() <= SWATCHES.len());
+    assert!(colours.len() <= crate::rows::SQUARES_ACROSS);
     assert_eq!(rgba("#FFF2CC80"), Some([0xFF, 0xF2, 0xCC, 0x80]));
     assert_eq!(rgba("FFF2CC"), None);
     assert_eq!(rgba("#FFF"), None);
@@ -1691,6 +1695,145 @@ fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
     assert!(bench.front().is_typing());
     let x = where_is(&bench, 1).x;
     assert!(x != 100.0 && x.to_string().contains('5'), "{x}");
+}
+
+#[test]
+fn colours_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "palettes");
+    let directory =
+        std::env::temp_dir().join(format!("diagrand-app-palettes-{}", std::process::id()));
+    let colours = |bench: &Bench| bench.front().palette.colours.clone();
+    let names = |bench: &Bench| bench.front().palette.names.clone();
+
+    // The window offers the palette in use: Soft to begin with, of the
+    // two that come with the program. Nothing is kept anywhere in a test.
+    assert_eq!(names(&bench), ["Soft", "Bold"]);
+    assert_eq!(bench.front().palette.current, 0);
+    assert!(bench.app.palettes.folder().is_none());
+    let soft = colours(&bench);
+    assert_eq!(soft.len(), 11);
+    assert_eq!(soft[5], [0xF8, 0xCE, 0xCC, 0xFF]);
+
+    // Another is chosen, in every window at once.
+    bench.run(Command::New);
+    bench.work();
+    assert_eq!(bench.app.windows.len(), 2);
+    bench.run(Command::Palette(PaletteDo::Choose(1)));
+    for win in &bench.app.windows {
+        assert_eq!(win.palette.current, 1);
+        assert_eq!(win.palette.colours[5], [224, 49, 49, 255], "Bold's red");
+    }
+    let new = bench.app.front;
+    bench.app.close(new);
+    bench.work();
+    assert_eq!(bench.app.windows.len(), 1);
+    bench.app.front = bench.app.windows[0].id;
+
+    // The colour a shape has is added to the palette, and taken out by
+    // the same command. With nothing selected there is no colour to add.
+    bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
+    assert_eq!(colours(&bench).len(), 11);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![2])));
+    bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
+    assert_eq!(colours(&bench).len(), 12);
+    assert_eq!(
+        colours(&bench)[11],
+        [0xFF, 0xF2, 0xCC, 0xFF],
+        "the diamond's"
+    );
+    assert!(bench.front().palette.restorable);
+    // What the document uses and the palette now has is not offered twice.
+    let front = bench.front();
+    let besides = used_besides(
+        &front.open.as_ref().unwrap().colours,
+        &front.palette.colours,
+    );
+    assert!(!besides.contains(&[0xFF, 0xF2, 0xCC, 0xFF]), "{besides:?}");
+    assert!(besides.contains(&[0xD5, 0xE8, 0xD4, 0xFF]), "{besides:?}");
+    bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
+    assert_eq!(colours(&bench).len(), 11);
+    assert!(!bench.front().palette.restorable);
+    // A palette that came with the program is put back as it came.
+    bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
+    bench.run(Command::Palette(PaletteDo::Restore));
+    assert_eq!(colours(&bench).len(), 11);
+    // None of that touched the document.
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+
+    // Loading and saving ask for a file in a dialog, which no test may
+    // open (making one shows it): a test answers as the dialog would. One
+    // dismissed changes nothing.
+    bench.heard(Reply::Chosen(Purpose::LoadPalette, None));
+    bench.heard(Reply::Chosen(Purpose::SavePalette, None));
+    assert_eq!(names(&bench), ["Soft", "Bold"]);
+
+    // A company's palette, from a file.
+    std::fs::create_dir_all(&directory).unwrap();
+    let brand = directory.join("brand.gpl");
+    std::fs::write(
+        &brand,
+        "GIMP Palette\nName: Acme\n#\n0 82 155 Acme blue\n255 184 28 Acme gold\n",
+    )
+    .unwrap();
+    bench.heard(Reply::Chosen(Purpose::LoadPalette, Some(brand)));
+    assert_eq!(names(&bench), ["Soft", "Bold", "Acme"]);
+    assert_eq!(bench.front().palette.current, 2);
+    assert_eq!(colours(&bench), [[0, 82, 155, 255], [255, 184, 28, 255]]);
+    assert_eq!(bench.front().message.as_deref(), Some("palette: Acme"));
+    // A colour from it is given like any other.
+    let blue = colours(&bench)[0];
+    bench.run(Command::Set("fill.color", Setting::Color(blue)));
+    let open = bench.front().open.as_ref().unwrap();
+    let diamond = open.shown().canvases[0].find(2).unwrap();
+    assert_eq!(
+        properties::find("fill.color")
+            .unwrap()
+            .read(diamond)
+            .as_deref(),
+        Some("#00529B")
+    );
+
+    // Saved under another name, it is a palette of that name, in use.
+    let copy = directory.join("Acme two.gpl");
+    bench.heard(Reply::Chosen(Purpose::SavePalette, Some(copy.clone())));
+    assert_eq!(names(&bench), ["Soft", "Bold", "Acme", "Acme two"]);
+    assert_eq!(bench.front().palette.current, 3);
+    let written = std::fs::read_to_string(&copy).unwrap();
+    assert!(
+        written.starts_with("GIMP Palette\nName: Acme two\n"),
+        "{written}"
+    );
+    assert!(written.contains("  0  82 155\tAcme blue\n"), "{written}");
+
+    // What is not a palette is not loaded, and the window says why.
+    let other = directory.join("notes.gpl");
+    std::fs::write(&other, "Dear all,\n").unwrap();
+    bench.heard(Reply::Chosen(Purpose::LoadPalette, Some(other)));
+    assert_eq!(names(&bench).len(), 4);
+    let said = bench.front().message.clone().unwrap();
+    assert!(said.contains("notes.gpl was not loaded"), "{said}");
+
+    // And all of it is in the window: the palette's squares, its name
+    // among the others, the picker with the means to add to it.
+    bench.run(Command::Pick("fill.color"));
+    let picture = painted(&mut bench, "window-palette");
+    let blues = picture
+        .pixels
+        .iter()
+        .filter(|pixel| **pixel == [0, 82, 155, 255])
+        .count();
+    assert!(blues > 300, "the palette's blue is on {blues} pixels");
+    // With nothing selected the palettes are still there to choose from.
+    bench.run(Command::Pick("fill.color"));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(Vec::new())));
+    bench.run(Command::Palette(PaletteDo::Choose(1)));
+    bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
+    painted(&mut bench, "window-palettes");
 }
 
 #[test]

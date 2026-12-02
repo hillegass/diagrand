@@ -24,7 +24,7 @@ const EDGE: f64 = 8.0;
 const NAMED: f64 = 56.0;
 
 /// How many squares of colour go across a row.
-const SQUARES_ACROSS: usize = 9;
+pub(crate) const SQUARES_ACROSS: usize = 11;
 
 /// A panel so many pixels wide: rows one under another, each as wide as
 /// the panel, scrolling up and down when there are too many to show.

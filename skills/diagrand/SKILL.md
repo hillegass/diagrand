@@ -23,6 +23,23 @@ position is the top left corner of an object.
 - Several objects: `'#3,#4'`, or `@a @b @c`.
 - IDs and names are in `describe`'s listing and in every report.
 
+Objects can also be chosen by what they are, wherever a command takes objects.
+**Quote a selector**: the shell reads brackets and parentheses otherwise.
+
+| Selector | Chooses |
+|---|---|
+| `shape`, `line`, `group`, `table`, `image`, `all` | every object of that kind |
+| `label` | the labels of lines (nothing else matches them: they go with their lines) |
+| `'shape:Diamond'` | shapes with that outline |
+| `'[fill.color=#F8CECC]'`, `'[font.size<10]'`, `'[text~=error]'` | by a property: `=`, `!=`; for numbers `<` `<=` `>` `>=`; for text `~=` (has it in it) |
+| `':layer(Notes)'`, `':in(@group)'`, `':within(X,Y,W,H)'` | on a layer, inside a group, wholly inside a box |
+| `':connected(@a)'`, `':from(@a)'`, `':to(@a)'` | the lines on an object and what they join it to; leaving it; arriving |
+
+Put one after another and each narrows the last: `'line:from(@check)[stroke.width>1]'`.
+`diagrand describe FILE SELECTOR` lists what a selector matches and changes
+nothing: look before you `set` or `delete` by selector. `diagrand selectors`
+prints all of this.
+
 ## A session
 
 ```sh session
@@ -37,6 +54,7 @@ diagrand connect flow.graffle @check @fail --label no
 diagrand describe flow.graffle
 diagrand check flow.graffle
 diagrand show flow.graffle @check
+diagrand describe flow.graffle 'shape[fill.color=#FFF2CC]' 'line:from(@check)'
 diagrand styles flow.graffle
 diagrand sketch flow.graffle
 diagrand render flow.graffle -o flow.png --scale 2
@@ -167,5 +185,6 @@ right.
 - Lines are listed with what they join (`#1 → #2`); a line shown with coordinates instead is attached to nothing.
 - To restyle many objects, one `set` with several objects and several `name=value` words.
 - Colours are `#RRGGBB`. Sizes and places are plain numbers, in points.
+- Keep to one palette, so the diagram looks of a piece: `diagrand palettes` lists the two that come with the tool (`Soft`: white, greys, black, beige and six pastels; `Bold`: the same with six strong colours), and `diagrand palettes NAME` names each colour. If the user has a palette of their own, it is a `.gpl` file: `diagrand palettes FILE.gpl`.
 - When an error has a `hint:`, it says what to type instead.
 - Text is measured with the fonts on this machine. On another machine a box may be a few points off; `check` there will say if it matters.

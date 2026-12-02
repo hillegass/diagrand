@@ -78,12 +78,14 @@ impl Frame {
     }
 }
 
-/// Where a magnet is on the canvas.
+/// Where a magnet is on the canvas, as the file states it.
 ///
 /// The file gives a magnet as a pair from -1 to 1 across the frame, `{0, 0}`
 /// being the centre and `{0, 1}` the middle of the bottom edge. Magnets turn
-/// and mirror with their graphic. Values beyond 1 are allowed and put the
-/// magnet outside the frame.
+/// and mirror with their graphic. Values beyond 1 are allowed and put this
+/// point outside the frame; a line does not go out there, but to where the
+/// way to it crosses the outline: [`crate::magnet_place`] is where a line
+/// meets a magnet, and is what nearly everything wants.
 pub fn magnet_point(frame: &Frame, magnet: Point) -> Point {
     let center = frame.bounds.center();
     let upright = Point::new(

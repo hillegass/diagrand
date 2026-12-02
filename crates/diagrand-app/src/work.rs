@@ -324,6 +324,10 @@ pub enum Purpose {
     Export,
     /// Where to save the document.
     SaveAs,
+    /// A palette to load.
+    LoadPalette,
+    /// Where to save the palette in use, under what name.
+    SavePalette,
 }
 
 /// What is asked before a document with changes that are not saved is let

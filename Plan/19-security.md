@@ -79,7 +79,7 @@ Every byte of a document is treated as hostile.
 
 ### 5. External programs
 
-Graphviz is the only program Diagrand runs ([12-automatic-layout.md](12-automatic-layout.md)).
+Diagrand runs no other program. Graphviz would be the only one, if the adapter for it is ever built; it has been left out for now ([12-automatic-layout.md](12-automatic-layout.md)), and these are the terms it would be held to:
 
 - It is started directly, with an argument list, never through a shell.
 - Its input is a DOT file that Diagrand generates itself from node sizes and connections. Text from the document is not passed to it.
@@ -148,4 +148,4 @@ connection.
 
 - Fuzzing of every parser, as above.
 - A set of hostile documents kept in the repository: oversized archives, deep nesting, dangling references, script actions, links outside the document folder, text containing escape sequences and instruction-like text. Each must be handled as this file says.
-- A dependency check that the crates below the front ends pull in no networking crate, and that only the Graphviz adapter starts a process.
+- A dependency check that the crates below the front ends pull in no networking crate, and that nothing starts a process (but the Graphviz adapter, should it ever be built).

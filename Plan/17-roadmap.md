@@ -18,18 +18,18 @@ the CLI. The GUI track gives it an interface. The GUI can start once there is
 something to draw (after M2), and from then on the two run side by side, with
 the headless track staying one step ahead.
 
-## Spikes: do these first
+## Spikes: what they found
 
-Each is a few days of throwaway work that answers a question the plan depends
-on. They can run alongside M1.
+Each was a question the plan depended on. All have been asked; one answer is
+still owed, and it is Linux's.
 
-| Spike | Question | If the answer is bad |
+| Spike | Question | What was found |
 |---|---|---|
-| **Reverse oracle** | Does OmniGraffle open a minimal document we write? Which keys does it require? Does it recompute line paths or trust ours? | The writer's scope grows; better to know before designing it. |
-| **Canvas on Xilem** | On a pinned `main` commit: a custom Masonry widget drawing 10,000 shapes with smooth pan and zoom, on Wayland and X11, on integrated graphics. | Change renderer back end, or reconsider the shell toolkit while little depends on it. |
-| **Shell pieces** | An in-window menu bar with submenus and shortcuts; copy and paste of custom data on Wayland and X11. | These are the two largest pieces of missing toolkit; their cost sets the GUI schedule. |
-| **RTF round trip** | Do all 3,500 RTF strings in the corpus read and write back unchanged in meaning? | Widen the RTF dialect coverage. |
-| **Orthogonal routing** | Can the saved line paths in the corpus be reproduced by a simple rule set? | Budget for a longer reverse-engineering effort with the oracle. |
+| **Reverse oracle** | Does OmniGraffle open a minimal document we write? Which keys does it require? Does it recompute line paths or trust ours? | It opens a document of four keys and supplies the rest. It recomputes routes, the ends of attached lines and the places of labels on opening, but believes a route it is given. It keeps what Diagrand's commands write. Run eight times, by hand: it cannot be scripted ([research/reverse-oracle.md](research/reverse-oracle.md)). |
+| **Canvas on Xilem** | On a pinned `main` commit: a custom Masonry widget drawing 10,000 shapes with smooth pan and zoom, on Wayland and X11, on integrated graphics. | On the Mac, yes: the widget draws only what is in view, and 10,000 objects take 19 ms in all and 5 ms for a window's worth, on the CPU. **On Wayland and X11 it has never been run.** That is the first thing to do on Linux. |
+| **Shell pieces** | An in-window menu bar with submenus and shortcuts; copy and paste of custom data on Wayland and X11. | The menu bar and the shortcuts are built, without submenus. The clipboard is the program's own; the system's has not been tried on any platform. |
+| **RTF round trip** | Do all 3,500 RTF strings in the corpus read and write back unchanged in meaning? | Every one is read, in whatever character set. The writer writes text in one style, so the round trip of text in several styles is still to do; until then such text is written back as it was read, untouched. |
+| **Orthogonal routing** | Can the saved line paths in the corpus be reproduced by a simple rule set? | Yes, for the current build of OmniGraffle: all 69 orthogonal lines it has routed for us. Older builds put the bar elsewhere, and are not chased. |
 
 ## Headless track
 
@@ -50,9 +50,9 @@ and M3. It is built:
 | Undo and redo | Done: snapshots. Every command undoes exactly, those that move things included. |
 | `info`, `describe`, `graph`, `raw` | Done |
 
-The reverse-oracle spike has been run once, by hand: a document written from
-nothing opened in OmniGraffle and came back whole
-([research/reverse-oracle.md](research/reverse-oracle.md)).
+The reverse oracle has been run eight times, by hand: documents Diagrand
+wrote, from nothing and by its commands, opened in OmniGraffle and came back
+whole ([research/reverse-oracle.md](research/reverse-oracle.md)).
 
 ### Tier 1 — the viewer (built; three things await a person)
 
@@ -87,7 +87,7 @@ only OmniGraffle can answer.
 - The typed model with unknown-key preservation. *Done.* Reading old schema versions. *Done*; converting them to the current layout on saving is *to do*.
 - Geometry strings, colours, the boolean and number quirks. *Done.*
 - RTF reader, far enough to extract text and basic styles. *Done.*
-- The connection graph (*done*) and outline tree (*to do*).
+- The connection graph (*done*) and outline tree (*to do, with the Outline tab in M7*).
 - CLI: `info`, `describe`, `raw`, `graph` (*done*); `outline`, `text` (*to do*).
 - The corpus and the round-trip tests (*done*); the first oracle harness (*to do*).
 
@@ -104,7 +104,7 @@ reviewed `describe` snapshot.
 - Text layout with Parley and font substitution; text that fills a shape's outline. *Done.*
 - Images. *Done* for bitmaps and PDF.
 - The display list and three back ends: PNG, SVG and PDF. *Done.*
-- CLI: `render` (*done*); `sketch`, `export` (*to do*).
+- CLI: `render` and `sketch` (*done*); `export` (*to do*: `render` does its work for one canvas at a time).
 - The fidelity scorecard. *Started*: routes are scored against the routes OmniGraffle saved, and pictures of the three probes against the pictures it saved (`crates/diagrand-render/tests/fidelity.rs`). The owner's rule is that pictures be close, not identical, so the scores are floors against regressions and not targets.
 
 **Done when** routed line paths match the paths saved in the corpus within a
@@ -118,9 +118,9 @@ with every failure explained.
 - `Command`, `Session`, snapshot undo, change reports, and `settle` (re-route, re-label, resize canvas). *Done* for moving and resizing: `Command::Move` and `Command::SetBounds`, after which every line attached to what changed is aimed again, the route OmniGraffle saved with it is dropped, and its labels follow (`crates/diagrand-engine/src/arrange.rs`). The route of each such line is written with it. Growing a flexible canvas to fit is to do.
 - The writer: sparse defaults, regenerated caches, previews; the RTF writer. *The RTF writer is done for text in one style* (`diagrand-text/src/rtf_write.rs`); text of several styles, regenerated caches and previews are to do.
 - The property table. *Done*, with 38 properties (`crates/diagrand-engine/src/properties.rs`): each has a name, the kind of value it takes, what it applies to, and how it is read and set. `set`, `properties` and, later, the inspectors are driven by it. A test holds that every property takes back what it gives, on every graphic of four documents.
-- CLI: `new`, `add`, `connect`, `set`, `move`, `resize`, `align`, `distribute`, `order`, `group`, `delete`, `duplicate`, `apply`, with relative placement and selectors. *`move`, `resize`, `set`, `add` (shapes), `connect`, `delete` and `apply` are done*, with `#ID` and `@name` addressing, relative placement, `-o` and `--dry-run`; the rest is to do.
-- CLI: `check`, `relations`, `diff`, `styles`, `show`, `properties`.
-- The Claude Code skill and the first agent evaluation tasks.
+- CLI: `new`, `add`, `connect`, `set`, `move`, `resize`, `align`, `distribute`, `order`, `group`, `delete`, `duplicate`, `apply`, with relative placement and selectors. *Done*, and `layer`, `relayer` and `canvas` besides, with `-o` and `--dry-run`.
+- CLI: `check`, `relations`, `diff`, `styles`, `show`, `properties`. *Done.* `check` has seventeen checks; four more are wanted ([14-cli-for-claude.md](14-cli-for-claude.md)).
+- The Claude Code skill (*done*) and the first agent evaluation tasks (*to do, and next*: "What to do next").
 
 **Done when** documents written by Diagrand open correctly in OmniGraffle, every
 command undoes exactly, and Claude can complete the basic evaluation tasks
@@ -130,14 +130,20 @@ using only the CLI.
 
 *Go from a description to a finished diagram.*
 
-- Automatic layout: the four built-in engines and the optional Graphviz adapter.
-- DOT import and export; `diagrand build`; the Mermaid subset.
-- The stencil and template library; `stencil` commands; diagram styles.
-- Data variables.
-- A first set of original stencils and templates.
+Brought forward, by the owner's decision of 2 December 2026, because it is
+the most that can still be done for Claude: a description in, a finished
+diagram out.
+
+- One layout engine, hierarchical, as a command of the engine and `diagrand layout` ([12-automatic-layout.md](12-automatic-layout.md)). It is our own: Graphviz is left out for now ([18-risks-and-open-questions.md](18-risks-and-open-questions.md)).
+- DOT import, and `diagrand build`, which makes a document from a DOT file and lays it out.
 
 **Done when** `diagrand build` turns a DOT file into a styled diagram that
 passes `check` with no warnings.
+
+Later, each by demand: the other three engines; DOT export; the Mermaid subset; data variables. The stencil and
+template library has moved to M7: OmniGraffle's cannot be reused, so it means
+drawing a library of our own, which is work with no end and nothing waiting
+on it.
 
 ## GUI track
 
@@ -145,12 +151,12 @@ passes `check` with no warnings.
 
 *A viewer.*
 
-- Pin Xilem (*done*); set up `diagrand-ui-kit` with menus and shortcuts (*done*), tabs and a tree (*to do, with editing*).
+- Pin Xilem (*done*); set up `diagrand-ui-kit` with menus and shortcuts (*done*), tabs and a tree (*to do, when the Outline tab needs them*).
 - The window: toolbar, sidebar, canvas area, rulers, zoom controls. *Done*, with one sidebar.
-- The canvas widget: display, pan, zoom (*done*); selection highlight, hit testing (*to do, with editing*).
+- The canvas widget: display, pan, zoom, selection highlight, hit testing. *Done.*
 - Layers list with thumbnails; canvas switching. *Done.*
 - Open and export through native dialogs (*done*); print (*to do*).
-- Builds for Linux (Wayland and X11) and macOS. *macOS done; Linux type-checks and awaits its first CI run.*
+- Builds for Linux (Wayland and X11) and macOS. *macOS done. On Linux CI builds it and passes every test; nobody has opened the window there.*
 
 **Done when** any corpus document can be opened, navigated and exported, and a
 10,000-object document pans and zooms smoothly.
@@ -159,13 +165,15 @@ passes `check` with no warnings.
 
 *A usable diagram editor.*
 
-- Selection, move, resize, rotate; shape, line and text tools; hand and zoom tools.
-- Grid, ruler guides, smart guides.
-- Text editing with a single style; input methods.
-- Inspectors: Geometry, Fill, Stroke, Shadow, Shape, Line, Font, Text Position, Alignment, Canvas Size, Canvas Fill, Grid.
-- Colour picker, number fields, dialogs.
-- Undo and redo, save, autosave, clipboard, in-app drag and drop.
-- Layer editing in the sidebar; arrange commands.
+- Selection, move, resize; shape, line and text tools. *Done*, with several things stretched together. Rotating by hand, and hand and zoom tools: *to do* (the space bar and scrolling do the hand's and the zoom's work).
+- Grid: *done*, shown and snapped to. Ruler guides and smart guides: *to do*.
+- Text editing with a single style: *done* for a shape's words and for words that stand alone; a label typed onto a line, and a shape that grows as it is typed in, are *to do*. Input methods: *not tried*.
+- Inspectors: *one panel so far*, with place and size, fill, stroke, line, text and shadow on or off. Dashes, corner radius, gradients, the shadow's own settings, text position, canvas size, canvas fill and grid are *to do*; each is a row that sets a property the table already has.
+- Colour picker, number fields, dialogs. *Done.*
+- Undo and redo, save, New and Save As, the question before changes are lost: *done*. Cut, Copy and Paste: *done within the program*; the system's clipboard is *to do*. Autosave and drag and drop: *to do*.
+- Layer and canvas editing in the sidebar; arrange commands. *Done.*
+
+Nearly all of it has been tried only by tests: see "What to do next".
 
 **Done when** a person can draw a flowchart from scratch, save it, and open it
 in OmniGraffle looking the same.
@@ -177,7 +185,7 @@ in OmniGraffle looking the same.
 - Rich text editing.
 - Magnets, the Connections inspector, line hops, the Diagram tool.
 - The Outline tab and outlining commands; automatic layout and diagram styles in the interface.
-- The stencil browser; the template chooser.
+- The stencil and template library, with a first set of original stencils and templates; the `stencil` commands; diagram styles; the stencil browser; the template chooser.
 - Style tray, style brush, rubber stamp, Selection tab.
 - Pen tool and point editor; adjustable shapes.
 - Remaining standard inspectors; data variables; find and replace.
@@ -206,30 +214,44 @@ Each item is independent and can be scheduled by demand:
 
 ## What to do next
 
-Tier 1 is built, and tier 2 has begun with the commands that move things.
+Settled with the owner on 2 December 2026.
 
-Three things about tier 1 still need a person:
+**Development moves to Linux.** Enough is now known of OmniGraffle that the
+work no longer needs to sit beside it. The Mac stays what it has been for
+this: the only place OmniGraffle runs. Questions for it are saved up
+(below) and asked a batch at a time. [15-platforms.md](15-platforms.md),
+"Moving to Linux", lists what has never run there.
 
-1. **Look at the window.** The owner has used the menus and opened documents. Still unseen: several documents open at once, each in its own window, with the system's menu bar following the one in front; and exporting. They are tested as far as can be without a screen ([08-gui-shell-xilem.md](08-gui-shell-xilem.md)). `DIAGRAND_MENUS=window diagrand-app FILE` shows the menu bar Linux will have.
-2. **Run on Linux.** The CI workflow builds and tests there at every push ([15-platforms.md](15-platforms.md)). After its first run passes, someone should open the window on a Linux desktop.
-3. **Questions for OmniGraffle.** Export a picture of a canvas with shadows (the saved previews leave them out), to compare with ours; a colour with no named space could be checked the same way.
+In this order:
 
-Tier 2, in the order planned ([14-cli-for-claude.md](14-cli-for-claude.md), "Build order"):
+1. **Open the window on Linux.** It is the one spike never run: Wayland and X11, the menu bar in the window, the file dialogs through the portal, the question before changes are lost, fonts through fontconfig, Control where the Mac has Command. Everything short of a real window passes in CI; expect faults of the kind the first Linux test run found, which the Mac had hidden.
+2. **The flowchart test**, which is M6's exit: a person draws a flowchart from nothing in the window, saves it, and OmniGraffle opens it looking the same. Nobody has tried. Most of what the window does has been tried only by tests (the list is in `CLAUDE.md`, "Where things stand"), and this one sitting will say more about what the window lacks than any plan. The drawing and saving can be done on Linux; the opening is one of the saved-up questions.
+3. **A small evaluation suite** ([14-cli-for-claude.md](14-cli-for-claude.md), "The evaluation suite"): about ten tasks Claude attempts with the command line alone, scored by the tool's own commands. The tasks and the scoring are built first. Running them spends usage, so they are run when the owner says.
+4. **Layout and `build`**: M4 as it now stands, above.
+5. **Four more checks**: uneven gaps in a row or column, one odd size among like shapes, text too small to read, text too like its background.
+6. **The window**, as the flowchart test and use direct. Known to be missing: the system's clipboard; a label typed onto a line; a shape that grows as it is typed in; more of the inspector; rotating by hand; guides; submenus and context menus; print; a question when the program is ended from outside.
 
-1. **OmniGraffle has checked an edited document**, and kept what Diagrand wrote ([research/reverse-oracle.md](research/reverse-oracle.md), sixth run). A second probe showed that a line must be written with its route, or OmniGraffle moves its label off it; Diagrand now writes the route of every line it aims again.
-2. **`set`** is done: fill, stroke, text and the other properties, from one property table that the inspectors will also use.
-3. **`add`, `connect` and `delete`** are done, with relative placement (`--right-of`, `--below`). To do: free lines, text boxes, layers and canvases through `add`; `duplicate`, `group`, `order`.
-4. **`apply`** is done: many commands, one write.
-5. **`check`, `relations` and `sketch`** are done: the tool's substitute for eyesight. `check` has seventeen checks, measures text with the machine's fonts, and gives the command that fixes a finding where one would; every editing command now says which findings it caused and which it cured. To do: the checks listed as not built in [14-cli-for-claude.md](14-cli-for-claude.md).
-6. **The arranging commands** are done: `align`, `distribute`, `order`, `group`, `ungroup`, `duplicate`, and free lines and text through `add`. OmniGraffle has opened a document with a group, a copy, a text box and a free line that Diagrand made, and kept all of them ([research/reverse-oracle.md](research/reverse-oracle.md), seventh run). `new` makes a document from nothing, and a shape given no size grows to hold its text. The Claude Code skill is written (`skills/diagrand/SKILL.md`), and a test runs every command in it. OmniGraffle has opened a document made wholly by Diagrand and kept everything in it ([research/reverse-oracle.md](research/reverse-oracle.md), eighth run). Layers and canvases have commands of their own (`layer`, `relayer`, `canvas`), on the engine's commands the sidebar uses. `show`, `styles` and `diff` are built too. To do: selectors, the checks not yet built, and the evaluation tasks.
-7. **Selection, moving and resizing in the window** have begun, on the same commands ([09-canvas-and-tools.md](09-canvas-and-tools.md), "What is built"): click to select, drag a box to select, drag to move, drag a handle to resize, arrow keys to nudge, Delete, Undo, Redo and Save, and a question before a document with changes is closed. All of it is tested without a screen. The owner has tried selecting, dragging, resizing and bending lines with a mouse; the box, the arrow keys and the question on closing have not yet been tried by a person. Dragging the ends of lines on and off shapes is built too, and likewise untried. Snapping to the grid and the shape and line tools are built as well, and untried. Typing words in place, with a text tool, is begun ([09-canvas-and-tools.md](09-canvas-and-tools.md)) and untried. A first inspector and the Arrange menu are built too ([10-inspectors-and-sidebar.md](10-inspectors-and-sidebar.md), "What is built"), and Cut, Copy and Paste. Fields to type in, a colour picker, New and Save As, and layers and canvases in the sidebar followed. The command-line tool's commands for layers and canvases followed. To do next there: the system's clipboard; and what typing still lacks. The command line has no command yet for what a dragged end does (`Command::SetLineEnd`).
+Saved up for OmniGraffle, for the next sitting at the Mac:
+
+- A picture of a canvas with shadows, exported, to compare with ours: the previews it saves leave shadows out.
+- The same for a colour that names no space.
+- The flowchart drawn in Diagrand's window (2, above).
+- Whether a key it does not know survives being opened and saved.
+
+What has been confirmed there already is in
+[research/reverse-oracle.md](research/reverse-oracle.md) and, in short, in
+`CLAUDE.md`.
 
 ## Keeping score
 
-Three numbers are reported at every milestone:
+Two things are measured, and a third was dropped.
 
 | Measure | Source |
 |---|---|
-| **Fidelity**: share of corpus canvases that load, round-trip, match geometry and match the picture | The scorecard ([16-testing-and-oracle.md](16-testing-and-oracle.md)) |
-| **Coverage**: share of the roughly 250 commands and of the property table that is implemented | The command and property tables |
-| **Agent success**: share of evaluation tasks Claude completes through the CLI | The evaluation suite ([14-cli-for-claude.md](14-cli-for-claude.md)) |
+| **Fidelity**: our routes against the routes OmniGraffle saved, and our pictures of the probes against its own | `crates/diagrand-geom/tests/routes.rs` and `crates/diagrand-render/tests/fidelity.rs`. The owner's rule is that pictures be close, not identical, so these are floors against going backward and not targets. |
+| **Agent success**: share of evaluation tasks Claude completes through the CLI | The evaluation suite, once it exists ([14-cli-for-claude.md](14-cli-for-claude.md)) |
+
+The plan once promised a third number, the share of OmniGraffle's roughly 250
+commands that is built. It was never worked out and would say little: what
+matters of a command is whether anyone misses it, which the flowchart test
+and the evaluation tasks find out directly.

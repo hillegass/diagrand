@@ -1,8 +1,9 @@
 # 15 — Platforms: Linux first, macOS as well
 
-Linux is the target. macOS is also supported, because development happens
+Linux is the target. macOS is also supported, because development began
 there and the OmniGraffle test oracle only exists there
-([16-testing-and-oracle.md](16-testing-and-oracle.md)). Windows is not planned,
+([16-testing-and-oracle.md](16-testing-and-oracle.md)). From 2 December 2026
+most of the work is done on Linux ("Moving to Linux", below). Windows is not planned,
 but nothing in the design rules it out.
 
 ## What is portable and what is not
@@ -24,6 +25,17 @@ The platform-specific parts are implementations of traits defined in the core
 macOS implementation, and an in-memory one for tests.
 
 ## Linux details
+
+### Moving to Linux
+
+The owner's decision, 2 December 2026. What it changes:
+
+- **The window has never been opened on Linux.** Everything below it is verified there by CI. The first sitting should go through, by hand: the window coming up on Wayland and on X11, and drawing; the menu bar in the window, by pointer and by key; Control where the Mac has Command, for shortcuts and for adding to the selection; Open, Save As and Export through the file dialogs (`rfd`, by the XDG portal); the question before changes are lost, which is a system dialog and has never been on any screen; typing words into a shape; the window taking the size that suits its document, which the toolkit is asked for after the window exists and a compositor may refuse; the text, with fontconfig's fonts.
+- **Three faults of the toolkit were found on the Mac and worked round** (`host.rs`). They may not be Linux's faults, and Linux will have others. A window that stays blank, keys that go nowhere and a program that will not end are what the three looked like.
+- **Tests that read OmniGraffle's own documents skip**, as they do in CI: the application is not installed. They are the tests of the 80 bundled documents passing through unchanged, of reading its Japanese, Korean, Chinese and Russian samples, and the route scores against its bundled documents. Run them on the Mac before a change to the model's reading or writing, or to the RTF reader, is trusted.
+- **OmniGraffle is on the Mac only.** Probes are written on either machine, opened and saved there by hand, and the saved copies committed, as before. Questions are saved up in [17-roadmap.md](17-roadmap.md) and asked a batch at a time.
+- **The Mac's own parts go untested day to day**: the system's menu bar (`muda`), its rule that a menu's key runs only with Command held, the window's first frame being thrown away. CI still builds and tests on macOS at every push; a real window there is looked at when the Mac is next used.
+- On Linux the workspace builds and tests natively, and it is macOS that can only be type-checked, if that: leave macOS to CI.
 
 ### Where the Linux build stands
 

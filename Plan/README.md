@@ -5,9 +5,10 @@ libraries, that reads and writes OmniGraffle 7 documents. It targets Linux,
 also runs on macOS, and comes with a command-line tool designed so that Claude
 can build and inspect diagrams without seeing a screen.
 
-This directory is the plan for building it. The headless foundation (tier 0
-in [01](01-scope-and-features.md)) is built; the table under
-[Status](#status) says what exists.
+This directory is the plan for building it. It began on a Mac, beside
+OmniGraffle, and from 2 December 2026 most of the work moves to Linux. The
+table under [Status](#status) says what exists; [17](17-roadmap.md), "What to
+do next", says what comes next.
 
 ## The plan in six points
 
@@ -42,6 +43,7 @@ in [01](01-scope-and-features.md)) is built; the table under
 | [18-risks-and-open-questions.md](18-risks-and-open-questions.md) | Decisions needed, risks, open technical questions |
 | [19-security.md](19-security.md) | Untrusted documents: no execution, parsing limits, links, the CLI and Claude |
 | [20-better-than-omnigraffle.md](20-better-than-omnigraffle.md) | Where Diagrand could do better than OmniGraffle, and the code that exists only to imitate it. A running list |
+| [21-suggestions-for-linebender.md](21-suggestions-for-linebender.md) | What building on Xilem, Masonry, Vello and Parley has taught us that their authors might want to hear: faults, gaps, traps, and what worked. A running list |
 
 ### Research notes
 
@@ -78,7 +80,7 @@ to them for the rest.
 | All text is Cocoa RTF inside a string | An RTF reader and writer are required ([06](06-text.md)) |
 | The outline and automatic layout are derived from line connections; nothing stores a tree | One graph view serves the outline, layout and the CLI ([07](07-lines-and-connections.md)) |
 | Files store each line's routed path as a cache | About 970 reference routes are available for testing our router ([07](07-lines-and-connections.md)) |
-| Automatic layout uses Graphviz's engine names and parameters | Built-in engines plus an optional Graphviz adapter ([12](12-automatic-layout.md)) |
+| Automatic layout uses Graphviz's engine names and parameters | Built-in engines, of our own; an adapter for Graphviz itself is left out for now ([12](12-automatic-layout.md)) |
 | Xilem's last release is 13 months old, and `main` has replaced its layout and paint APIs | Pin a commit; isolate the toolkit ([08](08-gui-shell-xilem.md)) |
 | Masonry has no menus, dialogs, tabs, trees, colour picker, rich clipboard or drag and drop | A `diagrand-ui-kit` crate, budgeted explicitly ([08](08-gui-shell-xilem.md)) |
 | `vello_cpu` renders to PNG with no GPU or display | The CLI can render anywhere ([05](05-rendering.md), [14](14-cli-for-claude.md)) |
@@ -86,15 +88,22 @@ to them for the rest.
 
 ## Status
 
+As of 2 December 2026. [17-roadmap.md](17-roadmap.md) has it milestone by
+milestone, and `CLAUDE.md` at the root says what has been verified by a
+person and what only by tests.
+
 | Item | State |
 |---|---|
-| Plists, and every container form: zip, package, flat; XML, binary, gzip | Done (`crates/diagrand-format`). Packages are read but not yet written. |
-| The typed model, with nothing lost on the way through | Done for schema versions 13 to 16 (`crates/diagrand-model`). Every document shipped with OmniGraffle passes through unchanged. |
-| Reading text out of RTF | Done (`crates/diagrand-text`) |
-| The connection graph; sessions with undo and redo | Done, with three commands so far (`crates/diagrand-engine`) |
-| `diagrand info`, `describe`, `graph`, `raw` | Done (`crates/diagrand-cli`) |
-| A corpus of our own documents, and tests over OmniGraffle's | Done (`corpus/`, `crates/diagrand-corpus`) |
-| Opening a file Diagrand wrote in OmniGraffle itself | Done twice, by hand. The first document opened and kept everything; the second taught us OmniGraffle's defaults, which are now the model's ([research/reverse-oracle.md](research/reverse-oracle.md)). |
-| Everything else in this plan | Not started |
-| Decisions made | Xilem `main`; no reuse of OmniGraffle's outlines or bundled documents; MIT licence; private repository; improvements on OmniGraffle allowed ([18](18-risks-and-open-questions.md)) |
-| Decisions still open | Three, listed in [18](18-risks-and-open-questions.md) |
+| Plists, and every container form: zip, package, flat; XML, binary, gzip | Done (`crates/diagrand-format`). Packages are read but not written. |
+| The typed model, with nothing lost on the way through | Done, for schema versions 4 to 16 (`crates/diagrand-model`). Every document shipped with OmniGraffle passes through unchanged. |
+| Text: RTF read, text in one style written, layout with the machine's fonts | Done (`crates/diagrand-text`). Text in several styles is read and kept, not yet written anew. |
+| Geometry: every built-in outline and arrowhead, routing, labels | Done, drawn for this project (`crates/diagrand-geom`) |
+| Pictures: PNG, SVG, PDF, and the screen, from one display list | Done (`crates/diagrand-render`) |
+| Changing documents: commands, undo, the property table, checks | Done for what a flowchart needs (`crates/diagrand-engine`) |
+| The command-line tool, and the skill that teaches it to Claude | Done as far as tier 2 goes but for layout, four checks and the evaluation tasks (`crates/diagrand-cli`, `skills/diagrand`) |
+| The window: viewing | Done on the Mac (`crates/diagrand-app`). Never opened on Linux. |
+| The window: editing | Well begun: select, move, resize, draw, type, arrange, inspect, layers and canvases, save. Mostly tried by tests alone. |
+| Opening in OmniGraffle what Diagrand wrote | Done eight times, by hand ([research/reverse-oracle.md](research/reverse-oracle.md)). It keeps what Diagrand's commands write. |
+| Layout, DOT, stencils, templates, rich text, the Outline tab, live mode | Not started |
+| Decisions made | Xilem `main`; no reuse of OmniGraffle's outlines or bundled documents; MIT licence; private repository; improvements on OmniGraffle allowed; pictures close, not identical; the application itself not inspected; Graphviz left out for now; development on Linux from here ([18](18-risks-and-open-questions.md)) |
+| Decisions still open | None. One loose end, in [18](18-risks-and-open-questions.md) |

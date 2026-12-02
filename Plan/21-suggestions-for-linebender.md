@@ -1,0 +1,190 @@
+# 21 — Suggestions for the Linebender projects
+
+A running list of what building Diagrand has taught us about Xilem, Masonry,
+Vello, Parley and their neighbours that their authors might want to hear:
+faults, things that are missing, parts of the interface that led us astray,
+and things that worked well enough to say so.
+
+**Add to it as work goes on**, the day a thing is met, while what happened is
+still exact. A suggestion is not ready to send just because it is here.
+
+## How to read an entry
+
+- **Seen at** says which version: for Xilem, Masonry, `masonry_winit` and `masonry_testing`, the commit pinned in the workspace `Cargo.toml` (`0703de27`, pinned 30 November 2026); for the others, the released version named.
+- **None of these has been checked against the projects' `main` branches or their issue trackers.** Each may be mended, planned or reported already. Check before sending one: against `main`, and against the open issues.
+- Everything here was seen **on macOS**, unless it says otherwise. Linux will add its own from 2 December 2026, when the work moves there.
+- **Where** points at our code or our test, which is the evidence and usually the smallest thing that shows it.
+- We are one application, built in a hurry by people new to the toolkit. Some of these are surely our misunderstanding; they are still worth sending, as a report that the documentation let us misunderstand.
+
+Each has a state: **to check** (not yet looked for upstream), **ready** (checked,
+still stands, written up), **sent** (with where), **settled** (mended or
+answered, with how).
+
+## Faults
+
+### A window that cannot be seen for a moment is never painted
+
+| | |
+|---|---|
+| **Seen at** | `masonry_winit` at the pin, with wgpu's Metal backend |
+| **What happens** | A frame for a window the system says is occluded is dropped (the log says `Skipping frame, swap chain texture not available: 'Occluded'`). A window just made is occluded for a moment. Nothing paints it again until something changes, so if the last change fell in that moment the window stays empty until it is resized. The first window of a program is usually lucky; a second one opened later often is not. |
+| **What we do** | Our event loop repaints a window on `WindowEvent::Occluded(false)`. |
+| **Suggestion** | Request a redraw when a window stops being occluded, or keep the frame owed when one is skipped. |
+| **Where** | `crates/diagrand-app/src/host.rs` |
+| **State** | to check |
+
+### A window made after the program starts gets no keys that nothing wanted
+
+| | |
+|---|---|
+| **Seen at** | `masonry_winit` at the pin |
+| **What happens** | A key no widget handles is sent to the window's focus fallback. Only the windows a program starts with are given one. A window made later has none, so a root widget there that listens for shortcuts hears nothing, and nothing tells it that its window has come to the front. |
+| **What we do** | Our event loop sets the fallback to the root widget for every window as it is made. |
+| **Suggestion** | Give every window a focus fallback, the same way, whenever it is made. |
+| **Where** | `Host::give_keys` in `crates/diagrand-app/src/host.rs` |
+| **State** | to check |
+
+### The program ends only after the next event from a window
+
+| | |
+|---|---|
+| **Seen at** | `masonry_winit` at the pin |
+| **What happens** | That the application no longer wants to run is looked at when a window's event has been handled, and nowhere else. If the wish to end comes from somewhere that is not a window (for us, a message from a task, carrying Quit from the system's menu bar), an idle program stays up until the pointer next moves over one of its windows. |
+| **What we do** | The application sets a flag of our own, which our event loop looks at after every event of any kind. |
+| **Suggestion** | Look after user events and after messages from tasks too. |
+| **Where** | `host::Ended` in `crates/diagrand-app/src/host.rs` |
+| **State** | to check |
+
+### An attached subwindow replaced by another of the same type is forgotten
+
+| | |
+|---|---|
+| **Seen at** | Masonry at the pin |
+| **What happens** | When a widget replaces one attached subwindow (a layer over the window) with another of the same widget type, the new one does not appear. |
+| **What we do** | Remove the old one first, then add the new. |
+| **Suggestion** | Unknown: we did not find the cause. Worth a small reproduction. |
+| **Where** | `MenuBarWidget::show` in `crates/diagrand-masonry-extras/src/menu_bar.rs` |
+| **State** | to check |
+
+### The drop-shadow filter draws the thing as well as its shadow, and is slow on the CPU
+
+| | |
+|---|---|
+| **Seen at** | `vello_cpu` 0.4.0, and the painter Masonry uses at the pin |
+| **What happens** | Two things. The filter gives the shadow with the thing itself drawn over it, where we wanted the shadow alone (a shadow under a see-through shape shows through it). And on the CPU it took ten to forty times as long as doing it by hand: painting the silhouette small, keeping only how much of each pixel is covered, and blurring that with three passes of a box, which gives the same picture to within a level or so. We also could not tell, short of trying it and perhaps crashing, whether the GPU renderer supported the filter at all. |
+| **What we do** | Shadows are lowered to small bitmaps before the list reaches the painter. |
+| **Suggestion** | A way to ask for the shadow alone. A blur worked out at a resolution suited to its softness, since a soft shadow has no detail to lose. And a way to ask a renderer what it supports before using it. |
+| **Where** | `crates/diagrand-render/src/lower.rs`, where the test `the_quick_shadow_is_the_shadow_the_renderer_makes` holds the two pictures alike |
+| **State** | to check |
+
+## Things that are missing
+
+Listed in the order they cost us. Each is something we built, and would
+rather have used. Those marked *ours to offer* are written to be given
+(`crates/diagrand-masonry-extras`, whose `README.md` says on what terms).
+
+| Missing | What we did | State |
+|---|---|---|
+| **A menu bar in the window, and menus that drop from it** | `MenuBarWidget` and `MenuPopup`, on the subwindow layer, with check marks, separators, disabled rows and the keyboard. No submenus yet. *Ours to offer.* | to check |
+| **Keyboard shortcuts for the whole window** | `ShortcutsWidget`, at the root, which turns the keys nothing inside wanted into commands. It relies on a key going to the focused widget and then outward. *Ours to offer.* | to check |
+| **Commands as data** | One description of a menu (label, shortcut, enabled, checked) that feeds the in-window bar, the system's menu bar on a Mac and the shortcut table. No toolkit types in it. *Ours to offer.* | to check |
+| **Knowing when the focus comes into part of the window, from Xilem** | `FocusWatch`, a wrapper that reports focus coming inside it or leaving. We need it to know a text field is being typed in, so that single-key shortcuts stand down. A Xilem view has no way to hear this of the widgets inside it. *Ours to offer.* | to check |
+| **A colour picker** | `ColorPicker`: saturation and brightness, hue, opacity, reporting as the pointer moves. *Ours to offer.* | to check |
+| **Changing a window's size after it is made, from Xilem** | Xilem states a window's size once. We wrap its driver and ask winit ourselves after each thing the driver does. | to check |
+| **The system's clipboard for anything but plain text** | Not attempted yet: our clipboard is within the program. | to check |
+| **Modal dialogs** | The system's, through `rfd`, shown from a worker thread. | to check |
+| **Tabs, a tree view, context menus, submenus, popovers, drag and drop, cursors of our own** | Not built yet; done without. | to check |
+| **Xilem views for Masonry widgets that have none** (number field with stepper, dropdown, tooltip, when we looked on 30 November 2026) | Done without. | to check |
+
+## Parts of the interface that led us astray
+
+### `MessageResult::RequestRebuild` looks like the right answer and is not
+
+A view of our own that calls back into the application answered
+`RequestRebuild`. That rebuilds what the window showed before; it does not
+ask the application what it shows now. Only `Action` does. Nearly everything
+still seemed to work, because something else soon caused a proper rebuild. It
+failed only where nothing followed: a window coming to the front left the
+menus as they were. It took a day to find.
+
+**Suggestion:** say in the documentation of `MessageResult` which of them has
+the application's state read again, with the case of a view that has changed
+the state through a callback. Perhaps a name that says more than
+`RequestRebuild`. **Where:** `told` in `crates/diagrand-app/src/tests.rs`
+holds every view of ours to it. **State:** to check.
+
+### A pointer event in a child reaches the parent afterwards
+
+A press inside a `TextArea` that is the child of our canvas widget also
+arrived at the canvas, which took it for a press on the canvas and ended the
+typing. The parent has to compare `ctx.target()` with its own id. This is
+reasonable once known, and we did not find it written down.
+
+**Suggestion:** document the order in which a pointer event visits widgets
+and how a parent tells an event meant for a child, in the `Widget` trait's
+documentation, with an example of a widget that has an editable child.
+**Where:** `on_pointer_event` in `crates/diagrand-app/src/canvas.rs`.
+**State:** to check.
+
+### A column left to find its own width takes its widest row's
+
+A panel laid out as a column of rows grew as wide as its widest row would
+like to be and stretched every other row to that, off the side of the panel
+and under whatever was beside it. It happened three times before we wrapped
+every panel in a box of a stated width, with the scrolling held to one
+direction. We may simply not have found the intended way.
+
+**Suggestion:** an example in the layout documentation of a sidebar of fixed
+width with rows that must fit it, since every application has one.
+**Where:** `panel` in `crates/diagrand-app/src/rows.rs`. **State:** to check.
+
+### The loop can be run by the application, but only by copying it
+
+That `masonry_winit` lets a program run the event loop itself is what made
+the three faults above survivable, and we are glad of it. But doing so meant
+copying its `MainState` and keeping the copy in step by hand at every change
+of the pin.
+
+**Suggestion:** hooks on the loop it has (before and after an event; when a
+window is made) would have served for all three, and would outlast the
+faults. **Where:** `crates/diagrand-app/src/host.rs`. **State:** to check.
+
+## Text
+
+### Lines of different widths
+
+Text in a shape that is not a rectangle (a diamond, a circle) has a
+different width for each line. We lay such text out a line at a time,
+asking again for each line with the room the outline leaves at that height,
+and moving a line down when its height turns out greater than was guessed.
+It works, and a fault in it was hidden by one machine's default font and
+found by another's.
+
+**Suggestion:** layout in Parley that takes a width for each line (a
+function of the line's top and height), which is what text in a shape, round
+a picture or in columns of unequal width all need. **Seen at:** Parley
+0.13.0. **Where:** `layout_in` in `crates/diagrand-text/src/layout.rs`.
+**State:** to check.
+
+### Two versions at once
+
+Xilem at the pin uses Parley 0.12 and we use 0.13. Both are built. Glyph
+runs pass between them only because the font data type they share happens
+to be the same. Nothing to suggest but that the toolkit re-export the
+version it uses, if it does not, so an application can match it.
+**State:** to check.
+
+## What worked well
+
+Worth saying, since it is why we are still here.
+
+- **`masonry_testing::TestHarness`.** A widget is laid out, sent pointer and key events, typed into, and rendered to pixels on the CPU with no window, subwindows included. Nearly everything our window does is tested this way, and none of it needs a screen. This is the best thing in the toolkit for us.
+- **The whole Xilem window can be tested the same way**, by building the view into its widget with a `ViewCtx` made by hand. It works, but we had to find out how. **Suggestion:** a public helper that does this, as `masonry_testing` does for widgets.
+- **`vello_cpu` renders to a bitmap with no GPU and no display.** Our command-line tool draws anywhere because of it.
+- **Kurbo.** Every outline, route and hit test we have is built on it, and it has never been the problem.
+- **Fallback to a font that has the glyph**, in Parley and Fontique, with enough said about what was chosen that we can report it to the user.
+- **One painter interface under the screen and under the tests**, so that what the tests render is what the window shows.
+
+## Sent, and what came of it
+
+Nothing has been sent yet.

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use diagrand_engine::properties::PROPERTIES;
 use diagrand_engine::styles::{Sort, styles};
-use diagrand_geom::{Frame, magnet_point};
+use diagrand_geom::magnet_place;
 use diagrand_model::{Canvas, Graphic};
 use diagrand_text::rtf;
 
@@ -83,18 +83,15 @@ fn write_object(canvas: &Canvas, graphic: &Graphic, out: &mut String) -> Result<
         writeln!(out, "  points          {}", points.join(" "))?;
     } else if !graphic.magnets.is_empty() {
         // Where a line that names a magnet meets it.
-        let places: Vec<String> = match Frame::of(graphic) {
-            Some(frame) => graphic
-                .magnets
-                .iter()
-                .enumerate()
-                .map(|(index, magnet)| {
-                    let at = magnet_point(&frame, *magnet);
-                    format!("{} {}", index + 1, point(at.x, at.y))
-                })
-                .collect(),
-            None => Vec::new(),
-        };
+        let places: Vec<String> = graphic
+            .magnets
+            .iter()
+            .enumerate()
+            .filter_map(|(index, magnet)| {
+                let at = magnet_place(graphic, *magnet, canvas)?;
+                Some(format!("{} {}", index + 1, point(at.x, at.y)))
+            })
+            .collect();
         writeln!(out, "  magnets         {}", places.join(" · "))?;
     }
     if !graphic.members().is_empty() {

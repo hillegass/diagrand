@@ -21,7 +21,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use diagrand_geom::{Frame, logical_path, magnet_point, route};
+use diagrand_geom::{Frame, logical_path, magnet_place, route};
 use diagrand_model::{Canvas, Connection, Graphic, GraphicKind, Point, Rect, Routing, Vec2};
 
 use crate::session::CommandError;
@@ -837,7 +837,7 @@ fn aim_of(connection: &Connection, canvas: &Canvas) -> Option<Point> {
         .and_then(|number| number.checked_sub(1))
         .and_then(|index| target.magnets.get(index));
     let aim = match magnet {
-        Some(magnet) => magnet_point(&frame, *magnet),
+        Some(magnet) => magnet_place(target, *magnet, canvas)?,
         None => frame.bounds.center(),
     };
     (aim.x.is_finite() && aim.y.is_finite()).then_some(aim)

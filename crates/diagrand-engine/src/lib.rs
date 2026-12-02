@@ -9,6 +9,7 @@
 //! - `create` makes shapes and connections, and takes graphics away.
 //! - [`diff`] says what differs between two documents.
 //! - [`hit`] finds what is at a point of a canvas.
+//! - [`palette`] is a named set of colours to draw with, and the file one is kept in.
 //! - [`properties`] is the table of what can be set by name, and how.
 //! - [`relations`] says where a graphic is among the others.
 //! - [`save`] turns an edited document back into a file.
@@ -24,6 +25,7 @@ pub mod diff;
 pub mod graph;
 pub mod hit;
 mod layers;
+pub mod palette;
 pub mod properties;
 pub mod relations;
 pub mod save;

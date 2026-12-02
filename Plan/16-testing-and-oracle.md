@@ -6,22 +6,28 @@ measured by a machine instead of judged by eye.
 
 ## The oracle
 
-OmniGraffle 7 exposes an AppleScript `export` command (area, scale, format) and
-a JavaScript automation API. A small harness in `tools/oracle/` uses them, on
-macOS only, to produce **reference outputs** that are committed to the
-repository and then used on any platform, including Linux CI.
+OmniGraffle itself, on the owner's Mac, **run by hand**. The first plan was
+for a harness that drove it by AppleScript and its JavaScript interface, and
+exported pictures and geometry of every canvas. That cannot be had: the
+owner's copy is the Standard edition, and it refuses scripting ("Scripting
+OmniGraffle is a Pro feature", tried 1 December 2026). No `tools/oracle/`
+exists, and none is planned.
 
-| Reference output | Made by | Used to test |
-|---|---|---|
-| PNG of each canvas at 2× | `export` as PNG | rendering |
-| PDF and SVG of each canvas | `export` | export, path geometry, text positions |
-| Object geometry as JSON | automation script reading every graphic's geometry, text size and line route | layout maths without pixel noise |
-| A re-saved copy of the document | open, then save | what OmniGraffle normalises or adds on save |
+What is done instead has turned out to be enough:
 
-The harness runs in two directions:
+- **A probe.** Diagrand writes a document that asks a question: candidate values, one to a named shape; or a document its own commands have changed. The owner opens it in OmniGraffle and saves it under another name beside the original. Because OmniGraffle never writes a value equal to its default, and recomputes what it does not believe, the difference between the two is the answer. Each pair is kept in `corpus/probes/` and made a test (`crates/diagrand-engine/tests/reverse_oracle.rs`).
+- **The pictures it saves.** A flat document it saved holds a JPEG of its first canvas, which is what our pictures of the probes are scored against (`crates/diagrand-render/tests/fidelity.rs`). It leaves shadows out.
+- **The routes it saved**, in its own bundled documents and in the probes, which our router is scored against (`crates/diagrand-geom/tests/routes.rs`).
+- **Its bundled documents**, read in place where it is installed and never copied: all 80 pass through the model unchanged.
 
-- **OmniGraffle wrote it, we read it.** Corpus documents are rendered by both programs and compared.
-- **We wrote it, OmniGraffle reads it.** Documents written by Diagrand are opened in OmniGraffle, which re-exports them. This is the only real proof that our files are valid, and it catches whatever OmniGraffle silently drops or rejects.
+It runs in two directions, as planned: what OmniGraffle wrote, we read; and
+what we wrote, OmniGraffle reads, which is the only real proof that our files
+are valid.
+
+From 2 December 2026 the work is done on Linux, where there is no
+OmniGraffle. The committed pairs are tests everywhere. New questions are
+saved up ([17-roadmap.md](17-roadmap.md), "What to do next") and asked a
+batch at a time; the tests over the bundled documents run only on the Mac.
 
 The oracle is a development aid. Nothing in the shipped product depends on
 OmniGraffle or macOS.
@@ -120,10 +126,13 @@ display in OmniGraffle as it does in Diagrand.
 
 ## Fidelity scorecard
 
-A script renders the whole corpus and prints one table: per document, whether
-it loads, round-trips, matches geometry and matches the picture. The totals are
-the project's main progress measure, and each roadmap milestone
-([17-roadmap.md](17-roadmap.md)) names the score it must reach.
+Two scores, printed by tests and held as floors: our routes against the routes
+OmniGraffle saved, kind by kind, and our pictures of the probes against its
+own ([17-roadmap.md](17-roadmap.md), "Keeping score"). The owner's rule is
+that a picture be close, not identical, so a score is there to show a change
+for the worse, not to be driven to the top. The table once planned here, of
+every corpus document rendered by both programs, needed the harness that
+cannot be had.
 
 ## Continuous integration
 
@@ -132,8 +141,8 @@ with warnings as errors and `cargo test` on Ubuntu and macOS at every push to
 `master`, and checks that the command-line tool has not come to depend on the
 window toolkit. `cargo deny` and the headless compositor are to do.
 
-- Linux runners build and test everything except the oracle harness.
+- Linux runners build and test everything but what reads OmniGraffle's own bundled documents, which skips where it is not installed.
 - Rendering in CI uses the CPU renderer, so no GPU is needed.
 - The GUI tests run under a headless Wayland compositor.
 - `cargo fmt`, `cargo clippy` and `cargo deny` (licences and advisories) gate every merge.
-- The reference outputs are regenerated only by a deliberate, reviewed step on the Mac.
+- The probes' saved copies are made only by the owner, by hand, on the Mac.

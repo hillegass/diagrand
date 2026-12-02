@@ -70,7 +70,15 @@ returns node coordinates from a `petgraph` graph) and be replaced or extended
 as rank constraints, node sizes and direction require. The other three are
 small enough to write directly.
 
-### Graphviz adapter (optional)
+### Graphviz adapter (left out for now)
+
+**Not to be built yet**: the owner's decision, 2 December 2026. The built-in
+hierarchical engine comes first and has to exist anyway. Once it can be
+judged on the diagrams people and Claude really make, this is looked at
+again: if ours is good enough the adapter is not worth a second code path,
+results that differ from machine to machine, and being the one place Diagrand
+runs another program; if ours is plainly poor, it is a cheap way to do
+better. What follows is the design as first planned, kept for that day.
 
 If the Graphviz programs are installed, an adapter writes the graph as DOT with
 fixed node sizes, runs the matching program (`dot`, `neato`, `circo`, `twopi`)

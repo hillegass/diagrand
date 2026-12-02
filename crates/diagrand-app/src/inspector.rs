@@ -30,11 +30,13 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     let field = |name: &'static str, width: f64| {
         typed_field(win, name, read(name).unwrap_or_default(), width)
     };
-    // Colours to pick from: the same few always, then those the document
-    // uses already, a field for any other as #RRGGBB, and the picker.
+    // Colours to pick from: those of the palette in use, then those the
+    // document uses that the palette lacks, a field for any other as
+    // #RRGGBB, and the picker.
+    let palette = &win.palette;
+    let used = used_besides(&open.colours, &palette.colours);
     let colours = |name: &'static str| {
-        let always: Vec<[u8; 4]> = SWATCHES.into_iter().filter_map(rgba).collect();
-        let used = (!open.colours.is_empty()).then(|| squares(id, name, &open.colours));
+        let used = (!used.is_empty()).then(|| squares(id, name, &used));
         // The picker for this colour, when it is the one open.
         let open_here = win.picking == Some(name);
         let now = read(name)
@@ -42,15 +44,27 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             .and_then(rgba)
             .unwrap_or([0, 0, 0, 255]);
         let picker = open_here.then(|| {
-            color_picker(now, move |app: &mut App, rgba, done| {
-                if let Some(win) = app.win(id) {
-                    win.picked(name, rgba, done);
-                }
-            })
+            // The colour picked can be kept in the palette, or if it is
+            // one of the palette's taken out of it.
+            let [red, green, blue, _] = now;
+            let kept = palette.colours.contains(&[red, green, blue, 255]);
+            let keep = if kept {
+                "Remove from palette"
+            } else {
+                "Add to palette"
+            };
+            group((
+                color_picker(now, move |app: &mut App, rgba, done| {
+                    if let Some(win) = app.win(id) {
+                        win.picked(name, rgba, done);
+                    }
+                }),
+                command_button(id, keep, Command::Palette(PaletteDo::Keep(name))),
+            ))
         });
         let mark = if open_here { "▸ " } else { "" };
         group((
-            squares(id, name, &always),
+            squares(id, name, &palette.colours),
             used,
             row((
                 field(name, 110.0),
@@ -150,10 +164,71 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     });
     let shadow =
         has("shadow").then(|| named("Shadow", one_of("shadow", &[("On", "yes"), ("Off", "no")])));
+    // The palettes: which is in use, and the means to bring one in, to
+    // save the one in use under another name, and to put one that came
+    // with the program back as it came.
+    let palettes = {
+        let choices: Vec<_> = palette
+            .names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let mark = if index == palette.current { "▸ " } else { "" };
+                command_button(
+                    id,
+                    &format!("{mark}{name}"),
+                    Command::Palette(PaletteDo::Choose(index)),
+                )
+            })
+            .collect();
+        // So many to a row, so that their names can be read.
+        let rows: Vec<_> = {
+            let mut rows = Vec::new();
+            let mut choices = choices.into_iter().peekable();
+            while choices.peek().is_some() {
+                rows.push(sharing(choices.by_ref().take(PALETTES_ACROSS).collect()));
+            }
+            rows
+        };
+        let restore = palette
+            .restorable
+            .then(|| command_button(id, "Restore", Command::Palette(PaletteDo::Restore)));
+        group((
+            label("Palette"),
+            group(rows),
+            row((
+                command_button(id, "Load…", Command::Palette(PaletteDo::Load)),
+                command_button(id, "Save As…", Command::Palette(PaletteDo::SaveAs)),
+                restore,
+            )),
+        ))
+    };
     panel(
-        (label(what), place, fill, stroke, line, text, shadow),
+        (
+            label(what),
+            place,
+            fill,
+            stroke,
+            line,
+            text,
+            shadow,
+            palettes,
+        ),
         INSPECTOR_WIDTH,
     )
+}
+
+/// How many palettes are offered across one row of the inspector.
+const PALETTES_ACROSS: usize = 3;
+
+/// The colours a document uses that the palette in use lacks: at most a
+/// row of them, the most used first.
+pub(crate) fn used_besides(used: &[[u8; 4]], palette: &[[u8; 4]]) -> Vec<[u8; 4]> {
+    used.iter()
+        .filter(|colour| !palette.contains(colour))
+        .take(SQUARES_ACROSS)
+        .copied()
+        .collect()
 }
 
 /// A colour written as `#RRGGBB` or `#RRGGBBAA`, in its parts.
@@ -168,8 +243,7 @@ pub(crate) fn rgba(hex: &str) -> Option<[u8; 4]> {
 }
 
 /// The colours a document uses for filling, stroking and words, the most
-/// used first, less those the inspector offers anyway: at most a row of
-/// them.
+/// used first: no more than a few rows of them.
 pub(crate) fn colours_of(document: &Document) -> Vec<[u8; 4]> {
     let mut counted: Vec<([u8; 4], usize)> = Vec::new();
     let switched = [
@@ -195,12 +269,10 @@ pub(crate) fn colours_of(document: &Document) -> Vec<[u8; 4]> {
             }
         });
     }
-    let offered: Vec<[u8; 4]> = SWATCHES.into_iter().filter_map(rgba).collect();
-    counted.retain(|(colour, _)| !offered.contains(colour));
     counted.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     counted
         .into_iter()
-        .take(SWATCHES.len())
+        .take(4 * SQUARES_ACROSS)
         .map(|(colour, _)| colour)
         .collect()
 }

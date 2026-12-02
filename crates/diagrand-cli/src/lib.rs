@@ -21,6 +21,7 @@ mod new;
 mod raw;
 mod relations;
 mod render;
+mod select;
 mod show;
 mod sketch;
 pub mod text;
@@ -61,8 +62,16 @@ enum Command {
     ///
     /// Objects are listed back to front, so a later line is drawn on top of an earlier one.
     /// Each line starts with the object's #ID and, if it has one, its @name.
+    ///
+    /// Given objects or selectors, it lists those of one canvas and nothing else: the way
+    /// to see what a selector matches before using it. diagrand selectors says how.
+    ///
+    /// Example: diagrand describe FILE 'shape:Diamond' 'line[stroke.width>1]'
     Describe {
         file: PathBuf,
+        /// List only these: #ID, @name or a selector; several can be joined with commas.
+        #[arg(value_name = "OBJECT")]
+        objects: Vec<String>,
         /// Describe one canvas, chosen by position (1 is the first) or by title.
         #[arg(long, value_name = "CANVAS")]
         canvas: Option<String>,
@@ -368,6 +377,22 @@ enum Command {
     },
     /// List the names of the built-in shapes.
     Shapes,
+    /// Say how objects are named and selected, wherever a command takes OBJECTS.
+    Selectors,
+    /// List the palettes that come with diagrand, or the colours of one, or of a palette
+    /// in a file.
+    ///
+    /// A palette is a few colours chosen to go together. Keeping to one makes a diagram
+    /// look of a piece. Soft is white, greys, black, beige and six pastels; Bold is the
+    /// same with six strong colours. A file is a GIMP palette (.gpl), which is what the
+    /// window loads and saves.
+    ///
+    /// Example: diagrand palettes Soft
+    Palettes {
+        /// One of the palettes that come with diagrand, or a .gpl file.
+        #[arg(value_name = "NAME or FILE")]
+        which: Option<String>,
+    },
     /// List the names of the arrowheads.
     Arrows,
 }
@@ -1047,9 +1072,24 @@ pub fn run(
         Command::Info { file } => info::run(file, &mut listing),
         Command::Describe {
             file,
+            objects,
             canvas,
             all,
             text_limit,
+        } if !objects.is_empty() => describe::run_only(
+            file,
+            objects,
+            canvas.as_deref(),
+            *all,
+            *text_limit,
+            &mut listing,
+        ),
+        Command::Describe {
+            file,
+            canvas,
+            all,
+            text_limit,
+            ..
         } => describe::run(file, canvas.as_deref(), *all, *text_limit, &mut listing),
         Command::Graph { file, canvas, dot } => {
             graph::run(file, canvas.as_deref(), *dot, &mut listing)
@@ -1135,6 +1175,8 @@ pub fn run(
         }
         Command::Properties { name } => discover::run_properties(name.as_deref(), &mut listing),
         Command::Shapes => discover::run_shapes(&mut listing),
+        Command::Selectors => select::list(&mut listing),
+        Command::Palettes { which } => discover::run_palettes(which.as_deref(), &mut listing),
         Command::Arrows => discover::run_arrows(&mut listing),
     };
 

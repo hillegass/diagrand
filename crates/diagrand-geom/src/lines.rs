@@ -335,6 +335,34 @@ fn rect_path(rect: &Rect) -> BezPath {
     kurbo::Rect::from(*rect).to_path(0.1)
 }
 
+/// Where a line that takes a magnet of a graphic meets it, on the canvas.
+///
+/// A magnet on the graphic or inside it is a place, and the line goes
+/// there. One beyond its outline is not a place out in the open: it says
+/// which way from the middle, and the line meets the graphic where that
+/// way crosses its outline. OmniGraffle writes such magnets, a third again
+/// as far out as the frame, for a shape given so many magnets to a side;
+/// the ends it stored for the lines of a diagram of the owner's are on the
+/// outlines, to a hundredth of a point of where this puts them (the test
+/// `a_magnet_beyond_the_outline_is_met_at_the_outline` has its numbers).
+/// Drawn to the magnets themselves, as they once were here, the lines
+/// stopped short of the shapes.
+pub fn magnet_place(target: &Graphic, magnet: Point, canvas: &Canvas) -> Option<Point> {
+    let frame = Frame::of(target)?;
+    let out = magnet_point(&frame, magnet);
+    let Some(outline) = target_outline(target, canvas) else {
+        return Some(out);
+    };
+    if outline.contains(out) {
+        return Some(out);
+    }
+    let way = path::segments(&polyline(&[frame.bounds.center(), out]));
+    let met = path::crossings(&way, &outline)
+        .last()
+        .map(|place| path::point_and_direction(&way, *place).0);
+    Some(met.unwrap_or(out))
+}
+
 /// The magnet a connection names, if the target has it.
 fn magnet_of(target: &Graphic, connection: &Connection) -> Option<Point> {
     let index = usize::try_from(connection.magnet?).ok()?.checked_sub(1)?;
@@ -365,14 +393,26 @@ pub fn logical_path(graphic: &Graphic, canvas: &Canvas) -> BezPath {
     let last = points.len() - 1;
 
     // Aim each end, looking toward the next point of the line. Where that is
-    // the other end and it is attached, look at the middle of what it is
-    // attached to: its stored point may be out of date.
+    // the other end and it is attached, look at where that end is held: the
+    // magnet it names, or else the middle of what it is attached to. Its
+    // stored point may be out of date. (The magnet matters when this end
+    // names none and must choose the nearest: in a diagram of the owner's
+    // OmniGraffle chose the one nearest the line from the other end's
+    // magnet, not from the other shape's middle. The same test holds it.)
     let anchor = |connection: Option<&Connection>, stored: Point| -> Point {
-        connection
-            .and_then(|connection| canvas.find(connection.target))
+        let Some(connection) = connection else {
+            return stored;
+        };
+        let Some(target) = canvas
+            .find(connection.target)
             .filter(|target| !matches!(target.kind, GraphicKind::Line(_)))
-            .and_then(Frame::of)
-            .map_or(stored, |frame| frame.bounds.center())
+        else {
+            return stored;
+        };
+        magnet_of(target, connection)
+            .and_then(|magnet| magnet_place(target, magnet, canvas))
+            .or_else(|| Frame::of(target).map(|frame| frame.bounds.center()))
+            .unwrap_or(stored)
     };
     let toward_from_tail = if last == 1 {
         anchor(line.head.as_ref(), points[1])
@@ -470,7 +510,8 @@ fn aim(
     let center = frame.bounds.center();
 
     if let Some(magnet) = magnet_of(target, connection) {
-        let point = magnet_point(&frame, magnet);
+        let point =
+            magnet_place(target, magnet, canvas).unwrap_or_else(|| magnet_point(&frame, magnet));
         return End {
             point,
             leaves: side_of(point - center, &frame.extent()),
@@ -530,7 +571,9 @@ fn nearest_magnet(
     target
         .magnets
         .iter()
-        .map(|&magnet| magnet_point(frame, magnet))
+        .map(|&magnet| {
+            magnet_place(target, magnet, canvas).unwrap_or_else(|| magnet_point(frame, magnet))
+        })
         .min_by(|a, b| {
             let (a, b) = ((*a - met).hypot2(), (*b - met).hypot2());
             a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
@@ -791,6 +834,128 @@ mod tests {
         let (from, to) = ends(&routed.path);
         assert!(close(from, Point::new(100.0, 50.0)), "{from:?}");
         assert!((to - Point::new(200.0, 50.0)).hypot() < 0.01, "{to:?}");
+    }
+
+    #[test]
+    fn a_magnet_beyond_the_outline_is_met_at_the_outline() {
+        // The owner's diagram of 15 September 2025, saved by OmniGraffle:
+        // three of its boxes, with the magnets OmniGraffle gave them, a
+        // third again as far out as their frames, and the two lines
+        // between them. The ends it stored for those lines are the ends
+        // wanted here. Before, the lines were drawn to the magnets
+        // themselves, and stopped short of the boxes as soon as one moved.
+        let ring = |around: &[(f64, f64)]| -> Vec<Point> {
+            around.iter().map(|&(x, y)| Point::new(x, y)).collect()
+        };
+        let (a, b) = (0.596_284_793_999_943_9, 1.192_569_587_999_887_9);
+        let twelve = ring(&[
+            (-a, -b),
+            (0.0, -4.0 / 3.0),
+            (a, -b),
+            (b, -a),
+            (4.0 / 3.0, 0.0),
+            (b, a),
+            (a, b),
+            (0.0, 4.0 / 3.0),
+            (-a, b),
+            (-b, a),
+            (-4.0 / 3.0, 0.0),
+            (-b, -a),
+        ]);
+        let (c, d) = (0.739_600_261_633_638_4, 1.109_400_392_450_458_5);
+        let (e, f) = (0.421_637_021_355_784_6, 1.264_911_064_067_351_5);
+        let twenty = ring(&[
+            (-c, -d),
+            (-e, -f),
+            (0.0, -4.0 / 3.0),
+            (e, -f),
+            (c, -d),
+            (d, -c),
+            (f, -e),
+            (4.0 / 3.0, 0.0),
+            (f, e),
+            (d, c),
+            (c, d),
+            (e, f),
+            (0.0, 4.0 / 3.0),
+            (-e, f),
+            (-c, d),
+            (-d, c),
+            (-f, e),
+            (-4.0 / 3.0, 0.0),
+            (-f, -e),
+            (-d, -c),
+        ]);
+        let boxed = |id: i64, bounds: Rect, magnets: &[Point]| {
+            let mut made = shape(id, "Rectangle", bounds);
+            made.magnets = magnets.to_vec();
+            made
+        };
+        let joined = |id: i64, tail: (i64, Option<i64>), head: (i64, Option<i64>)| {
+            // Stored points that say nothing: the ends must be found.
+            let mut made = line(id, &[(0.0, 0.0), (1.0, 1.0)], Some(tail.0), Some(head.0));
+            if let GraphicKind::Line(line) = &mut made.kind {
+                line.tail.as_mut().unwrap().magnet = tail.1;
+                line.head.as_mut().unwrap().magnet = head.1;
+            }
+            made
+        };
+        let sensors = Rect::new(364.5, 347.738_281_25, 117.785_156_25, 78.761_718_75);
+        let actuators = Rect::new(364.5, 458.738_281_25, 117.785_156_25, 78.761_718_75);
+        let environment = Rect::new(555.531_25, 352.359_375, 152.796_875, 189.761_718_75);
+        let diagram = canvas(vec![
+            boxed(7, sensors, &twelve),
+            boxed(8, environment, &twenty),
+            boxed(12, actuators, &twelve),
+            joined(9, (7, Some(5)), (8, Some(19))),
+            // Its head names no magnet, and takes the nearest: the one in
+            // the middle of the side, as seen from the other end's magnet.
+            joined(10, (8, Some(17)), (12, None)),
+        ]);
+        for (id, from, to) in [
+            (
+                9,
+                (482.285_156_25, 387.119_140_625),
+                (555.531_25, 415.613_281_25),
+            ),
+            (
+                10,
+                (555.531_25, 478.867_187_5),
+                (482.285_156_25, 498.119_140_625),
+            ),
+        ] {
+            let routed = route(diagram.find(id).unwrap(), &diagram).unwrap();
+            for path in [&routed.logical, &routed.path] {
+                let (start, end) = ends(path);
+                assert!(
+                    (start - Point::new(from.0, from.1)).hypot() < 0.01,
+                    "line {id} starts at {start:?}"
+                );
+                assert!(
+                    (end - Point::new(to.0, to.1)).hypot() < 0.01,
+                    "line {id} ends at {end:?}"
+                );
+            }
+        }
+
+        // A magnet on the outline or within it is a place, and stays one.
+        let mut target = shape(1, "Rectangle", Rect::new(0.0, 0.0, 100.0, 100.0));
+        target.magnets = vec![
+            Point::new(1.0, 0.0),
+            Point::new(0.5, 0.5),
+            Point::new(2.0, 2.0),
+        ];
+        let canvas = canvas(vec![target]);
+        let target = canvas.find(1).unwrap();
+        let place = |index: usize| magnet_place(target, target.magnets[index], &canvas).unwrap();
+        assert!((place(0) - Point::new(100.0, 50.0)).hypot() < 0.01);
+        assert!(close(place(1), Point::new(75.0, 75.0)));
+        // Out past a corner, it is met at the corner.
+        assert!(
+            (place(2) - Point::new(100.0, 100.0)).hypot() < 0.01,
+            "{:?}",
+            place(2)
+        );
     }
 
     #[test]

@@ -215,6 +215,20 @@ impl Win {
     }
 
     /// A colour was pointed at in the picker for a property. While the
+    /// The colour a property has now, on the first of what is selected
+    /// that has it: what the inspector shows for it.
+    pub(crate) fn colour_now(&self, name: &str) -> Option<[u8; 4]> {
+        let open = self.open.as_ref()?;
+        let canvas = &open.shown().canvases[open.canvas];
+        let property = properties::find(name)?;
+        open.selection
+            .iter()
+            .filter_map(|id| canvas.find(*id))
+            .find_map(|graphic| property.read(graphic))
+            .as_deref()
+            .and_then(rgba)
+    }
+
     /// pointer is held the colour is only tried: the document is shown as
     /// it would be, as a shape is while it is dragged. Let go, the colour
     /// is given, in one step.

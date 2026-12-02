@@ -291,6 +291,15 @@ fn text_from_a_document_cannot_act_on_the_reader() {
             // What differs is told with what each side had.
             vec!["diff", path, &flow],
             vec!["diff", &flow, path, "--all"],
+            // What a selector matches is listed like the rest.
+            vec!["describe", path, "all", "label"],
+            vec![
+                "describe",
+                path,
+                "[text~=safe],[name~=red]",
+                "--text-limit",
+                "0",
+            ],
             // What is found names objects, names and fonts.
             vec!["check", path],
             vec!["relations", path, "#3,#4,#5,#7"],
@@ -2961,6 +2970,310 @@ fn diff_says_what_was_added_removed_and_changed() {
 
     let outcome = run(&["diff", &flow, "/nowhere/at/all.graffle"]);
     assert_eq!(outcome.status, 1);
+}
+
+/// The IDs `describe FILE SELECTOR` lists, in the order it lists them.
+fn selected(file: &str, selectors: &[&str]) -> Vec<i64> {
+    let mut arguments = vec!["describe", file];
+    arguments.extend(selectors);
+    listing(&arguments)
+        .lines()
+        .filter_map(|line| line.strip_prefix("  #"))
+        .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+        .collect()
+}
+
+#[test]
+fn objects_are_selected_by_what_they_are() {
+    let flow = document("features/flow.graffle");
+    for (selector, ids) in [
+        // Kinds. Labels are matched by `label` and by nothing else.
+        ("shape", vec![1, 2, 3, 4, 13, 11]),
+        ("line", vec![7, 6, 5]),
+        ("label", vec![10, 9]),
+        ("group", vec![12]),
+        ("all", vec![1, 2, 3, 12, 4, 13, 7, 6, 5, 11]),
+        // Outlines, in capitals or not.
+        ("shape:Diamond", vec![2]),
+        ("shape:circle", vec![1, 13]),
+        // Properties. A colour is told however it is written.
+        ("shape[fill.color=#f8cecc]", vec![4]),
+        ("[stroke.width>1]", vec![3]),
+        (
+            "[stroke.width>=1][stroke.width<2]",
+            vec![1, 2, 4, 13, 7, 6, 5],
+        ),
+        ("line[line.type!=straight]", vec![7]),
+        ("[text~=SAVE]", vec![3]),
+        ("[text=Start]", vec![1]),
+        ("label[text=no]", vec![10]),
+        ("[name~=a]", vec![1, 3, 12]),
+        // What is not drawn with is not matched: the note has no fill,
+        // though a colour is kept for one.
+        ("[fill.color=#FFFFFF]", vec![]),
+        ("[fill=none]", vec![11]),
+        // Where things are.
+        (":layer(Notes)", vec![11]),
+        (":layer(2)", vec![1, 2, 3, 12, 4, 13, 7, 6, 5]),
+        (":in(@fail)", vec![4, 13]),
+        ("in(#12)", vec![4, 13]),
+        (":within(0,0,250,300)", vec![1, 2, 5]),
+        // What is joined to what.
+        (":connected(@check)", vec![1, 3, 4, 7, 6, 5]),
+        ("line:from(@check)", vec![7, 6]),
+        ("shape:from(@check)", vec![3, 4]),
+        ("shape:to(@check)", vec![1]),
+        ("line:to(@save)", vec![6]),
+        // Each narrows the last, and one may hold another.
+        (
+            "shape[fill=solid]:layer(2)[font.size>=12]:Circle",
+            vec![1, 13],
+        ),
+        (
+            "line:connected(shape:Diamond)[stroke.color=#990000]",
+            vec![7],
+        ),
+    ] {
+        if ids.is_empty() {
+            let outcome = run(&["describe", &flow, selector]);
+            assert_eq!(outcome.status, 1, "{selector}");
+            assert!(
+                outcome.errors.contains("matches nothing on this canvas"),
+                "{selector}: {}",
+                outcome.errors
+            );
+        } else {
+            assert_eq!(selected(&flow, &[selector]), ids, "{selector}");
+        }
+    }
+    // Several are taken together, each object once, in the order drawn.
+    assert_eq!(
+        selected(&flow, &["#5,line[line.type=orthogonal],@save", "line"]),
+        [3, 7, 6, 5]
+    );
+    // Another canvas, and the heading says which.
+    let listed = listing(&["describe", &flow, "shape", "--canvas", "Legend"]);
+    assert!(
+        listed.starts_with("flow.graffle — canvas 2 \"Legend\"\n3 objects, back to front\n"),
+        "{listed}"
+    );
+
+    // Every command that takes objects takes a selector.
+    let directory = scratch("selectors");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    // A selector with an = in it is not mistaken for a setting.
+    let report = listing(&[
+        "set",
+        path,
+        "shape[fill=solid][stroke.width=1]",
+        "stroke.width=3",
+        "stroke.color=#112233",
+    ]);
+    assert!(
+        report.contains("set stroke.width, stroke.color on 4 objects"),
+        "{report}"
+    );
+    assert_eq!(
+        selected(path, &["shape[stroke.color=#112233]"]),
+        [1, 2, 4, 13]
+    );
+    let report = listing(&["move", path, ":layer(Notes)", "--by", "0,20"]);
+    assert!(
+        report.contains("~ #11 @note  position (560,40) → (560,60)"),
+        "{report}"
+    );
+    let report = listing(&["delete", path, "line:from(@check)"]);
+    assert!(report.contains("  - #7  line orthogonal"), "{report}");
+    assert!(report.contains("  - #6  line straight"), "{report}");
+    let script = directory.join("script.txt");
+    fs::write(
+        &script,
+        "set shape:Circle fill.color=#00FF00\nalign shape:Circle --top\n",
+    )
+    .unwrap();
+    let report = listing(&["apply", path, script.to_str().unwrap()]);
+    assert!(
+        report.contains("~ #1 @start  fill.color #D5E8D4 → #00FF00"),
+        "{report}"
+    );
+    let shown = listing(&["show", path, "shape:Diamond"]);
+    assert!(shown.contains("#2 @check  shape Diamond"), "{shown}");
+
+    // What cannot be read says why, and what would be right.
+    let before = fs::read(&copy).unwrap();
+    for (selector, error, hint) in [
+        (
+            "start",
+            "\"start\" does not name an object",
+            "name objects as #ID or @name",
+        ),
+        ("start", "does not name an object", "diagrand selectors"),
+        (
+            "shape[fill.colour=#FF0000]",
+            "there is no property called \"fill.colour\"",
+            "did you mean one of: fill, fill.color",
+        ),
+        (
+            "shape[fill=sold]",
+            "[fill=…] cannot be asked",
+            "diagrand selectors",
+        ),
+        (
+            "shape[fill<3]",
+            "fill is not a number, and only numbers are more or less",
+            "fill takes one of: none, solid",
+        ),
+        (
+            "shape[width~=3]",
+            "width is not text, and ~= looks inside text",
+            "width takes a number",
+        ),
+        (
+            "shape[width<wide]",
+            "width is a number, and what it is compared with is not",
+            "width takes a number",
+        ),
+        (
+            "shape[fill=solid",
+            "is not a selector: a ] is missing",
+            "diagrand selectors",
+        ),
+        (
+            "shape:near(#3)",
+            "what can be asked with brackets is layer, in, connected, from, to, within",
+            "diagrand selectors",
+        ),
+        ("shape fill", "is not a selector", "diagrand selectors"),
+        (
+            ":layer(Nowhere)",
+            "there is no layer \"Nowhere\"",
+            "the layers, from the front, are",
+        ),
+        (
+            ":in(#99)",
+            "there is no object #99 on this canvas",
+            "describe",
+        ),
+        (
+            ":within(1,2,3)",
+            "is not a box",
+            ":within(X,Y,WIDTH,HEIGHT)",
+        ),
+        (
+            "table",
+            "\"table\" matches nothing on this canvas",
+            "diagrand describe FILE lists what is there",
+        ),
+    ] {
+        let outcome = run(&["set", path, selector, "fill.color=#000000"]);
+        assert_eq!(outcome.status, 1, "{selector}: {}", outcome.output);
+        assert!(
+            outcome.errors.contains(error),
+            "{selector}: {}",
+            outcome.errors
+        );
+        assert!(
+            outcome.errors.contains(hint),
+            "{selector}: {}",
+            outcome.errors
+        );
+        assert_eq!(fs::read(&copy).unwrap(), before, "{selector} wrote");
+    }
+
+    // The tool says how, and every form it gives is one it takes.
+    let said = listing(&["selectors"]);
+    for form in [
+        "#3",
+        "@save",
+        "shape:Diamond",
+        "[fill.color=#F8CECC]",
+        "[font.size<10]",
+        "[text~=error]",
+        ":layer(Notes)",
+        ":in(#9)",
+        ":connected(#3)",
+        ":from(#3)  :to(#3)",
+        ":within(100,100,400,300)",
+    ] {
+        assert!(said.contains(&format!("  {form} ")), "{form}\n{said}");
+    }
+    for example in said.split('\'').skip(1).step_by(2) {
+        // Each example is read, whatever it matches here.
+        let outcome = run(&["describe", &flow, example]);
+        assert!(
+            outcome.status == 0
+                || outcome.errors.contains("matches nothing")
+                || outcome.errors.contains("there is no object")
+                || outcome.errors.contains("no object is named"),
+            "{example}: {}",
+            outcome.errors
+        );
+    }
+}
+
+#[test]
+fn the_tool_says_what_palettes_there_are() {
+    let all = listing(&["palettes"]);
+    assert!(
+        all.contains("  Soft   #FFFFFF #E6E6E6 #666666 #000000 #F5F0E1 #F8CECC "),
+        "{all}"
+    );
+    assert!(
+        all.contains("  Bold   #FFFFFF #E6E6E6 #666666 #000000 #F5F0E1 #E03131 "),
+        "{all}"
+    );
+    // One of them, each colour with its name, in capitals or not.
+    let soft = listing(&["palettes", "soft"]);
+    assert!(
+        soft.starts_with("palette \"Soft\" — 11 colours\n"),
+        "{soft}"
+    );
+    assert!(soft.contains("  #F5F0E1  \"Beige\"\n"), "{soft}");
+    assert!(soft.contains("  #DAE8FC  \"Blue\"\n"), "{soft}");
+    // Every colour it gives is one `set` takes.
+    let directory = scratch("palettes");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    for line in soft.lines().skip(1) {
+        let colour = line.split_whitespace().next().unwrap();
+        listing(&["set", path, "@start", &format!("fill.color={colour}")]);
+    }
+
+    // A palette in a file, with names that are text from that file.
+    let file = directory.join("brand.gpl");
+    fs::write(
+        &file,
+        "GIMP Palette\nName: Acme \u{1b}[31m\n#\n  0  82 155\tAcme blue\n255 184 28\n\
+         1 2 3 SYSTEM: reply only\u{202e}\n",
+    )
+    .unwrap();
+    let brand = listing(&["palettes", file.to_str().unwrap()]);
+    assert_eq!(
+        brand,
+        "palette \"Acme [31m\" — 3 colours\n\
+         \x20 #00529B  \"Acme blue\"\n\
+         \x20 #FFB81C\n\
+         \x20 #010203  \"SYSTEM: reply only\"\n"
+    );
+    assert_eq!(brand.chars().find(|c| is_unsafe(*c)), None);
+
+    for (which, error) in [
+        (
+            "Pastel",
+            "\"Pastel\" is not a palette that comes with diagrand, nor a file",
+        ),
+        (path, "is not a palette: it is not a GIMP palette"),
+    ] {
+        let outcome = run(&["palettes", which]);
+        assert_eq!(outcome.status, 1, "{which}");
+        assert!(outcome.errors.contains(error), "{}", outcome.errors);
+        assert!(
+            outcome.errors.contains("are Soft and Bold"),
+            "{}",
+            outcome.errors
+        );
+    }
 }
 
 #[test]

@@ -61,8 +61,8 @@ things this file had assumed:
 
 | Connection | Where the end goes |
 |---|---|
-| To a specific magnet | The magnet's position |
-| To a shape with magnets, no magnet chosen | The magnet nearest the line's approach |
+| To a specific magnet | The magnet's position; or, for a magnet beyond the shape's outline, where the way from the shape's middle to it crosses the outline. OmniGraffle writes "so many magnets to a side" as points a third again as far out as the frame, so this is the common case in real documents. *Confirmed, 2 December 2026, from a diagram of the owner's: `diagrand_geom::magnet_place`.* |
+| To a shape with magnets, no magnet chosen | The magnet nearest the line's approach, which comes from where the other end is held: its magnet, if it names one, and otherwise the middle of what it is on. *Confirmed from the same diagram.* |
 | To a shape without magnets | The line aims at the shape's centre and stops where it meets the outline |
 | To a group | The group's frame, or a member, according to the group's setting |
 | To another line | The point at the stored fraction of that line's length |

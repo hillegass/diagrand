@@ -33,6 +33,7 @@ impl App {
             resizes: host::Resizes::default(),
             last_keyed: None,
             clipboard: None,
+            palettes: palettes::Palettes::standard(),
             pastes: 0,
             #[cfg(target_os = "macos")]
             system_menus: None,
@@ -122,12 +123,84 @@ impl App {
                     self.pastes += 1;
                 }
             }
+            Command::Palette(what) => self.palette(id, what),
             _ => {
                 if let Some(win) = self.win(id) {
                     win.run(command);
                 }
             }
         }
+    }
+
+    /// Does something with the palettes, for a window, and says in that
+    /// window what came of it if it is worth saying.
+    fn palette(&mut self, id: WindowId, what: PaletteDo) {
+        let came = match what {
+            PaletteDo::Choose(index) => self.palettes.choose(index).map(|()| None),
+            PaletteDo::Restore => self.palettes.restore().map(|()| None),
+            PaletteDo::Keep(name) => {
+                let Some([red, green, blue, _]) = self.win(id).and_then(|win| win.colour_now(name))
+                else {
+                    return;
+                };
+                self.palettes.toggle([red, green, blue]).map(|_| None)
+            }
+            // The file is asked for away from the window, and the answer
+            // comes back to `heard`.
+            PaletteDo::Load => {
+                let mut dialog = rfd::AsyncFileDialog::new()
+                    .set_title("Load a palette")
+                    .add_filter("GIMP palette", &["gpl"]);
+                if let Some(folder) = self.palettes.folder().filter(|folder| folder.is_dir()) {
+                    dialog = dialog.set_directory(folder);
+                }
+                let dialog = dialog.pick_file();
+                if let Some(win) = self.win(id) {
+                    win.send(Request::Choose(
+                        Purpose::LoadPalette,
+                        Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
+                    ));
+                }
+                return;
+            }
+            PaletteDo::SaveAs => {
+                let mut dialog = rfd::AsyncFileDialog::new()
+                    .set_title("Save the palette as")
+                    .add_filter("GIMP palette", &["gpl"])
+                    .set_file_name(format!("{}.gpl", self.palettes.current().name));
+                if let Some(folder) = self.palettes.folder().filter(|folder| folder.is_dir()) {
+                    dialog = dialog.set_directory(folder);
+                }
+                let dialog = dialog.save_file();
+                if let Some(win) = self.win(id) {
+                    win.send(Request::Choose(
+                        Purpose::SavePalette,
+                        Box::pin(async move {
+                            let mut path = dialog.await?.path().to_owned();
+                            if path.extension().is_none() {
+                                path.set_extension("gpl");
+                            }
+                            Some(path)
+                        }),
+                    ));
+                }
+                return;
+            }
+        };
+        self.said(id, came);
+    }
+
+    /// Tells a window what came of something done with the palettes:
+    /// what went wrong, or a few words on what was done, or nothing.
+    fn said(&mut self, id: WindowId, came: Result<Option<String>, String>) {
+        let message = match came {
+            Ok(said) => said,
+            Err(wrong) => Some(wrong),
+        };
+        if let Some(win) = self.win(id) {
+            win.message = message;
+        }
+        self.settle();
     }
 
     /// Runs a command that came from a key the window caught, or from the
@@ -151,6 +224,19 @@ impl App {
 
     /// Takes in what came of some work a window asked for.
     pub(crate) fn heard(&mut self, id: WindowId, reply: Reply) {
+        // A file chosen for a palette is the program's affair, whichever
+        // window asked.
+        if let Reply::Chosen(purpose @ (Purpose::LoadPalette | Purpose::SavePalette), path) = &reply
+        {
+            if let Some(path) = path {
+                let came = match purpose {
+                    Purpose::LoadPalette => self.palettes.load(path),
+                    _ => self.palettes.save_as(path),
+                };
+                self.said(id, came.map(|name| Some(format!("palette: {name}"))));
+            }
+            return;
+        }
         if let Some(win) = self.win(id) {
             win.heard(reply);
         }
@@ -214,6 +300,13 @@ impl App {
     /// Gives each document that was read for a window which already had one
     /// a window of its own, looked at the way the window it came from is.
     pub(crate) fn settle(&mut self) {
+        // Every window offers the palettes as they now are.
+        let palette = self.palettes.shown();
+        for win in &mut self.windows {
+            if !Arc::ptr_eq(&win.palette, &palette) {
+                win.palette = palette.clone();
+            }
+        }
         for index in 0..self.windows.len() {
             let from = &mut self.windows[index];
             let arrivals = std::mem::take(&mut from.arrivals);

@@ -17,7 +17,7 @@ Anything the GUI can do, the CLI can do, by construction.
 cover steps 1 and 4 of the loop below. Their real output for this repository's
 own documents is kept under `crates/diagrand-cli/tests/snapshots/`, which is
 the best place to see what the tool prints today. `--json` for the other
-commands and selectors are still to come.
+commands is still to come.
 
 `check`, `relations` and `sketch` are built: step 3 of the loop, and two
 cheaper ways than a picture of seeing where things are. See
@@ -38,7 +38,7 @@ moved 1 object by (40,0); 3 lines and 2 labels followed
 wrote flow.graffle
 ```
 
-- Objects are named `#ID` or `@name`, several at once or joined with commas. Selectors are still to come.
+- Objects are named `#ID` or `@name`, or chosen by a selector ("Addressing objects", below), several at once or joined with commas.
 - `move` takes `--by DX,DY` or `--to X,Y` (the top left corner of the box around the objects); `resize` takes `--width`, `--height` and `--centered`.
 - Every editing command takes `--canvas`, `-o OUT` and `--dry-run`. The document is written in place, atomically, unless `-o` names another file; nothing is written if nothing changed or anything was refused. A package cannot be written yet: with `-o` it is written as a zipped document.
 - `set` takes any number of `name=value` pairs, on any number of objects, in any order: `diagrand set FILE '#3' fill.color=#DAE8FC stroke.width=2 text="Done"`. The properties come from one table in the engine (`properties.rs`): 38 so far, covering name, lock, position and size, rotation, shape, fill, stroke, line type and arrowheads, shadow, text and its font, size, colour, alignment and padding, and a label's place on its line. A matter of style set on a group is set on everything in it. Text is replaced whole, in the style of its first character; rich text is to come.
@@ -113,11 +113,21 @@ catch most problems before an image is needed.
 | `shape`, `line`, `group`, `table`, `image` | objects of that kind |
 | `shape:Diamond` | shapes of a given shape type |
 | `[text~="error"]`, `[fill=#F8CECC]`, `[font.size<10]` | property tests |
-| `layer:"Notes"` | objects on a layer |
-| `connected(#3)`, `from(#3)`, `to(#3)` | graph neighbours |
-| `in(#9)` | members of a group or table |
-| `within(100,100,400,300)`, `at(250,180)` | spatial tests |
-| `A, B` and `A B` | union and intersection |
+| `:layer(Notes)` | objects on a layer, by its name or its number from the front |
+| `:connected(#3)`, `:from(#3)`, `:to(#3)` | the lines on an object and what is at their other ends; those leaving; those arriving |
+| `:in(#9)` | members of a group or table |
+| `:within(100,100,400,300)` | what is wholly inside a box |
+| `A,B` or `A B` | both |
+| `shape:Diamond[fill.color=#FFF2CC]:layer(2)` | each part narrows the last |
+
+Selectors are built (`crates/diagrand-cli/src/select.rs`; `diagrand selectors` prints the table), and differ from the first sketch of them in four ways, each for a reason:
+
+- **Narrowing is by writing one part after another, as in CSS, not by a space.** Several words on a command line had always meant "all of these" (`@a @b @c`), and could not also mean "only what is in each".
+- **So what took a bare word takes a colon**: `:layer(Notes)`, `:in(#9)`, which can follow a kind or a test. A narrowing may still be written bare at the front (`in(#9)`).
+- **The labels of lines are matched only by `label`.** A label goes where its line goes and `move` refuses one; `all` with the labels in it would be refused by most commands.
+- **A property counts only where it shows**, as in `styles`: `[fill.color=#FFFFFF]` passes over a shape with no fill, whatever colour the file keeps for one.
+
+A selector that matches nothing is an error, so that a command never does nothing and seems to have worked. `describe FILE SELECTOR…` lists what selectors match, on one canvas, and changes nothing. There is no `at(X,Y)`: `diagrand at` does that. What is in the brackets of `:in`, `:connected`, `:from` and `:to` may itself be a selector.
 
 ## Commands
 
@@ -126,7 +136,7 @@ catch most problems before an image is needed.
 | Command | Purpose |
 |---|---|
 | `info FILE` | One screen: format, version, canvases, object counts, fonts, images, warning count. |
-| `describe FILE [SELECTOR]` | The main listing: canvases, layers and objects with geometry, style and text. |
+| `describe FILE [SELECTOR]` | The main listing: canvases, layers and objects with geometry, style and text. *Built; with selectors, a flat list of what they match.* |
 | `show FILE OBJECT` | Everything about one object, including computed values: resolved style, absolute outline, laid-out text lines, magnet positions. *Built, but for the outline and the laid-out text.* |
 | `graph FILE` | The diagram as a graph: nodes, edges, components, roots, leaves, cycles. Formats: text, `--dot`, `--mermaid`, `--json`. |
 | `outline FILE` | The hierarchy as an indented tree, as in OmniGraffle's Outline tab. |
@@ -311,10 +321,13 @@ check: 1 new warning
 wrote flow.graffle
 ```
 
-Not built: checks of text size and contrast, uneven gaps, an odd size among
-like shapes, page breaks, hidden or locked layers, one-off styles, missing
-image files; and a `check:` line in `describe`, which would make that listing
-depend on the machine's fonts.
+To build, four more (the owner's choice, 2 December 2026): uneven gaps in a
+row or column, one odd size among like shapes, text too small to read, and
+text too like the fill behind it. Given up or done another way: a one-off
+style is what `styles` shows; a missing image is reported when the document
+is read (`info`, `describe`); page breaks wait for printing; what is on a
+hidden or locked layer is said by `describe`. A `check:` line in `describe`
+is not wanted: it would make that listing depend on the machine's fonts.
 
 `relations` is built as below, for objects named by `#ID` or `@name`. It
 gives what is above, below, left and right (the three nearest each way, or
@@ -420,16 +433,28 @@ wrapper, because commands and results are already typed and serialisable.
 
 - **A Claude Code skill** (`skills/diagrand/SKILL.md`) ships with the tool. It teaches the describe → edit → check → render loop, how objects are named and the common recipes. *Written.* A test runs every command in it, in order, and holds that it mentions every command the tool has, so it cannot fall behind the tool. To use it, copy the folder to `~/.claude/skills/`.
 - **`diagrand help agent`** prints the same guidance for any agent without the skill.
-- **An evaluation suite** drives the design: a set of tasks ("draw this flow", "fix the overlaps in this file", "add a step between A and B") that Claude attempts using only the CLI, scored by `check`, by graph comparison and by image comparison. A change to the CLI is judged by whether the scores improve.
+- **An evaluation suite** drives the design ("The evaluation suite", below): a set of tasks ("draw this flow", "fix the overlaps in this file", "add a step between A and B") that Claude attempts using only the CLI, scored by `check`, by graph comparison and by image comparison. A change to the CLI is judged by whether the scores improve.
+
+## The evaluation suite
+
+Not built; next after the window has been seen on Linux
+([17-roadmap.md](17-roadmap.md), "What to do next"). It is to start small.
+
+- **A task** is a folder: the words given to Claude, a document to start from if the task has one, and what must be true of the result.
+- **What must be true is asked of the tool itself**, so the scorer needs no judgment: `check` finds no warnings; `graph` has the nodes and edges wanted, told by their text and not by their IDs; a selector matches so many objects (`describe FILE 'shape[fill.color=#F8CECC]'`); `diff` against the starting document shows nothing changed but what was asked.
+- **About ten to begin with**, from the three kinds the tool is for. Making: a flow of five steps with a branch; an organisation chart; a diagram on two canvases; one with a layer of notes. Changing: add a step between two others; restyle every shape of one kind; rename and reconnect; move a group without breaking its lines. Mending: a document with overlaps, loose ends and nearly-aligned shapes to put right, and one with a single odd style to find.
+- **Claude has the command line and the skill, and nothing else**: no pictures unless it renders them, no reading the file but through the tool.
+- **A run spends usage**, so the suite is run when the owner says and not by CI. What is recorded of a run is the share of tasks passed and, for each that failed, what the tool said last: a failure is as often the tool's fault as the model's, and is how the tool gets better.
 
 ## Build order
 
 1. `info`, `describe`, `raw`, `graph`: these need only the file format and model.
 2. `render` to PNG: needs shapes, lines and text rendering.
-3. `add`, `connect`, `set`, `apply`, relative placement: needs the command layer.
-4. `check`, `relations`, `sketch`. *Built.*
-5. `build` from DOT, `layout`.
-6. `--live`, then MCP.
+3. `add`, `connect`, `set`, `apply`, relative placement: needs the command layer. *Built*, with the arranging commands, layers, canvases and selectors.
+4. `check`, `relations`, `sketch`. *Built*, and `show`, `styles` and `diff`.
+5. The evaluation suite, small.
+6. `build` from DOT, `layout`.
+7. `--live`, then MCP.
 
 Steps 1 and 2 come before any GUI work. They make the tool useful early and
 give the project its own means of inspecting test documents.

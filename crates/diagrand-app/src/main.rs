@@ -18,6 +18,7 @@ mod editing;
 mod host;
 mod inspector;
 mod menus;
+mod palettes;
 mod replay;
 mod rows;
 mod ruler;
@@ -57,9 +58,11 @@ use xilem::winit::error::EventLoopError;
 use xilem::{AppState, EventLoop, WidgetView, WindowId, WindowView, Xilem, window};
 
 use crate::canvas::{LINE, Report, ViewCommand, ZOOM_STEP, diagram};
-#[cfg(test)]
 use crate::inspector::rgba;
+#[cfg(test)]
+use crate::inspector::used_besides;
 use crate::inspector::{colours_of, inspector};
+use crate::rows::SQUARES_ACROSS;
 use crate::rows::{
     choice, command_button, group, named, panel, row, sharing, squares, typed_field,
 };
@@ -82,13 +85,6 @@ const SIDEBAR_WIDTH: f64 = 220.0;
 /// How wide the inspector is, and each of its squares of colour.
 const INSPECTOR_WIDTH: f64 = 290.0;
 const SWATCH: f64 = 20.0;
-
-/// The colours the inspector offers: white, greys and black, and a few of
-/// the colours diagrams are drawn in.
-const SWATCHES: [&str; 9] = [
-    "#FFFFFF", "#D9D9D9", "#000000", "#F4CCCC", "#FCE5CD", "#FFF2CC", "#D9EAD3", "#CFE2F3",
-    "#D9D2E9",
-];
 
 /// How many steps Shift makes of one, when moving the picture with the keys.
 const LONG_STEP: f64 = 4.0;
@@ -217,6 +213,25 @@ enum Command {
     /// Give a property of what is selected a value, by the name the
     /// engine's table of properties has for it.
     Set(&'static str, Setting),
+    /// Do something with the palettes colours are picked from.
+    Palette(PaletteDo),
+}
+
+/// What can be done with the palettes, which are the program's and not a
+/// window's: every window picks from the same one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PaletteDo {
+    /// Take one into use, by its place among them.
+    Choose(usize),
+    /// Add the colour a property of what is selected has to the palette in
+    /// use, or take it out if it is there.
+    Keep(&'static str),
+    /// Load one from a file, which is asked for.
+    Load,
+    /// Save the one in use under another name, which is asked for.
+    SaveAs,
+    /// Put the one in use back as it came with the program.
+    Restore,
 }
 
 /// What can be done to a layer from the sidebar.
@@ -390,6 +405,8 @@ struct Win {
     keys: Keys,
     /// The property whose colour picker is open in the inspector.
     picking: Option<&'static str>,
+    /// The palettes, as the program has them now (`App::palettes`).
+    palette: Arc<palettes::Shown>,
     /// The tool in hand, and the outline of the shapes the shape tool
     /// draws.
     tool: Mode,
@@ -462,6 +479,9 @@ struct App {
     /// pastes from it. It is the program's own, and not the system's:
     /// nothing is shared with other programs.
     clipboard: Option<Arc<Clip>>,
+    /// The palettes colours are picked from, and which is in use: the
+    /// same for every window, and kept from one run to the next.
+    palettes: palettes::Palettes,
     /// How many times it has been pasted, which is how many steps aside
     /// the next pasting is put so as not to lie on the last. What was cut
     /// is first put back where it was; what was copied, one step aside.
@@ -479,6 +499,11 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let mut app = App::new(MenuStyle::here());
+    // The user's own palettes, which only the program as a person runs it
+    // reads or writes: `App::new` has none, so that no test does.
+    if let Some(folder) = palettes::user_folder() {
+        app.palettes = palettes::Palettes::at(folder);
+    }
     if let Some(path) = path {
         // A document named on the command line that cannot be opened is an
         // error there, not a window saying so. There is no window yet to

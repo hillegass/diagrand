@@ -163,5 +163,5 @@ component so that it can be done later.
 1. Pin one commit of `xilem` in the workspace `Cargo.toml`.
 2. Confine toolkit types to `diagrand-ui-kit` and `diagrand-app`.
 3. Rebase at upstream milestones, starting with the winit 0.31 switch. At each, see whether the two faults `host.rs` works around are mended, and keep it in step with `masonry_winit`'s own loop, which it copies.
-4. Offer general-purpose widgets upstream. Menus and dialogs already have open tracking issues there.
+4. Offer general-purpose widgets upstream. Menus and dialogs already have open tracking issues there. What we have to tell the toolkit's authors, faults and suggestions alike, is kept in [21-suggestions-for-linebender.md](21-suggestions-for-linebender.md).
 5. If the toolkit stalls, the fallback is to keep Masonry and drop the reactive layer, or to move the shell to another toolkit that renders with Vello. Because the core is headless and the canvas draws from a display list, either move replaces the shell and not the product.

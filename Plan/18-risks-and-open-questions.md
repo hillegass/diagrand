@@ -2,7 +2,7 @@
 
 ## Decisions made
 
-Decided on 2026-11-30.
+Decided on 2026-11-30, but for the last five rows, which are later and dated.
 
 | Decision | Consequences in the plan |
 |---|---|
@@ -13,6 +13,11 @@ Decided on 2026-11-30.
 | **Diagrand may be better than OmniGraffle** where the two could differ | See "Where Diagrand may differ" below. |
 | **Text layout need not match OmniGraffle's exactly** | Line breaks and glyph positions may differ; see risk 2. Tests compare text by content and style, not by position. |
 | **The repository stays private** | Research notes that describe OmniGraffle's files and behaviour can live in the repository. Widgets intended for upstream would be published separately, by a deliberate step. If the repository is ever opened, the notes under `research/` are reviewed first. |
+| **The name is Diagrand** (1 December 2026) | It was diagrat. The interface uses none of Omni's names, icons or artwork; feature names such as "stencil" and "magnet" are ordinary words. |
+| **Pictures need to be close to OmniGraffle's, not identical** (1 December 2026) | The kind of thing, its place and its size are got right; the last pixel is not chased. Fidelity scores are floors, not targets. |
+| **Development moves to Linux** (2 December 2026) | Enough is known of OmniGraffle that the work need not sit beside it. The Mac is kept for the oracle, and questions for it are asked in batches ([17-roadmap.md](17-roadmap.md), "What to do next"; [15-platforms.md](15-platforms.md), "Moving to Linux"). |
+| **The application itself is not inspected** (2 December 2026) | No class dumps, no strings from its binaries. What is known of OmniGraffle comes from the files it writes, its manual, and what it does with a document when a person opens and saves it. |
+| **Graphviz is left out for now** (2 December 2026) | Diagrand's own layout engine is built first, and has to exist anyway, since Graphviz could never be required. Whether to run Graphviz's programs where they are installed is looked at again once ours can be judged on real diagrams ([12-automatic-layout.md](12-automatic-layout.md)). So for now Diagrand starts no other program at all. Reading and writing DOT files is another matter and stays: it is a text format and needs nothing of Graphviz's. |
 
 ### Licence
 
@@ -47,23 +52,16 @@ Improvements the plan already contains or now allows:
 
 ## Decisions still open
 
-These are choices the plan has assumed an answer to. Each can be changed
-cheaply now and expensively later.
+None. The two that were open were settled by the owner on 2 December 2026,
+and are in the table above.
 
-| # | Question | The plan assumes | Why it matters |
-|---|---|---|---|
-| 1 | How far to go in inspecting the application itself (class dumps, strings in the binaries)? | Strings in resources and the scripting dictionary only | OmniGraffle's licence terms have not been read. Files it writes, its manual and its documented scripting interface are the safe sources. |
-| 2 | Is "diagrand" the product name? | Yes | The interface must not use Omni's names, icons or artwork. Feature names such as "stencil" and "magnet" are ordinary words. |
-| 3 | Is Graphviz acceptable as an optional run-time dependency? | Yes, optional | It gives good automatic layout early. The built-in engines remain the default. |
-
-One loose end from the decisions above: the research note on the file format
+One loose end remains: the research note on the file format
 ([research/file-format.md](research/file-format.md)) records some figures read
 from OmniGraffle's shape data file. These are the default text rectangle of
 each built-in shape, the dimensions of each arrowhead, and one arrowhead's
 three-point outline. No other outline was copied. They stay for now, since the
-repository is private, and are the first thing to review if that changes.
-
-I am not a lawyer; question 1 and that loose end deserve a real opinion.
+repository is private, and are the first thing to review if that changes. I
+am not a lawyer, and that deserves a real opinion before then.
 
 ## Risks
 
@@ -77,6 +75,7 @@ Ordered by how much they could change the plan.
 | **Effect** | A large share of the GUI effort is building general-purpose widgets, and each rebase can break them. |
 | **Response** | Keep everything except the shell headless. Draw from our own display list. Put the widgets in `diagrand-ui-kit`. Pin and rebase deliberately. Run the canvas and shell spikes first ([17-roadmap.md](17-roadmap.md)). |
 | **Fallback** | Drop the reactive layer and use Masonry directly, or move the shell to another Vello-based toolkit. The headless core, the display list and the tools survive either move. |
+| **What has happened** | The widgets it lacked were built as budgeted, in a crate fit to be offered upstream. Beyond that, three faults of the toolkit's own had to be worked round, and the event loop is now ours, copied from `masonry_winit` with the three mended ([08-gui-shell-xilem.md](08-gui-shell-xilem.md)). So moving the pin has a cost the plan did not foresee: `host.rs` must be brought into step by hand, and each workaround looked at again. All three were found on the Mac; Linux will have its own. |
 
 ### 2. Text layout differs from OmniGraffle's (accepted)
 
@@ -145,8 +144,8 @@ Collected from the research notes; each names how it will be answered.
 | Which keys does OmniGraffle require in a document? | **Answered in part.** Very few: see [research/reverse-oracle.md](research/reverse-oracle.md). The smallest document it will open is still unknown. |
 | Does it recompute `LogicalPath` and connected end points on load? | **Answered: yes, both.** |
 | Does an unknown key survive a pass through OmniGraffle? | Put one in a document and re-save it |
-| The orthogonal routing rules | Corpus paths, then oracle cases |
-| The spline used for curved lines | Corpus paths |
+| The orthogonal routing rules | **Answered for the current build**: a probe it routed, all 69 lines of which ours match ([07-lines-and-connections.md](07-lines-and-connections.md)). Older builds differ and are not chased. |
+| The spline used for curved lines | **Answered**: handles of 0.283305 of the span between neighbours, from the corpus paths. |
 | Defaults for shadows, text padding, fill and stroke colour | **Answered**, by re-saving a document that states candidates and seeing which OmniGraffle drops ([research/reverse-oracle.md](research/reverse-oracle.md)) |
 | Dash pattern numbering, cap and join codes | One document with every option, compared by picture |
 | Encoding of subgraphs, shared layers, artboards, tables, hops, actions, text on a path | One small document each |

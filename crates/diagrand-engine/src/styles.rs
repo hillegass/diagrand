@@ -49,6 +49,25 @@ impl Sort {
     }
 }
 
+/// Whether a property of a graphic shows in how it is drawn: not the
+/// colour of a fill there is none of, nor the width of a stroke there is
+/// none of, nor the blur of a shadow that is not cast, nor the font of no
+/// words. A property the graphic does not have at all shows nothing.
+pub fn shows(graphic: &Graphic, name: &str) -> bool {
+    let read = |name: &str| properties::find(name).and_then(|property| property.read(graphic));
+    if read(name).is_none() {
+        return false;
+    }
+    let off = |switch: &str, off: &str| read(switch).as_deref() == Some(off);
+    match name.split_once('.') {
+        Some(("fill", _)) => !off("fill", "none"),
+        Some(("stroke", _)) => !off("stroke", "none"),
+        Some(("shadow", _)) => !off("shadow", "no"),
+        _ if matches!(name, "font" | "font.size" | "text.color") => !off("text", ""),
+        _ => true,
+    }
+}
+
 /// How one graphic is drawn, and which sort it is. `None` for what has no
 /// style of its own: a group, a table, something unknown.
 fn style_of(graphic: &Graphic) -> Option<(usize, Vec<(&'static str, String)>)> {

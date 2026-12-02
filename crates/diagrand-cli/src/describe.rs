@@ -344,6 +344,82 @@ impl Listing<'_> {
     }
 }
 
+/// `describe FILE OBJECTS`: the objects named or selected, of one canvas,
+/// each on a line, back to front.
+pub(crate) fn run_only(
+    path: &Path,
+    objects: &[String],
+    canvas: Option<&str>,
+    all: bool,
+    text_limit: usize,
+    out: &mut String,
+) -> Result<(), Failure> {
+    let (_, loaded) = open_document(path)?;
+    let index = choose_canvas(&loaded.document, canvas)?;
+    let canvas = &loaded.document.canvases[index];
+    let chosen = crate::edit::resolve(canvas, objects)?;
+    writeln!(
+        out,
+        "{} — {}",
+        display_name(path),
+        crate::canvas_heading(index, canvas)
+    )?;
+    writeln!(
+        out,
+        "{}, back to front",
+        count(chosen.len(), "object", "objects")
+    )?;
+    let mut listing = Listing {
+        out,
+        text_limit,
+        budget: if all { usize::MAX } else { OBJECT_LIMIT },
+        omitted: 0,
+        shortened: false,
+    };
+    // In the order they are drawn, whatever order they were named in.
+    let mut failed = Ok(());
+    canvas.walk(|graphic, _| {
+        if !chosen.contains(&graphic.id) || failed.is_err() {
+            return;
+        }
+        if listing.budget == 0 {
+            listing.omitted += 1;
+            return;
+        }
+        listing.budget -= 1;
+        // Each by itself: what is inside a group is listed only if it was
+        // chosen too.
+        let mut line = String::new();
+        let mut one = Listing {
+            out: &mut line,
+            text_limit,
+            budget: 1,
+            omitted: 0,
+            shortened: false,
+        };
+        failed = one.graphic(graphic, 0);
+        listing.shortened |= one.shortened;
+        let first = line.lines().next().unwrap_or_default();
+        failed = failed.and_then(|()| writeln!(listing.out, "  {first}"));
+    });
+    failed?;
+    let (omitted, shortened) = (listing.omitted, listing.shortened);
+    if omitted > 0 {
+        writeln!(
+            out,
+            "  … {} not listed: add --all to list every one",
+            count(omitted, "more object", "more objects")
+        )?;
+    }
+    if shortened {
+        writeln!(
+            out,
+            "long text was shortened: add --text-limit 0 to show it all"
+        )?;
+    }
+    Ok(())
+}
+
 /// The line a listing gives a graphic, without what is inside it: its
 /// reference, kind, place, style and text.
 pub(crate) fn one_line(graphic: &Graphic) -> String {

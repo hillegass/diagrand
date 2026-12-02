@@ -28,6 +28,7 @@ impl Win {
             can_paste: false,
             keys: Keys::Commands,
             picking: None,
+            palette: palettes::Palettes::standard().shown(),
             tool: Mode::Select,
             shape: SHAPES[0].1,
             made: false,
@@ -433,7 +434,8 @@ impl Win {
     pub(crate) fn run(&mut self, command: Command) {
         match command {
             // The program's affair, not a window's (`App::run`).
-            Command::Quit | Command::Cut | Command::Copy | Command::Paste => {}
+            Command::Quit | Command::Cut | Command::Copy | Command::Paste | Command::Palette(_) => {
+            }
             Command::Select => self.tool = Mode::Select,
             Command::DrawShape(shape) => {
                 self.tool = Mode::Shape;
@@ -660,8 +662,11 @@ impl Win {
                     self.send(request);
                 }
             }
-            // A dialog for opening or exporting that was dismissed.
-            Reply::Chosen(_, None) => {}
+            // A dialog for opening or exporting that was dismissed; and
+            // a file for a palette, which the program hears of and not
+            // the window (`App::heard`).
+            Reply::Chosen(_, None)
+            | Reply::Chosen(Purpose::LoadPalette | Purpose::SavePalette, _) => {}
             Reply::Chosen(Purpose::Open, Some(path)) => {
                 self.busy = Some("opening");
                 self.send(Request::Open(path));
