@@ -30,6 +30,8 @@ impl App {
             system_commands: Vec::new(),
             quitting: false,
             ended: host::Ended::default(),
+            resizes: host::Resizes::default(),
+            last_keyed: None,
             clipboard: None,
             pastes: 0,
             #[cfg(target_os = "macos")]
@@ -125,6 +127,25 @@ impl App {
                     win.run(command);
                 }
             }
+        }
+    }
+
+    /// Runs a command that came from a key the window caught, or from the
+    /// system's menu bar. A key with no Command in it is the window's to
+    /// run, since the system does not run such a key from its menus; but
+    /// the menus show the key, and should the system one day run it as
+    /// well, the same press would arrive here by both roads. So a command
+    /// that comes by one road just after coming by the other is the same
+    /// press, and is run once.
+    pub(crate) fn keyed(&mut self, from_menu_bar: bool, id: WindowId, command: Command) {
+        const SAME_PRESS: std::time::Duration = std::time::Duration::from_millis(100);
+        let now = std::time::Instant::now();
+        let again = self.last_keyed.is_some_and(|(was, by_menu_bar, at)| {
+            was == command && by_menu_bar != from_menu_bar && now.duration_since(at) < SAME_PRESS
+        });
+        self.last_keyed = Some((command, from_menu_bar, now));
+        if !again {
+            self.run(id, command);
         }
     }
 

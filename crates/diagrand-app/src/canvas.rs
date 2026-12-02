@@ -215,6 +215,9 @@ pub struct DiagramWidget {
     /// Nothing else moves the view: not the window changing size, not the
     /// drawing growing or shrinking as it is edited.
     to_fit: bool,
+    /// Until when the picture is fitted again whenever the widget changes
+    /// size: the window has been asked to change size and has not yet.
+    refit_until: Option<std::time::Instant>,
     /// While dragging: where the pointer went down, and the origin then.
     drag: Option<(Point, Point)>,
     /// What the rulers measure in, if they are showing.
@@ -250,6 +253,7 @@ impl DiagramWidget {
             origin: Point::ZERO,
             size: Size::ZERO,
             to_fit: true,
+            refit_until: None,
             drag: None,
             rulers: None,
             numbers: HashMap::new(),
@@ -270,6 +274,19 @@ impl DiagramWidget {
         self.canvas = Some(canvas);
         self.tool.set_selection(selection);
         self
+    }
+
+    /// Has the picture fitted again whenever the widget changes size,
+    /// until a time: while the window is coming to a size it was asked for.
+    pub fn with_refit_until(mut self, until: Option<std::time::Instant>) -> Self {
+        self.refit_until = until;
+        self
+    }
+
+    /// As [`with_refit_until`](Self::with_refit_until), for a widget that is
+    /// there already.
+    pub fn set_refit_until(this: &mut WidgetMut<'_, Self>, until: Option<std::time::Instant>) {
+        this.widget.refit_until = until;
     }
 
     /// Puts a tool in hand.
@@ -753,7 +770,15 @@ impl Widget for DiagramWidget {
                 let held = canvas.is_some_and(|canvas| {
                     let point = self.view().inverse() * at;
                     let reach = REACH / self.zoom;
-                    let extend = state.modifiers.shift();
+                    // Shift adds to what is selected, and so does the key
+                    // that runs commands: Command on a Mac, Control
+                    // elsewhere.
+                    let command = if cfg!(target_os = "macos") {
+                        state.modifiers.meta()
+                    } else {
+                        state.modifiers.ctrl()
+                    };
+                    let extend = state.modifiers.shift() || command;
                     let down = self.tool.down(&canvas, point, reach, extend, state.count);
                     let (selected, asked, written) = match down {
                         Down::Held { selected } => (selected, None, None),
@@ -919,7 +944,10 @@ impl Widget for DiagramWidget {
     fn layout(&mut self, ctx: &mut LayoutCtx<'_>, _props: &PropertiesRef<'_>, size: Size) {
         if self.size != size {
             self.size = size;
-            if self.to_fit {
+            let settling = self
+                .refit_until
+                .is_some_and(|until| std::time::Instant::now() < until);
+            if self.to_fit || settling {
                 self.fit();
                 ctx.submit_action::<CanvasAction>(CanvasAction::Zoom(self.zoom));
             }
@@ -990,6 +1018,12 @@ impl Widget for DiagramWidget {
                 let on_screen = view.transform_rect_bbox(Rect::from(*place));
                 painter.stroke(on_screen, &Stroke::new(1.5), accent).draw();
             }
+            // The box that holds several things selected, thinner than
+            // the boxes of the things themselves.
+            if let Some(frame) = &overlay.frame {
+                let on_screen = view.transform_rect_bbox(Rect::from(*frame));
+                painter.stroke(on_screen, &Stroke::new(0.75), accent).draw();
+            }
             for line in &overlay.lines {
                 painter
                     .stroke(view * line.clone(), &Stroke::new(LINE_GLOW), accent)
@@ -1056,6 +1090,7 @@ where
         page: 0,
         editing: None,
         mode: Mode::Select,
+        refit_until: None,
         on_gesture: None,
         on_zoom,
         phantom: PhantomData,
@@ -1075,6 +1110,8 @@ pub struct Diagram<State, Action, F> {
     page: usize,
     /// The tool in hand.
     mode: Mode,
+    /// Until when the picture is fitted to every size the widget comes to.
+    refit_until: Option<std::time::Instant>,
     /// The canvas the picture is of and what is selected on it, if what is
     /// on it may be chosen and moved.
     editing: Option<(Arc<Canvas>, Vec<i64>)>,
@@ -1087,6 +1124,13 @@ impl<State, Action, F> Diagram<State, Action, F> {
     /// Shows rulers along the top and the left, measuring in a unit.
     pub fn rulers(mut self, rulers: Option<RulerScale>) -> Self {
         self.rulers = rulers;
+        self
+    }
+
+    /// Has the picture fitted to every size the widget comes to, until a
+    /// time.
+    pub fn refit_until(mut self, until: Option<std::time::Instant>) -> Self {
+        self.refit_until = until;
         self
     }
 
@@ -1133,7 +1177,8 @@ where
             ctx.with_action_widget(|ctx| {
                 let mut widget = DiagramWidget::new(self.list.clone())
                     .with_rulers(self.rulers)
-                    .with_mode(self.mode);
+                    .with_mode(self.mode)
+                    .with_refit_until(self.refit_until);
                 if let Some((canvas, selection)) = &self.editing {
                     widget = widget.with_editing(canvas.clone(), selection.clone());
                 }
@@ -1156,6 +1201,9 @@ where
         }
         if prev.mode != self.mode {
             DiagramWidget::set_mode(&mut element, self.mode);
+        }
+        if prev.refit_until != self.refit_until {
+            DiagramWidget::set_refit_until(&mut element, self.refit_until);
         }
         if !Arc::ptr_eq(&prev.list, &self.list) {
             DiagramWidget::set_picture(&mut element, self.list.clone(), prev.page != self.page);
@@ -1514,6 +1562,82 @@ mod tests {
         }));
     }
 
+    /// Presses the pointer at a place with keys held, and lets it go.
+    fn click_holding(
+        harness: &mut TestHarness<DiagramWidget>,
+        at: Point,
+        modifiers: xilem::masonry::core::keyboard::Modifiers,
+    ) {
+        use xilem::masonry::core::{PointerInfo, PointerState, PointerType};
+        harness.mouse_move(at);
+        let state = PointerState {
+            position: (at.x, at.y).into(),
+            count: 1,
+            modifiers,
+            ..PointerState::default()
+        };
+        let pointer = PointerInfo {
+            pointer_id: None,
+            persistent_device_id: None,
+            pointer_type: PointerType::Mouse,
+        };
+        for down in [true, false] {
+            let event = PointerButtonEvent {
+                pointer,
+                button: Some(PointerButton::Primary),
+                state: state.clone(),
+            };
+            harness.process_pointer_event(if down {
+                PointerEvent::Down(event)
+            } else {
+                PointerEvent::Up(event)
+            });
+        }
+    }
+
+    #[test]
+    fn the_command_key_adds_to_what_is_selected_as_shift_does() {
+        use xilem::masonry::core::keyboard::Modifiers;
+
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        gestures(&mut harness);
+        // Command on a Mac, Control elsewhere.
+        let command = if cfg!(target_os = "macos") {
+            Modifiers::META
+        } else {
+            Modifiers::CONTROL
+        };
+        let (on_start, on_check) = (view * START_AT, view * Point::new(140.0, 220.0));
+        // The circle #1 is selected; the diamond #2, pressed with the key
+        // held, is selected with it.
+        click_holding(&mut harness, on_start, Modifiers::default());
+        click_holding(&mut harness, on_check, command);
+        assert_eq!(
+            gestures(&mut harness),
+            [Gesture::Select(vec![1]), Gesture::Select(vec![1, 2])]
+        );
+        // Pressed again with the key, it is taken out again; and Shift
+        // does the same as the key.
+        click_holding(&mut harness, on_check, command);
+        assert_eq!(gestures(&mut harness), [Gesture::Select(vec![1])]);
+        click_holding(&mut harness, on_check, Modifiers::SHIFT);
+        assert_eq!(gestures(&mut harness), [Gesture::Select(vec![1, 2])]);
+        // With no key, the one pressed is selected alone.
+        click_holding(&mut harness, on_check, Modifiers::default());
+        // (It was selected already, among others: nothing is said until
+        // something changes, and here nothing does.)
+        click_holding(
+            &mut harness,
+            view * Point::new(140.0, 360.0),
+            Modifiers::default(),
+        );
+        assert_eq!(
+            gestures(&mut harness).last(),
+            Some(&Gesture::Select(vec![3]))
+        );
+    }
+
     fn typing(harness: &mut TestHarness<DiagramWidget>) -> bool {
         harness.edit_root_widget(|widget| widget.widget.is_typing())
     }
@@ -1844,6 +1968,45 @@ mod tests {
         let (_, view) = view_of(harness);
         let at = view * on_canvas;
         harness.render().get_pixel(at.x as u32, at.y as u32).0
+    }
+
+    #[test]
+    fn while_the_window_settles_the_picture_is_fitted_to_each_size() {
+        use std::time::{Duration, Instant};
+        use xilem::dpi::PhysicalSize;
+        use xilem::masonry::core::WindowEvent;
+
+        let mut harness = harness(400, 400);
+        let resize = |harness: &mut TestHarness<DiagramWidget>, side: u32| {
+            harness.process_window_event(WindowEvent::Resize(PhysicalSize::new(side, side)));
+        };
+        let (small, _) = view_of(&mut harness);
+        // Once fitted, a change of size leaves the view alone...
+        resize(&mut harness, 800);
+        assert_eq!(view_of(&mut harness).0, small);
+        // ...unless the window has just been asked to change size: then
+        // the picture is fitted to the size it comes to.
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_refit_until(
+                &mut widget,
+                Some(Instant::now() + Duration::from_secs(5)),
+            );
+        });
+        resize(&mut harness, 600);
+        let (settled, _) = view_of(&mut harness);
+        assert!(
+            (settled / small - 1.5).abs() < 1e-9,
+            "{settled} from {small}"
+        );
+        // When that moment is over, it is left alone again.
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_refit_until(
+                &mut widget,
+                Some(Instant::now() - Duration::from_secs(1)),
+            );
+        });
+        resize(&mut harness, 900);
+        assert_eq!(view_of(&mut harness).0, settled);
     }
 
     #[test]

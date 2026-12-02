@@ -41,6 +41,11 @@ pub struct Options {
     /// [`Colors::of`]. Without them a colour in a profile the document
     /// carries, such as Display P3, is drawn as if its numbers were sRGB.
     pub colors: Colors,
+    /// The region of the canvas the picture is to show, when that is not
+    /// to be left to the canvas: so that several pictures of parts of one
+    /// canvas, a layer at a time, all show the same region and can be
+    /// compared. See [`canvas_area`].
+    pub area: Option<kurbo::Rect>,
 }
 
 impl Default for Options {
@@ -51,6 +56,7 @@ impl Default for Options {
             text: true,
             grid: false,
             colors: Colors::default(),
+            area: None,
         }
     }
 }
@@ -188,9 +194,19 @@ fn grid_lines(canvas: &Canvas, area: kurbo::Rect) -> Vec<Item> {
     items
 }
 
+/// The region of a canvas that a picture of it drawn with these options
+/// shows.
+pub fn canvas_area(canvas: &Canvas, options: &Options) -> kurbo::Rect {
+    area(canvas, options)
+}
+
 /// The region of a canvas a picture of it shows: the canvas itself when its
-/// size is fixed, and otherwise whatever is on it, with a little room.
+/// size is fixed, and otherwise whatever is on it, with a little room;
+/// unless the options say which region.
 fn area(canvas: &Canvas, options: &Options) -> kurbo::Rect {
+    if let Some(told) = options.area {
+        return told;
+    }
     if let (CanvasSizing::Fixed, Some(size)) = (canvas.sizing, canvas.size)
         && size.width > 0.0
         && size.height > 0.0

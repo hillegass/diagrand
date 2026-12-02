@@ -202,7 +202,9 @@ fn retext(graphic: &mut Graphic, edit: impl FnOnce(&mut String, &mut PlainStyle)
         return false;
     };
     let (mut text, mut style) = text_of(shape);
+    let was = (text.clone(), style.size, style.font.clone());
     edit(&mut text, &mut style);
+    let measures_differently = was != (text.clone(), style.size, style.font.clone());
     shape.text.alignment = match style.alignment {
         ParagraphAlignment::Left => Alignment::Left,
         ParagraphAlignment::Right => Alignment::Right,
@@ -214,6 +216,23 @@ fn retext(graphic: &mut Graphic, edit: impl FnOnce(&mut String, &mut PlainStyle)
     } else {
         Some(write_plain(&text, &style))
     };
+    // Words that stand alone are in a box as big as they are and no
+    // bigger: when the words change, or their size, the box follows, from
+    // its top left corner. Left as it was, larger words would run out of
+    // it on both sides, since they are set in its middle. (A label is left
+    // alone: it is placed by its line, and fitted by whoever draws it.)
+    let follows = shape.text_fit == diagrand_model::TextFit::ResizeBoth
+        && !shape.wraps
+        && shape.label_of.is_none();
+    if follows && measures_differently && !text.is_empty() {
+        let (width, height) = crate::create::text_size(&text, style.size);
+        if (width, height) != (shape.bounds.width, shape.bounds.height) {
+            shape.bounds.width = width;
+            shape.bounds.height = height;
+            // Whatever is attached to it must be aimed again.
+            return true;
+        }
+    }
     false
 }
 

@@ -555,3 +555,81 @@ fn an_end_of_a_line_is_put_on_a_shape_or_let_go() {
         label_before
     );
 }
+
+#[test]
+fn several_graphics_are_stretched_together() {
+    let mut session = session("features/flow.graffle");
+    // The circle #1 at (100,40) 80×80 and #3 at (60,330) 160×60 are held
+    // by the box (60,40) 160×350. Pulled to twice the width and half as
+    // far again down, from the same corner, each is where it was on the
+    // sheet: twice as far across, twice as wide, and half as tall again.
+    let from = Rect::new(60.0, 40.0, 160.0, 350.0);
+    let to = Rect::new(60.0, 40.0, 320.0, 525.0);
+    let report = session
+        .apply(&Command::Stretch {
+            canvas: 0,
+            graphics: vec![1, 3],
+            from,
+            to,
+        })
+        .unwrap();
+    assert_eq!(bounds(&session, 1), Rect::new(140.0, 40.0, 160.0, 120.0));
+    assert_eq!(bounds(&session, 3), Rect::new(60.0, 475.0, 320.0, 90.0));
+    // The diamond between them was not selected, and stays; the lines
+    // that join it to the two follow them.
+    assert_eq!(bounds(&session, 2), Rect::new(80.0, 180.0, 120.0, 80.0));
+    let canvas = &session.document().canvases[0];
+    let down = route(canvas.find(6).unwrap(), canvas).unwrap();
+    let reaches = kurbo::Shape::bounding_box(&down.between);
+    assert!((reaches.y1 - 474.0).abs() < 1.5, "{reaches:?}");
+    assert!(
+        report
+            .changes
+            .iter()
+            .any(|change| change.graphic == Some(1))
+    );
+    // It is one step: undone, both are as they were.
+    assert!(session.undo());
+    assert_eq!(bounds(&session, 1), Rect::new(100.0, 40.0, 80.0, 80.0));
+    assert!(!session.can_undo());
+
+    // A line with ends of its own is stretched by them; and that alone is
+    // a change that can be undone.
+    let report = session
+        .apply(&Command::AddLine {
+            canvas: 0,
+            points: vec![Point::new(500.0, 400.0), Point::new(600.0, 500.0)],
+            name: None,
+        })
+        .unwrap();
+    let line = report.changes[0].graphic.unwrap();
+    session
+        .apply(&Command::Stretch {
+            canvas: 0,
+            graphics: vec![line],
+            from: Rect::new(500.0, 400.0, 100.0, 100.0),
+            to: Rect::new(500.0, 400.0, 200.0, 50.0),
+        })
+        .unwrap();
+    assert_eq!(
+        ends(&session, line),
+        (Point::new(500.0, 400.0), Point::new(700.0, 450.0))
+    );
+    assert!(session.undo());
+    assert_eq!(ends(&session, line).1, Point::new(600.0, 500.0));
+
+    // No size at all is no shape to stretch to, and what is locked or not
+    // there is not stretched.
+    let bad = |graphics, to| Command::Stretch {
+        canvas: 0,
+        graphics,
+        from,
+        to,
+    };
+    assert!(
+        session
+            .apply(&bad(vec![1], Rect::new(0.0, 0.0, 0.0, 10.0)))
+            .is_err()
+    );
+    assert!(session.apply(&bad(vec![99], to)).is_err());
+}

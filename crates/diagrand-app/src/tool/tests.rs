@@ -430,13 +430,80 @@ fn a_handle_resizes_the_one_shape_selected() {
             bounds: Rect::new(219.0, 330.0, 1.0, 60.0)
         })
     );
-    // Two shapes together have no handles.
+}
+
+#[test]
+fn several_shapes_have_handles_on_the_box_that_holds_them_all() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // The circle #1 at (100,40) 80×80 and the diamond #2 at (80,180)
+    // 120×80: the box that holds both is (80,40) 120×220.
     tool.down(canvas, ON_START, 4.0, false, 1);
     tool.up();
+    // One shape has its own box for handles, and no other is drawn.
+    assert_eq!(tool.overlay(canvas).frame, None);
     tool.down(canvas, ON_CHECK, 4.0, true, 1);
     tool.up();
-    assert_eq!(tool.overlay(canvas).handles, None);
-    assert_eq!(tool.overlay(canvas).boxes.len(), 2);
+    let around = Rect::new(80.0, 40.0, 120.0, 220.0);
+    let overlay = tool.overlay(canvas);
+    assert_eq!(overlay.handles, Some(around));
+    assert_eq!(overlay.frame, Some(around), "the box is drawn");
+    assert_eq!(overlay.boxes.len(), 2, "and each shape's own with it");
+
+    // Its bottom right handle, out where neither shape is, dragged
+    // farther out: both are to be stretched as the box is.
+    let corner = Point::new(200.0, 260.0);
+    assert_eq!(
+        tool.down(canvas, corner, 4.0, false, 1),
+        Down::Held { selected: None }
+    );
+    assert_eq!(tool.selection(), [1, 2], "the selection is as it was");
+    tool.drag(corner + Vec2::new(60.0, 110.0), false);
+    let stretched = |to: Rect| {
+        Some(Gesture::Stretch {
+            graphics: vec![1, 2],
+            from: around,
+            to,
+        })
+    };
+    assert_eq!(
+        tool.trying(),
+        stretched(Rect::new(80.0, 40.0, 180.0, 330.0))
+    );
+    // With the key held, a corner keeps the box the shape it was.
+    tool.drag(corner + Vec2::new(60.0, 0.0), true);
+    assert_eq!(tool.up(), stretched(Rect::new(80.0, 40.0, 180.0, 330.0)));
+    // A handle in the middle of a side moves that side alone.
+    let left = Point::new(80.0, 150.0);
+    tool.down(canvas, left, 4.0, false, 1);
+    tool.drag(left + Vec2::new(-40.0, 25.0), false);
+    assert_eq!(tool.up(), stretched(Rect::new(40.0, 40.0, 160.0, 220.0)));
+
+    // A line among them is stretched with them, and a label is not
+    // counted: it goes where its line goes. #6 runs down from the
+    // diamond to #3, and #9 is its label.
+    // (The line is pointed at clear of its label, which lies over it.)
+    tool.down(canvas, Point::new(140.0, 268.0), 4.0, true, 1);
+    tool.up();
+    let on_label = route(canvas.find(6).unwrap(), canvas)
+        .unwrap()
+        .label_center(0.5, 0.0)
+        .unwrap();
+    tool.down(canvas, on_label, 2.0, true, 1);
+    tool.up();
+    assert_eq!(tool.selection(), [1, 2, 6, 9]);
+    let overlay = tool.overlay(canvas);
+    let all = overlay.handles.unwrap();
+    assert_eq!((all.x, all.y, all.width), (80.0, 40.0, 120.0));
+    assert!(all.max_y() > 260.0, "the line reaches below the diamond");
+    let corner = Point::new(all.max_x(), all.max_y());
+    tool.down(canvas, corner, 4.0, false, 1);
+    tool.drag(corner + Vec2::new(30.0, 30.0), false);
+    assert!(matches!(
+        tool.up(),
+        Some(Gesture::Stretch { graphics, .. }) if graphics == [1, 2, 6]
+    ));
 }
 
 #[test]

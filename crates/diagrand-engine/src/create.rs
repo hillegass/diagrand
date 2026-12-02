@@ -118,7 +118,7 @@ fn label_size(text: &str) -> (f64, f64) {
 /// The room matters: OmniGraffle sets the text of a label inside its
 /// padding, and a label only as tall as its words had them drawn five
 /// points low (`corpus/probes/scratch2.graffle`).
-fn text_size(text: &str, size: f64) -> (f64, f64) {
+pub(crate) fn text_size(text: &str, size: f64) -> (f64, f64) {
     let longest = text
         .lines()
         .map(|line| line.chars().count())

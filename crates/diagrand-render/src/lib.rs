@@ -17,7 +17,7 @@ mod raster;
 mod svg;
 mod text;
 
-pub use build::{Options, build, build_with, dash_pattern};
+pub use build::{Options, build, build_with, canvas_area, dash_pattern};
 pub use color::Colors;
 pub use display::{Brush, DisplayList, Glyph, GlyphRun, Item, Omissions, Rgba, Stop};
 pub use image::{Bitmap, DocumentImages, ImageError, Images, MAX_IMAGE_PIXELS, NoImages};

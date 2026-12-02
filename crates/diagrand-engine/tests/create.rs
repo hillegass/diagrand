@@ -423,3 +423,71 @@ fn a_line_drawn_by_hand_is_attached_where_it_starts_or_ends_on_a_shape() {
         );
     }
 }
+
+#[test]
+fn the_box_of_words_that_stand_alone_follows_the_words() {
+    use diagrand_engine::properties::{self, Value};
+    use diagrand_model::Point;
+
+    let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+    let mut session = Session::new(Document::from_plist(&file.data).unwrap().document);
+    let report = session
+        .apply(&Command::AddText {
+            canvas: 0,
+            at: Point::new(300.0, 400.0),
+            size: None,
+            text: "Title".to_owned(),
+            name: None,
+        })
+        .unwrap();
+    let id = report.changes[0].graphic.unwrap();
+    let bounds = |session: &Session| {
+        session.document().canvases[0]
+            .find(id)
+            .unwrap()
+            .bounds()
+            .unwrap()
+    };
+    let set = |name: &str, value: Value| Command::Set {
+        canvas: 0,
+        graphics: vec![id],
+        property: name.to_owned(),
+        value,
+    };
+    let small = bounds(&session);
+    // Made twice as large, the words have a box twice as large, from the
+    // same top left corner: they do not run out of the old one.
+    session
+        .apply(&set("font.size", Value::Number(32.0)))
+        .unwrap();
+    let large = bounds(&session);
+    assert_eq!((large.x, large.y), (300.0, 400.0));
+    assert!(large.width > small.width * 1.5 && large.height > small.height * 1.5);
+    // More words, a wider box; fewer, a narrower.
+    session
+        .apply(&set("text", Value::Text("A longer title".to_owned())))
+        .unwrap();
+    assert!(bounds(&session).width > large.width * 2.0);
+    // A colour changes nothing about how much room the words need.
+    let before = bounds(&session);
+    let colour = properties::find("text.color")
+        .unwrap()
+        .parse("#CC0000")
+        .unwrap();
+    session.apply(&set("text.color", colour)).unwrap();
+    assert_eq!(bounds(&session), before);
+
+    // The words of a shape with a box of its own leave the box alone.
+    let shape = Command::Set {
+        canvas: 0,
+        graphics: vec![3],
+        property: "font.size".to_owned(),
+        value: Value::Number(30.0),
+    };
+    let was = session.document().canvases[0].find(3).unwrap().bounds();
+    session.apply(&shape).unwrap();
+    assert_eq!(
+        session.document().canvases[0].find(3).unwrap().bounds(),
+        was
+    );
+}

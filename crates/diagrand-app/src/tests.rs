@@ -424,18 +424,26 @@ fn menus_say_what_can_be_done_now() {
         Some((false, None))
     );
 
-    // In the window, every shortcut in the menus is a key; with the
-    // system's menu bar only the keys that are in no menu are.
+    // In the window, every shortcut in the menus is a key. With the
+    // system's menu bar, the keys that are in no menu are, and those of
+    // the menus that have no Command in them, which the system does not
+    // run: Backspace, and the letters that take a tool.
     let menus = bench.front().menus();
     let in_window = bench.front().keys(MenuStyle::InWindow, &menus);
     assert!(in_window.iter().any(|key| key.command == Command::Open));
     let beside_system = bench.front().keys(MenuStyle::System, &menus);
-    assert_eq!(beside_system.len(), 9);
+    assert!(beside_system.iter().all(|key| !key.shortcut.primary));
+    assert!(
+        beside_system.iter().any(|key| {
+            key.command == Command::Delete && key.shortcut.key == KeyName::Backspace
+        })
+    );
     assert!(
         beside_system
             .iter()
-            .all(|key| matches!(key.command, Command::Arrow { .. } | Command::Delete))
+            .any(|key| key.command == Command::DrawLine)
     );
+    assert!(!beside_system.iter().any(|key| key.command == Command::Open));
     // No key is bound twice.
     for (index, key) in in_window.iter().enumerate() {
         assert!(
@@ -2102,4 +2110,234 @@ fn keys_and_buttons_ask_the_view() {
     bench.run(Command::Fit);
     bench.run(Command::Fit);
     assert_eq!(bench.front().command, (before + 4, ViewCommand::Fit));
+}
+
+#[test]
+fn what_is_entered_in_a_field_can_be_undone_at_once() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "field-undo");
+    let width = |bench: &Bench| where_is(bench, 3).width;
+    // Whether a command can be run, and whether it has its key.
+    let entry = |bench: &Bench, wanted: Command| {
+        let menus = bench.front().menus();
+        let entries = menus.iter().flat_map(|menu| &menu.items);
+        entries
+            .filter_map(|item| match item {
+                Item::Entry(entry) if entry.command == wanted => {
+                    Some((entry.enabled, entry.shortcut.is_some()))
+                }
+                _ => None,
+            })
+            .next()
+            .unwrap()
+    };
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    // The width of #3 is typed into its field and entered. The field
+    // still has the keys.
+    bench.front_mut().field_focus("width", true);
+    bench.front_mut().field_entered("width", "200");
+    assert_eq!(width(&bench), 200.0);
+    assert!(bench.front().is_typing());
+    // It can be undone there and then, from the menu or by its key, and
+    // done again.
+    assert_eq!(entry(&bench, Command::Undo), (true, true));
+    bench.run(Command::Undo);
+    assert_eq!(width(&bench), 160.0);
+    assert_eq!(entry(&bench, Command::Redo), (true, true));
+    bench.run(Command::Redo);
+    assert_eq!(width(&bench), 200.0);
+    // The keys that cut, copy, paste and delete are still the field's.
+    for command in [Command::Cut, Command::Copy, Command::Paste, Command::Delete] {
+        assert_eq!(entry(&bench, command), (false, false), "{command:?}");
+    }
+    // Undone with something half typed, that is let go: leaving the field
+    // does not set it after all.
+    bench.front_mut().field_typed("width", "999".to_owned());
+    bench.run(Command::Undo);
+    bench.front_mut().field_focus("width", false);
+    assert_eq!(width(&bench), 160.0);
+
+    // While words are typed over a shape on the canvas it is otherwise:
+    // Undo waits, since the words are not the document's yet.
+    bench.run(Command::Redo);
+    bench.front_mut().pressed(Report::Typing(true));
+    assert_eq!(entry(&bench, Command::Undo), (false, false));
+    bench.front_mut().pressed(Report::Typing(false));
+    assert_eq!(entry(&bench, Command::Undo), (true, true));
+}
+
+#[test]
+fn backspace_deletes_what_is_selected_beside_the_systems_menu_bar() {
+    use xilem::masonry::core::TextEvent;
+    use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
+
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "backspace");
+    // As on a Mac: the menus are the system's, which does not run a key
+    // that has no Command in it.
+    bench.app.menus = MenuStyle::System;
+    let front = bench.app.front;
+    let there = |bench: &Bench, id: i64| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[0].find(id).is_some()
+    };
+    let key = |key: Key| {
+        TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key,
+            ..KeyboardEvent::default()
+        })
+    };
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    // Backspace, pressed in the window, deletes it.
+    assert_eq!(
+        told(&mut bench, front, key(Key::Named(NamedKey::Backspace))),
+        1
+    );
+    assert!(!there(&bench, 3));
+    // A letter takes a tool the same way.
+    assert_eq!(bench.front().tool, Mode::Select);
+    told(&mut bench, front, key(Key::Character("c".into())));
+    assert_eq!(bench.front().tool, Mode::Line);
+
+    // Should the same press come from the menu bar as well, it is one
+    // press: the command is run once. Here that would otherwise delete
+    // twice, and the second time something else.
+    bench.run(Command::Select);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    bench.app.keyed(false, front, Command::Delete);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![2])));
+    bench.app.keyed(true, front, Command::Delete);
+    assert!(!there(&bench, 1) && there(&bench, 2));
+    // The same road twice is two presses.
+    bench.app.keyed(true, front, Command::Delete);
+    assert!(!there(&bench, 2));
+}
+
+#[test]
+fn a_window_is_the_size_that_suits_its_document() {
+    let mut bench = Bench::new();
+    // With no document there is no size to suit.
+    assert_eq!(bench.front().fitting_size(false), None);
+    // The toolkit makes the empty window, at whatever size the system
+    // gives: nothing is asked for.
+    drop(windows(&mut bench.app));
+    assert!(bench.app.resizes.take().is_empty());
+
+    // A document is opened in it: its first canvas is a page of 800 by
+    // 600. The window is asked to be about twice the area the system
+    // gives, and of such a shape that the picture's part of it is the
+    // shape of the page.
+    bench.open("features/flow.graffle");
+    let front = bench.app.front;
+    drop(windows(&mut bench.app));
+    let asked = bench.app.resizes.take();
+    let [(window, (width, height))] = asked[..] else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(window, front);
+    let area = width * height;
+    assert!(
+        (area / WINDOW_AREA - 1.0).abs() < 0.02,
+        "{width} by {height}"
+    );
+    // (Here the menu bar is in the window, and takes its height too.)
+    let bar = match bench.app.menus {
+        MenuStyle::InWindow => diagrand_ui_kit::BAR_HEIGHT,
+        MenuStyle::System => 0.0,
+    };
+    let across = width - SIDEBAR_WIDTH - INSPECTOR_WIDTH - canvas::RULER;
+    let down = height - TOOLBAR_HEIGHT - canvas::RULER - bar;
+    assert!(
+        (across / down - 800.0 / 600.0).abs() < 0.02,
+        "{across} by {down}"
+    );
+    // The picture goes on being fitted for a moment, while the window
+    // comes to that size; and it is asked once, not at every turn.
+    assert!(bench.front().settling.is_some());
+    drop(windows(&mut bench.app));
+    assert!(bench.app.resizes.take().is_empty());
+
+    // With the menu bar in the window, and with a panel hidden, the
+    // picture's part is still the shape of the page.
+    let with_bar = bench.front().fitting_size(true).unwrap();
+    let without = bench.front().fitting_size(false).unwrap();
+    assert_ne!(with_bar, without);
+    bench.run(Command::Inspector);
+    let (width, height) = bench.front().fitting_size(false).unwrap();
+    let across = width - SIDEBAR_WIDTH - canvas::RULER;
+    let down = height - TOOLBAR_HEIGHT - canvas::RULER;
+    assert!((across / down - 800.0 / 600.0).abs() < 0.02);
+
+    // A second document gets a window of its own, which is made the size
+    // that suits it: nothing is asked of a window that is not there yet.
+    bench.open("probes/strokes.graffle");
+    assert!(!bench.front().made);
+    drop(windows(&mut bench.app));
+    assert!(bench.front().made);
+    assert!(bench.app.resizes.take().is_empty());
+
+    // A window is never larger than a small screen has room for, nor
+    // smaller than its panels need, whatever the shape of the page.
+    for (page_width, page_height) in [(200.0, 4000.0), (6000.0, 300.0), (20.0, 20.0)] {
+        let win = bench.front_mut();
+        let open = win.open.as_mut().unwrap();
+        let mut document = Document::clone(&open.loaded.document);
+        Arc::make_mut(&mut document.canvases[0]).size =
+            Some(diagrand_model::Size::new(page_width, page_height));
+        open.loaded = Arc::new(Loaded {
+            document: Arc::new(document),
+            ..Loaded::clone(&open.loaded)
+        });
+        let (width, height) = win.fitting_size(false).unwrap();
+        assert!(width <= WINDOW_MOST.0 && height <= WINDOW_MOST.1);
+        assert!(width >= WINDOW_LEAST.0 && height >= WINDOW_LEAST.1);
+    }
+}
+
+#[test]
+fn several_shapes_are_stretched_together_by_one_handle() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "stretch");
+    let shown = |bench: &Bench, id: i64| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.shown().canvases[0].find(id).unwrap().bounds().unwrap()
+    };
+    // The circle #1 and the diamond #2, in the box (80,40) 120×220, pulled
+    // to twice as wide from the same corner.
+    let stretch = Gesture::Stretch {
+        graphics: vec![1, 2],
+        from: diagrand_model::Rect::new(80.0, 40.0, 120.0, 220.0),
+        to: diagrand_model::Rect::new(80.0, 40.0, 240.0, 220.0),
+    };
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 2])));
+    // While the handle is dragged both show as they would be, and the
+    // document is not yet changed.
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(stretch.clone())));
+    assert_eq!(shown(&bench, 1).width, 160.0);
+    assert_eq!(shown(&bench, 2).width, 240.0);
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+    // Let go, both are stretched, in one step.
+    bench.front_mut().pressed(Report::Done(stretch));
+    bench.work();
+    let (circle, diamond) = (where_is(&bench, 1), where_is(&bench, 2));
+    assert_eq!((circle.x, circle.width), (120.0, 160.0));
+    assert_eq!((diamond.x, diamond.width), (80.0, 240.0));
+    assert_eq!(circle.height, 80.0, "not taller: the box was only widened");
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 1).width, 80.0);
+    assert_eq!(where_is(&bench, 2).width, 120.0);
+    assert!(!bench.front().open.as_ref().unwrap().edited());
 }

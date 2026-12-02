@@ -72,6 +72,7 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
             )
             .rulers(rulers)
             .page(open.canvas)
+            .refit_until(win.settling)
             .mode(win.tool)
             // The canvas as the picture shows it, so that what is drawn
             // over the picture agrees with it.
@@ -169,13 +170,15 @@ pub(crate) fn view(style: MenuStyle, win: &Win) -> impl WidgetView<App> + use<> 
                         return app.quit();
                     }
                     if let Some(command) = app.system_commands.get(index).copied() {
-                        app.run(app.front, command);
+                        app.keyed(true, app.front, command);
                     }
                 }
             },
         ),
     );
-    shortcuts(fork(contents, background), keys, run)
+    // A key the window runs itself: see `App::keyed`.
+    let key = move |app: &mut App, command: Command| app.keyed(false, id, command);
+    shortcuts(fork(contents, background), keys, key)
         .on_focus(move |app: &mut App, focused| app.focused(id, focused))
 }
 
@@ -186,20 +189,44 @@ pub(crate) fn windows(app: &mut App) -> std::vec::IntoIter<WindowView<App>> {
         app.show_system_menus(&menus);
     }
     let style = app.menus;
-    let all: Vec<_> = app
-        .windows
-        .iter()
-        .map(|win| {
-            let id = win.id;
-            let position = win.position();
-            window(id, win.title(), view(style, win)).with_options(move |options| {
-                let options = options.on_close(move |app: &mut App| app.close(id));
-                match position {
-                    Some(position) => options.with_initial_position(position),
-                    None => options,
-                }
+    // A window is the size that suits its document. One the toolkit has
+    // not made yet is made that size. One that is there already (the
+    // empty window a document is opened in) is asked to change, which it
+    // does a moment later; until it has, the picture goes on being fitted
+    // to whatever size the canvas comes to.
+    let bar = style == MenuStyle::InWindow;
+    let mut sizes = Vec::new();
+    for win in &mut app.windows {
+        let wanted = std::mem::take(&mut win.to_size)
+            .then(|| win.fitting_size(bar))
+            .flatten();
+        if let (true, Some(size)) = (win.made, wanted) {
+            app.resizes.ask(win.id, size);
+            win.settling = Some(std::time::Instant::now() + SETTLING);
+        }
+        sizes.push(wanted.filter(|_| !win.made));
+        win.made = true;
+    }
+    let all: Vec<_> =
+        app.windows
+            .iter()
+            .zip(sizes)
+            .map(|(win, size)| {
+                let id = win.id;
+                let position = win.position();
+                window(id, win.title(), view(style, win)).with_options(move |options| {
+                    let options = options.on_close(move |app: &mut App| app.close(id));
+                    let options = match size {
+                        Some((width, height)) => options
+                            .with_initial_inner_size(xilem::dpi::LogicalSize::new(width, height)),
+                        None => options,
+                    };
+                    match position {
+                        Some(position) => options.with_initial_position(position),
+                        None => options,
+                    }
+                })
             })
-        })
-        .collect();
+            .collect();
     all.into_iter()
 }

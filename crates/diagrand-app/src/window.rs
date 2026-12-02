@@ -30,6 +30,9 @@ impl Win {
             picking: None,
             tool: Mode::Select,
             shape: SHAPES[0].1,
+            made: false,
+            to_size: false,
+            settling: None,
             saving_as: None,
             leaving: None,
             stays: false,
@@ -68,6 +71,8 @@ impl Win {
     /// Shows a document that has been read.
     pub(crate) fn show(&mut self, mut loaded: Loaded) {
         let canvases = loaded.document.canvases.len();
+        // The window is to be the size that suits what it now shows.
+        self.to_size = true;
         self.redraw();
         let session = Session::new(Document::clone(&loaded.document));
         loaded.document = session.document().clone();
@@ -85,6 +90,69 @@ impl Win {
         });
         self.message = None;
         self.want_drawing();
+    }
+
+    /// The size that suits the document: a window of about twice the
+    /// area the system would give, in such proportions that the canvas
+    /// showing fits the part of the window the picture has, with the
+    /// panels and rulers that are showing left out of the reckoning.
+    /// `bar` is whether the menu bar is in the window. `None` with no
+    /// document.
+    pub(crate) fn fitting_size(&self, bar: bool) -> Option<(f64, f64)> {
+        let open = self.open.as_ref()?;
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        // The page, or for a canvas with no page what is on it.
+        let (width, height) = match canvas.size {
+            Some(size) if size.width > 0.0 && size.height > 0.0 => (size.width, size.height),
+            _ => {
+                let mut around: Option<diagrand_model::Rect> = None;
+                for graphic in canvas.graphics() {
+                    if let Some(bounds) = graphic.bounds() {
+                        around = Some(match around {
+                            Some(so_far) => so_far.union(&bounds),
+                            None => bounds,
+                        });
+                    }
+                }
+                match around {
+                    Some(around) if around.width > 0.0 && around.height > 0.0 => {
+                        (around.width, around.height)
+                    }
+                    _ => (4.0, 3.0),
+                }
+            }
+        };
+        // Not so long or so tall that the window is a ribbon.
+        let shape = (width / height).clamp(0.5, 2.4);
+        let ruler = if self.rulers { canvas::RULER } else { 0.0 };
+        let across = ruler
+            + if self.sidebar { SIDEBAR_WIDTH } else { 0.0 }
+            + if self.inspector { INSPECTOR_WIDTH } else { 0.0 };
+        let down = ruler
+            + TOOLBAR_HEIGHT
+            + if bar {
+                diagrand_ui_kit::BAR_HEIGHT
+            } else {
+                0.0
+            };
+        // The picture's part is `shape` times as wide as it is tall, and
+        // the whole window has the area wanted: (across + shape * tall) *
+        // (down + tall) = area, which is solved for how tall.
+        let (a, b, c) = (shape, across + shape * down, across * down - WINDOW_AREA);
+        let tall = ((b * b - 4.0 * a * c).sqrt() - b) / (2.0 * a);
+        let mut size = (across + shape * tall, down + tall);
+        // Kept within bounds, and in shape: if it is too tall it is made
+        // narrower as well, and the other way about.
+        if size.1 > WINDOW_MOST.1 {
+            size = (across + shape * (WINDOW_MOST.1 - down), WINDOW_MOST.1);
+        }
+        if size.0 > WINDOW_MOST.0 {
+            size = (WINDOW_MOST.0, down + (WINDOW_MOST.0 - across) / shape);
+        }
+        Some((
+            size.0.round().max(WINDOW_LEAST.0),
+            size.1.round().max(WINDOW_LEAST.1),
+        ))
     }
 
     /// Asks for the canvas that is showing to be drawn, unless it has been
@@ -190,6 +258,12 @@ impl Win {
                 canvas,
                 graphics,
                 by,
+            },
+            Gesture::Stretch { graphics, from, to } => Change::Stretch {
+                canvas,
+                graphics,
+                from,
+                to,
             },
             Gesture::Resize { graphic, bounds } => Change::ResizeByHand {
                 canvas,
@@ -505,16 +579,23 @@ impl Win {
             }
             // The program's affair: it may need another window.
             Command::New => {}
-            Command::Undo => {
-                if self.open.as_mut().is_some_and(|open| open.session.undo()) {
+            Command::Undo | Command::Redo => {
+                let stepped = self.open.as_mut().is_some_and(|open| {
+                    if command == Command::Undo {
+                        open.session.undo()
+                    } else {
+                        open.session.redo()
+                    }
+                });
+                if stepped {
                     self.message = None;
                     self.changed();
                 }
-            }
-            Command::Redo => {
-                if self.open.as_mut().is_some_and(|open| open.session.redo()) {
-                    self.message = None;
-                    self.changed();
+                // A field that has the keys shows what its property now
+                // is: what was being typed into it is let go, or leaving
+                // the field would set it again.
+                if let Keys::Field(field) = &mut self.keys {
+                    field.draft = None;
                 }
             }
             Command::Delete => {

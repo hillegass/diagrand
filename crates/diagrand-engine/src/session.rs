@@ -76,6 +76,17 @@ pub enum Command {
         head: bool,
         to: EndPlace,
     },
+    /// Stretches several graphics together, as if the box `from` that
+    /// holds them were pulled to the shape of `to`: each is moved and
+    /// scaled by where it is in the box. Lines among them are stretched
+    /// too, by their free ends and the points they pass through. Lines and
+    /// labels follow as for [`Command::Move`].
+    Stretch {
+        canvas: usize,
+        graphics: Vec<i64>,
+        from: Rect,
+        to: Rect,
+    },
     /// Gives a shape, a group or a table new bounds: a new place, a new
     /// size, or both. What is inside a group is moved and scaled with it.
     /// Lines and labels follow as for [`Command::Move`].
@@ -566,6 +577,18 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
                 .filter(|effect| effect.graphic != *line)
                 .collect();
             record(&mut report, *canvas, added, followed);
+        }
+        Command::Stretch {
+            canvas,
+            graphics,
+            from,
+            to,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (stretched, changed) = arrange::stretch(on, *canvas, graphics, from, to)?;
+            let followed = arrange::settle(on, &changed);
+            record(&mut report, *canvas, stretched, followed);
         }
         Command::SetBounds {
             canvas,

@@ -209,25 +209,33 @@ impl Win {
             Menu::new("Canvas", canvases),
         ];
         if self.is_typing() {
-            // While words are typed every key is a letter: no key runs a
-            // command by itself, and what would undo a change to the
-            // document, or delete what is selected, waits until the
-            // typing is done.
+            // While letters are typed no key runs a command by itself, and
+            // the keys that cut, copy, paste, select everything and delete
+            // are the editor's, for the words: the menus must not take
+            // them.
+            //
+            // Over a shape on the canvas, what would change the document
+            // under the typing waits as well, Undo and Redo with it: the
+            // words are not the document's until the typing is done. In a
+            // field of a panel it does not wait: what was typed there and
+            // entered is done, and must be as easy to undo as anything.
+            let on_canvas = self.keys == Keys::Canvas;
             for entry in menus.iter_mut().flat_map(|menu| &mut menu.items) {
                 let Item::Entry(entry) = entry else {
                     continue;
                 };
-                // Cut, Copy and Paste are the editor's too, of the words
-                // and by the same keys: the menus must not take them.
-                let of_the_document = matches!(
+                let of_the_words = matches!(
                     entry.command,
-                    Command::Undo
-                        | Command::Redo
-                        | Command::Delete
+                    Command::Delete
                         | Command::Cut
                         | Command::Copy
                         | Command::Paste
                         | Command::SelectAll
+                );
+                let of_the_document = matches!(
+                    entry.command,
+                    Command::Undo
+                        | Command::Redo
                         | Command::Duplicate
                         | Command::Order(_)
                         | Command::Group
@@ -235,10 +243,11 @@ impl Win {
                         | Command::Align(_)
                         | Command::Distribute(_)
                 );
-                if of_the_document {
+                let waits = of_the_words || (on_canvas && of_the_document);
+                if waits {
                     entry.enabled = false;
                 }
-                if of_the_document || entry.shortcut.is_some_and(|shortcut| !shortcut.primary) {
+                if waits || entry.shortcut.is_some_and(|shortcut| !shortcut.primary) {
                     entry.shortcut = None;
                 }
             }
@@ -251,11 +260,18 @@ impl Win {
     pub(crate) fn keys(&self, style: MenuStyle, menus: &[Menu<Command>]) -> Vec<Binding<Command>> {
         let has_document = self.open.is_some();
         let mut keys = Vec::new();
+        // The keys of the menus that the window must run itself. Where the
+        // menu bar is in the window, all of them. Where it is the
+        // system's, those with no Command in them: the system runs a
+        // menu's key only when Command is held with it, and a key by
+        // itself (Backspace to delete, a letter to take a tool) goes to
+        // the window and nowhere else.
+        let of_the_menus = bindings(menus)
+            .into_iter()
+            .filter(|binding| style == MenuStyle::InWindow || !binding.shortcut.primary);
         if self.is_typing() {
             // The arrows and the keys that delete are the editor's.
-            if style == MenuStyle::InWindow {
-                keys.extend(bindings(menus));
-            }
+            keys.extend(of_the_menus);
             return keys;
         }
         for (key, across, down) in [
@@ -286,9 +302,7 @@ impl Win {
                 .as_ref()
                 .is_some_and(|open| !open.selection.is_empty()),
         });
-        if style == MenuStyle::InWindow {
-            keys.extend(bindings(menus));
-        }
+        keys.extend(of_the_menus);
         keys
     }
 }

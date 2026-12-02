@@ -43,6 +43,13 @@ pub enum Gesture {
     Move { graphics: Vec<i64>, by: Vec2 },
     /// A graphic was given new bounds by one of its handles.
     Resize { graphic: i64, bounds: Rect },
+    /// Several graphics were stretched together, by a handle of the box
+    /// that holds them: the box as it was, and as it now is.
+    Stretch {
+        graphics: Vec<i64>,
+        from: Rect,
+        to: Rect,
+    },
     /// A point of a line, counting from 0 at its tail, was dragged to a
     /// place.
     MovePoint { line: i64, point: usize, to: Point },
@@ -114,8 +121,11 @@ pub struct Overlay {
     /// A box round each selected graphic that is not a line.
     pub boxes: Vec<Rect>,
     /// The box that has handles: that of the one graphic selected, if it
-    /// can be resized.
+    /// can be resized, or the box that holds all that is selected.
     pub handles: Option<Rect>,
+    /// The box that holds all that is selected, when there is more than
+    /// one thing: it is drawn, since nothing else marks it.
+    pub frame: Option<Rect>,
     /// Each selected line, as it runs: it is drawn over itself to show
     /// that it is chosen.
     pub lines: Vec<BezPath>,

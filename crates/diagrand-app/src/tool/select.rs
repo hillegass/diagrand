@@ -103,9 +103,11 @@ pub(super) enum Press {
         along: Vec<Point>,
         was: f64,
     },
-    /// Dragging a handle of the one graphic selected.
+    /// Dragging a handle: of the one graphic selected, or of the box that
+    /// holds all that is selected, which are then stretched together.
+    /// `bounds` is that box as it was when the pointer went down.
     Resizing {
-        graphic: i64,
+        graphics: Vec<i64>,
         handle: Handle,
         bounds: Rect,
     },
@@ -226,10 +228,47 @@ fn only<'a>(selection: &[i64], canvas: &'a Canvas) -> Option<&'a Graphic> {
     canvas.find(*only)
 }
 
-/// The one graphic selected, with its box, if it can be resized.
-fn resizable<'a>(selection: &[i64], canvas: &'a Canvas) -> Option<(&'a Graphic, Rect)> {
-    let graphic = only(selection, canvas).filter(|graphic| sizable(graphic))?;
-    Some((graphic, graphic.bounds()?))
+/// What can be resized by handles, and the box the handles are on: the one
+/// graphic selected, with its own box, if it has a size to change; or all
+/// that is selected, with the box that holds them all, which stretches
+/// them together. A label is left out: it goes where its line goes.
+fn resizable(selection: &[i64], canvas: &Canvas) -> Option<(Vec<i64>, Rect)> {
+    if let Some(graphic) = only(selection, canvas) {
+        let bounds = Some(graphic).filter(|graphic| sizable(graphic))?.bounds()?;
+        return Some((vec![graphic.id], bounds));
+    }
+    let mut graphics = Vec::new();
+    let mut around: Option<Rect> = None;
+    for id in selection {
+        let Some(graphic) = canvas.find(*id).filter(|found| label_line(found).is_none()) else {
+            continue;
+        };
+        // A line by the points it goes through; anything else by its box
+        // as it is turned.
+        let extent = match graphic.as_line() {
+            Some(line) => {
+                let across = line.points.iter().map(|point| point.x);
+                let down = line.points.iter().map(|point| point.y);
+                let (left, right) = (
+                    across.clone().fold(f64::INFINITY, f64::min),
+                    across.fold(f64::NEG_INFINITY, f64::max),
+                );
+                let (top, bottom) = (
+                    down.clone().fold(f64::INFINITY, f64::min),
+                    down.fold(f64::NEG_INFINITY, f64::max),
+                );
+                (left <= right).then(|| Rect::new(left, top, right - left, bottom - top))
+            }
+            None => Frame::of(graphic).map(|frame| frame.extent()),
+        };
+        if let Some(extent) = extent {
+            around = Some(around.map_or(extent, |so_far| so_far.union(&extent)));
+            graphics.push(*id);
+        }
+    }
+    // A box with no width or no height cannot be stretched that way.
+    let around = around.filter(|around| around.width > 0.0 && around.height > 0.0)?;
+    (graphics.len() >= 2).then_some((graphics, around))
 }
 
 /// The pointer goes down with the selection tool in hand. Returns what the
@@ -273,7 +312,7 @@ pub(super) fn down(
             return (Some(press), Down::Held { selected: None });
         }
     }
-    if let Some((graphic, bounds)) = resizable(selection, canvas) {
+    if let Some((graphics, bounds)) = resizable(selection, canvas) {
         let nearest = Handle::ALL
             .into_iter()
             .map(|handle| (handle.place(&bounds).distance(point), handle))
@@ -282,7 +321,7 @@ pub(super) fn down(
             && distance <= reach
         {
             let press = Press::Resizing {
-                graphic: graphic.id,
+                graphics,
                 handle,
                 bounds,
             };
@@ -469,7 +508,7 @@ pub(super) fn trying(press: &Press, pointer: &Pointer, by: Vec2) -> Option<Gestu
             })
         }
         Press::Resizing {
-            graphic,
+            graphics,
             handle,
             bounds,
         } => {
@@ -489,9 +528,18 @@ pub(super) fn trying(press: &Press, pointer: &Pointer, by: Vec2) -> Option<Gestu
                 (right - left).max(1.0),
                 (bottom - top).max(1.0),
             );
-            (pulled != *bounds).then_some(Gesture::Resize {
-                graphic: *graphic,
-                bounds: pulled,
+            // One graphic is given the box; several are stretched as
+            // the box that holds them is.
+            (pulled != *bounds).then(|| match graphics.as_slice() {
+                [graphic] => Gesture::Resize {
+                    graphic: *graphic,
+                    bounds: pulled,
+                },
+                _ => Gesture::Stretch {
+                    graphics: graphics.clone(),
+                    from: *bounds,
+                    to: pulled,
+                },
             })
         }
         Press::Pointing { line, point, was } => {
@@ -559,8 +607,11 @@ pub(super) fn overlay(
     }
     // While it is being moved, a shape has no handles to catch at.
     let moving = matches!(press, Some(Press::Moving { .. })) && pointer.dragged().is_some();
-    if !moving {
-        overlay.handles = resizable(selection, canvas).map(|(_, bounds)| bounds);
+    if !moving && let Some((graphics, bounds)) = resizable(selection, canvas) {
+        overlay.handles = Some(bounds);
+        // The box that holds several is drawn, so that the handles are
+        // seen to belong to something.
+        overlay.frame = (graphics.len() > 1).then_some(bounds);
     }
     overlay.band = press.and_then(|press| band(press, pointer));
     if let Some(Press::Ending {

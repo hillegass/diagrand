@@ -102,6 +102,22 @@ const SHAPES: [(&str, &str); 4] = [
     ("Diamond", "Diamond"),
 ];
 
+/// The area a window is given for a document, in the system's points: about
+/// twice that of the window the system gives when it is asked for nothing.
+const WINDOW_AREA: f64 = 2.0 * 800.0 * 600.0;
+
+/// The most a window is given, and the least, across and down: a small
+/// screen has room for the one, and the panels need the other.
+const WINDOW_MOST: (f64, f64) = (1500.0, 850.0);
+const WINDOW_LEAST: (f64, f64) = (760.0, 520.0);
+
+/// How tall the row of buttons along the top of a window is, near enough.
+const TOOLBAR_HEIGHT: f64 = 46.0;
+
+/// How long after a window is asked to change size the picture goes on
+/// being fitted to it.
+const SETTLING: std::time::Duration = std::time::Duration::from_millis(1500);
+
 /// How far aside each pasting is put from the last, in points.
 const PASTE_STEP: f64 = 20.0;
 
@@ -378,6 +394,16 @@ struct Win {
     /// draws.
     tool: Mode,
     shape: &'static str,
+    /// Whether the toolkit has made the window yet. Before, its size can
+    /// be said outright; after, it has to be asked for.
+    made: bool,
+    /// Whether the window is to be given the size that suits its
+    /// document: set when a document is shown in it.
+    to_size: bool,
+    /// Until when the picture is fitted again whenever the canvas changes
+    /// size: for a moment after the window has been asked to change size,
+    /// which it does not do at once.
+    settling: Option<std::time::Instant>,
     /// Where the document is being saved, while it is being saved
     /// somewhere it was not before: its place once that is done.
     saving_as: Option<PathBuf>,
@@ -427,6 +453,11 @@ struct App {
     quitting: bool,
     /// Set when the program is to end, for the event loop to see.
     ended: host::Ended,
+    /// The sizes windows are to be given, for the event loop to carry out.
+    resizes: host::Resizes,
+    /// The command last run by a key or from the system's menu bar: which
+    /// it was, whether it came from the menu bar, and when (`keyed`).
+    last_keyed: Option<(Command, bool, std::time::Instant)>,
     /// What was last cut or copied, in whichever window: every window
     /// pastes from it. It is the program's own, and not the system's:
     /// nothing is shared with other programs.
@@ -480,10 +511,11 @@ fn run(app: App) -> Result<(), EventLoopError> {
     let event_loop = event_loop.build()?;
     let proxy = event_loop.create_proxy();
     let ended = app.ended.clone();
+    let resizes = app.resizes.clone();
     let (driver, first) = Xilem::new(app, windows)
         .into_driver_and_windows(move |event| proxy.send_event(event).map_err(|error| error.0));
     // The loop is ours, for what the toolkit's own gets wrong (`host`).
-    host::run(event_loop, first, driver, ended)
+    host::run(event_loop, first, driver, ended, resizes)
 }
 
 #[cfg(test)]

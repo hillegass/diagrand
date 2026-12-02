@@ -81,6 +81,7 @@ pub(crate) fn run(request: &Request<'_>, out: &mut String) -> Result<(), Failure
         text: true,
         grid: false,
         colors: Colors::of(document),
+        area: None,
     };
     let mut painter = ShapeText::with_system_fonts();
     let mut images = DocumentImages::new(&file.resources);

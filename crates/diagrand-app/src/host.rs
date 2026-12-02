@@ -25,8 +25,15 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use masonry_winit::app::{AppDriver, MasonryState, MasonryUserEvent, NewWindow};
+use std::sync::Mutex;
+
+use masonry_winit::app::{
+    AppDriver, DriverCtx, MasonryState, MasonryUserEvent, NewWindow, WgpuContext,
+    WindowId as Window,
+};
+use xilem::dpi::LogicalSize;
 use xilem::masonry::app::RenderRoot;
+use xilem::masonry::core::{ErasedAction, WidgetId};
 use xilem::masonry::theme::default_property_set;
 use xilem::masonry::widgets::Passthrough;
 use xilem::winit::application::ApplicationHandler;
@@ -51,12 +58,97 @@ impl Ended {
     }
 }
 
+/// Sizes that windows are to be given, in the system's own points. The
+/// application asks, and the event loop carries it out: the toolkit lets a
+/// window's size be said only when the window is made.
+#[derive(Debug, Clone, Default)]
+pub struct Resizes(Arc<Mutex<Vec<Resize>>>);
+
+/// A window, and the size it is to be given: across and down.
+type Resize = (Window, (f64, f64));
+
+impl Resizes {
+    /// Asks for a window, which must exist, to be given a size.
+    pub fn ask(&self, window: Window, size: (f64, f64)) {
+        if let Ok(mut asked) = self.0.lock() {
+            asked.push((window, size));
+        }
+    }
+
+    /// What has been asked for and not yet done.
+    pub fn take(&self) -> Vec<Resize> {
+        self.0
+            .lock()
+            .map(|mut asked| std::mem::take(&mut *asked))
+            .unwrap_or_default()
+    }
+}
+
+/// How much of a screen is left clear round a window that is given a
+/// size, across and down, for the system's menu bar, a dock and the
+/// window's own title.
+const CLEAR: (f64, f64) = (40.0, 140.0);
+
+/// The application's driver, with the sizes it asks for carried out after
+/// each thing it does.
+struct Sizing<D> {
+    driver: D,
+    resizes: Resizes,
+}
+
+impl<D> Sizing<D> {
+    fn resize(&self, ctx: &mut DriverCtx<'_>) {
+        for (window, (width, height)) in self.resizes.take() {
+            let handle = ctx.window(window).handle();
+            // No larger than the screen it is on has room for.
+            let (mut width, mut height) = (width, height);
+            if let Some(monitor) = handle.current_monitor() {
+                let room: LogicalSize<f64> = monitor.size().to_logical(monitor.scale_factor());
+                width = width.min(room.width - CLEAR.0);
+                height = height.min(room.height - CLEAR.1);
+            }
+            let _ = handle.request_inner_size(LogicalSize::new(width, height));
+        }
+    }
+}
+
+impl<D: AppDriver> AppDriver for Sizing<D> {
+    fn on_action(
+        &mut self,
+        window: Window,
+        ctx: &mut DriverCtx<'_>,
+        widget: WidgetId,
+        action: ErasedAction,
+    ) {
+        self.driver.on_action(window, ctx, widget, action);
+        self.resize(ctx);
+    }
+
+    fn on_async_action(&mut self, window: Window, ctx: &mut DriverCtx<'_>, action: ErasedAction) {
+        self.driver.on_async_action(window, ctx, action);
+        self.resize(ctx);
+    }
+
+    fn on_start(&mut self, state: &mut MasonryState) {
+        self.driver.on_start(state);
+    }
+
+    fn on_close_requested(&mut self, window: Window, ctx: &mut DriverCtx<'_>) {
+        self.driver.on_close_requested(window, ctx);
+    }
+
+    fn on_wgpu_ready(&mut self, wgpu: &WgpuContext<'_>) {
+        self.driver.on_wgpu_ready(wgpu);
+    }
+}
+
 /// Runs the program until its last window closes, or `ended` is set.
 pub fn run(
     event_loop: EventLoop<MasonryUserEvent>,
     windows: Vec<NewWindow>,
     driver: impl AppDriver + 'static,
     ended: Ended,
+    resizes: Resizes,
 ) -> Result<(), EventLoopError> {
     // Whoever set up logging first keeps it.
     let _ = xilem::masonry::app::try_init_tracing();
@@ -67,7 +159,7 @@ pub fn run(
             windows,
             default_property_set(),
         ),
-        driver: Box::new(driver),
+        driver: Box::new(Sizing { driver, resizes }),
         ended,
     };
     event_loop.run_app(&mut host)

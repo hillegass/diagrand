@@ -2,3 +2,7 @@
 
 # Pictures of OmniGraffle's own shapes and arrowheads, kept on this machine only.
 /corpus/local/
+
+# What the showcase example writes, for the owner to scribble on
+# (cargo run -p diagrand-cli --example showcase).
+/examples/

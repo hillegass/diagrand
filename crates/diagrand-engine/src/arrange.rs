@@ -709,6 +709,94 @@ pub(crate) fn set_bounds(
     Ok((effects, changed))
 }
 
+/// Stretches several graphics together, as if they were drawn on a sheet
+/// of rubber the shape of `from` that is pulled to the shape of `to`: each
+/// is moved and scaled by where it was on the sheet. A line's free ends
+/// and the points it passes through go with the sheet; an end that is
+/// attached stays with what it is attached to. Returns what changed, as
+/// [`move_graphics`] does.
+pub(crate) fn stretch(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+    from: &Rect,
+    to: &Rect,
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    let finite = [from, to].iter().all(|rect| {
+        [rect.x, rect.y, rect.width, rect.height]
+            .iter()
+            .all(|value| value.is_finite())
+    });
+    if !finite || to.width <= 0.0 || to.height <= 0.0 || from.width < 0.0 || from.height < 0.0 {
+        return Err(CommandError::BadValue(
+            "a size must be two numbers greater than nought".into(),
+        ));
+    }
+    let mut chosen = Vec::new();
+    for &id in ids {
+        movable(canvas, index, id)?;
+        if !chosen.contains(&id) {
+            chosen.push(id);
+        }
+    }
+    let mut effects = Vec::new();
+    let mut changed = BTreeSet::new();
+    let map = Map::between(from, to);
+    for id in chosen {
+        let before = canvas
+            .find(id)
+            .map(|graphic| (graphic.bounds(), place(graphic)));
+        canvas.modify(id, |graphic| apply(graphic, &map, &mut changed));
+        let (Some((was, placed)), Some(graphic)) = (before, canvas.find(id)) else {
+            continue;
+        };
+        let said = effects.len();
+        match (was, graphic.bounds()) {
+            (Some(old), Some(new)) => {
+                if old.origin() != new.origin() {
+                    effects.push(Effect {
+                        graphic: id,
+                        property: "position",
+                        before: point_text(old.origin()),
+                        after: point_text(new.origin()),
+                    });
+                }
+                if old.size() != new.size() {
+                    effects.push(Effect {
+                        graphic: id,
+                        property: "size",
+                        before: size_text(&old),
+                        after: size_text(&new),
+                    });
+                }
+            }
+            // A line has no box: it is said to have moved.
+            _ => {
+                let now = place(graphic);
+                if now != placed {
+                    effects.push(Effect {
+                        graphic: id,
+                        property: "position",
+                        before: placed,
+                        after: now,
+                    });
+                }
+            }
+        }
+        // Whatever changed is said to have, or the change would not count
+        // as one: a line whose points moved with nothing else to show it.
+        if effects.len() == said && changed.contains(&id) {
+            effects.push(Effect {
+                graphic: id,
+                property: "points",
+                before: String::new(),
+                after: String::new(),
+            });
+        }
+    }
+    Ok((effects, changed))
+}
+
 /// Every line on a canvas, at any depth, with what its ends are attached to.
 fn lines(canvas: &Canvas) -> Vec<(i64, Option<i64>, Option<i64>)> {
     let mut all = Vec::new();

@@ -22,8 +22,8 @@ use diagrand_format::graffle::{
 };
 use diagrand_model::{Canvas, CanvasSizing, Document, Size};
 use diagrand_render::{
-    Colors, DisplayList, DocumentImages, Options, Picture, ShapeText, build_with, paint, to_pdf,
-    to_png, to_svg,
+    Colors, DisplayList, DocumentImages, Options, Picture, ShapeText, build_with, canvas_area,
+    paint, to_pdf, to_png, to_svg,
 };
 use xilem::core::MessageProxy;
 use xilem::peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat};
@@ -119,11 +119,15 @@ fn brush(picture: &Picture) -> ImageBrush {
     })
 }
 
-/// A small picture of one layer of a canvas, on the canvas's own page.
+/// A small picture of one layer of a canvas. `whole` is the region every
+/// layer's picture shows: the same for all the layers of a canvas, so
+/// that where a thing is in one picture can be compared with where things
+/// are in the others. A layer with nothing on it is that region, empty.
 fn thumbnail(
     loaded: &Loaded,
     canvas: &Canvas,
     layer: usize,
+    whole: kurbo::Rect,
     text: &mut ShapeText,
 ) -> Option<ImageBrush> {
     // The same canvas with every other layer switched off. The others stay
@@ -135,7 +139,11 @@ fn thumbnail(
             Arc::make_mut(other).visible = shown;
         }
     }
-    let list = list(loaded, &alone, &options(loaded), text);
+    let options = Options {
+        area: Some(whole),
+        ..options(loaded)
+    };
+    let list = list(loaded, &alone, &options, text);
     let area = list.area;
     if area.is_zero_area() {
         return None;
@@ -155,8 +163,23 @@ pub fn draw(
     text: &mut ShapeText,
 ) -> Option<Drawn> {
     let canvas = loaded.document.canvases.get(canvas)?;
+    // The region all the layers together take up, those that are hidden
+    // counted too. A canvas with no page of its own is as large as what
+    // is on it; were that reckoned from the layers that show, hiding one
+    // would shrink the canvas and move what is left, and a layer pictured
+    // alone would be shown smaller, and somewhere else, than it is among
+    // the others. So the canvas in the window, and the small picture of
+    // every layer, all show this one region.
+    let whole = canvas_area(
+        canvas,
+        &Options {
+            hidden_layers: true,
+            ..self::options(loaded)
+        },
+    );
     let options = Options {
         grid,
+        area: Some(whole),
         ..options(loaded)
     };
     let picture =
@@ -165,7 +188,7 @@ pub fn draw(
         (0..canvas.layers.len())
             .map(|layer| {
                 (layer < MOST_THUMBNAILS)
-                    .then(|| thumbnail(loaded, canvas, layer, text))
+                    .then(|| thumbnail(loaded, canvas, layer, whole, text))
                     .flatten()
             })
             .collect()
@@ -524,6 +547,76 @@ mod tests {
 
     fn flow() -> Loaded {
         read(&repository_document("features/flow.graffle")).unwrap()
+    }
+
+    #[test]
+    fn every_layer_of_a_canvas_is_pictured_on_the_same_region() {
+        // The first canvas of the flow document, made to have no page of
+        // its own: it is then as large as what is on it. Its layer "Notes"
+        // holds one small thing far to the right, and "Flow" all the rest;
+        // and a third layer is added with nothing on it at all.
+        let mut loaded = flow();
+        let mut document = Document::clone(&loaded.document);
+        {
+            let canvas = Arc::make_mut(&mut document.canvases[0]);
+            canvas.sizing = CanvasSizing::Flexible;
+            canvas
+                .layers
+                .insert(0, Arc::new(diagrand_model::Layer::new("Empty")));
+        }
+        loaded.document = Arc::new(document);
+        let mut text = ShapeText::with_system_fonts();
+        let drawn = draw(&loaded, 0, false, true, &mut text).unwrap();
+        let sizes: Vec<(u32, u32)> = drawn
+            .thumbnails
+            .iter()
+            .map(|thumbnail| {
+                let image = &thumbnail.as_ref().expect("a picture of every layer").image;
+                (image.width, image.height)
+            })
+            .collect();
+        // Three layers, three pictures, all of one size: each shows the
+        // whole of what the canvas holds, with its own layer's part drawn.
+        assert_eq!(sizes.len(), 3);
+        assert!(sizes.iter().all(|size| *size == sizes[0]), "{sizes:?}");
+        // The layer with nothing on it is that region, blank: nothing in it
+        // but the page's white. (Along the edge a pixel may be part page.)
+        let blank = &drawn.thumbnails[0].as_ref().unwrap().image;
+        let (width, height) = (blank.width as usize, blank.height as usize);
+        for y in 1..height - 1 {
+            for x in 1..width - 1 {
+                let at = (y * width + x) * 4;
+                assert_eq!(blank.data.data()[at..at + 4], [255, 255, 255, 255]);
+            }
+        }
+        // The canvas in the window shows that same region, whichever of
+        // its layers are hidden: hiding the one with nearly everything on
+        // it does not shrink the canvas to what is left.
+        let all_showing = drawn.picture.area;
+        let mut document = Document::clone(&loaded.document);
+        Arc::make_mut(&mut Arc::make_mut(&mut document.canvases[0]).layers[2]).visible = false;
+        let hidden = Loaded {
+            document: Arc::new(document),
+            ..loaded.clone()
+        };
+        let with_one_hidden = draw(&hidden, 0, false, true, &mut text).unwrap();
+        assert_eq!(with_one_hidden.picture.area, all_showing);
+        assert!(with_one_hidden.picture.items.len() < drawn.picture.items.len());
+        assert!(all_showing.width() > 500.0, "{all_showing:?}");
+        // The note is on the right of the region in its layer's picture,
+        // as it is on the canvas: and not in the middle, as it was when
+        // the picture was of that layer's own extent.
+        let notes = &drawn.thumbnails[1].as_ref().unwrap().image;
+        let (width, height) = (notes.width as usize, notes.height as usize);
+        let marked: Vec<usize> = (0..width * height)
+            .filter(|at| notes.data.data()[at * 4..at * 4 + 3] != [255, 255, 255])
+            // Not the edge, where a pixel may be part page.
+            .filter(|at| (1..height - 1).contains(&(at / width)))
+            .map(|at| at % width)
+            .filter(|x| (1..width - 1).contains(x))
+            .collect();
+        assert!(!marked.is_empty(), "the note is drawn");
+        assert!(marked.iter().all(|x| *x > width / 2), "{marked:?}");
     }
 
     #[test]
