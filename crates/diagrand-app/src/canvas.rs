@@ -1062,15 +1062,15 @@ impl Widget for DiagramWidget {
             ctx.request_layout();
         }
         match event {
-            // The second button: what is under the pointer is chosen as a
+            // The second button, or a press with Control held for whoever
+            // has one button (the owner's wish, 3 December 2026, on a Mac
+            // and elsewhere): what is under the pointer is chosen as a
             // click chooses it (what is chosen already stays so), and a
             // menu of what can be done to it is asked for. Nothing is
             // dragged or drawn.
-            PointerEvent::Down(PointerButtonEvent {
-                state,
-                button: Some(PointerButton::Secondary),
-                ..
-            }) => {
+            PointerEvent::Down(PointerButtonEvent { state, button, .. })
+                if *button == Some(PointerButton::Secondary) || state.modifiers.ctrl() =>
+            {
                 put_away!(self, ctx);
                 ctx.request_focus();
                 let at = ctx.local_position(state.position);
@@ -1109,14 +1109,10 @@ impl Widget for DiagramWidget {
                 let held = canvas.is_some_and(|canvas| {
                     let point = self.view().inverse() * at;
                     let reach = REACH / self.zoom;
-                    // Shift adds to what is selected, and so does the key
-                    // that runs commands: Command on a Mac, Control
-                    // elsewhere.
-                    let command = if cfg!(target_os = "macos") {
-                        state.modifiers.meta()
-                    } else {
-                        state.modifiers.ctrl()
-                    };
+                    // Shift adds to what is selected, and so on a Mac does
+                    // Command. (Control, which elsewhere runs commands, is
+                    // the context menu's, above.)
+                    let command = cfg!(target_os = "macos") && state.modifiers.meta();
                     let extend = state.modifiers.shift() || command;
                     let down = self.tool.down(&canvas, point, reach, extend, state.count);
                     let (selected, asked, written) = match down {
@@ -2121,13 +2117,29 @@ mod tests {
         let mut harness = editing(400, 400);
         let (_, view) = view_of(&mut harness);
         gestures(&mut harness);
-        // Command on a Mac, Control elsewhere.
+        let (on_start, on_check) = (view * START_AT, view * Point::new(140.0, 220.0));
+        // Control, on a Mac and elsewhere, is for the menu of the second
+        // button, for whoever has one button (the owner's wish, 3 December
+        // 2026): the diamond pressed with it is chosen as a right-click
+        // chooses it, and the menu asked for.
+        click_holding(&mut harness, on_start, Modifiers::default());
+        reports(&mut harness);
+        click_holding(&mut harness, on_check, Modifiers::CONTROL);
+        let reported = reports(&mut harness);
+        assert!(
+            matches!(
+                &reported[..],
+                [Report::Done(Gesture::Select(chosen)), Report::Context(_)] if chosen == &[2]
+            ),
+            "{reported:?}"
+        );
+        // On a Mac, Command adds to what is selected, as Shift does
+        // everywhere; elsewhere it is Shift alone.
         let command = if cfg!(target_os = "macos") {
             Modifiers::META
         } else {
-            Modifiers::CONTROL
+            Modifiers::SHIFT
         };
-        let (on_start, on_check) = (view * START_AT, view * Point::new(140.0, 220.0));
         // The circle #1 is selected; the diamond #2, pressed with the key
         // held, is selected with it.
         click_holding(&mut harness, on_start, Modifiers::default());
