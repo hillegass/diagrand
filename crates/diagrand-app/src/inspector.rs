@@ -295,6 +295,18 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             ),
         )
     });
+    // Where a label sits on its line: how far along it, and how far to
+    // one side (the owner's request, 3 December 2026).
+    let label_place = has("label.offset").then(|| {
+        folding(
+            win,
+            "Label",
+            (
+                number("Offset", "label.offset", 1.0),
+                number("Along", "label.position", 0.05),
+            ),
+        )
+    });
     // A tool's style has no place or size.
     let geometry = (has("x") && !template).then(|| {
         folding(
@@ -341,6 +353,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             shadow,
             shape,
             line,
+            label_place,
             font,
             text_position,
             geometry,

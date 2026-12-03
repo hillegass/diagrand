@@ -158,6 +158,17 @@ pub enum Command {
         size: Option<(f64, f64)>,
         text: diagrand_text::attributed::AttributedText,
     },
+    /// Puts a new label on a line, a share of the way along it from its
+    /// tail, with a text and all its styles: what a window's editor hands
+    /// back for words typed on a line with the text tool. `size`, if
+    /// given, is the label's, its padding included.
+    AddLabel {
+        canvas: usize,
+        line: i64,
+        position: f64,
+        size: Option<(f64, f64)>,
+        text: diagrand_text::attributed::AttributedText,
+    },
     /// Gives a shape a text with all its styles: what a window's editor
     /// hands back when the typing is done, so that typing over words of
     /// several styles keeps them. A text the one-style form holds whole is
@@ -228,11 +239,13 @@ pub enum Command {
         by: Vec2,
     },
     /// Draws a line as it is drawn by hand, from one place to another:
-    /// each a graphic, which that end is attached to, or a point. It has
-    /// an arrowhead at its head.
+    /// each a graphic, which that end is attached to, or a point, passing
+    /// through the points `via` between them, as
+    /// [`Command::SetLineVia`] gives them. It has an arrowhead at its head.
     DrawLine {
         canvas: usize,
         tail: EndPlace,
+        via: Vec<Point>,
         head: EndPlace,
     },
     /// Lines graphics up with the first of them, which stays where it is.
@@ -243,13 +256,22 @@ pub enum Command {
         along: Along,
     },
     /// Spreads graphics out in a row or a column, with the same gap between
-    /// each and the next. With no gap given, the two at the ends stay and
+    /// each and the next. Lines are not counted, and stay where they are
+    /// unless what they are attached to moves. With no gap given, the two at the ends stay and
     /// the others are spaced between them; with one, the first stays.
     Distribute {
         canvas: usize,
         graphics: Vec<i64>,
         axis: Axis,
         gap: Option<f64>,
+    },
+    /// Makes graphics as wide (across) or as tall (down) as the widest or
+    /// tallest of them, each keeping its middle where it was. Lines are
+    /// passed over. Lines and labels follow as for [`Command::Move`].
+    MatchSize {
+        canvas: usize,
+        graphics: Vec<i64>,
+        axis: Axis,
     },
     /// Sends graphics forward or back among the others on their layer or
     /// in their group. The labels of a line go with it.
@@ -743,10 +765,19 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             let id = create::add_text(on, *canvas, *at, *size, text, name.as_deref())?;
             note(&mut report, *canvas, &[id], "created");
         }
-        Command::DrawLine { canvas, tail, head } => {
+        Command::DrawLine {
+            canvas,
+            tail,
+            via,
+            head,
+        } => {
             canvas_at(document, *canvas)?;
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
             let id = create::draw_line(on, *canvas, *tail, *head)?;
+            if !via.is_empty() {
+                let (_, changed) = arrange::set_line_via(on, *canvas, id, via)?;
+                arrange::settle(on, &changed);
+            }
             note(&mut report, *canvas, &[id], "created");
         }
         Command::AddLine {
@@ -781,6 +812,17 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             let (moved, changed) = arrange::distribute(on, *canvas, graphics, *axis, *gap)?;
             let followed = arrange::settle(on, &changed);
             record(&mut report, *canvas, moved, followed);
+        }
+        Command::MatchSize {
+            canvas,
+            graphics,
+            axis,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (resized, changed) = arrange::match_size(on, *canvas, graphics, *axis)?;
+            let followed = arrange::settle(on, &changed);
+            record(&mut report, *canvas, resized, followed);
         }
         Command::Order {
             canvas,
@@ -931,6 +973,30 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
                     }
                 });
             }
+            note(&mut report, *canvas, &[id], "created");
+        }
+        Command::AddLabel {
+            canvas,
+            line,
+            position,
+            size,
+            text,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let id = create::add_label(on, *canvas, *line, *position, *size, &text.text)?;
+            properties::set_rich(on, *canvas, id, text)?;
+            // As big as it was measured, whatever its styles would have it
+            // reckoned at, and on the line where that puts it.
+            if let Some((width, height)) = *size {
+                on.modify(id, |graphic| {
+                    if let diagrand_model::GraphicKind::Shape(shape) = &mut graphic.kind {
+                        shape.bounds.width = width;
+                        shape.bounds.height = height;
+                    }
+                });
+            }
+            arrange::place_label(on, id);
             note(&mut report, *canvas, &[id], "created");
         }
         Command::SetRichText {

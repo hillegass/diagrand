@@ -356,6 +356,7 @@ fn a_line_drawn_by_hand_is_attached_where_it_starts_or_ends_on_a_shape() {
     let draw = |tail, head| Command::DrawLine {
         canvas: 0,
         tail,
+        via: Vec::new(),
         head,
     };
     let line_of = |session: &Session, id: i64| {
@@ -563,4 +564,75 @@ fn a_graphic_is_made_in_the_style_of_another() {
         .unwrap();
     let made = report.changes[0].graphic.unwrap();
     assert_eq!(drawn(graphic(&session, made).unwrap()), drawn(&line));
+}
+
+#[test]
+fn a_line_drawn_by_hand_passes_through_the_points_clicked() {
+    use diagrand_engine::session::EndPlace;
+    use diagrand_model::Point;
+
+    let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+    let mut session = Session::new(Document::from_plist(&file.data).unwrap().document);
+    let via = vec![Point::new(600.0, 400.0), Point::new(600.0, 500.0)];
+    let report = session
+        .apply(&Command::DrawLine {
+            canvas: 0,
+            tail: EndPlace::Free(Point::new(500.0, 400.0)),
+            via: via.clone(),
+            head: EndPlace::On(1),
+        })
+        .unwrap();
+    let id = report.changes[0].graphic.unwrap();
+    let line = session.document().canvases[0].find(id).unwrap();
+    let points = &line.as_line().unwrap().points;
+    assert_eq!(points[1..points.len() - 1], via[..]);
+    assert_eq!(points[0], Point::new(500.0, 400.0));
+    // One step undoes it.
+    session.undo();
+    assert!(session.document().canvases[0].find(id).is_none());
+}
+
+#[test]
+fn a_label_is_put_on_a_line_where_it_was_typed() {
+    use diagrand_text::attributed::AttributedText;
+
+    let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+    let mut session = Session::new(Document::from_plist(&file.data).unwrap().document);
+    let report = session
+        .apply(&Command::AddLabel {
+            canvas: 0,
+            line: 5,
+            position: 0.25,
+            size: Some((40.0, 24.0)),
+            text: AttributedText::plain("Yes"),
+        })
+        .unwrap();
+    let id = report.changes[0].graphic.unwrap();
+    let canvas = &session.document().canvases[0];
+    let label = canvas.find(id).unwrap();
+    let shape = label.as_shape().unwrap();
+    let on = shape.label_of.as_ref().unwrap();
+    assert_eq!((on.line, on.position), (5, 0.25));
+    assert_eq!((shape.bounds.width, shape.bounds.height), (40.0, 24.0));
+    assert!(!label.style.fill.draws && !label.style.stroke.draws);
+    // Its middle is on the line, a quarter of the way along.
+    let routed = diagrand_geom::route(canvas.find(5).unwrap(), canvas).unwrap();
+    let middle = routed.label_center(0.25, 0.0).unwrap();
+    let center = shape.bounds.center();
+    assert!(
+        center.distance(middle) < 0.01,
+        "{center:?} against {middle:?}"
+    );
+    // Only a line has labels.
+    assert!(
+        session
+            .apply(&Command::AddLabel {
+                canvas: 0,
+                line: 1,
+                position: 0.5,
+                size: None,
+                text: AttributedText::plain("No"),
+            })
+            .is_err()
+    );
 }

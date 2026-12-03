@@ -216,6 +216,9 @@ enum Command {
     Align(Along),
     /// Space what is selected evenly, in a row or a column.
     Distribute(Axis),
+    /// Make what is selected as wide (across) or as tall (down) as the
+    /// largest of it.
+    SameSize(Axis),
     /// Add a layer to the canvas showing, or a canvas to the document; or
     /// take away the layer in hand, or the canvas showing.
     AddLayer,

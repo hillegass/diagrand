@@ -252,7 +252,12 @@ impl Win {
                 name: None,
                 text: None,
             },
-            Gesture::AddLine { tail, head } => Change::DrawLine { canvas, tail, head },
+            Gesture::AddLine { tail, via, head } => Change::DrawLine {
+                canvas,
+                tail,
+                via,
+                head,
+            },
             Gesture::SetText { graphic, text } => Change::Set {
                 canvas,
                 graphics: vec![graphic],
@@ -267,6 +272,18 @@ impl Win {
             Gesture::AddText { at, text, size } => Change::AddRichText {
                 canvas,
                 at,
+                size,
+                text,
+            },
+            Gesture::AddLabel {
+                line,
+                position,
+                text,
+                size,
+            } => Change::AddLabel {
+                canvas,
+                line,
+                position,
                 size,
                 text,
             },
@@ -336,7 +353,10 @@ impl Win {
                 let was_trying = open.tried.take().is_some();
                 let drew = matches!(
                     gesture,
-                    Gesture::AddShape { .. } | Gesture::AddLine { .. } | Gesture::AddText { .. }
+                    Gesture::AddShape { .. }
+                        | Gesture::AddLine { .. }
+                        | Gesture::AddText { .. }
+                        | Gesture::AddLabel { .. }
                 );
                 // Words typed with the text tool: it is put down after.
                 let wrote = matches!(gesture, Gesture::SetText { .. } | Gesture::SetRich { .. });
@@ -521,6 +541,13 @@ impl Win {
     pub(crate) fn take_tool(&mut self, tool: Mode) {
         self.tool = tool;
         self.tool_kept = false;
+        // A line being drawn a point at a time is given up, and with it
+        // what was shown of it.
+        if let Some(open) = &mut self.open
+            && open.tried.take().is_some()
+        {
+            self.redraw();
+        }
         // A drawing tool's style is shown in the inspector.
         if tool != Mode::Select {
             self.tab = Tab::Object;
@@ -779,7 +806,8 @@ impl Win {
             | Command::Group
             | Command::Ungroup
             | Command::Align(_)
-            | Command::Distribute(_) => self.arrange(command),
+            | Command::Distribute(_)
+            | Command::SameSize(_) => self.arrange(command),
             Command::Grid => {
                 self.grid = !self.grid;
                 // Every canvas is now drawn wrongly; each is drawn again

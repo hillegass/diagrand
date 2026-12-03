@@ -261,7 +261,13 @@ fn the_line_tool_draws_from_shape_to_shape_or_place_to_place() {
     let canvas = &document.canvases[0];
     let mut tool = Tool::default();
     tool.set_mode(Mode::Line);
-    let line = |tail, head| Some(Gesture::AddLine { tail, head });
+    let line = |tail, head| {
+        Some(Gesture::AddLine {
+            tail,
+            via: Vec::new(),
+            head,
+        })
+    };
     // From on the circle #1 to on #3: attached at both ends, and #3 is
     // marked while the pointer is over it.
     tool.down(canvas, ON_START, 4.0, false, 1);
@@ -397,7 +403,13 @@ fn a_handle_resizes_the_one_shape_selected() {
     tool.up();
     let bounds = Rect::new(60.0, 330.0, 160.0, 60.0);
     assert_eq!(tool.overlay(canvas).handles, Some(bounds));
-    assert_eq!(tool.overlay(canvas).boxes, [bounds]);
+    // It is marked by its own outline, with no box round it.
+    let overlay = tool.overlay(canvas);
+    assert!(overlay.boxes.is_empty());
+    assert_eq!(overlay.outlines.len(), 1);
+    assert!(
+        kurbo::Shape::bounding_box(&overlay.outlines[0]).contains(kurbo::Point::new(140.0, 360.0))
+    );
     // Its bottom right corner, dragged out.
     let corner = Point::new(220.0, 390.0);
     assert_eq!(
@@ -441,15 +453,14 @@ fn several_shapes_have_handles_on_the_box_that_holds_them_all() {
     // 120×80: the box that holds both is (80,40) 120×220.
     tool.down(canvas, ON_START, 4.0, false, 1);
     tool.up();
-    // One shape has its own box for handles, and no other is drawn.
-    assert_eq!(tool.overlay(canvas).frame, None);
     tool.down(canvas, ON_CHECK, 4.0, true, 1);
     tool.up();
     let around = Rect::new(80.0, 40.0, 120.0, 220.0);
     let overlay = tool.overlay(canvas);
     assert_eq!(overlay.handles, Some(around));
-    assert_eq!(overlay.frame, Some(around), "the box is drawn");
-    assert_eq!(overlay.boxes.len(), 2, "and each shape's own with it");
+    // The box is not drawn: each shape's own outline is.
+    assert!(overlay.boxes.is_empty());
+    assert_eq!(overlay.outlines.len(), 2);
 
     // Its bottom right handle, out where neither shape is, dragged
     // farther out: both are to be stretched as the box is.
@@ -852,10 +863,12 @@ fn a_double_click_on_a_line_asks_for_a_point_there() {
         tool.down(canvas, NOWHERE, 4.0, false, 1),
         Down::Write { at: NOWHERE }
     );
-    // A line has no words of its own: the press there is on nothing.
+    // On a line, the words are to be a new label of it (the owner's
+    // rule, 3 December 2026): #5 runs from the circle down to the
+    // diamond.
     assert!(matches!(
         tool.down(canvas, Point::new(140.0, 150.0), 4.0, false, 1),
-        Down::Write { .. }
+        Down::Label { line: 5, .. }
     ));
     assert!(!tool.is_pressed());
 }

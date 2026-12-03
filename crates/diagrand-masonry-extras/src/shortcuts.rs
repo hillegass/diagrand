@@ -109,8 +109,27 @@ impl Widget for ShortcutsWidget {
         _props: &mut PropertiesMut<'_>,
         event: &TextEvent,
     ) {
-        let key = match event {
-            TextEvent::Keyboard(key) => key,
+        let (name, held) = match event {
+            TextEvent::Keyboard(key) => {
+                if !key.state.is_down() || key.is_composing {
+                    return;
+                }
+                let Some(name) = key_name(&key.key) else {
+                    return;
+                };
+                (name, held(key.modifiers, self.platform))
+            }
+            // Masonry's event loop never passes on the primary key and V:
+            // it reads the system's clipboard and sends what it found as a
+            // paste instead. A paste that nothing wanted, a field of text
+            // being the only thing that does, is that key.
+            TextEvent::ClipboardPaste(_) => (
+                KeyName::Character('v'),
+                Held {
+                    primary: true,
+                    ..Held::default()
+                },
+            ),
             TextEvent::WindowFocusChange(focused) => {
                 // Like a key, this reaches the root whatever has the focus.
                 ctx.submit_action::<RootEvent>(RootEvent::Focused(*focused));
@@ -118,13 +137,6 @@ impl Widget for ShortcutsWidget {
             }
             _ => return,
         };
-        if !key.state.is_down() || key.is_composing {
-            return;
-        }
-        let Some(name) = key_name(&key.key) else {
-            return;
-        };
-        let held = held(key.modifiers, self.platform);
         let found = self
             .table
             .iter()

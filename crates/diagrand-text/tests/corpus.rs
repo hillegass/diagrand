@@ -94,13 +94,19 @@ fn every_text_in_the_corpus_reads_cleanly() {
         let plain = rtf::read(&source);
         assert!(!plain.truncated, "{place}");
         assert!(!plain.fonts.is_empty(), "{place}: no fonts in {source:?}");
-        // No sample has a brace or a backslash in its text, so one in
-        // the output means markup has leaked through.
-        assert!(
-            !plain.text.contains(['{', '}', '\\']),
-            "{place}: {:?} from {source:?}",
-            plain.text
-        );
+        // A brace or a backslash in the words is written escaped, so
+        // the output has as many of each as the source has escaped: any
+        // more means markup has leaked through. (`flowchart.graffle` was
+        // the first sample with a backslash in its words.)
+        for mark in ['{', '}', '\\'] {
+            let escaped = source.matches(&format!("\\{mark}")).count();
+            assert_eq!(
+                plain.text.matches(mark).count(),
+                escaped,
+                "{place}: {:?} from {source:?}",
+                plain.text
+            );
+        }
         assert!(
             !plain
                 .text

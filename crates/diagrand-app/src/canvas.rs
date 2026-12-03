@@ -154,6 +154,20 @@ enum Written {
     Over(i64),
     /// Nothing yet: new words, to stand at a place.
     At(diagrand_model::Point),
+    /// Nothing yet: new words, to be a label of a line, a share of the way
+    /// along it, whose middle is at a place.
+    OnLine {
+        line: i64,
+        position: f64,
+        at: diagrand_model::Point,
+    },
+}
+
+impl Written {
+    /// Whether the words are new, set in the text tool's style.
+    fn is_new(self) -> bool {
+        !matches!(self, Written::Over(_))
+    }
 }
 
 /// How the words of a graphic are set, as far as the editor can follow.
@@ -646,12 +660,13 @@ impl DiagramWidget {
     fn begin_typing(&mut self, ctx: &mut EventCtx<'_>, target: Written, canvas: &Canvas) {
         let graphic = match target {
             Written::Over(id) => canvas.find(id),
-            Written::At(_) => None,
+            _ => None,
         };
         // New words are set in the text tool's style, but are new.
-        let set = match target {
-            Written::At(_) => set_of(self.new_words.as_deref()),
-            Written::Over(_) => set_of(graphic),
+        let set = if target.is_new() {
+            set_of(self.new_words.as_deref())
+        } else {
+            set_of(graphic)
         };
         let (room, wraps, down) = match (target, graphic) {
             // New words are set where they will stand: inside the room a
@@ -667,6 +682,11 @@ impl DiagramWidget {
                     0.0,
                 );
                 (corner, false, 0.0)
+            }
+            // A new label is set with its middle on the line, where it will
+            // be placed.
+            (Written::OnLine { at, .. }, _) => {
+                (diagrand_model::Rect::new(at.x, at.y, 0.0, 0.0), false, 0.5)
             }
             (Written::Over(_), Some(graphic)) => {
                 let Some(shape) = graphic.as_shape() else {
@@ -703,6 +723,7 @@ impl DiagramWidget {
         // left.
         let across = match (target, set.align) {
             (Written::At(_), _) => 0.0,
+            (Written::OnLine { .. }, _) => 0.5,
             (_, TextAlign::Center) => 0.5,
             (_, TextAlign::Right) => 1.0,
             _ => 0.0,
@@ -727,7 +748,7 @@ impl DiagramWidget {
                 let graphic = graphic.expect("found above");
                 (read(graphic), options(graphic), None)
             }
-            Written::At(_) => {
+            Written::At(_) | Written::OnLine { .. } => {
                 let template = self.new_words.as_deref();
                 let style = template
                     .map(read)
@@ -747,7 +768,7 @@ impl DiagramWidget {
         let (rich, typing_style) = if rich.text.is_empty() {
             let source = match target {
                 Written::Over(_) => graphic,
-                Written::At(_) => self.new_words.as_deref(),
+                _ => self.new_words.as_deref(),
             };
             let (character, alignment) = style_of_words(source);
             let empty = diagrand_text::attributed::AttributedText::uniform(
@@ -827,7 +848,22 @@ impl DiagramWidget {
                     size,
                 }))
             }
-            Written::At(_) => None,
+            Written::OnLine { line, position, .. } if !typing.text.text.trim().is_empty() => {
+                let padding = diagrand_model::Shape::default().text;
+                let size = typing.measured.map(|(width, height)| {
+                    (
+                        (width + 2.0 * padding.side_padding).ceil(),
+                        (height + 2.0 * padding.vertical_padding).ceil(),
+                    )
+                });
+                Some(Report::Done(Gesture::AddLabel {
+                    line,
+                    position,
+                    text: typing.text,
+                    size,
+                }))
+            }
+            Written::At(_) | Written::OnLine { .. } => None,
         };
         came_to.into_iter().chain([Report::Typing(false)]).collect()
     }
@@ -900,7 +936,7 @@ impl Widget for DiagramWidget {
                 if let Some(typing) = &self.typing {
                     let on = match typing.target {
                         Written::Over(graphic) => Some(graphic),
-                        Written::At(_) => None,
+                        _ => None,
                     };
                     ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Words {
                         on,
@@ -971,6 +1007,9 @@ impl Widget for DiagramWidget {
                             (selected, None, Some(Written::Over(graphic)))
                         }
                         Down::Write { at } => (None, None, Some(Written::At(at))),
+                        Down::Label { line, position, at } => {
+                            (None, None, Some(Written::OnLine { line, position, at }))
+                        }
                     };
                     if let Some(selected) = selected {
                         ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
@@ -979,6 +1018,14 @@ impl Widget for DiagramWidget {
                     }
                     if let Some(written) = written {
                         self.begin_typing(ctx, written, &canvas);
+                    }
+                    // A line drawn a point at a time that this press ended
+                    // or gave up: what was shown of it goes, either for
+                    // the line made (below) or for nothing.
+                    if !self.tool.is_pressed() && self.trying.take().is_some() && asked.is_none() {
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Trying(
+                            None,
+                        )));
                     }
                     if let Some(gesture) = asked {
                         ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
@@ -991,7 +1038,11 @@ impl Widget for DiagramWidget {
                 ctx.request_paint_only();
                 ctx.set_handled();
             }
-            PointerEvent::Move(PointerUpdate { current, .. }) if ctx.is_active() => {
+            // While a line is drawn a point at a time, the pointer is
+            // followed with no button held.
+            PointerEvent::Move(PointerUpdate { current, .. })
+                if ctx.is_active() || self.tool.is_clicking() =>
+            {
                 let now = ctx.local_position(current.position);
                 if self.tool.is_pressed() {
                     // Shift keeps a drag straight, or a resizing in
@@ -1090,13 +1141,29 @@ impl Widget for DiagramWidget {
 
     fn on_text_event(
         &mut self,
-        _ctx: &mut EventCtx<'_>,
+        ctx: &mut EventCtx<'_>,
         _props: &mut PropertiesMut<'_>,
         event: &TextEvent,
     ) {
         // The space bar, held, makes a drag move the picture. The key is
         // left for whatever else may want it.
         match event {
+            // Escape ends a line drawn a point at a time at the last point
+            // clicked.
+            TextEvent::Keyboard(key)
+                if key.key == Key::Named(xilem::masonry::core::keyboard::NamedKey::Escape)
+                    && key.state.is_down()
+                    && self.tool.is_clicking() =>
+            {
+                self.trying = None;
+                let report = match self.tool.finish() {
+                    Some(line) => Report::Done(line),
+                    None => Report::Trying(None),
+                };
+                ctx.submit_action::<CanvasAction>(CanvasAction::Press(report));
+                ctx.request_paint_only();
+                ctx.set_handled();
+            }
             TextEvent::Keyboard(key) if key.key == Key::Character(" ".into()) => {
                 self.space = key.state.is_down();
             }
@@ -1161,7 +1228,7 @@ impl Widget for DiagramWidget {
             // they are set in the editor as they will be in their box; only
             // room for the caret is added.
             let least = match typing.target {
-                Written::At(_) => 2.0,
+                Written::At(_) | Written::OnLine { .. } => 2.0,
                 Written::Over(_) => EDITOR_WIDTHS.1,
             };
             if !typing.wraps {
@@ -1198,27 +1265,28 @@ impl Widget for DiagramWidget {
             showing,
             &mut self.images,
         );
-        // Over the picture: a box round each shape selected, each line
-        // selected drawn over itself, and small squares to drag by: the
-        // handles of the one shape that can be resized, the points of the
-        // one line. These are drawn in pixels, so that they are as thin
-        // and as small at any magnification.
+        // Over the picture: each thing selected drawn over itself in blue,
+        // its outline or its path (a label, its box), and small blue
+        // squares to drag by: eight handles round what can be resized,
+        // with no box between them, and the points of the one line (the
+        // owner's rule, 3 December 2026). These are drawn in pixels, so
+        // that they are as thin and as small at any magnification.
         if let Some(canvas) = &self.canvas {
             let accent = colors::ACCENT;
             let overlay = self.tool.overlay(canvas);
+            // What is selected is marked at half strength, so that it
+            // does not hide what it marks (the owner's rule, 3 December
+            // 2026).
+            let highlight = accent.with_alpha(0.5);
             for place in &overlay.boxes {
                 let on_screen = view.transform_rect_bbox(Rect::from(*place));
-                painter.stroke(on_screen, &Stroke::new(1.5), accent).draw();
-            }
-            // The box that holds several things selected, thinner than
-            // the boxes of the things themselves.
-            if let Some(frame) = &overlay.frame {
-                let on_screen = view.transform_rect_bbox(Rect::from(*frame));
-                painter.stroke(on_screen, &Stroke::new(0.75), accent).draw();
-            }
-            for line in &overlay.lines {
                 painter
-                    .stroke(view * line.clone(), &Stroke::new(LINE_GLOW), accent)
+                    .stroke(on_screen, &Stroke::new(1.5), highlight)
+                    .draw();
+            }
+            for line in overlay.lines.iter().chain(&overlay.outlines) {
+                painter
+                    .stroke(view * line.clone(), &Stroke::new(LINE_GLOW), highlight)
                     .draw();
             }
             let handles = overlay
@@ -1226,13 +1294,9 @@ impl Widget for DiagramWidget {
                 .iter()
                 .flat_map(|place| Handle::ALL.map(|handle| handle.place(place)));
             for at in handles.chain(overlay.points.iter().copied()) {
-                // Small white squares with a dark edge, which show on any
-                // color.
+                // Small squares, a blue edge and nothing inside.
                 let square = Rect::from_center_size(view * at, (HANDLE, HANDLE));
-                painter.fill_rect(square, Color::WHITE);
-                painter
-                    .stroke(square, &Stroke::new(1.0), colors::TEXT)
-                    .draw();
+                painter.stroke(square, &Stroke::new(0.75), accent).draw();
             }
             // What an end of a line being dragged would be attached to.
             if let Some(target) = &overlay.target {
@@ -1559,7 +1623,7 @@ mod tests {
     }
 
     #[test]
-    fn pointing_at_a_shape_selects_it_and_draws_a_box_round_it() {
+    fn pointing_at_a_shape_selects_it_and_draws_its_outline_in_blue() {
         let mut harness = editing(400, 400);
         let (_, view) = view_of(&mut harness);
         gestures(&mut harness);
@@ -1580,14 +1644,13 @@ mod tests {
                 .save(std::path::Path::new(&directory).join("canvas-selected.png"))
                 .unwrap();
         }
-        let found = (-1..=1).any(|across| {
-            accented(
-                picture
-                    .get_pixel((edge.x as i32 + across) as u32, edge.y as u32)
-                    .0,
-            )
-        });
-        assert!(found, "no box was drawn at {edge:?}");
+        // No box is drawn round it: its own outline is, at its top.
+        let near = |at: Point| {
+            (-1..=1).any(|by| accented(picture.get_pixel(at.x as u32, (at.y as i32 + by) as u32).0))
+        };
+        assert!(!near(edge), "a box was drawn at {edge:?}");
+        let top = view * Point::new(140.0, 40.0);
+        assert!(near(top), "no outline was drawn at {top:?}");
         // The view has not moved: a press on a shape is not a drag of the
         // picture.
         assert_eq!(view_of(&mut harness).1, view);
@@ -1648,16 +1711,16 @@ mod tests {
         harness.edit_root_widget(|mut widget| {
             DiagramWidget::set_editing(&mut widget, Some(moved_canvas), vec![1]);
         });
-        let edge = view * Point::new(200.0, 260.0);
+        let top = view * Point::new(240.0, 240.0);
         let picture = harness.render();
-        let found = (-1..=1).any(|across| {
+        let found = (-1..=1).any(|down| {
             accented(
                 picture
-                    .get_pixel((edge.x as i32 + across) as u32, edge.y as u32)
+                    .get_pixel(top.x as u32, (top.y as i32 + down) as u32)
                     .0,
             )
         });
-        assert!(found, "no box was drawn at {edge:?}");
+        assert!(found, "no outline was drawn at {top:?}");
         // The picture itself did not move.
         assert_eq!(view_of(&mut harness).1, view);
     }
@@ -1727,6 +1790,103 @@ mod tests {
     }
 
     #[test]
+    fn a_line_is_clicked_out_a_point_at_a_time() {
+        use diagrand_engine::session::EndPlace;
+        use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent, NamedKey};
+        let mut harness = editing(800, 800);
+        let (_, view) = view_of(&mut harness);
+        let click = |harness: &mut TestHarness<DiagramWidget>, at: Point| {
+            harness.mouse_move(view * at);
+            harness.mouse_button_press(None);
+            harness.mouse_button_release(None);
+        };
+        let (a, b, c, d) = (
+            Point::new(500.0, 400.0),
+            Point::new(600.0, 400.0),
+            Point::new(600.0, 500.0),
+            Point::new(500.0, 500.0),
+        );
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_mode(&mut widget, Mode::Line);
+        });
+        reports(&mut harness);
+
+        // Clicked where it starts and at two points, and double-clicked
+        // where it ends. Between the clicks it follows the pointer.
+        click(&mut harness, a);
+        assert_eq!(reports(&mut harness), []);
+        click(&mut harness, b);
+        harness.mouse_move(view * Point::new(640.0, 480.0));
+        assert!(matches!(
+            reports(&mut harness).last(),
+            Some(Report::Trying(Some(Gesture::AddLine { via, .. }))) if via == &[b]
+        ));
+        click(&mut harness, c);
+        click(&mut harness, d);
+        double_click(&mut harness, view * d);
+        let drawn = Gesture::AddLine {
+            tail: EndPlace::Free(a),
+            via: vec![b, c],
+            head: EndPlace::Free(d),
+        };
+        assert_eq!(gestures(&mut harness), [drawn]);
+        // And it is over: moving the pointer shows nothing.
+        harness.mouse_move(view * Point::new(700.0, 700.0));
+        assert_eq!(reports(&mut harness), []);
+
+        // Escape ends it at the last point clicked.
+        click(&mut harness, a);
+        click(&mut harness, b);
+        click(&mut harness, c);
+        harness.mouse_move(view * Point::new(700.0, 700.0));
+        reports(&mut harness);
+        harness.process_text_event(TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Escape),
+            ..KeyboardEvent::default()
+        }));
+        let drawn = Gesture::AddLine {
+            tail: EndPlace::Free(a),
+            via: vec![b],
+            head: EndPlace::Free(c),
+        };
+        assert_eq!(reports(&mut harness), [Report::Done(drawn)]);
+
+        // A click on a shape ends it there, attached.
+        click(&mut harness, a);
+        click(&mut harness, START_AT);
+        let drawn = Gesture::AddLine {
+            tail: EndPlace::Free(a),
+            via: Vec::new(),
+            head: EndPlace::On(1),
+        };
+        assert_eq!(gestures(&mut harness), [drawn]);
+
+        // Escape after the first click alone draws nothing.
+        click(&mut harness, a);
+        harness.mouse_move(view * b);
+        reports(&mut harness);
+        harness.process_text_event(TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Escape),
+            ..KeyboardEvent::default()
+        }));
+        assert_eq!(reports(&mut harness), [Report::Trying(None)]);
+
+        // Dragged, it is drawn as it always was.
+        harness.mouse_move(view * a);
+        harness.mouse_button_press(None);
+        harness.mouse_move(view * b);
+        harness.mouse_button_release(None);
+        let drawn = Gesture::AddLine {
+            tail: EndPlace::Free(a),
+            via: Vec::new(),
+            head: EndPlace::Free(b),
+        };
+        assert_eq!(gestures(&mut harness), [drawn]);
+    }
+
+    #[test]
     fn with_a_drawing_tool_in_hand_a_drag_draws() {
         let mut harness = editing(400, 400);
         let (_, view) = view_of(&mut harness);
@@ -1763,6 +1923,7 @@ mod tests {
             gestures(&mut harness),
             [Gesture::AddLine {
                 tail: EndPlace::On(1),
+                via: Vec::new(),
                 head: EndPlace::On(2)
             }]
         );
@@ -2154,6 +2315,77 @@ mod tests {
     }
 
     #[test]
+    fn the_text_tool_on_a_line_types_a_new_label_for_it() {
+        use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent, NamedKey};
+
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_mode(&mut widget, Mode::Text);
+        });
+        reports(&mut harness);
+        // The line #6 runs down from the diamond to #3, at x = 140, from
+        // y = 260 to y = 330; its label #9 is half way. Near the top,
+        // clear of the label (pressed on, the label's own words would be
+        // typed over):
+        let on_line = Point::new(140.0, 266.0);
+        harness.mouse_move(view * on_line);
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        assert!(typing(&mut harness));
+        assert_eq!(reports(&mut harness), [Report::Typing(true)]);
+        harness.keyboard_type_chars("Yes");
+        // The words are centred on the line where it was pointed at.
+        let mut editor = None;
+        harness.inspect_widgets(|widget| {
+            if widget.downcast::<RichEditor>().is_some() {
+                editor = Some(widget.ctx().bounding_box());
+            }
+        });
+        let editor = editor.expect("the editor is shown");
+        let middle = editor.center();
+        let pointed = view * on_line;
+        assert!(
+            (middle.x - pointed.x).abs() < 1.5 && (middle.y - pointed.y).abs() < 1.5,
+            "{editor:?} against {pointed:?}"
+        );
+        harness.process_text_event(TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Escape),
+            ..KeyboardEvent::default()
+        }));
+        let reported = reports(&mut harness);
+        let [
+            Report::Done(Gesture::AddLabel {
+                line,
+                position,
+                text,
+                size,
+            }),
+            Report::Typing(false),
+        ] = &reported[..]
+        else {
+            panic!("{reported:?}");
+        };
+        assert_eq!(*line, 6);
+        assert!((0.0..0.3).contains(position), "{position}");
+        assert_eq!(text.text, "Yes");
+        assert!(size.is_some());
+
+        // Nothing typed, nothing made.
+        harness.mouse_move(view * on_line);
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        reports(&mut harness);
+        harness.process_text_event(TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Escape),
+            ..KeyboardEvent::default()
+        }));
+        assert_eq!(reports(&mut harness), [Report::Typing(false)]);
+    }
+
+    #[test]
     fn the_text_tool_types_where_it_is_pointed() {
         use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent, NamedKey};
 
@@ -2260,10 +2492,13 @@ mod tests {
                 .save(std::path::Path::new(&directory).join("canvas-line-selected.png"))
                 .unwrap();
         }
-        // The line itself is in the color of a selection.
-        assert!(accented(
-            picture.get_pixel(on_line.x as u32, on_line.y as u32).0
-        ));
+        // The line is drawn over in the color of a selection, at half
+        // strength: wider than the line, so it shows beside it, where it
+        // is over white.
+        let x = on_line.x as i32;
+        let found =
+            (x - 2..=x + 2).any(|x| accented(picture.get_pixel(x as u32, on_line.y as u32).0));
+        assert!(found, "no highlight at {on_line:?}");
         // Nothing is drawn beside it: a line has no box. Six points to the
         // side is clear of the line and inside where a box would be drawn
         // only if it were as wide as the shapes it joins.
@@ -2283,12 +2518,13 @@ mod tests {
         harness.mouse_button_press(None);
         harness.mouse_button_release(None);
         let corner = view * Point::new(220.0, 390.0);
-        // The handle is drawn: white in the middle.
-        let handle = harness
-            .render()
-            .get_pixel(corner.x as u32, corner.y as u32)
-            .0;
-        assert_eq!(handle, [0xFF, 0xFF, 0xFF, 0xFF]);
+        // The handle is drawn: a blue edge, half its width out from its
+        // middle, and nothing inside.
+        let picture = harness.render();
+        let edge = (corner.x + HANDLE / 2.0) as u32;
+        let found =
+            (edge - 1..=edge + 1).any(|x| accented(picture.get_pixel(x, corner.y as u32).0));
+        assert!(found, "no handle at {corner:?}");
         gestures(&mut harness);
         harness.mouse_move(corner);
         harness.mouse_button_press(None);

@@ -44,6 +44,7 @@ impl Templates {
             line: made(Change::DrawLine {
                 canvas: 0,
                 tail: EndPlace::Free(diagrand_model::Point::new(0.0, 200.0)),
+                via: Vec::new(),
                 head: EndPlace::Free(diagrand_model::Point::new(100.0, 200.0)),
             }),
             text: made(Change::AddText {

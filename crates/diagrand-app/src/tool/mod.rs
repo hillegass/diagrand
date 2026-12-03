@@ -65,8 +65,13 @@ pub enum Gesture {
     /// A shape was drawn: a box dragged out with the shape tool.
     AddShape { bounds: Rect },
     /// A line was drawn with the line tool, from one place to another:
-    /// each a graphic to be attached to, or a point.
-    AddLine { tail: EndPlace, head: EndPlace },
+    /// each a graphic to be attached to, or a point, through the points
+    /// clicked between them.
+    AddLine {
+        tail: EndPlace,
+        via: Vec<Point>,
+        head: EndPlace,
+    },
     /// The words of a shape or a label were typed over: what they are now.
     /// With none, it has no text.
     SetText { graphic: i64, text: String },
@@ -75,6 +80,16 @@ pub enum Gesture {
     SetRich {
         graphic: i64,
         text: diagrand_text::attributed::AttributedText,
+    },
+    /// Words were typed on a line with the text tool, to be a new label of
+    /// it, a share of the way along it from its tail: the words with their
+    /// styles, and their size with the room round them if they were
+    /// measured as they were typed.
+    AddLabel {
+        line: i64,
+        position: f64,
+        text: diagrand_text::attributed::AttributedText,
+        size: Option<(f64, f64)>,
     },
     /// Words were typed where there was nothing, to stand there alone:
     /// their box's top left corner, its size if the words were measured as
@@ -94,7 +109,8 @@ pub enum Mode {
     Select,
     /// Drawing a shape, by dragging out its box.
     Shape,
-    /// Drawing a line, by dragging from where it starts to where it ends.
+    /// Drawing a line, by dragging from where it starts to where it ends,
+    /// or by clicking where it starts and at each point it passes through.
     Line,
     /// Typing: into the shape that is pointed at, or where there is
     /// nothing, new words that stand alone.
@@ -119,6 +135,11 @@ pub enum Down {
     /// It went down on nothing with the text tool in hand: words are to
     /// be typed there. The tool does not hold the pointer.
     Write { at: Point },
+    /// It went down on a line with the text tool in hand: the words typed
+    /// are to be a new label of that line, a share of the way along it
+    /// from its tail (`position`), whose middle is at `at`. The tool does
+    /// not hold the pointer.
+    Label { line: i64, position: f64, at: Point },
     /// It went down a second time on a line, which is to have a point
     /// added where it was pointed at. `selected` is as for `Held`.
     Asked {
@@ -130,14 +151,16 @@ pub enum Down {
 /// What to draw over the picture.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Overlay {
-    /// A box round each selected graphic that is not a line.
+    /// The box of each selected label, where it is drawn.
     pub boxes: Vec<Rect>,
-    /// The box that has handles: that of the one graphic selected, if it
-    /// can be resized, or the box that holds all that is selected.
+    /// The outline of each selected graphic that is neither a line nor a
+    /// label, as it is drawn (a group's, each of its members'): it is drawn
+    /// over itself to show that it is chosen.
+    pub outlines: Vec<BezPath>,
+    /// The box whose corners and sides have handles: that of the one
+    /// graphic selected, if it can be resized, or the box that holds all
+    /// that is selected. The box itself is not drawn.
     pub handles: Option<Rect>,
-    /// The box that holds all that is selected, when there is more than
-    /// one thing: it is drawn, since nothing else marks it.
-    pub frame: Option<Rect>,
     /// Each selected line, as it runs: it is drawn over itself to show
     /// that it is chosen.
     pub lines: Vec<BezPath>,
@@ -336,6 +359,26 @@ impl Tool {
                 Down::Held { selected: None }
             }
             Mode::Line => {
+                // A line drawn a point at a time takes the press as its
+                // next point, or as its end.
+                if let Press::Line(press) = &mut self.press
+                    && press.clicking()
+                {
+                    return match press.click(pointer, canvas, point, clicks) {
+                        line::Click::Goes => Down::Held { selected: None },
+                        line::Click::Done(gesture) => {
+                            self.press = Press::Idle;
+                            Down::Asked {
+                                gesture,
+                                selected: None,
+                            }
+                        }
+                        line::Click::GivenUp => {
+                            self.press = Press::Idle;
+                            Down::Held { selected: None }
+                        }
+                    };
+                }
                 self.press = Press::Line(line::down(pointer, canvas, point));
                 Down::Held { selected: None }
             }
@@ -383,13 +426,42 @@ impl Tool {
             Press::Idle => None,
             Press::Select(press) => select::trying(press, pointer, pointer.dragged()?),
             Press::Shape => pointer.dragged().and(shape::trying(pointer)),
+            Press::Line(press) if press.clicking() => press.trying(pointer),
             Press::Line(press) => pointer.dragged().and(press.trying(pointer)),
+        }
+    }
+
+    /// Whether a line is being drawn a point at a time, which goes on
+    /// while the pointer is up: it is to be told where the pointer goes
+    /// ([`drag`](Self::drag), [`follow`](Self::follow)) whether or not it
+    /// is held down.
+    pub fn is_clicking(&self) -> bool {
+        matches!(&self.press, Press::Line(press) if press.clicking())
+    }
+
+    /// Escape, while a line is drawn a point at a time: it ends at the
+    /// last point clicked. `None` if that makes no line, which is given up.
+    pub fn finish(&mut self) -> Option<Gesture> {
+        match std::mem::replace(&mut self.press, Press::Idle) {
+            Press::Line(press) => press.finish(),
+            other => {
+                self.press = other;
+                None
+            }
         }
     }
 
     /// The pointer is let go. Returns what the press came to, if it came to
     /// anything: a change to the document, or one graphic fewer selected.
     pub fn up(&mut self) -> Option<Gesture> {
+        // A line goes on a point at a time once it is clicked where it
+        // starts, and is not ended by letting go.
+        if let Press::Line(press) = &mut self.press
+            && (press.clicking() || self.pointer.dragged().is_none())
+        {
+            press.go_on();
+            return None;
+        }
         let change = self.trying();
         let press = std::mem::replace(&mut self.press, Press::Idle);
         if change.is_some() {

@@ -337,6 +337,61 @@ pub(crate) fn connect(
     Ok((made, Vec::new()))
 }
 
+/// Puts a label on a line that has none there yet: words with no box round
+/// them, a share of the way along the line from its tail, on the line's
+/// own layer and in front of what is there, `width` by `height` if a size
+/// is given and otherwise as big as `text` reckons. Returns its ID.
+pub(crate) fn add_label(
+    canvas: &mut Canvas,
+    index: usize,
+    line: i64,
+    position: f64,
+    size: Option<(f64, f64)>,
+    text: &str,
+) -> Result<i64, CommandError> {
+    if !position.is_finite() {
+        return Err(CommandError::BadValue(
+            "a place along a line must be a number".into(),
+        ));
+    }
+    let found = arrange::editable(canvas, index, line)?;
+    if found.as_line().is_none() {
+        return Err(CommandError::BadValue(format!(
+            "graphic #{line} is not a line, and cannot have a label"
+        )));
+    }
+    let layer = canvas
+        .layers
+        .iter()
+        .position(|layer| layer.graphics.iter().any(|graphic| graphic.id == line));
+    let layer = match layer {
+        Some(layer) => layer,
+        None => active_layer(canvas, index)?,
+    };
+    let (width, height) = size
+        .filter(|(width, height)| width.is_finite() && height.is_finite())
+        .filter(|(width, height)| *width > 0.0 && *height > 0.0)
+        .unwrap_or_else(|| label_size(text));
+    let id = next_id(canvas);
+    let mut attached = LabelAttachment::on(line);
+    attached.position = position.clamp(0.0, 1.0);
+    let mut shape = Shape {
+        bounds: Rect::new(0.0, 0.0, width, height),
+        text_fit: TextFit::ResizeBoth,
+        wraps: false,
+        label_of: Some(attached),
+        ..Shape::default()
+    };
+    shape.text.rtf = Some(rtf(text, LABEL_TEXT_SIZE));
+    let mut graphic = Graphic::new(id, GraphicKind::Shape(shape));
+    graphic.style.fill.draws = false;
+    graphic.style.stroke.draws = false;
+    graphic.style.shadow.draws = false;
+    put(canvas, layer, graphic);
+    arrange::place_label(canvas, id);
+    Ok(id)
+}
+
 /// Takes graphics away. A line attached to something taken away goes too,
 /// and so on along lines attached to lines; the labels of every line that
 /// goes go with it. With `keep_lines`, an attached line stays instead, let

@@ -55,6 +55,21 @@ impl Win {
         let arranging = |command, label: &str, needs: usize| -> Entry<Command> {
             Entry::new(command, label).enabled(chosen >= needs)
         };
+        // Spacing out counts what is selected that is not a line.
+        let not_lines = self.open.as_ref().map_or(0, |open| {
+            let canvas = &open.loaded.document.canvases[open.canvas];
+            self.chosen()
+                .iter()
+                .filter(|id| {
+                    canvas
+                        .find(**id)
+                        .is_some_and(|graphic| graphic.as_line().is_none())
+                })
+                .count()
+        });
+        let spacing = |command, label: &str| -> Entry<Command> {
+            Entry::new(command, label).enabled(not_lines >= 3)
+        };
         let arrange: Vec<Item<Command>> = vec![
             arranging(Command::Order(Depth::Front), "Bring to Front", 1)
                 .shortcut(Shortcut::primary('f').with_shift())
@@ -79,8 +94,11 @@ impl Win {
             arranging(Command::Align(Along::Middle), "Align Middles", 2).into(),
             arranging(Command::Align(Along::Bottom), "Align Bottom Edges", 2).into(),
             Item::Separator,
-            arranging(Command::Distribute(Axis::Across), "Space Evenly Across", 3).into(),
-            arranging(Command::Distribute(Axis::Down), "Space Evenly Down", 3).into(),
+            spacing(Command::Distribute(Axis::Across), "Space Evenly Across").into(),
+            spacing(Command::Distribute(Axis::Down), "Space Evenly Down").into(),
+            Item::Separator,
+            arranging(Command::SameSize(Axis::Across), "Make Same Width", 2).into(),
+            arranging(Command::SameSize(Axis::Down), "Make Same Height", 2).into(),
         ];
         // The tools, the one in hand ticked. A letter alone takes one.
         let mut tools: Vec<Item<Command>> = vec![
@@ -281,6 +299,7 @@ impl Win {
                         | Command::Ungroup
                         | Command::Align(_)
                         | Command::Distribute(_)
+                        | Command::SameSize(_)
                 );
                 let waits = of_the_words || (on_canvas && of_the_document);
                 if waits {

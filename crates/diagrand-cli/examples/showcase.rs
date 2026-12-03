@@ -14,9 +14,13 @@ use std::sync::Arc;
 
 use diagrand_engine::properties;
 use diagrand_engine::save::file_for;
-use diagrand_engine::session::{Command, LayerSetting, Session};
+use diagrand_engine::session::{Axis, Command, EndPlace, LayerSetting, Session};
 use diagrand_format::graffle::{Form, GraffleFile, write_graffle_file};
 use diagrand_model::{CanvasSizing, Document, Point, Rect, Size};
+use diagrand_text::attributed::{
+    Alignment, AttributedText, CharacterAttributes, Color, ColorSpace, ParagraphAttributes,
+};
+use diagrand_text::rtf::read_attributed;
 
 /// A session, and short ways of saying the commands the document is made
 /// of. A command that cannot be carried out stops the program: this is a
@@ -97,6 +101,63 @@ impl Maker {
     fn treat_layer(&mut self, canvas: usize, layer: usize, to: LayerSetting) {
         self.run(Command::SetLayer { canvas, layer, to });
     }
+
+    /// Gives some of a shape's words a style of their own, as
+    /// `diagrand style` does: every place `words` are, keeping the rest.
+    fn style(
+        &mut self,
+        canvas: usize,
+        graphic: i64,
+        words: &str,
+        change: impl Fn(&mut CharacterAttributes),
+    ) {
+        let mut rich = self.words_of(canvas, graphic);
+        let places: Vec<_> = rich
+            .text
+            .match_indices(words)
+            .map(|(at, found)| at..at + found.len())
+            .collect();
+        assert!(!places.is_empty(), "#{graphic} has no {words:?}");
+        for place in places {
+            rich.restyle(place, &change);
+        }
+        self.run(Command::SetRichText {
+            canvas,
+            graphic,
+            text: rich,
+        });
+    }
+
+    /// Sets the paragraph that holds `words` as `change` says.
+    fn paragraph(
+        &mut self,
+        canvas: usize,
+        graphic: i64,
+        words: &str,
+        change: impl Fn(&mut ParagraphAttributes),
+    ) {
+        let mut rich = self.words_of(canvas, graphic);
+        let at = rich
+            .text
+            .find(words)
+            .unwrap_or_else(|| panic!("#{graphic} has no {words:?}"));
+        rich.restyle_paragraphs(at..at + words.len(), change);
+        self.run(Command::SetRichText {
+            canvas,
+            graphic,
+            text: rich,
+        });
+    }
+
+    /// A shape's words with all their styles.
+    fn words_of(&self, canvas: usize, graphic: i64) -> AttributedText {
+        let rtf = self.session.document().canvases[canvas]
+            .find(graphic)
+            .and_then(|found| found.as_shape())
+            .and_then(|shape| shape.text.rtf.clone())
+            .unwrap_or_else(|| panic!("#{graphic} has no words"));
+        read_attributed(&rtf).attributed
+    }
 }
 
 fn main() {
@@ -135,6 +196,7 @@ fn main() {
     shapes_and_styles(&mut make);
     lines_and_connections(&mut make);
     layers(&mut make);
+    words_and_arranging(&mut make);
 
     // The third canvas has no page of its own: it is as large as what is
     // on it. No command says so yet, so it is said here.
@@ -561,4 +623,143 @@ fn layers(make: &mut Maker) {
         &[("font.size", "13"), ("text.color", "#666666")],
     );
     make.layer(C, "Empty");
+}
+
+/// The fourth canvas: words of several styles, a line drawn a point at a
+/// time with labels placed along it and beside it, and shapes made the
+/// same width and spaced evenly.
+fn words_and_arranging(make: &mut Maker) {
+    const C: usize = 3;
+    make.run(Command::AddCanvas {
+        name: Some("Words and arranging".to_owned()),
+        like: Some(0),
+    });
+    make.treat_layer(C, 0, LayerSetting::Name("Everything".to_owned()));
+    let title = make.words(C, (40.0, 14.0), "Words and arranging");
+    make.set(C, &[title], &[("font.size", "28")]);
+
+    // Words of several styles in one shape: a heading, words bold,
+    // italic, red, big and underlined, and a paragraph set at the right.
+    // Setting the shape's font or size in the inspector keeps them.
+    let styled = make.shape(
+        C,
+        "RoundRect",
+        (40.0, 80.0, 440.0, 190.0),
+        "Words of several styles\n\
+         A bold word, an italic one, a red one, a big one and an underlined one, \
+         all in one shape.\n\
+         This paragraph is set at the right.",
+    );
+    make.set(
+        C,
+        &[styled],
+        &[
+            ("fill.color", "#FFF2CC"),
+            ("font.size", "15"),
+            ("text.align", "left"),
+        ],
+    );
+    make.style(C, styled, "Words of several styles", |a| {
+        a.bold = true;
+        a.size = Some(20.0);
+    });
+    make.style(C, styled, "bold", |a| a.bold = true);
+    make.style(C, styled, "italic", |a| a.italic = true);
+    make.style(C, styled, "red", |a| {
+        a.color = Some(Color {
+            red: 0.8,
+            green: 0.0,
+            blue: 0.0,
+            alpha: 1.0,
+            space: ColorSpace::Srgb,
+        })
+    });
+    make.style(C, styled, "big", |a| a.size = Some(24.0));
+    make.style(C, styled, "underlined", |a| a.underline = true);
+    make.paragraph(C, styled, "This paragraph", |p| {
+        p.alignment = Alignment::Right
+    });
+
+    // A line drawn as the line tool draws it a click at a time: from one
+    // shape, round through two points, to another. Its labels were typed
+    // on it with the text tool: one half way along it, one a quarter of
+    // the way and moved off to the side (the inspector's Label part).
+    let from = make.shape(C, "Rectangle", (40.0, 330.0, 120.0, 60.0), "From");
+    let to = make.shape(C, "Rectangle", (360.0, 330.0, 120.0, 60.0), "To");
+    make.set(C, &[from, to], &[("fill.color", "#D9EAD3")]);
+    let around = make.run(Command::DrawLine {
+        canvas: C,
+        tail: EndPlace::On(from),
+        via: vec![Point::new(100.0, 470.0), Point::new(420.0, 470.0)],
+        head: EndPlace::On(to),
+    })[0];
+    make.set(C, &[around], &[("stroke.width", "2")]);
+    let label = |words: &str| {
+        AttributedText::uniform(
+            words,
+            CharacterAttributes {
+                size: Some(12.0),
+                ..CharacterAttributes::default()
+            },
+            ParagraphAttributes {
+                alignment: Alignment::Center,
+                ..ParagraphAttributes::default()
+            },
+        )
+    };
+    let middle = make.run(Command::AddLabel {
+        canvas: C,
+        line: around,
+        position: 0.5,
+        size: None,
+        text: label("drawn a point at a time"),
+    })[0];
+    // On the line, a label wants a fill, or the line runs through its words.
+    make.set(
+        C,
+        &[middle],
+        &[("fill", "solid"), ("fill.color", "#FFFFFF")],
+    );
+    let aside = make.run(Command::AddLabel {
+        canvas: C,
+        line: around,
+        position: 0.2,
+        size: None,
+        text: label("beside the line"),
+    })[0];
+    make.set(C, &[aside], &[("label.offset", "-14")]);
+
+    // Three shapes of different widths, with lines between them, made the
+    // same width as the widest and spaced evenly down: the top one's top
+    // and the bottom one's bottom stay, and the lines are not counted.
+    let column = [
+        make.shape(C, "Rectangle", (620.0, 80.0, 100.0, 50.0), "Narrow"),
+        make.shape(C, "Rectangle", (590.0, 170.0, 160.0, 50.0), "The widest"),
+        make.shape(C, "Rectangle", (640.0, 360.0, 60.0, 50.0), "Thin"),
+    ];
+    make.set(C, &column, &[("fill.color", "#CFE2F3")]);
+    let mut chosen = column.to_vec();
+    chosen.push(make.join(C, column[0], column[1], None));
+    chosen.push(make.join(C, column[1], column[2], None));
+    make.run(Command::MatchSize {
+        canvas: C,
+        graphics: chosen.clone(),
+        axis: Axis::Across,
+    });
+    make.run(Command::Distribute {
+        canvas: C,
+        graphics: chosen,
+        axis: Axis::Down,
+        gap: None,
+    });
+    let note = make.words(
+        C,
+        (560.0, 430.0),
+        "Made the same width, and spaced evenly down",
+    );
+    make.set(
+        C,
+        &[note],
+        &[("font.size", "13"), ("text.color", "#666666")],
+    );
 }

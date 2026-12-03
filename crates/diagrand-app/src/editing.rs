@@ -645,6 +645,13 @@ impl Win {
                     gap: None,
                 });
             }
+            Command::SameSize(axis) => {
+                self.change(&Change::MatchSize {
+                    canvas,
+                    graphics,
+                    axis,
+                });
+            }
             _ => {}
         }
     }

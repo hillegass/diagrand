@@ -714,6 +714,7 @@ fn a_drawing_tool_draws_in_the_style_set_while_it_is_in_hand() {
     let draw = |bench: &mut Bench, y: f64| -> i64 {
         bench.front_mut().pressed(Report::Done(Gesture::AddLine {
             tail: EndPlace::Free(diagrand_model::Point::new(500.0, y)),
+            via: Vec::new(),
             head: EndPlace::Free(diagrand_model::Point::new(600.0, y)),
         }));
         bench.work();
@@ -844,6 +845,7 @@ fn a_style_on_the_canvas_is_taken_from_the_panel_under_the_well() {
     bench.run(Command::TakeStyle(7));
     bench.front_mut().pressed(Report::Done(Gesture::AddLine {
         tail: EndPlace::Free(diagrand_model::Point::new(500.0, 600.0)),
+        via: Vec::new(),
         head: EndPlace::Free(diagrand_model::Point::new(600.0, 640.0)),
     }));
     bench.work();
@@ -1401,6 +1403,49 @@ fn the_primary_key_and_w_close_the_window() {
     let front = bench.app.front;
     assert_eq!(told(&mut bench, front, close()), 1);
     assert!(bench.app.windows.is_empty() && !bench.app.running);
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
+#[test]
+fn the_primary_key_and_c_and_v_copy_and_paste() {
+    use xilem::masonry::core::TextEvent;
+    use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, Modifiers};
+    let with_primary = |letter: &str| {
+        TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Character(letter.into()),
+            modifiers: if cfg!(target_os = "macos") {
+                Modifiers::META
+            } else {
+                Modifiers::CONTROL
+            },
+            ..KeyboardEvent::default()
+        })
+    };
+    let mut bench = Bench::new();
+    let copy = bench.open_copy("features/flow.graffle", "copy-keys");
+    let front = bench.app.front;
+    bench.front_mut().open.as_mut().unwrap().selection = vec![3];
+    let count = |bench: &Bench| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .graphics()
+            .count()
+    };
+    let before = count(&bench);
+    told(&mut bench, front, with_primary("c"));
+    assert!(bench.app.clipboard.is_some(), "the copy was not made");
+    // The toolkit's event loop never passes the primary key and V on as a
+    // key: it sends what is on the system's clipboard as a paste.
+    told(&mut bench, front, TextEvent::ClipboardPaste(String::new()));
+    bench.work();
+    assert_eq!(count(&bench), before + 1, "nothing was pasted");
     let _ = std::fs::remove_dir_all(copy.parent().unwrap());
 }
 
@@ -2026,6 +2071,7 @@ fn a_tool_draws_once_and_what_it_drew_is_selected() {
     assert_eq!(ticked(&bench), ["Line"]);
     bench.front_mut().pressed(Report::Done(Gesture::AddLine {
         tail: EndPlace::On(made),
+        via: Vec::new(),
         head: EndPlace::On(3),
     }));
     let open = bench.front().open.as_ref().unwrap();
@@ -2045,6 +2091,7 @@ fn a_tool_draws_once_and_what_it_drew_is_selected() {
     bench.run(Command::DrawLine);
     bench.front_mut().pressed(Report::Done(Gesture::AddLine {
         tail: EndPlace::On(1),
+        via: Vec::new(),
         head: EndPlace::On(9),
     }));
     assert_eq!(bench.front().tool, Mode::Line);
@@ -2279,6 +2326,23 @@ fn the_arrange_menu_runs_the_engines_commands_on_what_is_selected() {
     assert_eq!(where_is(&bench, 3).x, 100.0);
     bench.run(Command::Undo);
     assert_eq!(where_is(&bench, 2).x, 80.0);
+
+    // Made the same width, and then height: each as large as the
+    // largest, its middle where it was.
+    assert!(enabled(&bench, Command::SameSize(Axis::Across)));
+    let was = [1, 2, 3].map(|id| where_is(&bench, id));
+    let widest = was.iter().map(|b| b.width).fold(0.0, f64::max);
+    let tallest = was.iter().map(|b| b.height).fold(0.0, f64::max);
+    bench.run(Command::SameSize(Axis::Across));
+    bench.run(Command::SameSize(Axis::Down));
+    for (id, old) in [1, 2, 3].into_iter().zip(was) {
+        let now = where_is(&bench, id);
+        assert_eq!((now.width, now.height), (widest, tallest), "#{id}");
+        assert_eq!(now.x + now.width / 2.0, old.x + old.width / 2.0, "#{id}");
+    }
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 2), was[1]);
 
     // Duplicated, the copy is a step aside and is what is selected.
     select(&mut bench, &[3]);
@@ -3759,4 +3823,44 @@ fn a_layer_is_shown_printed_and_locked_by_the_marks_beside_its_name() {
     }
     let back = layer(&bench, 1);
     assert!(back.visible && back.prints && !back.locked);
+}
+
+#[test]
+fn a_label_is_moved_off_its_line_from_the_inspector() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "label-offset");
+    // The label #9 of the line #6, which runs down at x = 140.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![9])));
+    let middle_x = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        let canvas = &open.loaded.document.canvases[0];
+        let label = canvas.find(9).unwrap();
+        diagrand_engine::hit::label_place(label, canvas)
+            .unwrap()
+            .center()
+            .x
+    };
+    let read = |bench: &Bench, name: &str| {
+        let open = bench.front().open.as_ref().unwrap();
+        let label = open.loaded.document.canvases[0].find(9).unwrap();
+        diagrand_engine::properties::find(name)
+            .unwrap()
+            .read(label)
+            .unwrap()
+    };
+    let was = middle_x(&bench);
+    bench.run(Command::Set("label.offset", Setting::To("20")));
+    assert_eq!(read(&bench, "label.offset"), "20");
+    // Down the page, the left of the line's way is to the right.
+    assert!((middle_x(&bench) - was).abs() > 19.0, "it did not move");
+    bench.run(Command::Set("label.offset", Setting::Step(1.0)));
+    assert_eq!(read(&bench, "label.offset"), "21");
+    bench.run(Command::Set("label.position", Setting::To("0.25")));
+    assert_eq!(read(&bench, "label.position"), "0.25");
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    assert!((middle_x(&bench) - was).abs() < 0.01);
 }

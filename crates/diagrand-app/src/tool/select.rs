@@ -595,8 +595,8 @@ pub(super) fn overlay(
         } else if label_line(graphic).is_some() {
             // A label, where it is drawn.
             overlay.boxes.extend(label_place(graphic, canvas));
-        } else if let Some(frame) = Frame::of(graphic) {
-            overlay.boxes.push(frame.extent());
+        } else {
+            outlines(graphic, canvas, &mut overlay.outlines);
         }
     }
     if let Some(only) = only(selection, canvas) {
@@ -607,11 +607,8 @@ pub(super) fn overlay(
     }
     // While it is being moved, a shape has no handles to catch at.
     let moving = matches!(press, Some(Press::Moving { .. })) && pointer.dragged().is_some();
-    if !moving && let Some((graphics, bounds)) = resizable(selection, canvas) {
+    if !moving && let Some((_, bounds)) = resizable(selection, canvas) {
         overlay.handles = Some(bounds);
-        // The box that holds several is drawn, so that the handles are
-        // seen to belong to something.
-        overlay.frame = (graphics.len() > 1).then_some(bounds);
     }
     overlay.band = press.and_then(|press| band(press, pointer));
     if let Some(Press::Ending {
@@ -621,4 +618,36 @@ pub(super) fn overlay(
         overlay.target = extent_of(canvas, *target);
     }
     overlay
+}
+
+/// The outline of a graphic as it is drawn, turned and flipped with it; of
+/// a group, its members'; of anything else, its box.
+fn outlines(graphic: &Graphic, canvas: &Canvas, into: &mut Vec<BezPath>) {
+    match &graphic.kind {
+        GraphicKind::Group(group) => {
+            for member in &group.members {
+                outlines(member, canvas, into);
+            }
+        }
+        GraphicKind::Line(_) => {
+            if let Some(routed) = route(graphic, canvas) {
+                into.push(routed.path);
+            }
+        }
+        GraphicKind::Shape(shape) => {
+            if let Some(frame) = Frame::of(graphic) {
+                let drawn =
+                    diagrand_geom::outline(shape, graphic.style.stroke.corner_radius, Some(canvas));
+                into.push(frame.to_canvas() * drawn.stroke);
+            }
+        }
+        _ => {
+            if let Some(frame) = Frame::of(graphic) {
+                into.push(kurbo::Shape::to_path(
+                    &kurbo::Rect::from(frame.extent()),
+                    0.1,
+                ));
+            }
+        }
+    }
 }

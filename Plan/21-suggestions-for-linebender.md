@@ -99,6 +99,17 @@ answered, with how).
 | **Where** | `masonry_winit/src/vello_util.rs` at the pin |
 | **State** | to check |
 
+### The primary key and V never reach the application as a key
+
+| | |
+|---|---|
+| **Seen at** | `masonry_winit` at the pin, on Linux (COSMIC, Wayland), 3 December 2026 |
+| **What happens** | The event loop looks at every key before Masonry does, and Control+V (Command+V on a Mac) is never passed on: it reads the system's clipboard and sends `TextEvent::ClipboardPaste` with what it found instead, or, if the clipboard cannot be read, logs a warning and sends nothing. An application whose Paste is not a paste of text (ours pastes shapes, from a clipboard of its own) never hears the key. The owner found that Ctrl+V did nothing while Edit ▸ Paste worked; the full log showed a `ClipboardPaste` where the key should have been. The code says itself that it is a stopgap ("TODO - Detect in Masonry code instead"). |
+| **What we do** | The widget at the root that turns keys into commands takes a `ClipboardPaste` that nothing wanted as the primary key and V (`shortcuts.rs`). If the clipboard cannot be read, the key is still lost. |
+| **Suggestion** | Pass the key on as a key, and let a text field that wants the clipboard ask for it; or at least send the key when the paste is not handled. |
+| **Where** | `masonry_winit/src/event_loop_runner.rs` at the pin, in the handling of `WindowEventTranslation::Keyboard` |
+| **State** | to check |
+
 ## Things that are missing
 
 Listed in the order they cost us. Each is something we built, and would

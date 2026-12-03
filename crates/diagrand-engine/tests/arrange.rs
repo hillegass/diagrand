@@ -876,3 +876,97 @@ fn line_points(session: &Session, id: i64) -> usize {
     let graphic = session.document().canvases[0].find(id).unwrap();
     graphic.as_line().unwrap().points.len()
 }
+
+#[test]
+fn shapes_are_made_as_wide_or_as_tall_as_the_largest_keeping_their_middles() {
+    use diagrand_engine::session::Axis;
+    let mut session = session("features/flow.graffle");
+    let middle = |bounds: Rect| {
+        (
+            bounds.x + bounds.width / 2.0,
+            bounds.y + bounds.height / 2.0,
+        )
+    };
+    let ids = [1, 2, 3, 5];
+    let was: Vec<Rect> = [1, 2, 3].iter().map(|&id| bounds(&session, id)).collect();
+    let widest = was.iter().map(|b| b.width).fold(0.0, f64::max);
+    session
+        .apply(&Command::MatchSize {
+            canvas: 0,
+            graphics: ids.to_vec(),
+            axis: Axis::Across,
+        })
+        .unwrap();
+    for (&id, old) in [1, 2, 3].iter().zip(&was) {
+        let now = bounds(&session, id);
+        assert_eq!(now.width, widest, "#{id}");
+        assert_eq!(now.height, old.height, "#{id}");
+        assert_eq!(middle(now), middle(*old), "#{id}");
+    }
+    let tallest = was.iter().map(|b| b.height).fold(0.0, f64::max);
+    session
+        .apply(&Command::MatchSize {
+            canvas: 0,
+            graphics: ids.to_vec(),
+            axis: Axis::Down,
+        })
+        .unwrap();
+    for id in [1, 2, 3] {
+        assert_eq!(bounds(&session, id).height, tallest, "#{id}");
+        assert_eq!(bounds(&session, id).width, widest, "#{id}");
+    }
+    // One shape and a line are not enough.
+    assert!(
+        session
+            .apply(&Command::MatchSize {
+                canvas: 0,
+                graphics: vec![1, 5],
+                axis: Axis::Across,
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn spacing_evenly_down_leaves_out_the_lines_and_keeps_the_ends_and_the_sizes() {
+    use diagrand_engine::session::Axis;
+    let mut session = session("features/flow.graffle");
+    // The circle #1, the diamond #2 and #3, with the lines #5 and #6
+    // between them selected too.
+    let shapes = [1, 2, 3];
+    let was: Vec<Rect> = shapes.iter().map(|&id| bounds(&session, id)).collect();
+    session
+        .apply(&Command::Distribute {
+            canvas: 0,
+            graphics: vec![1, 5, 2, 6, 3],
+            axis: Axis::Down,
+            gap: None,
+        })
+        .unwrap();
+    let now: Vec<Rect> = shapes.iter().map(|&id| bounds(&session, id)).collect();
+    // The top of the top one and the bottom of the bottom one stay.
+    assert_eq!(now[0].y, was[0].y);
+    assert_eq!(now[2].y + now[2].height, was[2].y + was[2].height);
+    // Nothing changes size, or moves across.
+    for (old, new) in was.iter().zip(&now) {
+        assert_eq!(
+            (new.x, new.width, new.height),
+            (old.x, old.width, old.height)
+        );
+    }
+    // The gaps are the same.
+    let first = now[1].y - (now[0].y + now[0].height);
+    let second = now[2].y - (now[1].y + now[1].height);
+    assert!((first - second).abs() < 1e-9, "{first} and {second}");
+    // Two shapes and lines are not enough to space evenly.
+    assert!(
+        session
+            .apply(&Command::Distribute {
+                canvas: 0,
+                graphics: vec![1, 5, 2, 6],
+                axis: Axis::Down,
+                gap: None,
+            })
+            .is_err()
+    );
+}

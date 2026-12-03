@@ -812,7 +812,9 @@ pub(crate) fn align(
 }
 
 /// Spreads graphics out in a row or a column with the same gap between
-/// each and the next. With no gap given, the two at the ends stay where
+/// each and the next. Lines among them are left where they are and not
+/// counted (the owner's rule, 3 December 2026): those attached follow
+/// what they are attached to. With no gap given, the two at the ends stay where
 /// they are and the others are spaced between them. With one, the first
 /// (the leftmost, or the topmost) stays and each of the others is put that
 /// far beyond the one before. Returns what moved, as [`move_graphics`]
@@ -828,13 +830,19 @@ pub(crate) fn distribute(
         return Err(CommandError::BadValue("a gap must be a number".into()));
     }
     let mut boxes = arrangeable(canvas, index, ids)?;
+    boxes.retain(|(id, _)| {
+        canvas
+            .find(*id)
+            .is_some_and(|graphic| graphic.as_line().is_none())
+    });
     let least = if gap.is_some() { 2 } else { 3 };
     if boxes.len() < least {
         return Err(CommandError::BadValue(if gap.is_some() {
-            "spacing takes at least two objects".to_owned()
+            "spacing takes at least two objects that are not lines".to_owned()
         } else {
-            "spacing evenly takes at least three objects: the two at the ends stay, and the \
-             others are spaced between them. Or give the gap, for two or more"
+            "spacing evenly takes at least three objects that are not lines: the two at the \
+             ends stay, and the others are spaced between them. Or give the gap, for two or \
+             more"
                 .to_owned()
         }));
     }
@@ -870,6 +878,64 @@ pub(crate) fn distribute(
         next += size + gap;
     }
     Ok(move_each(canvas, &moves))
+}
+
+/// Makes graphics as wide (across) or as tall (down) as the widest or
+/// tallest of them, each keeping its middle where it was. Lines, which
+/// have no size of their own, are passed over. Returns what changed, as
+/// [`move_graphics`] does.
+pub(crate) fn match_size(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+    axis: Axis,
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    let mut boxes: Vec<(i64, Rect)> = Vec::new();
+    for &id in ids {
+        let graphic = movable(canvas, index, id)?;
+        if graphic.as_line().is_some() || boxes.iter().any(|(seen, _)| *seen == id) {
+            continue;
+        }
+        if let Some(bounds) = graphic.bounds() {
+            boxes.push((id, bounds));
+        }
+    }
+    if boxes.len() < 2 {
+        return Err(CommandError::BadValue(
+            "making the same size takes at least two objects that are not lines".into(),
+        ));
+    }
+    let size = |bounds: &Rect| match axis {
+        Axis::Across => bounds.width,
+        Axis::Down => bounds.height,
+    };
+    let largest = boxes
+        .iter()
+        .map(|(_, bounds)| size(bounds))
+        .fold(0.0, f64::max);
+    let mut effects = Vec::new();
+    let mut changed = BTreeSet::new();
+    for (id, bounds) in boxes {
+        if size(&bounds) == largest {
+            continue;
+        }
+        let grown = match axis {
+            Axis::Across => Rect {
+                x: bounds.x - (largest - bounds.width) / 2.0,
+                width: largest,
+                ..bounds
+            },
+            Axis::Down => Rect {
+                y: bounds.y - (largest - bounds.height) / 2.0,
+                height: largest,
+                ..bounds
+            },
+        };
+        let (said, moved) = set_bounds(canvas, index, id, grown)?;
+        effects.extend(said);
+        changed.extend(moved);
+    }
+    Ok((effects, changed))
 }
 
 /// Gives a shape, a group or a table new bounds. What is inside a group is
