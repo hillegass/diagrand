@@ -1417,6 +1417,13 @@ impl Widget for DiagramWidget {
                 let square = Rect::from_center_size(view * at, (HANDLE, HANDLE));
                 painter.stroke(square, &Stroke::new(0.75), accent).draw();
             }
+            // What a shape being moved has been lined up with: a thin line
+            // through the edges or the middles that now meet.
+            for guide in &overlay.guides {
+                painter
+                    .stroke(view * *guide, &Stroke::new(1.0), accent)
+                    .draw();
+            }
             // What an end of a line being dragged would be attached to.
             if let Some(target) = &overlay.target {
                 let on_screen = view.transform_rect_bbox(Rect::from(*target));
@@ -2451,6 +2458,42 @@ mod tests {
             text.len() == "Save record".len() + 1 && text.contains('x'),
             "{text:?}"
         );
+    }
+
+    #[test]
+    fn guides_are_drawn_while_a_shape_is_lined_up() {
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        // Without the grid, which would come first.
+        harness.edit_root_widget(|mut widget| {
+            let mut canvas = Canvas::clone(widget.widget.canvas.as_deref().unwrap());
+            canvas.grid.snaps = false;
+            DiagramWidget::set_editing(&mut widget, Some(Arc::new(canvas)), Vec::new());
+        });
+        // The circle, dragged a little off the line through the middles
+        // of it and the shapes under it, and down.
+        harness.mouse_move(view * START_AT);
+        harness.mouse_button_press(None);
+        harness.mouse_move(view * (START_AT + Vec2::new(3.0, 40.0)));
+        let picture = harness.render();
+        if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+            picture
+                .save(std::path::Path::new(&directory).join("canvas-guides.png"))
+                .unwrap();
+        }
+        // The guide runs down x = 140, between the shapes as well as
+        // through them: just below the circle's old place, where nothing
+        // else is drawn, it shows.
+        let on_guide = view * Point::new(140.0, 170.0);
+        let found = (-1..=1).any(|across| {
+            accented(
+                picture
+                    .get_pixel((on_guide.x as i32 + across) as u32, on_guide.y as u32)
+                    .0,
+            )
+        });
+        assert!(found, "no guide at {on_guide:?}");
+        harness.mouse_button_release(None);
     }
 
     #[test]

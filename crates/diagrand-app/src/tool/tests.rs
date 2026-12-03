@@ -972,3 +972,51 @@ fn a_turned_shape_has_its_handles_where_its_corners_are() {
     let left = turned.to_canvas() * Handle::at_side(-1, 0).place(&bounds);
     assert!(left.distance(Point::new(140.0, 280.0)) < 1e-9, "{left:?}");
 }
+
+#[test]
+fn a_shape_moved_near_others_is_lined_up_with_them() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // The circle #1, the diamond #2 and #3 share a middle at x = 140. The
+    // circle dragged a little off it, and down, comes back onto it, and a
+    // guide shows the line.
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(ON_START + Vec2::new(3.0, 50.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved: {:?}", tool.trying());
+    };
+    assert_eq!(by.x, 0.0, "{by:?}");
+    let guides = tool.overlay(canvas).guides;
+    assert!(
+        guides
+            .iter()
+            .any(|guide| guide.p0.x == 140.0 && guide.p1.x == 140.0),
+        "{guides:?}"
+    );
+    // Out of reach, it goes where it is dragged.
+    tool.drag(ON_START + Vec2::new(30.0, 50.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved");
+    };
+    assert_eq!(by.x, 30.0);
+    tool.cancel();
+
+    // With the key that keeps a drag straight, only the way it moves is
+    // lined up: dragged down, it stays where it is across.
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(ON_START + Vec2::new(1.0, 50.0), true);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved");
+    };
+    assert_eq!(by.x, 0.0);
+    tool.cancel();
+
+    // Where the canvas snaps to its grid, the grid is what it lands on,
+    // and there are no guides.
+    let document = snapping();
+    let canvas = &document.canvases[0];
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(ON_START + Vec2::new(3.0, 50.0), false);
+    assert!(tool.overlay(canvas).guides.is_empty());
+}

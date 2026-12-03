@@ -181,6 +181,9 @@ pub struct Overlay {
     pub points: Vec<Point>,
     /// The box being dragged out to choose by.
     pub band: Option<Rect>,
+    /// The lines that show what a shape being moved has been lined up
+    /// with: an edge or the middle of another (the smart guides).
+    pub guides: Vec<kurbo::Line>,
     /// The box of what an end of a line being dragged would be attached
     /// to if it were let go now.
     pub target: Option<Rect>,

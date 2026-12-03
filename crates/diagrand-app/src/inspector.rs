@@ -327,7 +327,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             (
                 pair(("X", "x"), ("Y", "y")),
                 has("width").then(|| pair(("W", "width"), ("H", "height"))),
-                number("Turn", "rotation", 15.0),
+                has("rotation").then(|| named("Turn", turn_row(win, canvas))),
             ),
         )
     });
@@ -635,3 +635,41 @@ const NARROW_CHOICE: f64 = BESIDE_NAME * 0.7;
 
 /// A number's field and stepper together, beside its name.
 const NUMBER: f64 = BESIDE_NAME * 0.9;
+
+/// How a shape is turned: a field that says the turn from 0 to 360
+/// degrees, and a slider from -180 at the left to 180 at the right, 0 in
+/// the middle (the owner's design, 3 December 2026). The slider is tried
+/// as it is dragged and given when let go; over things turned unlike, the
+/// field says Mixed and the slider shows nothing until it is moved.
+fn turn_row(win: &Win, canvas: &diagrand_model::Canvas) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    let now = match win.reading("rotation", canvas) {
+        Some(properties::Reading::One(turn)) => turn.parse::<f64>().ok(),
+        _ => None,
+    };
+    let shown = now.map_or_else(String::new, |turn| {
+        let turn = turn.rem_euclid(360.0);
+        format!("{}", (turn * 100.0).round() / 100.0)
+    });
+    let placeholder = if now.is_none() { "Mixed" } else { "" };
+    // From -180 to 180: a turn past half way is the other way round.
+    let share = now.map(|turn| {
+        let signed = (turn + 180.0).rem_euclid(360.0) - 180.0;
+        (signed + 180.0) / 360.0
+    });
+    row((
+        typed_field_saying(win, "rotation", shown, TURN_FIELD, placeholder),
+        sized_box(slider(share, move |app: &mut App, share, done| {
+            if let Some(win) = app.win(id) {
+                win.set_turn(share * 360.0 - 180.0, done);
+            }
+        }))
+        .fixed_width(Length::const_px(TURN_SLIDER)),
+    ))
+}
+
+/// How wide the turn's field is: forty-five hundredths narrower than a
+/// number's field with its stepper beside it; and its slider, the rest of
+/// the room beside its name.
+const TURN_FIELD: f64 = (NUMBER - 26.0) * 0.55;
+const TURN_SLIDER: f64 = BESIDE_NAME - TURN_FIELD - rows::GAP;

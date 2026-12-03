@@ -4595,3 +4595,30 @@ fn a_turned_shape_is_resized_in_its_own_frame() {
     assert_eq!(where_is(&bench, 3), wider);
     assert_eq!(read_property(&bench, 3, "rotation"), "90");
 }
+
+#[test]
+fn the_turn_is_set_by_its_slider_and_shown_from_0_to_360() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "turn-slider");
+    let shown = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        let graphic = open.shown().canvases[0].find(3).unwrap();
+        properties::find("rotation").unwrap().read(graphic).unwrap()
+    };
+    let edited = |bench: &Bench| bench.front().open.as_ref().unwrap().edited();
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    // Dragged to a quarter turn left of the middle: tried, as 270.
+    bench.front_mut().set_turn(-90.0, false);
+    assert_eq!(shown(&bench), "270");
+    assert!(!edited(&bench));
+    // Let go: given, in one step.
+    bench.front_mut().set_turn(-90.0, true);
+    bench.work();
+    assert_eq!(read_property(&bench, 3, "rotation"), "270");
+    open_only(&mut bench, &["Geometry"]);
+    painted(&mut bench, "inspector-turn");
+    bench.run(Command::Undo);
+    assert_eq!(read_property(&bench, 3, "rotation"), "0");
+}

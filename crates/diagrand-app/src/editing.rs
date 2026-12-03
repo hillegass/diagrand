@@ -698,6 +698,25 @@ impl Win {
         }
     }
 
+    /// Turns each shape selected to so many degrees, from the slider in the
+    /// inspector: tried on the drawing while it is dragged, given in one
+    /// step when it is let go. Kept from 0 to 360.
+    pub(crate) fn set_turn(&mut self, degrees: f64, done: bool) {
+        let turn = (degrees.round()).rem_euclid(360.0);
+        let value = properties::Value::Number(turn);
+        // A drawing tool's style has a turn of its own.
+        if self.template().is_some() {
+            if done {
+                self.set_value("rotation", value);
+            }
+            return;
+        }
+        let changes = self.changes_to_set("rotation", value);
+        if !changes.is_empty() {
+            self.carry_or_try(changes, done);
+        }
+    }
+
     /// Carries out changes in one step, or with `done` false only shows
     /// the document as they would leave it.
     fn carry_or_try(&mut self, changes: Vec<Change>, done: bool) {
