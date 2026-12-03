@@ -1215,8 +1215,8 @@ fn words_are_styled_before_the_shape_they_go_in_is_drawn() {
 fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     use diagrand_ui_kit::PopupButton;
     // What each pop-up list in the window shows as chosen, top to bottom;
-    // and, with `open`, a picture of the first opened.
-    fn shown(bench: &mut Bench, open: Option<&'static str>) -> Vec<Option<usize>> {
+    // and, with `open`, a picture of the one at that place opened.
+    fn shown(bench: &mut Bench, open: Option<(&'static str, usize)>) -> Vec<Option<usize>> {
         let front = bench.app.front;
         let found = Arc::new(std::sync::Mutex::new(Vec::new()));
         let into = found.clone();
@@ -1230,12 +1230,12 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
                 }
             });
         })];
-        if let Some(name) = open {
+        if let Some((name, which)) = open {
             let found = found.clone();
             steps.push(Box::new(move |harness| {
                 let mut all = found.lock().unwrap().clone();
                 all.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let at = all[0].2;
+                let at = all[which].2;
                 harness.mouse_move(at);
                 harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
                 harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
@@ -1257,15 +1257,35 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![6])));
-    for title in ["Stroke", "Shadow"] {
+    for title in ["Stroke", "Shadow", "Palette"] {
         bench.run(Command::Fold(title));
     }
     let (_, names) = crate::choices::arrowheads(false);
     let filled = names.iter().position(|name| *name == "FilledArrow");
-    assert_eq!(
-        shown(&mut bench, Some("arrowheads-open.png")),
-        [filled, Some(0)]
-    );
+    // The kind of line, then its head and its tail.
+    let chosen = shown(&mut bench, Some(("arrowheads-open.png", 1)));
+    assert_eq!(chosen.len(), 3, "{chosen:?}");
+    assert_eq!(chosen[1..], [filled, Some(0)]);
+
+    // #1 is a circle, and the outlines are offered with a picture of each.
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "pop-up-outlines");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    for title in [
+        "Fill",
+        "Stroke",
+        "Shadow",
+        "Font",
+        "Text Position",
+        "Palette",
+    ] {
+        bench.run(Command::Fold(title));
+    }
+    let (_, names) = crate::choices::outlines();
+    let circle = names.iter().position(|name| *name == "Circle");
+    assert_eq!(shown(&mut bench, Some(("outlines-open.png", 0))), [circle]);
 
     // The styled words: in two fonts, so Mixed, which no row is.
     let mut bench = Bench::new();
@@ -1273,10 +1293,17 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1])));
-    for title in ["Fill", "Stroke", "Shadow", "Shape"] {
+    for title in [
+        "Fill",
+        "Stroke",
+        "Shadow",
+        "Shape",
+        "Text Position",
+        "Palette",
+    ] {
         bench.run(Command::Fold(title));
     }
-    assert_eq!(shown(&mut bench, Some("fonts-open.png")), [None]);
+    assert_eq!(shown(&mut bench, Some(("fonts-open.png", 0))), [None]);
     // All of it in one font, it is that one.
     bench.run(Command::Set("font", Setting::To("HelveticaNeue")));
     let (_, names, _) = crate::choices::fonts(Some("HelveticaNeue"), &[]);

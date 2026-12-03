@@ -132,14 +132,17 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Fill",
             (
-                one_of(
-                    "fill",
-                    &[
-                        ("None", "none"),
-                        ("Solid", "solid"),
-                        ("Linear", "linear"),
-                        ("Radial", "radial"),
-                    ],
+                named(
+                    "Kind",
+                    one_of(
+                        "fill",
+                        &[
+                            ("None", "none"),
+                            ("Solid", "solid"),
+                            ("Linear", "linear"),
+                            ("Radial", "radial"),
+                        ],
+                    ),
                 ),
                 // A fill that shades goes from one color to a second, and
                 // each is chosen the same way: from the squares, by its
@@ -157,7 +160,10 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Stroke",
             (
-                one_of("stroke", &[("None", "none"), ("Line", "single")]),
+                named(
+                    "Kind",
+                    one_of("stroke", &[("None", "none"), ("Line", "single")]),
+                ),
                 colors("stroke.color"),
                 number("Width", "stroke.width", 1.0),
                 number("Dash", "stroke.dash", 1.0),
@@ -169,7 +175,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Shadow",
             (
-                one_of("shadow", &[("On", "yes"), ("Off", "no")]),
+                named("Shadow", one_of("shadow", &[("On", "yes"), ("Off", "no")])),
                 number("Blur", "shadow.blur", 1.0),
                 pair(("X", "shadow.x"), ("Y", "shadow.y")),
                 named("Color", field("shadow.color", 110.0)),
@@ -181,15 +187,32 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Shape",
             (
-                one_of(
-                    "shape",
-                    &[
-                        ("Box", "Rectangle"),
-                        ("Rounded", "RoundRect"),
-                        ("Circle", "Circle"),
-                        ("Diamond", "Diamond"),
-                    ],
-                ),
+                named("Outline", {
+                    // Every outline drawn by us, each with a picture; one
+                    // that is not among them (a canvas's own, a Bezier) is
+                    // shown first by its name and changes nothing.
+                    let (outlines, names) = crate::choices::outlines();
+                    let now = read("shape");
+                    let mut choices = outlines.clone();
+                    let mut names = names.clone();
+                    let known = now.as_deref().and_then(|now| {
+                        let now = if now == "Star" { "AdjustableStar" } else { now };
+                        names.iter().position(|name| *name == now)
+                    });
+                    let chosen = match (&now, known) {
+                        (Some(now), None) => {
+                            choices.insert(0, diagrand_ui_kit::Choice::item(now.clone()));
+                            names.insert(0, "");
+                            Some(0)
+                        }
+                        _ => known,
+                    };
+                    popup_list(choices, chosen, move |app: &mut App, index| {
+                        if let Some(name) = names.get(index).filter(|name| !name.is_empty()) {
+                            app.run(id, Command::Set("shape", Setting::To(name)));
+                        }
+                    })
+                }),
                 number("Corner", "stroke.corner", 2.0),
             ),
         )
@@ -211,13 +234,16 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Line",
             (
-                one_of(
-                    "line.type",
-                    &[
-                        ("Straight", "straight"),
-                        ("Curved", "curved"),
-                        ("Square", "orthogonal"),
-                    ],
+                named(
+                    "Kind",
+                    one_of(
+                        "line.type",
+                        &[
+                            ("Straight", "straight"),
+                            ("Curved", "curved"),
+                            ("Square", "orthogonal"),
+                        ],
+                    ),
                 ),
                 named("Head", arrow("head", false)),
                 named("Tail", arrow("tail", true)),
@@ -251,13 +277,19 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Text Position",
             (
-                one_of(
-                    "text.align",
-                    &[("Left", "left"), ("Center", "center"), ("Right", "right")],
+                named(
+                    "Align",
+                    one_of(
+                        "text.align",
+                        &[("Left", "left"), ("Center", "center"), ("Right", "right")],
+                    ),
                 ),
-                one_of(
-                    "text.placement",
-                    &[("Top", "top"), ("Middle", "middle"), ("Bottom", "bottom")],
+                named(
+                    "Vertical",
+                    one_of(
+                        "text.placement",
+                        &[("Top", "top"), ("Middle", "middle"), ("Bottom", "bottom")],
+                    ),
                 ),
                 named("Wrap", one_of("text.wrap", &[("Yes", "yes"), ("No", "no")])),
             ),
@@ -279,27 +311,12 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     // save the one in use under another name, and to put one that came
     // with the program back as it came.
     let palettes = {
-        let choices: Vec<_> = palette
+        let choices = palette
             .names
             .iter()
             .enumerate()
-            .map(|(index, name)| {
-                chosen_button(
-                    name.clone(),
-                    index == palette.current,
-                    move |app: &mut App| app.run(id, Command::Palette(PaletteDo::Choose(index))),
-                )
-            })
+            .map(|(index, name)| (name.clone(), Command::Palette(PaletteDo::Choose(index))))
             .collect();
-        // So many to a row, so that their names can be read.
-        let rows: Vec<_> = {
-            let mut rows = Vec::new();
-            let mut choices = choices.into_iter().peekable();
-            while choices.peek().is_some() {
-                rows.push(sharing(choices.by_ref().take(PALETTES_ACROSS).collect()));
-            }
-            rows
-        };
         let restore = palette
             .restorable
             .then(|| command_button(id, "Restore", Command::Palette(PaletteDo::Restore)));
@@ -307,7 +324,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Palette",
             (
-                group(rows),
+                pick(id, choices, Some(palette.current)),
                 row((
                     command_button(id, "Load…", Command::Palette(PaletteDo::Load)),
                     command_button(id, "Save As…", Command::Palette(PaletteDo::SaveAs)),
@@ -334,10 +351,14 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     // The canvas showing: its size, its grid, and how it is laid out.
     let about_canvas = (win.tab == Tab::Canvas).then(|| {
         let canvas = &open.shown().canvases[open.canvas];
-        let set = move |title: &str, chosen: bool, to: CanvasSetting| {
-            chosen_button(title.to_owned(), chosen, move |app: &mut App| {
-                app.run(id, Command::SetCanvas(to))
-            })
+        // One of several settings of the canvas, each with its words, and
+        // which of them is in force.
+        let set = move |options: &[(&str, CanvasSetting)], chosen: usize| {
+            let options = options
+                .iter()
+                .map(|(title, to)| ((*title).to_owned(), Command::SetCanvas(*to)))
+                .collect();
+            pick(id, options, Some(chosen))
         };
         let sized = |sizing: diagrand_model::CanvasSizing| CanvasSetting::Sizing(sizing);
         let (fixed, flexible, infinite) = (
@@ -358,11 +379,20 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Canvas Size",
             (
-                sharing(vec![
-                    set("Fixed", canvas.sizing == fixed, sized(fixed)),
-                    set("Flexible", canvas.sizing == flexible, sized(flexible)),
-                    set("Infinite", canvas.sizing == infinite, sized(infinite)),
-                ]),
+                named(
+                    "Size",
+                    set(
+                        &[
+                            ("Fixed", sized(fixed)),
+                            ("Flexible", sized(flexible)),
+                            ("Infinite", sized(infinite)),
+                        ],
+                        [fixed, flexible, infinite]
+                            .iter()
+                            .position(|sizing| *sizing == canvas.sizing)
+                            .unwrap_or(0),
+                    ),
+                ),
                 size,
             ),
         );
@@ -382,37 +412,45 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                 ),
                 named(
                     "Snap",
-                    sharing(vec![
-                        set("On", grid.snaps, CanvasSetting::GridSnaps(true)),
-                        set("Off", !grid.snaps, CanvasSetting::GridSnaps(false)),
-                    ]),
+                    set(
+                        &[
+                            ("On", CanvasSetting::GridSnaps(true)),
+                            ("Off", CanvasSetting::GridSnaps(false)),
+                        ],
+                        usize::from(!grid.snaps),
+                    ),
                 ),
                 named(
                     "Lines",
-                    sharing(vec![
-                        set("Shown", grid.visible, CanvasSetting::GridShows(true)),
-                        set("Hidden", !grid.visible, CanvasSetting::GridShows(false)),
-                    ]),
+                    set(
+                        &[
+                            ("Shown", CanvasSetting::GridShows(true)),
+                            ("Hidden", CanvasSetting::GridShows(false)),
+                        ],
+                        usize::from(!grid.visible),
+                    ),
                 ),
             ),
         );
-        let way = |title: &str, direction: Direction| {
-            chosen_button(
-                title.to_owned(),
-                win.layout.direction == direction,
-                move |app: &mut App| app.run(id, Command::LayoutWay(direction)),
-            )
-        };
+        let ways = [
+            ("Down", Direction::Down),
+            ("Up", Direction::Up),
+            ("Right", Direction::Right),
+            ("Left", Direction::Left),
+        ];
+        let way = pick(
+            id,
+            ways.iter()
+                .map(|(title, direction)| ((*title).to_owned(), Command::LayoutWay(*direction)))
+                .collect(),
+            ways.iter()
+                .position(|(_, direction)| *direction == win.layout.direction),
+        );
         let laid_out = folding(
             win,
             "Diagram Layout",
             (
-                sharing(vec![
-                    way("Down", Direction::Down),
-                    way("Up", Direction::Up),
-                    way("Right", Direction::Right),
-                    way("Left", Direction::Left),
-                ]),
+                named("Direction", way),
                 named(
                     "Ranks",
                     row(typed_field(
@@ -452,9 +490,6 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         INSPECTOR_WIDTH,
     )
 }
-
-/// How many palettes are offered across one row of the inspector.
-const PALETTES_ACROSS: usize = 3;
 
 /// The colors a document uses that the palette in use lacks: at most a
 /// row of them, the most used first.

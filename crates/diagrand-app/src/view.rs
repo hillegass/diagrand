@@ -370,13 +370,18 @@ pub(crate) fn export_sheet(
     let document = &open.loaded.document;
     let canvases = document.canvases.len();
     let doing = move |what: ExportDo| move |app: &mut App| app.run(id, Command::Exporting(what));
-    let kind = |title: &str, format: Format| {
-        chosen_button(
-            title.to_owned(),
-            how.format == format,
-            doing(ExportDo::As(format)),
-        )
-    };
+    let formats = [Format::Png, Format::Svg, Format::Pdf];
+    let kind = pick(
+        id,
+        formats
+            .iter()
+            .map(|format| {
+                let title = format.extension().to_uppercase();
+                (title, Command::Exporting(ExportDo::As(*format)))
+            })
+            .collect(),
+        formats.iter().position(|format| *format == how.format),
+    );
     let about = match how.format {
         Format::Png => "PNG bitmap image (.png)",
         Format::Svg => "SVG vector drawing (.svg)",
@@ -388,12 +393,13 @@ pub(crate) fn export_sheet(
         })
         .text_size(crate::rows::TEXT)
     };
-    // One of two, side by side.
+    // One of two, from a list.
     let either = |one: &str, other: &str, first: bool, turn: fn(bool) -> ExportDo| {
-        row((
-            chosen_button(one.to_owned(), first, doing(turn(true))),
-            chosen_button(other.to_owned(), !first, doing(turn(false))),
-        ))
+        let options = vec![
+            (one.to_owned(), Command::Exporting(turn(true))),
+            (other.to_owned(), Command::Exporting(turn(false))),
+        ];
+        pick(id, options, Some(usize::from(!first)))
     };
     // How much is exported: the canvas showing, or all there are.
     let area = row((
@@ -424,7 +430,7 @@ pub(crate) fn export_sheet(
         ))
     });
     let options = flex_col((
-        row((heading("Format:"), label(about))),
+        row((heading("Format:"), kind, label(about).color(colors::DIM))),
         check(
             "Transparent background",
             how.transparent,
@@ -519,13 +525,6 @@ pub(crate) fn export_sheet(
     .background_color(colors::ACCENT);
     let whole = sized_box(
         flex_col((
-            flex_row((
-                kind("PNG", Format::Png),
-                kind("SVG", Format::Svg),
-                kind("PDF", Format::Pdf),
-            ))
-            .gap(Length::const_px(4.0)),
-            edge_across(),
             flex_row((options.flex(1.0), shown))
                 .cross_axis_alignment(CrossAxisAlignment::Start)
                 .gap(Length::const_px(16.0)),

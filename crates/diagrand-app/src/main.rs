@@ -72,7 +72,7 @@ use crate::inspector::{colors_of, inspector};
 use crate::rich::Format as TextFormat;
 use crate::rows::SQUARES_ACROSS;
 use crate::rows::{
-    choice, command_button, group, named, panel, row, sharing, squares, typed_field,
+    choice, command_button, group, named, panel, pick, row, sharing, squares, typed_field,
     typed_field_saying,
 };
 use crate::rows::{

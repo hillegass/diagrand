@@ -1,5 +1,5 @@
-//! What the inspector's pop-up lists offer: the arrowheads, each with a
-//! picture of itself, and the families of fonts.
+//! What the inspector's pop-up lists offer: the outlines of shapes and the
+//! arrowheads, each with a picture of itself, and the families of fonts.
 
 use std::sync::OnceLock;
 
@@ -27,6 +27,51 @@ pub(crate) fn arrowheads(at_tail: bool) -> &'static (Vec<Choice>, Vec<&'static s
         }
         (choices, names)
     })
+}
+
+/// The outlines a shape can have, each with a picture of it and the words
+/// it is shown by; and the name each is set by.
+pub(crate) fn outlines() -> &'static (Vec<Choice>, Vec<&'static str>) {
+    static MADE: OnceLock<(Vec<Choice>, Vec<&'static str>)> = OnceLock::new();
+    MADE.get_or_init(|| {
+        let mut choices = Vec::new();
+        let mut names = Vec::new();
+        for &name in diagrand_geom::builtin_names() {
+            // `Star` is an old name: a star is written `AdjustableStar`.
+            let name = if name == "Star" {
+                "AdjustableStar"
+            } else {
+                name
+            };
+            let shape = diagrand_model::Shape {
+                bounds: diagrand_model::Rect::new(3.0, 5.0, GRID - 6.0, GRID - 10.0),
+                shape: name.to_owned(),
+                ..diagrand_model::Shape::default()
+            };
+            let outline = diagrand_geom::outline(&shape, 0.0, None);
+            if !outline.known {
+                continue;
+            }
+            let glyph = Glyph::new(GRID)
+                .weight(1.5)
+                .stroke(&outline.stroke.to_svg());
+            choices.push(Choice::item(outline_words(name)).with_picture(Arc::new(glyph)));
+            names.push(name);
+        }
+        (choices, names)
+    })
+}
+
+/// The words an outline is shown by.
+fn outline_words(name: &str) -> String {
+    match name {
+        "Rectangle" => "Box".to_owned(),
+        "RoundRect" => "Rounded Box".to_owned(),
+        "AdjustableStar" => "Star".to_owned(),
+        "Trapazoid" => "Trapezoid".to_owned(),
+        "iOSAppIcon" => "iOS App Icon".to_owned(),
+        _ => spaced(name.strip_suffix("Shape").unwrap_or(name)),
+    }
 }
 
 /// A name written as words: `FilledArrow` as "Filled Arrow", and
@@ -210,6 +255,31 @@ mod tests {
         assert_eq!(super::spaced("FilledArrow"), "Filled Arrow");
         assert_eq!(super::spaced("UMLInheritance"), "UML Inheritance");
         assert_eq!(super::spaced("Ball"), "Ball");
+    }
+
+    #[test]
+    fn every_outline_is_offered_with_a_picture() {
+        use diagrand_ui_kit::Choice;
+        let (choices, names) = super::outlines();
+        assert_eq!(choices.len(), names.len());
+        assert_eq!(names.first(), Some(&"Rectangle"));
+        assert!(names.contains(&"AdjustableStar") && !names.contains(&"Star"));
+        for choice in choices {
+            let Choice::Item { label, picture, .. } = choice else {
+                panic!("a line among the outlines");
+            };
+            assert!(
+                picture.as_ref().is_some_and(|glyph| !glyph.is_empty()),
+                "{label}"
+            );
+        }
+        let mut words: Vec<_> = names
+            .iter()
+            .map(|name| super::outline_words(name))
+            .collect();
+        words.sort();
+        words.dedup();
+        assert_eq!(words.len(), names.len(), "two outlines shown alike");
     }
 
     #[test]

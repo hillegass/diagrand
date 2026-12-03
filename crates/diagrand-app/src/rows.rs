@@ -11,6 +11,7 @@ use xilem::masonry::widgets::Button;
 use xilem::view::FlexSequence;
 
 use super::*;
+use diagrand_ui_kit::Choice;
 
 /// The room between the things in a row, and between rows that belong
 /// together, in pixels.
@@ -282,26 +283,41 @@ pub(crate) fn command_button(
     text_button(title.to_owned(), move |app: &mut App| app.run(id, command))
 }
 
-/// One of several values of a property: a button for each, sharing the
-/// row, the one that is so now dark.
+/// One of several values for a property, chosen from a pop-up list of
+/// them, which shows the one in force, or "Mixed" where what it is about
+/// has several (`now` is then `None`).
 pub(crate) fn choice(
     id: WindowId,
     name: &'static str,
     now: Option<&str>,
     options: &[(&str, &'static str)],
 ) -> impl WidgetView<App> + use<> {
-    let buttons: Vec<_> = options
+    let chosen = options.iter().position(|(_, value)| now == Some(*value));
+    let choices = options
         .iter()
-        .map(|(title, value)| {
-            let command = Command::Set(name, Setting::To(value));
-            chosen_button(
-                (*title).to_owned(),
-                now == Some(*value),
-                move |app: &mut App| app.run(id, command),
-            )
-        })
+        .map(|(title, value)| ((*title).to_owned(), Command::Set(name, Setting::To(value))))
         .collect();
-    sharing(buttons)
+    pick(id, choices, chosen)
+}
+
+/// One of several things, chosen from a pop-up list: each with the words
+/// it is shown by and the command it runs. A row of buttons would take the
+/// width of the panel; a list takes no more than its words.
+pub(crate) fn pick(
+    id: WindowId,
+    options: Vec<(String, Command)>,
+    chosen: Option<usize>,
+) -> impl WidgetView<App> + use<> {
+    let choices = options
+        .iter()
+        .map(|(title, _)| Choice::item(title.clone()))
+        .collect();
+    let commands: Vec<Command> = options.into_iter().map(|(_, command)| command).collect();
+    popup_list(choices, chosen, move |app: &mut App, index| {
+        if let Some(command) = commands.get(index) {
+            app.run(id, *command);
+        }
+    })
 }
 
 /// Squares of color to pick one from for a property, so many to a row.
