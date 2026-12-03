@@ -710,6 +710,10 @@ pub(super) fn moved_by(press: &Press, pointer: &Pointer, by: Vec2) -> (Vec2, Vec
 pub(super) struct Guides {
     moving: Option<Rect>,
     others: Vec<Rect>,
+    /// The canvas's ruler guides: the x of each that runs up and down,
+    /// and the y of each that runs across.
+    upright: Vec<f64>,
+    level: Vec<f64>,
 }
 
 impl Guides {
@@ -735,6 +739,8 @@ impl Guides {
         Self {
             moving: moving_box,
             others,
+            upright: canvas.vertical_guides.clone(),
+            level: canvas.horizontal_guides.clone(),
         }
     }
 
@@ -749,20 +755,26 @@ impl Guides {
                 [rect.y, rect.y + rect.height / 2.0, rect.max_y()]
             }
         };
+        let guides = if across { &self.upright } else { &self.level };
         let (place, other) = self
             .others
             .iter()
-            .flat_map(|other| places(other).map(|place| (place, other)))
+            .flat_map(|other| places(other).map(|place| (place, Some(other))))
+            .chain(guides.iter().map(|place| (*place, None)))
             .filter(|(place, _)| (place - at).abs() <= reach)
             .min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs()))?;
-        let line = if across {
-            let top = box_.y.min(other.y);
-            let bottom = box_.max_y().max(other.max_y());
-            kurbo::Line::new((place, top), (place, bottom))
-        } else {
-            let left = box_.x.min(other.x);
-            let right = box_.max_x().max(other.max_x());
-            kurbo::Line::new((left, place), (right, place))
+        // From the box to what it met; for a ruler guide, along the box.
+        let line = match (across, other) {
+            (true, Some(other)) => kurbo::Line::new(
+                (place, box_.y.min(other.y)),
+                (place, box_.max_y().max(other.max_y())),
+            ),
+            (true, None) => kurbo::Line::new((place, box_.y), (place, box_.max_y())),
+            (false, Some(other)) => kurbo::Line::new(
+                (box_.x.min(other.x), place),
+                (box_.max_x().max(other.max_x()), place),
+            ),
+            (false, None) => kurbo::Line::new((box_.x, place), (box_.max_x(), place)),
         };
         Some((place, line))
     }
@@ -776,16 +788,20 @@ impl Guides {
         };
         // The three places across (or down) of a box, and of another's:
         // the nearest pair within reach, how far apart, and which other.
-        let nearest = |mine: [f64; 3], theirs: &dyn Fn(&Rect) -> [f64; 3]| {
-            let mut best: Option<(f64, f64, usize)> = None;
-            for (index, other) in self.others.iter().enumerate() {
-                for place in theirs(other) {
-                    for at in mine {
-                        let off = place - at;
-                        if off.abs() <= reach && best.is_none_or(|(was, ..)| off.abs() < was.abs())
-                        {
-                            best = Some((off, place, index));
-                        }
+        // `None` for the other is a ruler guide.
+        let nearest = |mine: [f64; 3], theirs: &dyn Fn(&Rect) -> [f64; 3], guides: &[f64]| {
+            let mut best: Option<(f64, f64, Option<usize>)> = None;
+            let places = self
+                .others
+                .iter()
+                .enumerate()
+                .flat_map(|(index, other)| theirs(other).map(|place| (place, Some(index))))
+                .chain(guides.iter().map(|place| (*place, None)));
+            for (place, other) in places {
+                for at in mine {
+                    let off = place - at;
+                    if off.abs() <= reach && best.is_none_or(|(was, ..)| off.abs() < was.abs()) {
+                        best = Some((off, place, other));
                     }
                 }
             }
@@ -799,8 +815,14 @@ impl Guides {
             ..moving
         };
         let mut by = by;
-        let found_x = ways.0.then(|| nearest(across(&moved), &across)).flatten();
-        let found_y = ways.1.then(|| nearest(down(&moved), &down)).flatten();
+        let found_x = ways
+            .0
+            .then(|| nearest(across(&moved), &across, &self.upright))
+            .flatten();
+        let found_y = ways
+            .1
+            .then(|| nearest(down(&moved), &down, &self.level))
+            .flatten();
         if let Some((off, ..)) = found_x {
             by.x += off;
         }
@@ -813,16 +835,21 @@ impl Guides {
             ..moving
         };
         let mut lines = Vec::new();
-        if let Some((_, x, index)) = found_x {
-            let other = &self.others[index];
-            let top = landed.y.min(other.y);
-            let bottom = landed.max_y().max(other.max_y());
+        // A line from the shape to what it met; for a ruler guide, along
+        // the shape.
+        let span = |other: Option<usize>| other.map(|index| &self.others[index]);
+        if let Some((_, x, other)) = found_x {
+            let (top, bottom) = match span(other) {
+                Some(other) => (landed.y.min(other.y), landed.max_y().max(other.max_y())),
+                None => (landed.y, landed.max_y()),
+            };
             lines.push(kurbo::Line::new((x, top), (x, bottom)));
         }
-        if let Some((_, y, index)) = found_y {
-            let other = &self.others[index];
-            let left = landed.x.min(other.x);
-            let right = landed.max_x().max(other.max_x());
+        if let Some((_, y, other)) = found_y {
+            let (left, right) = match span(other) {
+                Some(other) => (landed.x.min(other.x), landed.max_x().max(other.max_x())),
+                None => (landed.x, landed.max_x()),
+            };
             lines.push(kurbo::Line::new((left, y), (right, y)));
         }
         (by, lines)

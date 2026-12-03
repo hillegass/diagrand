@@ -192,6 +192,20 @@ impl Grows {
     }
 }
 
+/// A ruler guide being dragged.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct GuideDrag {
+    /// Whether it runs up and down, at an x; else across, at a y.
+    upright: bool,
+    /// Which of the canvas's guides it is, if it is one already.
+    index: Option<usize>,
+    /// Where it is, on the canvas.
+    at: f64,
+    /// Whether the pointer is over a ruler, where letting go of it takes
+    /// it away.
+    over_ruler: bool,
+}
+
 /// What words being typed belong to.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Written {
@@ -350,6 +364,9 @@ pub struct DiagramWidget {
     /// Whether the space bar is held: a drag then moves the picture,
     /// whatever is under the pointer.
     space: bool,
+    /// A ruler guide being dragged: out of a ruler, or one there already
+    /// (by its place in its canvas's list), and where it is now.
+    guide: Option<GuideDrag>,
     /// The editor words are typed in. It lies over the picture where the
     /// words belong while they are typed, and is put away otherwise.
     editor: WidgetPod<RichEditor>,
@@ -378,6 +395,7 @@ impl DiagramWidget {
             canvas: None,
             tool: Tool::default(),
             trying: None,
+            guide: None,
             space: false,
             editor: NewWidget::new(RichEditor::new()).to_pod(),
             typing: None,
@@ -492,6 +510,95 @@ impl DiagramWidget {
     }
 
     /// Carries points on the canvas to the widget's coordinates.
+    /// The ruler guide a press at a place takes up: a new one out of a
+    /// ruler, or one of the canvas's own, where nothing else is under the
+    /// pointer and the selection tool is in hand.
+    fn guide_at(&self, at: Point) -> Option<GuideDrag> {
+        let canvas = self.canvas.as_ref()?;
+        let point = self.view().inverse() * at;
+        let new = |upright: bool| GuideDrag {
+            upright,
+            index: None,
+            at: if upright { point.x } else { point.y }.round(),
+            over_ruler: true,
+        };
+        if self.rulers.is_some() {
+            match (at.x < RULER, at.y < RULER) {
+                (true, true) => return None,
+                (false, true) => return Some(new(false)),
+                (true, false) => return Some(new(true)),
+                (false, false) => {}
+            }
+        }
+        if self.tool.mode() != Mode::Select {
+            return None;
+        }
+        let reach = REACH / self.zoom;
+        if diagrand_engine::hit::hit(canvas, point, reach).is_some() {
+            return None;
+        }
+        let near = |list: &[f64], at: f64| {
+            list.iter()
+                .enumerate()
+                .filter(|(_, place)| (*place - at).abs() <= reach)
+                .min_by(|a, b| (a.1 - at).abs().total_cmp(&(b.1 - at).abs()))
+                .map(|(index, place)| (index, *place))
+        };
+        if let Some((index, place)) = near(&canvas.vertical_guides, point.x) {
+            return Some(GuideDrag {
+                upright: true,
+                index: Some(index),
+                at: place,
+                over_ruler: false,
+            });
+        }
+        near(&canvas.horizontal_guides, point.y).map(|(index, place)| GuideDrag {
+            upright: false,
+            index: Some(index),
+            at: place,
+            over_ruler: false,
+        })
+    }
+
+    /// Paints the canvas's ruler guides across the picture, and one being
+    /// dragged where it is now.
+    fn paint_guides(&self, painter: &mut Painter<'_>, view: Affine) {
+        let Some(canvas) = &self.canvas else {
+            return;
+        };
+        let dragged = self.guide;
+        let mut lines: Vec<(bool, f64)> = Vec::new();
+        for (upright, list) in [
+            (true, &canvas.vertical_guides),
+            (false, &canvas.horizontal_guides),
+        ] {
+            for (index, at) in list.iter().enumerate() {
+                let taken_up = dragged
+                    .is_some_and(|guide| guide.upright == upright && guide.index == Some(index));
+                if !taken_up {
+                    lines.push((upright, *at));
+                }
+            }
+        }
+        if let Some(guide) = dragged.filter(|guide| !guide.over_ruler) {
+            lines.push((guide.upright, guide.at));
+        }
+        let size = self.size;
+        for (upright, at) in lines {
+            let place = view * Point::new(at, at);
+            let line = if upright {
+                let x = place.x.round() + 0.5;
+                Line::new((x, 0.0), (x, size.height))
+            } else {
+                let y = place.y.round() + 0.5;
+                Line::new((0.0, y), (size.width, y))
+            };
+            painter
+                .stroke(line, &Stroke::new(1.0), colors::GUIDE)
+                .draw();
+        }
+    }
+
     fn view(&self) -> Affine {
         Affine::scale(self.zoom) * Affine::translate(-self.origin.to_vec2())
     }
@@ -1100,6 +1207,17 @@ impl Widget for DiagramWidget {
                 ctx.capture_pointer();
                 ctx.request_focus();
                 let at = ctx.local_position(state.position);
+                // In a ruler, a new guide is dragged out of it; on a guide
+                // where nothing else is, that guide is taken up.
+                if *button != Some(PointerButton::Auxiliary)
+                    && !self.space
+                    && let Some(guide) = self.guide_at(at)
+                {
+                    self.guide = Some(guide);
+                    ctx.request_paint_only();
+                    ctx.set_handled();
+                    return;
+                }
                 // The press is the tool's: on a graphic to choose it and
                 // drag it, on nothing to drag out a box that chooses. With
                 // the space bar held, or by the middle button, or where
@@ -1159,6 +1277,35 @@ impl Widget for DiagramWidget {
                 if ctx.is_active() || self.tool.is_clicking() =>
             {
                 let now = ctx.local_position(current.position);
+                let on_canvas = self.view().inverse() * now;
+                let grid = self
+                    .canvas
+                    .as_ref()
+                    .filter(|canvas| canvas.grid.snaps)
+                    .and_then(|canvas| canvas.grid.spacing)
+                    .filter(|spacing| *spacing > 0.0);
+                let ruler = if self.rulers.is_some() { RULER } else { 0.0 };
+                let size = self.size;
+                if let Some(guide) = &mut self.guide {
+                    let along = if guide.upright {
+                        on_canvas.x
+                    } else {
+                        on_canvas.y
+                    };
+                    // On whole points, or on the grid where things snap.
+                    guide.at = match grid {
+                        Some(spacing) => (along / spacing).round() * spacing,
+                        None => along.round(),
+                    };
+                    guide.over_ruler = now.x < ruler
+                        || now.y < ruler
+                        || now.x < 0.0
+                        || now.y < 0.0
+                        || now.x > size.width
+                        || now.y > size.height;
+                    ctx.request_paint_only();
+                    return;
+                }
                 if self.tool.is_pressed() {
                     // Shift keeps a drag straight, or a resizing in
                     // proportion.
@@ -1191,6 +1338,37 @@ impl Widget for DiagramWidget {
                     ctx.request_paint_only();
                 }
             }
+            PointerEvent::Up(..) if self.guide.is_some() => {
+                if let (Some(guide), Some(canvas)) = (self.guide.take(), &self.canvas) {
+                    // Let go over a ruler, or out of the window, it is
+                    // taken away; anywhere else, it is put there.
+                    let mut vertical = canvas.vertical_guides.clone();
+                    let mut horizontal = canvas.horizontal_guides.clone();
+                    let list = if guide.upright {
+                        &mut vertical
+                    } else {
+                        &mut horizontal
+                    };
+                    match (guide.index, guide.over_ruler) {
+                        (Some(index), true) => {
+                            list.remove(index);
+                        }
+                        (Some(index), false) => list[index] = guide.at,
+                        (None, false) => list.push(guide.at),
+                        (None, true) => {}
+                    }
+                    if vertical != canvas.vertical_guides || horizontal != canvas.horizontal_guides
+                    {
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
+                            Gesture::Guides {
+                                vertical,
+                                horizontal,
+                            },
+                        )));
+                    }
+                }
+                ctx.request_paint_only();
+            }
             PointerEvent::Up(..) => {
                 self.drag = None;
                 let was_trying = self.trying.take().is_some();
@@ -1212,6 +1390,7 @@ impl Widget for DiagramWidget {
             }
             PointerEvent::Cancel(..) => {
                 self.drag = None;
+                self.guide = None;
                 self.tool.cancel();
                 if self.trying.take().is_some() {
                     ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Trying(None)));
@@ -1436,6 +1615,7 @@ impl Widget for DiagramWidget {
                 painter.stroke(on_screen, &Stroke::new(1.0), accent).draw();
             }
         }
+        self.paint_guides(painter, view);
         if let Some(scale) = self.rulers {
             self.paint_rulers(ctx, painter, scale);
         }
@@ -2458,6 +2638,73 @@ mod tests {
             text.len() == "Save record".len() + 1 && text.contains('x'),
             "{text:?}"
         );
+    }
+
+    #[test]
+    fn a_ruler_guide_is_dragged_out_of_a_ruler_and_back_into_it() {
+        let mut harness = editing(400, 400);
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_rulers(&mut widget, Some(RulerScale::default()));
+        });
+        let (_, view) = view_of(&mut harness);
+        reports(&mut harness);
+        // Out of the top ruler, down to y = 300 on the canvas: a guide
+        // across there.
+        let in_ruler = Point::new((view * Point::new(400.0, 0.0)).x, RULER / 2.0);
+        harness.mouse_move(in_ruler);
+        harness.mouse_button_press(None);
+        harness.mouse_move(view * Point::new(400.0, 300.0));
+        harness.mouse_button_release(None);
+        let made = Gesture::Guides {
+            vertical: Vec::new(),
+            horizontal: vec![300.0],
+        };
+        assert_eq!(gestures(&mut harness), [made]);
+        // The canvas as the window then gives it: taken up where nothing
+        // else is, moved, and dragged back into the ruler, it goes.
+        harness.edit_root_widget(|mut widget| {
+            let mut canvas = Canvas::clone(widget.widget.canvas.as_deref().unwrap());
+            canvas.horizontal_guides = vec![300.0];
+            DiagramWidget::set_editing(&mut widget, Some(Arc::new(canvas)), Vec::new());
+        });
+        if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+            harness
+                .render()
+                .save(std::path::Path::new(&directory).join("canvas-ruler-guide.png"))
+                .unwrap();
+        }
+        harness.mouse_move(view * Point::new(600.0, 300.0));
+        harness.mouse_button_press(None);
+        harness.mouse_move(view * Point::new(600.0, 320.0));
+        harness.mouse_button_release(None);
+        assert_eq!(
+            gestures(&mut harness),
+            [Gesture::Guides {
+                vertical: Vec::new(),
+                horizontal: vec![320.0],
+            }]
+        );
+        harness.mouse_move(view * Point::new(600.0, 300.0));
+        harness.mouse_button_press(None);
+        harness.mouse_move(Point::new(200.0, RULER / 2.0));
+        harness.mouse_button_release(None);
+        assert_eq!(
+            gestures(&mut harness),
+            [Gesture::Guides {
+                vertical: Vec::new(),
+                horizontal: Vec::new(),
+            }]
+        );
+        // A press on a shape over a guide is the shape's.
+        harness.edit_root_widget(|mut widget| {
+            let mut canvas = Canvas::clone(widget.widget.canvas.as_deref().unwrap());
+            canvas.vertical_guides = vec![140.0];
+            DiagramWidget::set_editing(&mut widget, Some(Arc::new(canvas)), Vec::new());
+        });
+        harness.mouse_move(view * START_AT);
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        assert_eq!(gestures(&mut harness), [Gesture::Select(vec![1])]);
     }
 
     #[test]

@@ -80,6 +80,13 @@ pub enum Command {
     /// Changes something about a canvas itself: how it is sized, how
     /// large it is, its grid.
     SetCanvas { canvas: usize, to: CanvasSetting },
+    /// Gives a canvas its ruler guides in place of those it had: the x of
+    /// each that runs up and down, and the y of each that runs across.
+    SetGuides {
+        canvas: usize,
+        vertical: Vec<f64>,
+        horizontal: Vec<f64>,
+    },
     /// Gives a line the points it passes through between its ends, in
     /// order from its tail, in place of any it had. None makes it run
     /// straight from end to end. Its ends stay where they are held, and
@@ -901,6 +908,43 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             canvas_at(document, *canvas)?;
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
             said(&mut report, *canvas, layers::set_canvas(on, to)?);
+        }
+        Command::SetGuides {
+            canvas,
+            vertical,
+            horizontal,
+        } => {
+            canvas_at(document, *canvas)?;
+            let finite = |values: &[f64]| values.iter().all(|value| value.is_finite());
+            if !finite(vertical) || !finite(horizontal) {
+                return Err(CommandError::BadValue("a guide is at a number".into()));
+            }
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let list = |values: &[f64]| {
+                values
+                    .iter()
+                    .map(|value| format!("{value}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let mut did = Vec::new();
+            if on.vertical_guides != *vertical {
+                did.push((
+                    "vertical guides",
+                    Some(list(&on.vertical_guides)),
+                    Some(list(vertical)),
+                ));
+                on.vertical_guides = vertical.clone();
+            }
+            if on.horizontal_guides != *horizontal {
+                did.push((
+                    "horizontal guides",
+                    Some(list(&on.horizontal_guides)),
+                    Some(list(horizontal)),
+                ));
+                on.horizontal_guides = horizontal.clone();
+            }
+            said(&mut report, *canvas, did);
         }
         Command::SetLayer { canvas, layer, to } => {
             canvas_at(document, *canvas)?;

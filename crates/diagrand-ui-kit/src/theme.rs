@@ -47,6 +47,9 @@ pub mod colors {
     pub const ON_STRONG: Color = Color::from_rgb8(0xFF, 0xFF, 0xFF);
     /// What marks the focus, a selection, a thing switched on.
     pub const ACCENT: Color = Color::from_rgb8(0x3D, 0x86, 0xF7);
+    /// The ruler guides across a canvas: a hue of their own, so that they
+    /// are not taken for what is selected.
+    pub const GUIDE: Color = Color::from_rgb8(0xD9, 0x3E, 0xC4);
 }
 
 /// The table of defaults for the light look, to give a window in place of

@@ -67,6 +67,13 @@ pub enum Gesture {
     SlideLabel { label: i64, position: f64 },
     /// A shape was drawn: a box dragged out with the shape tool.
     AddShape { bounds: Rect },
+    /// A canvas's ruler guides, as a guide was dragged out of a ruler,
+    /// moved, or dragged back into one: the x of each that runs up and
+    /// down, and the y of each that runs across.
+    Guides {
+        vertical: Vec<f64>,
+        horizontal: Vec<f64>,
+    },
     /// A line was drawn with the line tool, from one place to another:
     /// each a graphic to be attached to, or a point, through the points
     /// clicked between them.
@@ -318,6 +325,11 @@ impl Tool {
     /// progress goes on.
     pub fn set_selection(&mut self, selection: Vec<i64>) {
         self.selection = selection;
+    }
+
+    /// Which tool is in hand.
+    pub fn mode(&self) -> Mode {
+        self.mode
     }
 
     /// Takes another tool in hand. A press in progress is given up.

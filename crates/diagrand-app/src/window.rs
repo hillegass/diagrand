@@ -316,6 +316,14 @@ impl Win {
                 graphics,
                 by,
             },
+            Gesture::Guides {
+                vertical,
+                horizontal,
+            } => Change::SetGuides {
+                canvas,
+                vertical,
+                horizontal,
+            },
             Gesture::Copy { graphics, by } => Change::Duplicate {
                 canvas,
                 graphics,

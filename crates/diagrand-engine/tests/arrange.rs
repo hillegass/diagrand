@@ -1002,3 +1002,31 @@ fn a_turned_shape_stretched_with_others_grows_the_way_it_now_lies() {
     // The upright circle is stretched as it always was.
     assert_eq!(bounds(&session, 1).width, 160.0);
 }
+
+#[test]
+fn a_canvas_is_given_its_ruler_guides_in_one_step() {
+    let mut session = session("features/flow.graffle");
+    let report = session
+        .apply(&Command::SetGuides {
+            canvas: 0,
+            vertical: vec![100.0, 250.5],
+            horizontal: vec![300.0],
+        })
+        .unwrap();
+    assert_eq!(report.changes.len(), 2);
+    let canvas = &session.document().canvases[0];
+    assert_eq!(canvas.vertical_guides, [100.0, 250.5]);
+    assert_eq!(canvas.horizontal_guides, [300.0]);
+    session.undo();
+    assert!(session.document().canvases[0].vertical_guides.is_empty());
+    // A guide must be at a number.
+    assert!(
+        session
+            .apply(&Command::SetGuides {
+                canvas: 0,
+                vertical: vec![f64::NAN],
+                horizontal: Vec::new(),
+            })
+            .is_err()
+    );
+}

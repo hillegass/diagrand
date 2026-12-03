@@ -1051,3 +1051,22 @@ fn an_edge_dragged_near_another_shape_is_lined_up_with_it() {
     assert_eq!(bounds.max_x(), 250.0);
     assert!(tool.overlay(canvas).guides.is_empty());
 }
+
+#[test]
+fn a_shape_moved_near_a_ruler_guide_is_lined_up_with_it() {
+    let mut document = flow();
+    // A guide up and down at x = 103, near the circle #1's left at 100.
+    std::sync::Arc::make_mut(&mut document.canvases[0]).vertical_guides = vec![103.0];
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // Dragged 2 across, its left is 1 from the guide and its middle 2
+    // from the others' middles: the guide is nearer, and wins.
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(ON_START + Vec2::new(2.0, 50.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved");
+    };
+    assert_eq!(by.x, 3.0);
+    let guides = tool.overlay(canvas).guides;
+    assert!(guides.iter().any(|guide| guide.p0.x == 103.0), "{guides:?}");
+}
