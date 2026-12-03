@@ -493,9 +493,20 @@ pub(super) fn trying(press: &Press, pointer: &Pointer, by: Vec2) -> Option<Gestu
                 }
                 _ => whole(by),
             };
-            (by != Vec2::ZERO && !graphics.is_empty()).then(|| Gesture::Move {
-                graphics: graphics.clone(),
-                by,
+            // With the key that copies held, the copy is what moves (the
+            // owner's wish, 3 December 2026).
+            (by != Vec2::ZERO && !graphics.is_empty()).then(|| {
+                if pointer.copy {
+                    Gesture::Copy {
+                        graphics: graphics.clone(),
+                        by,
+                    }
+                } else {
+                    Gesture::Move {
+                        graphics: graphics.clone(),
+                        by,
+                    }
+                }
             })
         }
         Press::Sliding { label, along, was } => {

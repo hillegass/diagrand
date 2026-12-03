@@ -41,6 +41,9 @@ pub enum Gesture {
     Select(Vec<i64>),
     /// The selected graphics were dragged by a distance.
     Move { graphics: Vec<i64>, by: Vec2 },
+    /// The selected graphics were dragged by a distance with the key that
+    /// copies held: a copy of them is to be put there, and they stay.
+    Copy { graphics: Vec<i64>, by: Vec2 },
     /// A graphic was given new bounds by one of its handles.
     Resize { graphic: i64, bounds: Rect },
     /// Several graphics were stretched together, by a handle of the box
@@ -188,6 +191,9 @@ pub(crate) struct Pointer {
     to: Point,
     /// Whether the key that constrains a drag is held.
     constrain: bool,
+    /// Whether the key that copies what is dragged is held: Option on a
+    /// Mac, Alt elsewhere.
+    copy: bool,
     /// How far it must go before a press is a drag, in points.
     slack: f64,
     /// How far apart the lines of the grid are, if the canvas has things
@@ -246,6 +252,7 @@ impl Default for Tool {
                 from: Point::ZERO,
                 to: Point::ZERO,
                 constrain: false,
+                copy: false,
                 slack: 0.0,
                 grid: None,
             },
@@ -337,6 +344,7 @@ impl Tool {
             from: point,
             to: point,
             constrain: false,
+            copy: false,
             slack: reach,
             grid: canvas
                 .grid
@@ -403,6 +411,13 @@ impl Tool {
             self.pointer.to = point;
             self.pointer.constrain = constrain;
         }
+    }
+
+    /// Whether the key that copies what is dragged is held now: Option on
+    /// a Mac, Alt elsewhere. Held when the pointer is let go, what was
+    /// dragged is copied and the copy is put there; the originals stay.
+    pub fn copying(&mut self, copy: bool) {
+        self.pointer.copy = copy;
     }
 
     /// Looks at the canvas for what the drag has come to, which is to be

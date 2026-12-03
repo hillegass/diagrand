@@ -315,6 +315,11 @@ impl Win {
                 graphics,
                 by,
             },
+            Gesture::Copy { graphics, by } => Change::Duplicate {
+                canvas,
+                graphics,
+                by,
+            },
             Gesture::Stretch { graphics, from, to } => Change::Stretch {
                 canvas,
                 graphics,
@@ -374,12 +379,15 @@ impl Win {
             }
             Report::Done(gesture) => {
                 let was_trying = open.tried.take().is_some();
+                // What was drawn is selected after; so is a copy dragged
+                // away, in place of what it is a copy of.
                 let drew = matches!(
                     gesture,
                     Gesture::AddShape { .. }
                         | Gesture::AddLine { .. }
                         | Gesture::AddText { .. }
                         | Gesture::AddLabel { .. }
+                        | Gesture::Copy { .. }
                 );
                 // Words typed with the text tool: it is put down after.
                 let wrote = matches!(gesture, Gesture::SetText { .. } | Gesture::SetRich { .. });

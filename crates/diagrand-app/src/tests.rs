@@ -4299,3 +4299,55 @@ fn words_and_the_height_they_need_are_one_step_to_undo() {
     assert_eq!(where_is(&bench, 3), was);
     assert_eq!(words(&bench), before);
 }
+
+#[test]
+fn a_copy_dragged_away_is_made_there_and_selected() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "copy-drag");
+    let was = where_is(&bench, 1);
+    let count = |bench: &Bench| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .graphics()
+            .count()
+    };
+    let before = count(&bench);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    // While it is dragged the copy follows the pointer; nothing is made.
+    let by = Vec2::new(200.0, 0.0);
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(Gesture::Copy {
+            graphics: vec![1],
+            by,
+        })));
+    let shown = bench.front().open.as_ref().unwrap().shown().canvases[0]
+        .graphics()
+        .count();
+    assert_eq!((shown, count(&bench)), (before + 1, before));
+    // Let go, it is made there; the original stays, and the copy is what
+    // is selected.
+    bench.front_mut().pressed(Report::Done(Gesture::Copy {
+        graphics: vec![1],
+        by,
+    }));
+    bench.work();
+    assert_eq!(count(&bench), before + 1);
+    assert_eq!(where_is(&bench, 1), was);
+    let [copy] = bench.front().open.as_ref().unwrap().selection[..] else {
+        panic!("the copy is not what is selected");
+    };
+    assert_ne!(copy, 1);
+    let at = where_is(&bench, copy);
+    assert_eq!((at.x, at.y), (was.x + 200.0, was.y));
+    bench.run(Command::Undo);
+    assert_eq!(count(&bench), before);
+}

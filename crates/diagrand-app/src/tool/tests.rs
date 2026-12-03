@@ -894,3 +894,25 @@ fn every_handle_is_on_the_edge_it_moves() {
         assert_eq!(moved_bottom, handle.down == 1, "{handle:?}");
     }
 }
+
+#[test]
+fn a_drag_with_the_copying_key_held_copies() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // The circle #1, at (100,40) 80×80, dragged 60 across and 20 down.
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.copying(true);
+    tool.drag(ON_START + Vec2::new(60.0, 20.0), false);
+    let copied = Gesture::Copy {
+        graphics: vec![1],
+        by: Vec2::new(60.0, 20.0),
+    };
+    assert_eq!(tool.trying(), Some(copied.clone()));
+    // Let go of the key before the pointer, and it is a move after all.
+    tool.copying(false);
+    tool.drag(ON_START + Vec2::new(60.0, 20.0), false);
+    assert!(matches!(tool.trying(), Some(Gesture::Move { .. })));
+    tool.copying(true);
+    assert_eq!(tool.up(), Some(copied));
+}

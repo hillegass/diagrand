@@ -1132,6 +1132,9 @@ impl Widget for DiagramWidget {
                     // Shift keeps a drag straight, or a resizing in
                     // proportion.
                     let constrain = current.modifiers.shift();
+                    // Option on a Mac, Alt elsewhere, copies what is
+                    // dragged.
+                    self.tool.copying(current.modifiers.alt());
                     self.tool.drag(self.view().inverse() * now, constrain);
                     // A box being dragged out chooses as it goes, and an
                     // end of a line finds what it is over.
