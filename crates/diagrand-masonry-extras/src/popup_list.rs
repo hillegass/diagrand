@@ -114,7 +114,8 @@ impl Choice {
         matches!(self, Self::Item { enabled: true, .. })
     }
 
-    fn label(&self) -> Option<&str> {
+    /// Its words; none for a line between choices.
+    pub fn label(&self) -> Option<&str> {
         match self {
             Self::Item { label, .. } => Some(label),
             Self::Separator => None,
@@ -265,6 +266,11 @@ impl PopupButton {
         }
         this.widget.chosen = chosen.filter(|index| *index < this.widget.choices.len());
         this.ctx.request_render();
+    }
+
+    /// The choices it offers.
+    pub fn choices(&self) -> &[Choice] {
+        &self.choices
     }
 
     /// The choice in force, for tests.

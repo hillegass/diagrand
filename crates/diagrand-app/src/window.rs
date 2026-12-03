@@ -772,7 +772,13 @@ impl Win {
                     ExportDo::NonPrinting(drawn) => sheet.how.non_printing = drawn,
                     ExportDo::Whole(whole) => {
                         sheet.how.whole = whole;
+                        sheet.how.selected = false;
                         // One canvas alone is the one showing.
+                        sheet.page = open.canvas;
+                    }
+                    ExportDo::Selection => {
+                        sheet.how.whole = false;
+                        sheet.how.selected = true;
                         sheet.page = open.canvas;
                     }
                     ExportDo::Paged(paged) => sheet.how.paged = paged,
@@ -1084,7 +1090,7 @@ impl Win {
                 );
                 if let Some(open) = &self.open {
                     let request = Request::Export {
-                        document: open.loaded.clone(),
+                        document: self.export_source(&how),
                         canvas: open.canvas,
                         to,
                         how,
@@ -1205,18 +1211,55 @@ impl Win {
     /// Asks for a small picture of what the export sheet would now
     /// export.
     fn preview(&mut self) {
-        let (Some(open), Some(sheet)) = (&self.open, &mut self.exporting) else {
+        let (Some(_), Some(how)) = (&self.open, self.exporting.as_ref().map(|sheet| sheet.how))
+        else {
             return;
         };
+        let document = self.export_source(&how);
         self.previews += 1;
+        let Some(sheet) = &mut self.exporting else {
+            return;
+        };
         sheet.asked = self.previews;
         let request = Request::Preview {
-            document: open.loaded.clone(),
+            document,
             canvas: sheet.page,
-            how: sheet.how,
+            how,
             serial: self.previews,
         };
         self.send(request);
+    }
+
+    /// The document an export is made from: as it is, or with only what is
+    /// selected on the canvas showing, and the labels of the lines among
+    /// it, and that canvas as large as they are and no larger.
+    pub(crate) fn export_source(&self, how: &Exporting) -> Arc<Loaded> {
+        let Some(open) = &self.open else {
+            return Arc::new(work::fresh());
+        };
+        let chosen = self.chosen();
+        if !how.selected || chosen.is_empty() {
+            return open.loaded.clone();
+        }
+        let mut document = Document::clone(&open.loaded.document);
+        let canvas = Arc::make_mut(&mut document.canvases[open.canvas]);
+        let kept = |graphic: &Graphic| {
+            chosen.contains(&graphic.id)
+                || graphic
+                    .as_shape()
+                    .and_then(|shape| shape.label_of.as_ref())
+                    .is_some_and(|label| chosen.contains(&label.line))
+        };
+        for layer in &mut canvas.layers {
+            Arc::make_mut(layer)
+                .graphics
+                .retain(|graphic| kept(graphic));
+        }
+        canvas.sizing = diagrand_model::CanvasSizing::Flexible;
+        Arc::new(Loaded {
+            document: Arc::new(document),
+            ..Loaded::clone(&open.loaded)
+        })
     }
 
     /// What the bar along the bottom says: how much is selected of how

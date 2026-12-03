@@ -629,13 +629,30 @@ pub(crate) fn export_sheet(
         ];
         pick(id, options, Some(usize::from(!first)))
     };
-    // How much is exported: the canvas showing, or all there are.
-    let area = row((
-        heading("Export area:"),
-        either("Current Canvas", "Entire Document", !how.whole, |canvas| {
-            ExportDo::Whole(!canvas)
-        }),
-    ));
+    // How much is exported: the canvas showing, all there are, or what is
+    // selected, where something is.
+    let mut areas = vec![
+        (
+            "Current Canvas".to_owned(),
+            Command::Exporting(ExportDo::Whole(false)),
+        ),
+        (
+            "Entire Document".to_owned(),
+            Command::Exporting(ExportDo::Whole(true)),
+        ),
+    ];
+    if !win.chosen().is_empty() {
+        areas.push((
+            "Selection".to_owned(),
+            Command::Exporting(ExportDo::Selection),
+        ));
+    }
+    let now = if how.selected {
+        2
+    } else {
+        usize::from(how.whole)
+    };
+    let area = row((heading("Export area:"), pick(id, areas, Some(now))));
     // Only a PDF has pages, and only several canvases need them.
     let paging = (how.format == Format::Pdf && how.whole && canvases > 1).then(|| {
         row((

@@ -241,6 +241,9 @@ pub struct Exporting {
     pub non_printing: bool,
     /// Export every canvas of the document, not the one alone.
     pub whole: bool,
+    /// Export only what is selected on the canvas showing: the window
+    /// gives the worker a document with nothing else in it.
+    pub selected: bool,
     /// Of a whole document as PDF: one file with a page to each canvas,
     /// where otherwise each canvas has a file of its own.
     pub paged: bool,
@@ -254,6 +257,7 @@ impl Default for Exporting {
             transparent: false,
             non_printing: false,
             whole: false,
+            selected: false,
             paged: true,
         }
     }

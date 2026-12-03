@@ -348,6 +348,8 @@ enum ExportDo {
     NonPrinting(bool),
     /// Export every canvas of the document, or only the one showing.
     Whole(bool),
+    /// Export only what is selected on the canvas showing.
+    Selection,
     /// Of a whole document as PDF: one file of many pages, or a file to
     /// each canvas.
     Paged(bool),

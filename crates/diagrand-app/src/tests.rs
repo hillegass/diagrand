@@ -4490,3 +4490,82 @@ fn the_menu_of_the_second_button_does_what_the_menus_do() {
     assert!(said.iter().any(|said| said == "Select All"), "{said:?}");
     assert!(!said.iter().any(|said| said == "Delete"), "{said:?}");
 }
+
+#[test]
+fn what_is_selected_can_be_exported_alone() {
+    let mut bench = Bench::new();
+    bench.open("features/flow.graffle");
+    // The circle "Start" and the diamond "Valid?", and the line between.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 2, 5])));
+    bench.run(Command::Export);
+    bench.work();
+    bench.run(Command::Exporting(ExportDo::As(Format::Svg)));
+    bench.run(Command::Exporting(ExportDo::Selection));
+    bench.work();
+    let sheet = bench.front().exporting.as_ref().unwrap();
+    assert!(sheet.how.selected && !sheet.how.whole);
+    // The picture is as large as what is selected, not the canvas.
+    let (width, height) = sheet.preview.as_ref().expect("a preview").points;
+    assert!(width < 300.0 && height < 300.0, "{width} by {height}");
+    // Written, it has the words of what was selected and none of the rest.
+    let to =
+        std::env::temp_dir().join(format!("diagrand-app-selection-{}.svg", std::process::id()));
+    bench.heard(Reply::Chosen(Purpose::Export, Some(to.clone())));
+    bench.work();
+    let written = std::fs::read_to_string(&to).unwrap();
+    let _ = std::fs::remove_file(&to);
+    assert!(written.contains("Start") && written.contains("Valid?"));
+    assert!(!written.contains("Save record") && !written.contains("Show error"));
+    // The document itself is as it was.
+    let open = bench.front().open.as_ref().unwrap();
+    assert!(open.loaded.document.canvases[0].find(3).is_some());
+
+    // With nothing selected, the sheet does not offer it.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(Vec::new())));
+    bench.run(Command::Export);
+    let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let into = said.clone();
+    let front = bench.app.front;
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(move |harness| {
+            *into.lock().unwrap() = pop_up_choices(harness, "Current Canvas");
+        })],
+    );
+    assert!(
+        !said
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|choice| choice == "Selection")
+    );
+}
+
+/// The words of every choice of the pop-up list whose chosen choice says
+/// `showing`.
+fn pop_up_choices(harness: &mut Shown, showing: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    harness.inspect_widgets(|widget| {
+        if let Some(button) = widget.downcast::<diagrand_ui_kit::PopupButton>() {
+            let words: Vec<String> = button
+                .inner()
+                .choices()
+                .iter()
+                .filter_map(|choice| choice.label().map(str::to_owned))
+                .collect();
+            let chosen = button
+                .inner()
+                .chosen()
+                .and_then(|at| words.get(at).cloned());
+            if chosen.as_deref() == Some(showing) {
+                found = words;
+            }
+        }
+    });
+    found
+}
