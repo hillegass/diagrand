@@ -149,6 +149,9 @@ fn accelerator(shortcut: Shortcut) -> Option<Accelerator> {
         KeyName::ArrowDown => Code::ArrowDown,
         KeyName::Backspace => Code::Backspace,
         KeyName::Delete => Code::Delete,
+        KeyName::Escape => Code::Escape,
+        KeyName::Enter => Code::Enter,
+        KeyName::Tab => Code::Tab,
         KeyName::Character(character) => code_of(character)?,
     };
     let mut modifiers = Modifiers::empty();

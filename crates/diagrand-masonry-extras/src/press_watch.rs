@@ -17,17 +17,20 @@ use masonry::core::{
     PropertiesMut, PropertiesRef, RegisterCtx, Widget, WidgetMut, WidgetPod,
 };
 use masonry::imaging::Painter;
-use masonry::kurbo::{Axis, Point, Size};
+use masonry::kurbo::{Axis, Point, Rect, Size};
 use masonry::layout::{LenReq, Length};
 
 /// Reported when a press inside the widget is let go inside it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pressed {
     /// Which click in a row this was: 1 for a single click, 2 for the
     /// second of a double click, and so on, as the system counts them.
     pub count: u8,
     /// The modifier keys held when it was let go.
     pub modifiers: Modifiers,
+    /// Where the widget is in the window, in the window's coordinates:
+    /// for whoever wants to put something beside it.
+    pub place: Rect,
 }
 
 /// A widget that holds one other and reports each press let go inside it.
@@ -68,9 +71,13 @@ impl Widget for PressWatch {
                 let was_down = std::mem::take(&mut self.down);
                 let at = ctx.local_position(up.state.position);
                 if was_down && ctx.content_box().contains(at) {
+                    let place = ctx
+                        .window_transform()
+                        .transform_rect_bbox(ctx.content_box());
                     ctx.submit_action::<Pressed>(Pressed {
                         count: up.state.count,
                         modifiers: up.state.modifiers,
+                        place,
                     });
                 }
             }
@@ -188,22 +195,23 @@ mod tests {
         click(&mut harness, middle, 2, Modifiers::empty());
         click(&mut harness, middle, 1, Modifiers::SHIFT);
         let (pressed, buttons) = reported(&mut harness);
+        let said: Vec<(u8, Modifiers)> = pressed
+            .iter()
+            .map(|press| (press.count, press.modifiers))
+            .collect();
         assert_eq!(
-            pressed,
+            said,
             [
-                Pressed {
-                    count: 1,
-                    modifiers: Modifiers::empty()
-                },
-                Pressed {
-                    count: 2,
-                    modifiers: Modifiers::empty()
-                },
-                Pressed {
-                    count: 1,
-                    modifiers: Modifiers::SHIFT
-                },
+                (1, Modifiers::empty()),
+                (2, Modifiers::empty()),
+                (1, Modifiers::SHIFT),
             ]
+        );
+        // Each says where the widget is in the window.
+        assert!(
+            pressed
+                .iter()
+                .all(|press| press.place.contains(Point::new(middle.0, middle.1)))
         );
         // The button inside still reports each press itself.
         assert_eq!(buttons, 3);

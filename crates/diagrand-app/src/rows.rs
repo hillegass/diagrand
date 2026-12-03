@@ -56,25 +56,6 @@ where
     xilem::view::button(label(text), callback)
 }
 
-/// A button that is one of several, and is the one in force if `chosen`:
-/// it is then dark with light words, where the others are light with dark.
-pub(crate) fn chosen_button<T, F>(
-    text: T,
-    chosen: bool,
-    callback: F,
-) -> impl WidgetView<App> + use<T, F>
-where
-    T: Into<ArcStr>,
-    F: Fn(&mut App) + Send + Sync + 'static,
-{
-    let (words, behind) = if chosen {
-        (colors::ON_STRONG, colors::STRONG)
-    } else {
-        (colors::TEXT, colors::CONTROL)
-    };
-    xilem::view::button(label(text).color(words), callback).background_color(behind)
-}
-
 /// A button with a picture on it and no words. `says` is what it does:
 /// shown beside it while the pointer rests there, and told to whoever
 /// cannot see the picture. One that is the one of several in force is
@@ -171,6 +152,22 @@ pub(crate) fn folding<Seq>(
 where
     Seq: FlexSequence<App, ()>,
 {
+    folding_with(win, title, None::<xilem::view::Label>, rows)
+}
+
+/// A part as [`folding`] makes it, with something more beside its title,
+/// at the right: a checkbox that turns the whole thing on or off, say,
+/// which is there whether the part is folded or not.
+pub(crate) fn folding_with<Seq, V>(
+    win: &Win,
+    title: &'static str,
+    beside: Option<V>,
+    rows: Seq,
+) -> impl WidgetView<App> + use<Seq, V>
+where
+    Seq: FlexSequence<App, ()>,
+    V: WidgetView<App>,
+{
     let id = win.id;
     let folded = win.folded.contains(title);
     let mark: &std::sync::Arc<Glyph> = if folded {
@@ -191,7 +188,7 @@ where
     .padding(Length::const_px(1.0));
     flex_col((
         edge_across(),
-        flex_row((head, xilem::view::FlexSpacer::Flex(1.0))),
+        flex_row((head, xilem::view::FlexSpacer::Flex(1.0), beside)),
         (!folded).then(|| group(rows)),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -320,11 +317,12 @@ pub(crate) fn pick(
     })
 }
 
-/// Squares of color to pick one from for a property, so many to a row.
+/// Squares of color to pick one from, so many to a row: a press on one
+/// runs the command `to` makes of its color.
 pub(crate) fn squares(
     id: WindowId,
-    name: &'static str,
     colors: &[[u8; 4]],
+    to: fn([u8; 4]) -> Command,
 ) -> impl WidgetView<App> + use<> {
     let rows: Vec<_> = colors
         .chunks(SQUARES_ACROSS)
@@ -342,8 +340,7 @@ pub(crate) fn squares(
                     tooltip(
                         sized_box(
                             text_button(String::new(), move |app: &mut App| {
-                                let color = Setting::Color([red, green, blue, alpha]);
-                                app.run(id, Command::Set(name, color));
+                                app.run(id, to([red, green, blue, alpha]));
                             })
                             .background_color(xilem::Color::from_rgba8(red, green, blue, alpha)),
                         )

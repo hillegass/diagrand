@@ -8,6 +8,7 @@
 //! other crate exports is exported from here too, so that the application
 //! has one place to look.
 
+mod beside;
 mod color_picker;
 mod focus_watch;
 mod icon;
@@ -17,9 +18,11 @@ mod native;
 mod popup_list;
 mod press_watch;
 mod shortcuts;
+mod slider;
 pub mod theme;
 mod tooltip;
 
+pub use beside::{BesideView, beside};
 pub use color_picker::{Picker, color_picker};
 pub use diagrand_masonry_extras::command;
 pub use diagrand_masonry_extras::{
@@ -28,6 +31,7 @@ pub use diagrand_masonry_extras::{
     Pressed, RootEvent, Shortcut, ShortcutsWidget, a_menu_is_open, bindings,
 };
 pub use diagrand_masonry_extras::{Choice, PopupButton, PopupChosen, PopupList};
+pub use diagrand_masonry_extras::{Slid, Slider, SliderColors};
 pub use diagrand_masonry_extras::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};
 pub use focus_watch::{Watched, focus_watch};
 pub use icon::{IconView, icon};
@@ -37,4 +41,5 @@ pub use native::NativeMenus;
 pub use popup_list::{PopupView, popup_list};
 pub use press_watch::{PressWatched, press_watch};
 pub use shortcuts::{Shortcuts, shortcuts};
+pub use slider::{SliderView, slider};
 pub use tooltip::{Tipped, tooltip};

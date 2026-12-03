@@ -967,8 +967,8 @@ fn both_colors_of_a_gradient_are_picked_alike() {
         .pressed(Report::Done(Gesture::Select(vec![3])));
     assert_eq!(read(&bench, "fill").as_deref(), Some("linear"));
     // The To color has a picker of its own, which the From's is not.
-    bench.run(Command::Pick("fill.color2"));
-    assert_eq!(bench.front().picking, Some("fill.color2"));
+    bench.run(open_panel("fill.color2"));
+    assert_eq!(panel_of(&bench), Some("fill.color2"));
     painted(&mut bench, "gradient-to");
     bench
         .front_mut()
@@ -991,6 +991,8 @@ fn a_color_square_says_what_its_color_is_called() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![3])));
+    // The squares are in the panel a color is chosen in.
+    bench.run(open_panel("fill.color"));
     // What each control with words to show beside it says.
     let said = Arc::new(std::sync::Mutex::new(Vec::new()));
     let into = said.clone();
@@ -1014,11 +1016,34 @@ fn a_color_square_says_what_its_color_is_called() {
     ] {
         assert!(said.iter().any(|said| said == words), "{words} in {said:?}");
     }
-    // And the colors the document uses that the palette lacks.
-    assert!(
-        said.iter().any(|said| said == "Light Blue (#DAE8FC)"),
-        "{said:?}"
+    // And the colors the document uses that the palette lacks; and the
+    // swatch of the inspector, which says the fill's own: #3 is light
+    // blue, twice over, a square of the panel and the swatch.
+    let blue = said
+        .iter()
+        .filter(|said| *said == "Light Blue (#DAE8FC)")
+        .count();
+    assert!(blue >= 2, "{said:?}");
+    // A swatch over things of several colors says so.
+    drop(said);
+    bench.run(Command::ColorPanel(PanelDo::Cancel));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 3])));
+    let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let into = said.clone();
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(move |harness| {
+            harness.inspect_widgets(|widget| {
+                if let Some(tipped) = widget.downcast::<diagrand_ui_kit::Tooltipped>() {
+                    into.lock().unwrap().push(tipped.inner().text().to_owned());
+                }
+            });
+        })],
     );
+    assert!(said.lock().unwrap().iter().any(|said| said == "Mixed"));
 }
 
 #[test]
@@ -1955,9 +1980,9 @@ fn the_whole_window_is_laid_out() {
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1, 5])));
     painted(&mut bench, "window-inspector");
-    bench.run(Command::Pick("fill.color"));
+    bench.run(open_panel("fill.color"));
     painted(&mut bench, "window-picker");
-    bench.run(Command::Pick("fill.color"));
+    bench.run(Command::ColorPanel(PanelDo::Cancel));
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(Vec::new())));
@@ -2586,7 +2611,8 @@ fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
     assert_eq!(where_is(&bench, 1).x, 100.0);
     // Where a thing is comes last in the inspector, as in OmniGraffle:
     // with the parts before it folded away it is in view.
-    for title in ["Fill", "Stroke", "Shadow", "Shape", "Font", "Text Position"] {
+    // (Shadow begins folded.)
+    for title in ["Fill", "Stroke", "Shape", "Font", "Text Position"] {
         bench.run(Command::Fold(title));
     }
     painted(&mut bench, "inspector-geometry");
@@ -2594,7 +2620,7 @@ fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
     // a window 900 pixels wide. Pressed, it has the keys, and the
     // window knows it; a digit typed and Return pressed, the circle
     // has another place.
-    let in_x = kurbo::Point::new(665.0, 464.0);
+    let in_x = kurbo::Point::new(715.0, 437.0);
     let return_key = TextEvent::Keyboard(KeyboardEvent {
         state: KeyState::Down,
         key: Key::Named(NamedKey::Enter),
@@ -2746,7 +2772,7 @@ fn colors_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
 
     // And all of it is in the window: the palette's squares, its name
     // among the others, the picker with the means to add to it.
-    bench.run(Command::Pick("fill.color"));
+    bench.run(open_panel("fill.color"));
     let picture = painted(&mut bench, "window-palette");
     let blues = picture
         .pixels
@@ -2754,8 +2780,8 @@ fn colors_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
         .filter(|pixel| **pixel == [0, 82, 155, 255])
         .count();
     assert!(blues > 150, "the palette's blue is on {blues} pixels");
-    // With nothing selected the palettes are still there to choose from.
-    bench.run(Command::Pick("fill.color"));
+    // With nothing selected the palettes can still be chosen from.
+    bench.run(Command::ColorPanel(PanelDo::Cancel));
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(Vec::new())));
@@ -2780,14 +2806,14 @@ fn a_color_is_tried_as_it_is_picked_and_given_when_let_go() {
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1])));
     let was = shown(&bench, 1, "fill.color");
-    // The picker for one color is opened, and closed by the same
-    // command; opening another's closes it.
-    bench.run(Command::Pick("fill.color"));
-    assert_eq!(bench.front().picking, Some("fill.color"));
-    bench.run(Command::Pick("stroke.color"));
-    assert_eq!(bench.front().picking, Some("stroke.color"));
-    bench.run(Command::Pick("stroke.color"));
-    assert_eq!(bench.front().picking, None);
+    // The panel for one color is opened; opening another's closes it,
+    // and Cancel closes that.
+    bench.run(open_panel("fill.color"));
+    assert_eq!(panel_of(&bench), Some("fill.color"));
+    bench.run(open_panel("stroke.color"));
+    assert_eq!(panel_of(&bench), Some("stroke.color"));
+    bench.run(Command::ColorPanel(PanelDo::Cancel));
+    assert_eq!(panel_of(&bench), None);
 
     // While the pointer is held in the picker the color shows, and
     // the document is not changed.
@@ -3184,7 +3210,7 @@ fn keys_and_buttons_ask_the_view() {
 }
 
 #[test]
-fn what_is_entered_in_a_field_can_be_undone_at_once() {
+fn what_is_entered_in_a_field_can_be_untop_at_once() {
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "field-undo");
     let width = |bench: &Bench| where_is(bench, 3).width;
@@ -3551,22 +3577,26 @@ fn the_inspector_has_tabs_and_parts_that_fold() {
 
     // A part is folded away by its title, and opened by it again; which
     // are folded is the window's, whatever is selected.
-    assert!(bench.front().folded.is_empty());
+    // Only the shadow's details begin folded away.
+    assert_eq!(
+        bench.front().folded.iter().copied().collect::<Vec<_>>(),
+        ["Shadow"]
+    );
     bench.run(Command::Fold("Fill"));
     bench.run(Command::Fold("Stroke"));
     assert!(bench.front().folded.contains("Fill"));
     let folded = painted(&mut bench, "inspector-folded");
-    // With two parts folded away there is less in the panel: the red of
-    // the palette's squares for the fill and the stroke is gone from it.
-    let pink = |picture: &Painted| {
+    // With two parts folded away there is less in the panel: the swatch
+    // of the fill, in #1's own green, is gone from it.
+    let fill = rgba(&read_property(&bench, 1, "fill.color")).unwrap();
+    let green = |picture: &Painted| {
         picture
             .pixels
             .iter()
-            .filter(|pixel| **pixel == [0xF8, 0xCE, 0xCC, 0xFF])
+            .filter(|pixel| **pixel == fill)
             .count()
     };
-    assert!(pink(&object) > 0, "the palette's pink is offered");
-    assert!(pink(&folded) < pink(&object), "and is folded away");
+    assert!(green(&folded) < green(&object), "the swatch is folded away");
     bench.run(Command::Fold("Fill"));
     assert!(!bench.front().folded.contains("Fill"));
     assert!(bench.front().folded.contains("Stroke"));
@@ -3885,4 +3915,184 @@ fn a_label_is_moved_off_its_line_from_the_inspector() {
     bench.run(Command::Undo);
     bench.run(Command::Undo);
     assert!((middle_x(&bench) - was).abs() < 0.01);
+}
+
+/// Opens the panel a color is chosen in, as a press on its swatch does.
+fn open_panel(name: &'static str) -> Command {
+    Command::ColorPanel(PanelDo::Open(
+        name,
+        // Where the fill's swatch is in a window of the tests' size.
+        kurbo::Rect::new(618.0, 234.0, 662.0, 256.0),
+    ))
+}
+
+/// Which color the panel of the window in front is open for.
+fn panel_of(bench: &Bench) -> Option<&'static str> {
+    bench.front().color_panel.as_ref().map(|panel| panel.name)
+}
+
+/// A property of a graphic of the first canvas of the window in front.
+fn read_property(bench: &Bench, id: i64, name: &str) -> String {
+    let open = bench.front().open.as_ref().unwrap();
+    let graphic = open.loaded.document.canvases[0].find(id).unwrap();
+    properties::find(name).unwrap().read(graphic).unwrap()
+}
+
+#[test]
+fn a_color_is_tried_in_its_panel_and_kept_in_one_step_when_it_closes() {
+    use xilem::masonry::core::TextEvent;
+    use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "color-panel");
+    let front = bench.app.front;
+    let shown = |bench: &Bench, id: i64, name: &str| {
+        let open = bench.front().open.as_ref().unwrap();
+        let graphic = open.shown().canvases[0].find(id).unwrap();
+        properties::find(name).unwrap().read(graphic).unwrap()
+    };
+    let edited = |bench: &Bench| bench.front().open.as_ref().unwrap().edited();
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    let was = shown(&bench, 1, "fill.color");
+
+    // A square shows at once, and changes nothing until the panel closes.
+    bench.run(open_panel("fill.color"));
+    painted(&mut bench, "color-panel");
+    // Of palettes it offers which is in use, and adding a color the
+    // palette lacks; nothing more (the owner's decision, 3 December 2026).
+    let words = |bench: &mut Bench| {
+        let found = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = found.clone();
+        driven(
+            bench,
+            front,
+            vec![Box::new(move |harness| {
+                harness.inspect_widgets(|widget| {
+                    if let Some(label) = widget.downcast::<xilem::masonry::widgets::Label>() {
+                        into.lock().unwrap().push(label.inner().text().to_string());
+                    }
+                });
+            })],
+        );
+        found.lock().unwrap().clone()
+    };
+    let said = words(&mut bench);
+    assert!(said.iter().any(|said| said == "Palette"), "{said:?}");
+    for gone in ["Load…", "Save As…", "Restore", "Remove from palette"] {
+        assert!(!said.iter().any(|said| said == gone), "{gone} in {said:?}");
+    }
+    assert!(said.iter().any(|said| said == "Add to palette"));
+    bench.run(Command::ColorPanel(PanelDo::Cancel));
+
+    // Opened low in the window, the panel is moved up to stay inside it;
+    // whatever is chosen, it stays where it is. (It once grew a button for
+    // a color the palette lacked, was moved up again, and jumped under the
+    // pointer: the owner saw it.) Where its heading is says where it is:
+    // held against the foot of the window, its foot stays, and its top,
+    // where the squares are, is what moved.
+    let top_at = |bench: &mut Bench| {
+        let found = Arc::new(std::sync::Mutex::new(None));
+        let into = found.clone();
+        driven(
+            bench,
+            front,
+            vec![Box::new(move |harness| {
+                harness.inspect_widgets(|widget| {
+                    if let Some(label) = widget.downcast::<xilem::masonry::widgets::Label>()
+                        && label.inner().text().as_ref() == "Fill color"
+                    {
+                        *into.lock().unwrap() = Some(widget.ctx().bounding_box());
+                    }
+                });
+            })],
+        );
+        found.lock().unwrap().expect("the heading is shown")
+    };
+    bench.run(Command::ColorPanel(PanelDo::Open(
+        "fill.color",
+        kurbo::Rect::new(668.0, 520.0, 712.0, 542.0),
+    )));
+    let first = top_at(&mut bench);
+    assert!(first.y1 <= 600.0, "inside the window: {first:?}");
+    // A color the palette lacks, and one it has.
+    bench.run(Command::ColorPanel(PanelDo::Try([0x12, 0x34, 0x56, 0xFF])));
+    assert_eq!(top_at(&mut bench), first);
+    bench.run(Command::ColorPanel(PanelDo::Square([0x99, 0, 0, 0xFF])));
+    assert_eq!(top_at(&mut bench), first);
+    bench.run(Command::ColorPanel(PanelDo::Cancel));
+    bench.run(open_panel("fill.color"));
+    bench.run(Command::ColorPanel(PanelDo::Square([0x99, 0, 0, 0xFF])));
+    assert_eq!(shown(&bench, 1, "fill.color"), "#990000");
+    bench.run(Command::ColorPanel(PanelDo::Square([0, 0x52, 0x9B, 0xFF])));
+    assert!(!edited(&bench));
+    // Cancel puts it back.
+    bench.run(Command::ColorPanel(PanelDo::Cancel));
+    assert_eq!(shown(&bench, 1, "fill.color"), was);
+    assert!(!edited(&bench) && panel_of(&bench).is_none());
+
+    // Done keeps the last tried, as one step.
+    bench.run(open_panel("fill.color"));
+    bench.run(Command::ColorPanel(PanelDo::Square([0x99, 0, 0, 0xFF])));
+    bench.run(Command::ColorPanel(PanelDo::Square([0, 0x52, 0x9B, 0xFF])));
+    bench.run(Command::ColorPanel(PanelDo::Done));
+    bench.work();
+    assert_eq!(shown(&bench, 1, "fill.color"), "#00529B");
+    bench.run(Command::Undo);
+    assert_eq!(shown(&bench, 1, "fill.color"), was);
+
+    // A press on the panel leaves it open; one anywhere else keeps the
+    // color and closes it.
+    bench.run(open_panel("fill.color"));
+    bench.run(Command::ColorPanel(PanelDo::Square([0x99, 0, 0, 0xFF])));
+    bench.run(Command::ColorPanel(PanelDo::Press { inside: true }));
+    bench.run(Command::ColorPanel(PanelDo::Press { inside: false }));
+    assert_eq!(panel_of(&bench), Some("fill.color"));
+    bench.run(Command::ColorPanel(PanelDo::Press { inside: false }));
+    assert_eq!(panel_of(&bench), None);
+    assert_eq!(shown(&bench, 1, "fill.color"), "#990000");
+    assert!(edited(&bench));
+    bench.run(Command::Undo);
+
+    // A square keeps the opacity there is; the hex says it all, and
+    // Return in its field keeps it.
+    bench.run(open_panel("fill.color"));
+    bench.run(Command::ColorPanel(PanelDo::Try([0x10, 0x20, 0x30, 0x80])));
+    bench.run(Command::ColorPanel(PanelDo::Square([0x99, 0, 0, 0xFF])));
+    assert_eq!(shown(&bench, 1, "fill.color"), "#99000080");
+    bench.front_mut().field_entered("color.hex", "#336699");
+    assert_eq!(panel_of(&bench), None);
+    assert_eq!(shown(&bench, 1, "fill.color"), "#336699");
+    bench.run(Command::Undo);
+
+    // Escape, as a key, puts the color back.
+    bench.run(open_panel("fill.color"));
+    bench.run(Command::ColorPanel(PanelDo::Square([0x99, 0, 0, 0xFF])));
+    let escape = TextEvent::Keyboard(KeyboardEvent {
+        state: KeyState::Down,
+        key: Key::Named(NamedKey::Escape),
+        ..KeyboardEvent::default()
+    });
+    told(&mut bench, front, escape);
+    assert_eq!(panel_of(&bench), None);
+    assert_eq!(shown(&bench, 1, "fill.color"), was);
+
+    // The slider: tried as it is dragged, one step when let go; over
+    // things of several colors each keeps its own.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 2])));
+    let colors = |bench: &Bench| [shown(bench, 1, "fill.color"), shown(bench, 2, "fill.color")];
+    let before = colors(&bench);
+    assert_ne!(before[0], before[1]);
+    bench.front_mut().opacity("fill.color", 0.25, false);
+    assert!(!edited(&bench));
+    bench.front_mut().opacity("fill.color", 0.5, true);
+    bench.work();
+    let after = colors(&bench);
+    for (was, now) in before.iter().zip(&after) {
+        assert_eq!(now, &format!("{}80", &was[..7]));
+    }
+    bench.run(Command::Undo);
+    assert_eq!(colors(&bench), before);
 }

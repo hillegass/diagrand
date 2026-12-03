@@ -27,12 +27,14 @@ impl Win {
             inspector: true,
             can_paste: false,
             keys: Keys::Commands,
-            picking: None,
+            color_panel: None,
             palette: palettes::Palettes::standard().shown(),
             exporting: None,
             previews: 0,
             tab: Tab::Object,
-            folded: std::collections::BTreeSet::new(),
+            // The shadow's details seldom matter: its part begins folded,
+            // with the checkbox for it beside its title.
+            folded: std::collections::BTreeSet::from(["Shadow"]),
             layout: layout::Settings::default(),
             tool: Mode::Select,
             shape: SHAPES[0].1,
@@ -589,6 +591,11 @@ impl Win {
         if self.asking() && !matches!(command, Command::Answer(_)) {
             return;
         }
+        // Anything else done closes the panel a color is chosen in,
+        // keeping the color.
+        if !matches!(command, Command::ColorPanel(_)) {
+            self.finish_color(true);
+        }
         // Anything else done puts the panel of styles away.
         if !matches!(
             command,
@@ -855,9 +862,7 @@ impl Win {
             | Command::DeleteCanvas
             | Command::Layer(..)
             | Command::MoveHere(_) => self.layers(command),
-            Command::Pick(name) => {
-                self.picking = (self.picking != Some(name)).then_some(name);
-            }
+            Command::ColorPanel(what) => self.color_panel(what),
             Command::Set(name, setting) => self.set(name, setting),
             Command::Canvas(canvas) => self.turn_to(canvas),
             Command::PreviousCanvas => {

@@ -13,8 +13,11 @@
 //! icon painted from a few paths ([`Icon`], [`Glyph`]), a few words shown
 //! beside a control while the pointer rests on it ([`Tooltipped`]), and a
 //! widget that says how a press inside it ended, how many clicks and with
-//! which keys held ([`PressWatch`]).
+//! which keys held ([`PressWatch`]), and a slider that says when it is let
+//! go as well as when it moves ([`Slider`]), and a panel hung beside a
+//! control and kept inside the window ([`Beside`]).
 
+mod beside;
 mod color_picker;
 pub mod command;
 mod focus_watch;
@@ -23,8 +26,10 @@ mod menu_bar;
 mod popup_list;
 mod press_watch;
 mod shortcuts;
+mod slider;
 mod tooltip;
 
+pub use beside::Beside;
 pub use color_picker::{ColorPicker, Picked};
 pub use command::{Binding, Entry, Held, Item, KeyName, Menu, Platform, Shortcut, bindings};
 pub use focus_watch::{FocusWatch, FocusWithin};
@@ -33,4 +38,5 @@ pub use menu_bar::{BAR_HEIGHT, MenuBarWidget, MenuColors, MenuPopup, a_menu_is_o
 pub use popup_list::{Choice, PopupButton, PopupChosen, PopupList};
 pub use press_watch::{PressWatch, Pressed};
 pub use shortcuts::{Chosen, RootEvent, ShortcutsWidget};
+pub use slider::{Slid, Slider, SliderColors};
 pub use tooltip::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};

@@ -202,6 +202,7 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(Length::const_px(0.0)),
         styles_panel(win),
+        color_panel(win, open),
         sheet,
         question,
     )))
@@ -299,6 +300,112 @@ fn styles_panel(win: &Win) -> Option<impl WidgetView<App> + use<>> {
         move |app: &mut App, _| app.run(id, Command::StylesPress { inside: false }),
     ))
 }
+
+/// The panel a color is chosen in, beside the swatch it was opened from
+/// (the owner's design, 3 December 2026): the palette's squares and the
+/// document's own colors, the picker, the color's hex, which palette is
+/// in use and a button to add the color to it, and Cancel and Done. What is chosen shows on the drawing at once;
+/// it is kept, in one step, by Done, Return, Tab or a press anywhere else,
+/// and put back by Cancel or Escape.
+fn color_panel(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> {
+    let panel = win.color_panel.as_ref()?;
+    let id = win.id;
+    let name = panel.name;
+    let now = win.panel_color().unwrap_or([0, 0, 0, 255]);
+    let palette = &win.palette;
+    let [red, green, blue, alpha] = now;
+    let hex = if alpha == 255 {
+        format!("#{red:02X}{green:02X}{blue:02X}")
+    } else {
+        format!("#{red:02X}{green:02X}{blue:02X}{alpha:02X}")
+    };
+    let used = used_besides(&open.colors, &palette.colors);
+    let used = (!used.is_empty()).then(|| {
+        (
+            label("In this document").color(colors::DIM),
+            squares(id, &used, |rgba| Command::ColorPanel(PanelDo::Square(rgba))),
+        )
+    });
+    // A color the palette lacks can be added to it. Taking colors out,
+    // loading, saving and restoring palettes wait for a window of their
+    // own (the owner's decision, 3 December 2026). The button is always
+    // there, and greyed for a color the palette has, so that the panel
+    // stays the same height whatever is chosen: one that grew or shrank
+    // was moved to stay in the window, and jumped under the pointer.
+    let in_palette = palette.colors.contains(&[red, green, blue, 255]);
+    let add = row(
+        xilem::view::button(label("Add to palette"), move |app: &mut App| {
+            app.run(id, Command::Palette(PaletteDo::Keep(name)));
+        })
+        .disabled(in_palette),
+    );
+    let choices = palette
+        .names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.clone(), Command::Palette(PaletteDo::Choose(index))))
+        .collect();
+    let palettes = named("Palette", pick(id, choices, Some(palette.current)));
+    let whole = sized_box(
+        flex_col((
+            heading(color_title(name)),
+            squares(id, &palette.colors, |rgba| {
+                Command::ColorPanel(PanelDo::Square(rgba))
+            }),
+            used,
+            color_picker(now, move |app: &mut App, rgba, _done| {
+                app.run(id, Command::ColorPanel(PanelDo::Try(rgba)));
+            }),
+            named("Hex", typed_field(win, "color.hex", hex, 110.0)),
+            edge_across(),
+            palettes,
+            add,
+            edge_across(),
+            row((
+                xilem::view::FlexSpacer::Flex(1.0),
+                // Each says its key (the owner's wish, 3 December 2026).
+                command_button(id, "Cancel (Esc)", Command::ColorPanel(PanelDo::Cancel)),
+                command_button(id, "Done (Return)", Command::ColorPanel(PanelDo::Done)),
+            )),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(6.0)),
+    )
+    .fixed_width(Length::const_px(COLOR_PANEL_WIDTH))
+    .padding(Length::const_px(10.0))
+    .background_color(colors::BAR)
+    .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+    .corner_radius(Length::const_px(8.0));
+    let whole = press_watch(whole, move |app: &mut App, _| {
+        app.run(id, Command::ColorPanel(PanelDo::Press { inside: true }));
+    });
+    // To the left of the swatch, its top level with the swatch's, so that
+    // it hangs beside the inspector over the drawing, moved up if it must
+    // be to stay in the window. The layer that places it covers the
+    // window, and a press anywhere on it but the panel keeps the color and
+    // closes the panel: what is under it hears nothing of that press.
+    Some(press_watch(
+        beside(whole, panel.place),
+        move |app: &mut App, _| {
+            app.run(id, Command::ColorPanel(PanelDo::Press { inside: false }));
+        },
+    ))
+}
+
+/// What a color property is called at the head of its panel.
+fn color_title(name: &str) -> &'static str {
+    match name {
+        "fill.color" => "Fill color",
+        "fill.color2" => "Second fill color",
+        "stroke.color" => "Stroke color",
+        "shadow.color" => "Shadow color",
+        "text.color" => "Text color",
+        _ => "Color",
+    }
+}
+
+/// How wide the panel a color is chosen in is, inside its padding.
+const COLOR_PANEL_WIDTH: f64 = 290.0;
 
 /// How wide the panel of styles is.
 const STYLES_WIDTH: f64 = 340.0;

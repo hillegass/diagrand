@@ -158,7 +158,10 @@ impl App {
             PaletteDo::Choose(index) => self.palettes.choose(index).map(|()| None),
             PaletteDo::Restore => self.palettes.restore().map(|()| None),
             PaletteDo::Keep(name) => {
-                let Some([red, green, blue, _]) = self.win(id).and_then(|win| win.color_now(name))
+                // The color being chosen in the panel, if it is open.
+                let Some([red, green, blue, _]) = self
+                    .win(id)
+                    .and_then(|win| win.panel_color().or_else(|| win.color_now(name)))
                 else {
                     return;
                 };

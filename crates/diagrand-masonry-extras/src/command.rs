@@ -40,6 +40,10 @@ pub enum KeyName {
     Backspace,
     /// The key that deletes forward.
     Delete,
+    Escape,
+    /// Return, or Enter.
+    Enter,
+    Tab,
 }
 
 /// The modifiers held while a key was pressed.
@@ -115,6 +119,9 @@ impl Shortcut {
             KeyName::ArrowDown => "↓".to_owned(),
             KeyName::Backspace => "⌫".to_owned(),
             KeyName::Delete => "⌦".to_owned(),
+            KeyName::Escape => "⎋".to_owned(),
+            KeyName::Enter => "↩".to_owned(),
+            KeyName::Tab => "⇥".to_owned(),
         };
         let mut label = String::new();
         match platform {

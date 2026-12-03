@@ -217,6 +217,12 @@ impl Win {
     pub(crate) fn field_entered(&mut self, name: &'static str, text: &str) {
         self.keys = Keys::Field(Field { name, draft: None });
         self.set_as_typed(name, text);
+        // Return in the panel a color is chosen in keeps the color and
+        // closes it, as Return anywhere in the panel does.
+        if name == "color.hex" && self.message.is_none() {
+            self.keys = Keys::Commands;
+            self.color_panel(PanelDo::Done);
+        }
     }
 
     /// Gives a property of what is selected the value that was typed for
@@ -241,6 +247,22 @@ impl Win {
             };
             if !text.trim().is_empty() {
                 self.change(&change);
+            }
+            return;
+        }
+        // In the panel a color is chosen in, its hex, tried as any color
+        // chosen there is (Return there keeps it: `field_entered`).
+        if name == "color.hex" {
+            let parsed = properties::find("fill.color").and_then(|color| color.parse(text).ok());
+            match parsed {
+                Some(properties::Value::Color(parts)) => {
+                    self.message = None;
+                    let rgba = parts.map(|part| (part.clamp(0.0, 1.0) * 255.0).round() as u8);
+                    self.color_panel(PanelDo::Try(rgba));
+                }
+                _ => {
+                    self.message = Some("a color is #RRGGBB, or #RRGGBBAA".to_owned());
+                }
             }
             return;
         }
@@ -470,7 +492,7 @@ impl Win {
     /// it would be, as a shape is while it is dragged. Let go, the color
     /// is given, in one step.
     pub(crate) fn picked(&mut self, name: &'static str, rgba: [u8; 4], done: bool) {
-        let value = properties::Value::Color(rgba.map(|part| f64::from(part) / 255.0));
+        let value = color_value(rgba);
         // A tool's style is set as the color is pointed at: nothing is
         // drawn with it until the tool draws.
         if self.template().is_some() {
@@ -493,6 +515,164 @@ impl Win {
         let tried = (!changes.is_empty() && scratch.apply_all(&changes).is_ok())
             .then(|| scratch.document().clone());
         self.show_tried(tried);
+    }
+
+    /// Does something with the panel a color is chosen in.
+    pub(crate) fn color_panel(&mut self, what: PanelDo) {
+        match what {
+            PanelDo::Open(name, place) => {
+                self.finish_color(true);
+                self.color_panel = Some(ColorPanel {
+                    name,
+                    place,
+                    color: None,
+                    pressed_inside: false,
+                });
+            }
+            PanelDo::Square([red, green, blue, _]) => {
+                let alpha = self.panel_color().map_or(255, |[.., alpha]| alpha);
+                self.try_color([red, green, blue, alpha]);
+            }
+            PanelDo::Try(rgba) => self.try_color(rgba),
+            PanelDo::Done => self.finish_color(true),
+            PanelDo::Cancel => self.finish_color(false),
+            PanelDo::Press { inside } => {
+                if let Some(panel) = &mut self.color_panel {
+                    if inside {
+                        panel.pressed_inside = true;
+                    } else if !std::mem::take(&mut panel.pressed_inside) {
+                        self.finish_color(true);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The color the panel shows: the one chosen in it, or the one its
+    /// property has now.
+    pub(crate) fn panel_color(&self) -> Option<[u8; 4]> {
+        let panel = self.color_panel.as_ref()?;
+        panel.color.or_else(|| self.color_now(panel.name))
+    }
+
+    /// Whether a property's color can only be given, not tried on the
+    /// drawing: a drawing tool's style, and the words being typed.
+    fn given_not_tried(&self, name: &str) -> bool {
+        self.template().is_some() || (self.words.is_some() && properties::OF_WORDS.contains(&name))
+    }
+
+    /// Shows a color chosen in the panel on the drawing, without giving
+    /// it.
+    fn try_color(&mut self, rgba: [u8; 4]) {
+        let Some(panel) = &mut self.color_panel else {
+            return;
+        };
+        panel.color = Some(rgba);
+        let name = panel.name;
+        if !self.given_not_tried(name) {
+            self.picked(name, rgba, false);
+        }
+    }
+
+    /// Closes the panel a color is chosen in, if it is open: keeping the
+    /// color chosen in it, in one step, or putting back what there was.
+    pub(crate) fn finish_color(&mut self, keep: bool) {
+        let Some(panel) = self.color_panel.take() else {
+            return;
+        };
+        match (keep, panel.color) {
+            (true, Some(rgba)) => self.picked(panel.name, rgba, true),
+            _ => {
+                if self.open.as_ref().is_some_and(|open| open.tried.is_some()) {
+                    self.show_tried(None);
+                }
+            }
+        }
+    }
+
+    /// The opacity of a color property set from its slider: tried on the
+    /// drawing while it is dragged, given in one step when it is let go.
+    /// Each thing keeps its own color, only how much of it shows changes.
+    pub(crate) fn opacity(&mut self, name: &'static str, share: f64, done: bool) {
+        let alpha = (share.clamp(0.0, 1.0) * 255.0).round() as u8;
+        // A tool's style and words being typed have one color: theirs.
+        if self.given_not_tried(name) {
+            if done && let Some([red, green, blue, _]) = self.color_now(name) {
+                self.picked(name, [red, green, blue, alpha], true);
+            }
+            return;
+        }
+        let (Some(open), Some(property)) = (&self.open, properties::find(name)) else {
+            return;
+        };
+        let canvas = open.canvas;
+        let on = &open.session.document().canvases[canvas];
+        // What is selected, by the color each has now.
+        let mut by_color: Vec<([u8; 4], Vec<i64>)> = Vec::new();
+        for id in &open.selection {
+            let Some(color) = on
+                .find(*id)
+                .and_then(|graphic| property.read(graphic))
+                .as_deref()
+                .and_then(rgba)
+            else {
+                continue;
+            };
+            let [red, green, blue, _] = color;
+            let color = [red, green, blue, alpha];
+            match by_color.iter_mut().find(|(seen, _)| *seen == color) {
+                Some((_, ids)) => ids.push(*id),
+                None => by_color.push((color, vec![*id])),
+            }
+        }
+        let Some((first, _)) = by_color.first() else {
+            return;
+        };
+        // What has no fill or no stroke is given one, as for a color.
+        let mut changes: Vec<Change> = self
+            .changes_to_set(name, color_value(*first))
+            .into_iter()
+            .filter(|change| !matches!(change, Change::Set { property, .. } if property == name))
+            .collect();
+        for (color, graphics) in by_color {
+            changes.push(Change::Set {
+                canvas,
+                graphics,
+                property: name.to_owned(),
+                value: color_value(color),
+            });
+        }
+        self.carry_or_try(changes, done);
+    }
+
+    /// Carries out changes in one step, or with `done` false only shows
+    /// the document as they would leave it.
+    fn carry_or_try(&mut self, changes: Vec<Change>, done: bool) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        if !done {
+            let mut scratch = Session::new(Document::clone(open.session.document()));
+            let tried = (!changes.is_empty() && scratch.apply_all(&changes).is_ok())
+                .then(|| scratch.document().clone());
+            self.show_tried(tried);
+            return;
+        }
+        let was_trying = open.tried.is_some();
+        match open.session.apply_all(&changes) {
+            Ok(report) if !report.changes.is_empty() => {
+                self.message = None;
+                self.changed();
+            }
+            Ok(_) if was_trying => self.show_tried(None),
+            Ok(_) => {}
+            Err(error) => {
+                self.message = Some(error.to_string());
+                if was_trying {
+                    self.show_tried(None);
+                }
+            }
+        }
     }
 
     /// Shows the document as something being tried would leave it, without
@@ -704,4 +884,9 @@ impl Win {
             .filter(|id| !is_label(*id))
             .collect();
     }
+}
+
+/// A color as the engine's table of properties takes it.
+fn color_value(rgba: [u8; 4]) -> properties::Value {
+    properties::Value::Color(rgba.map(|part| f64::from(part) / 255.0))
 }

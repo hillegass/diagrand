@@ -36,49 +36,16 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             if mixed { "Mixed" } else { "" },
         )
     };
-    // Colors to pick from: those of the palette in use, then those the
-    // document uses that the palette lacks, a field for any other as
-    // #RRGGBB, and the picker.
-    let palette = &win.palette;
-    let used = used_besides(&open.colors, &palette.colors);
+    // A color: a swatch, which opens the panel a color is chosen in
+    // beside it, and a slider for how much of it shows, with the share in
+    // words (the owner's design, 3 December 2026). Where what is selected
+    // has several colors the swatch says Mixed and the slider shows none.
     let colors = |name: &'static str| {
-        let used = (!used.is_empty()).then(|| squares(id, name, &used));
-        // The picker for this color, when it is the one open.
-        let open_here = win.picking == Some(name);
-        let now = read(name)
-            .as_deref()
-            .and_then(rgba)
-            .unwrap_or([0, 0, 0, 255]);
-        let picker = open_here.then(|| {
-            // The color picked can be kept in the palette, or if it is
-            // one of the palette's taken out of it.
-            let [red, green, blue, _] = now;
-            let kept = palette.colors.contains(&[red, green, blue, 255]);
-            let keep = if kept {
-                "Remove from palette"
-            } else {
-                "Add to palette"
-            };
-            group((
-                color_picker(now, move |app: &mut App, rgba, done| {
-                    if let Some(win) = app.win(id) {
-                        win.picked(name, rgba, done);
-                    }
-                }),
-                command_button(id, keep, Command::Palette(PaletteDo::Keep(name))),
-            ))
-        });
-        group((
-            squares(id, name, &palette.colors),
-            used,
-            row((
-                field(name, 110.0),
-                chosen_button("Pick…", open_here, move |app: &mut App| {
-                    app.run(id, Command::Pick(name))
-                }),
-            )),
-            picker,
-        ))
+        let now = match win.reading(name, canvas) {
+            Some(properties::Reading::One(color)) => rgba(&color),
+            _ => None,
+        };
+        color_row(id, name, now)
     };
     // A number: a field to type it into, a button to make it less and one
     // to make it more.
@@ -132,18 +99,15 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Fill",
             (
-                named(
-                    "Kind",
-                    one_of(
-                        "fill",
-                        &[
-                            ("None", "none"),
-                            ("Solid", "solid"),
-                            ("Linear", "linear"),
-                            ("Radial", "radial"),
-                        ],
-                    ),
-                ),
+                short(one_of(
+                    "fill",
+                    &[
+                        ("None", "none"),
+                        ("Solid", "solid"),
+                        ("Linear", "linear"),
+                        ("Radial", "radial"),
+                    ],
+                )),
                 // A fill that shades goes from one color to a second, and
                 // each is chosen the same way: from the squares, by its
                 // hex, or with the picker.
@@ -160,25 +124,32 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Stroke",
             (
-                named(
-                    "Kind",
-                    one_of("stroke", &[("None", "none"), ("Line", "single")]),
-                ),
+                short(one_of("stroke", &[("None", "none"), ("Line", "single")])),
                 colors("stroke.color"),
                 number("Width", "stroke.width", 1.0),
                 number("Dash", "stroke.dash", 1.0),
             ),
         )
     });
+    // Whether there is a shadow is a checkbox beside the part's title, so
+    // that it can be had or not with the part folded away, as it is to
+    // begin with: the details seldom matter (the owner's wish, 3 December
+    // 2026). Over things with and without, it is not ticked, and ticking
+    // it gives them all one.
     let shadow = has("shadow").then(|| {
-        folding(
+        let on = read("shadow").as_deref() == Some("yes");
+        let tick = xilem::view::checkbox("", on, move |app: &mut App, on: bool| {
+            let to = if on { "yes" } else { "no" };
+            app.run(id, Command::Set("shadow", Setting::To(to)));
+        });
+        folding_with(
             win,
             "Shadow",
+            Some(tick),
             (
-                named("Shadow", one_of("shadow", &[("On", "yes"), ("Off", "no")])),
                 number("Blur", "shadow.blur", 1.0),
                 pair(("X", "shadow.x"), ("Y", "shadow.y")),
-                named("Color", field("shadow.color", 110.0)),
+                colors("shadow.color"),
             ),
         )
     });
@@ -187,7 +158,9 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Shape",
             (
-                named("Outline", {
+                // With no name beside it, the part says what it is
+                // (the owner's wish, 3 December 2026).
+                row(sized_box({
                     // Every outline drawn by us, each with a picture; one
                     // that is not among them (a canvas's own, a Bezier) is
                     // shown first by its name and changes nothing.
@@ -212,7 +185,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                             app.run(id, Command::Set("shape", Setting::To(name)));
                         }
                     })
-                }),
+                })
+                .fixed_width(Length::const_px(OUTLINE_CHOICE))),
                 number("Corner", "stroke.corner", 2.0),
             ),
         )
@@ -234,17 +208,14 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Line",
             (
-                named(
-                    "Kind",
-                    one_of(
-                        "line.type",
-                        &[
-                            ("Straight", "straight"),
-                            ("Curved", "curved"),
-                            ("Square", "orthogonal"),
-                        ],
-                    ),
-                ),
+                short(one_of(
+                    "line.type",
+                    &[
+                        ("Straight", "straight"),
+                        ("Curved", "curved"),
+                        ("Square", "orthogonal"),
+                    ],
+                )),
                 named("Head", arrow("head", false)),
                 named("Tail", arrow("tail", true)),
             ),
@@ -255,7 +226,9 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Font",
             (
-                named("Family", {
+                // The family, with no name beside it, at the left
+                // (the owner's wish, 3 December 2026).
+                row(sized_box({
                     // The fonts used on the canvas, then every family this
                     // machine has; Mixed with several in force.
                     let used = crate::choices::used_on(canvas);
@@ -266,7 +239,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                             app.run(id, Command::Set("font", Setting::To(name)));
                         }
                     })
-                }),
+                })
+                .fixed_width(Length::const_px(FONT_CHOICE))),
                 number("Size", "font.size", 1.0),
                 colors("text.color"),
             ),
@@ -277,21 +251,26 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Text Position",
             (
+                // A third as wide as the room beside their names (the
+                // owner's wish, 3 December 2026).
                 named(
                     "Align",
-                    one_of(
+                    narrow(one_of(
                         "text.align",
                         &[("Left", "left"), ("Center", "center"), ("Right", "right")],
-                    ),
+                    )),
                 ),
                 named(
                     "Vertical",
-                    one_of(
+                    narrow(one_of(
                         "text.placement",
                         &[("Top", "top"), ("Middle", "middle"), ("Bottom", "bottom")],
-                    ),
+                    )),
                 ),
-                named("Wrap", one_of("text.wrap", &[("Yes", "yes"), ("No", "no")])),
+                named(
+                    "Wrap",
+                    narrow(one_of("text.wrap", &[("Yes", "yes"), ("No", "no")])),
+                ),
             ),
         )
     });
@@ -319,47 +298,17 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             ),
         )
     });
-    // The palettes: which is in use, and the means to bring one in, to
-    // save the one in use under another name, and to put one that came
-    // with the program back as it came.
-    let palettes = {
-        let choices = palette
-            .names
-            .iter()
-            .enumerate()
-            .map(|(index, name)| (name.clone(), Command::Palette(PaletteDo::Choose(index))))
-            .collect();
-        let restore = palette
-            .restorable
-            .then(|| command_button(id, "Restore", Command::Palette(PaletteDo::Restore)));
-        folding(
-            win,
-            "Palette",
-            (
-                pick(id, choices, Some(palette.current)),
-                row((
-                    command_button(id, "Load…", Command::Palette(PaletteDo::Load)),
-                    command_button(id, "Save As…", Command::Palette(PaletteDo::SaveAs)),
-                    restore,
-                )),
-            ),
-        )
-    };
-    let object = (win.tab == Tab::Object).then(|| {
-        (
-            label(what).color(colors::DIM),
-            fill,
-            stroke,
-            shadow,
-            shape,
-            line,
-            label_place,
-            font,
-            text_position,
-            geometry,
-            palettes,
-        )
-    });
+    let object = (win.tab == Tab::Object).then_some((
+        fill,
+        stroke,
+        shadow,
+        shape,
+        line,
+        label_place,
+        font,
+        text_position,
+        geometry,
+    ));
 
     // The canvas showing: its size, its grid, and how it is laid out.
     let about_canvas = (win.tab == Tab::Canvas).then(|| {
@@ -494,14 +443,13 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         tab(&icons::OBJECT, "Object", Tab::Object),
         tab(&icons::CANVAS, "Canvas", Tab::Canvas),
     ));
+    // The tab's name, and on the Object tab what is selected, on one
+    // line (the owner's wish, 3 December 2026).
     let title = match win.tab {
-        Tab::Object => "Object",
-        Tab::Canvas => "Canvas",
+        Tab::Object => row((heading("Object"), Some(label(what).color(colors::DIM)))),
+        Tab::Canvas => row((heading("Canvas"), None)),
     };
-    panel(
-        (tabs, heading(title), object, about_canvas),
-        INSPECTOR_WIDTH,
-    )
+    panel((tabs, title, object, about_canvas), INSPECTOR_WIDTH)
 }
 
 /// The colors a document uses that the palette in use lacks: at most a
@@ -559,3 +507,92 @@ pub(crate) fn colors_of(document: &Document) -> Vec<[u8; 4]> {
         .map(|(color, _)| color)
         .collect()
 }
+
+/// The row a color is set with in the inspector: a swatch that opens the
+/// panel a color is chosen in, and says when the pointer rests on it what
+/// the color is called; a slider for how much of it shows; and that share
+/// in words. `now` is `None` where what is selected has several colors.
+pub(crate) fn color_row(
+    id: WindowId,
+    name: &'static str,
+    now: Option<[u8; 4]>,
+) -> impl WidgetView<App> + use<> {
+    let (fill, says, inside) = match now {
+        Some([red, green, blue, alpha]) => (
+            xilem::Color::from_rgba8(red, green, blue, alpha),
+            format!(
+                "{} (#{red:02X}{green:02X}{blue:02X})",
+                diagrand_engine::palette::color_name([red, green, blue])
+            ),
+            None,
+        ),
+        None => (
+            colors::CONTROL,
+            "Mixed".to_owned(),
+            Some(label("Mixed").color(colors::DIM)),
+        ),
+    };
+    let swatch = sized_box(
+        flex_row(inside)
+            .main_axis_alignment(xilem::masonry::properties::types::MainAxisAlignment::Center),
+    )
+    .fixed_width(Length::const_px(WELL.0))
+    .fixed_height(Length::const_px(WELL.1))
+    .background_color(fill)
+    .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+    .corner_radius(Length::const_px(3.0));
+    let swatch = press_watch(swatch, move |app: &mut App, pressed| {
+        app.run(id, Command::ColorPanel(PanelDo::Open(name, pressed.place)));
+    });
+    let swatch = tooltip(swatch, says).colors(TooltipColors::LIGHT);
+    let share = now.map(|[.., alpha]| f64::from(alpha) / 255.0);
+    let slider = sized_box(slider(share, move |app: &mut App, share, done| {
+        if let Some(win) = app.win(id) {
+            win.opacity(name, share, done);
+        }
+    }))
+    .fixed_width(Length::const_px(OPACITY_WIDTH));
+    let percent = share.map_or_else(String::new, |share| format!("{:.0}%", share * 100.0));
+    row((
+        swatch,
+        slider,
+        sized_box(label(percent)).fixed_width(Length::const_px(40.0)),
+    ))
+}
+
+/// How big a color's swatch is, and how wide its slider.
+const WELL: (f64, f64) = (44.0, 22.0);
+const OPACITY_WIDTH: f64 = 100.0;
+
+/// A pop-up list of a few short words, with nothing to say what it is
+/// about, which is plain from the part it is in (the owner's wish,
+/// 3 December 2026): no wider than its words need, at the left.
+fn short<V>(choice: V) -> impl WidgetView<App> + use<V>
+where
+    V: WidgetView<App>,
+{
+    row(sized_box(choice).fixed_width(Length::const_px(SHORT_CHOICE)))
+}
+
+/// How wide the pop-up list of outlines is: a fifth narrower than the
+/// room it had beside a name.
+const OUTLINE_CHOICE: f64 = 160.0;
+
+/// How wide the pop-up list of font families is: three tenths narrower
+/// than the part it once took the whole width of.
+const FONT_CHOICE: f64 = 180.0;
+
+/// How wide a pop-up list of short words is.
+const SHORT_CHOICE: f64 = 120.0;
+
+/// A pop-up list of one short word, beside its name: a third of the room
+/// there is, at the left.
+fn narrow<V>(choice: V) -> impl WidgetView<App> + use<V>
+where
+    V: WidgetView<App>,
+{
+    row(sized_box(choice).fixed_width(Length::const_px(NARROW_CHOICE)))
+}
+
+/// How wide a pop-up list of one short word is.
+const NARROW_CHOICE: f64 = 66.0;

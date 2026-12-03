@@ -46,8 +46,8 @@ use diagrand_model::{Document, Graphic, GraphicKind, RulerScale};
 use diagrand_ui_kit::theme::{self, colors};
 use diagrand_ui_kit::{
     Binding, Entry, Glyph, Item, KeyName, Menu, MenuColors, Platform, Pressed, Shortcut,
-    TooltipColors, bindings, color_picker, focus_watch, icon, menu_bar, popup_list, press_watch,
-    shortcuts, tooltip,
+    TooltipColors, beside, bindings, color_picker, focus_watch, icon, menu_bar, popup_list,
+    press_watch, shortcuts, slider, tooltip,
 };
 use kurbo::Vec2;
 use xilem::core::one_of::Either;
@@ -66,7 +66,6 @@ use xilem::{AppState, EventLoop, WidgetView, WindowId, WindowView, Xilem, window
 
 use crate::canvas::{LINE, Report, ViewCommand, ZOOM_STEP, diagram};
 use crate::inspector::rgba;
-#[cfg(test)]
 use crate::inspector::used_besides;
 use crate::inspector::{colors_of, inspector};
 use crate::rich::Format as TextFormat;
@@ -76,7 +75,7 @@ use crate::rows::{
     typed_field_saying,
 };
 use crate::rows::{
-    chosen_button, edge_across, edge_down, folding, heading, icon_button, icon_toggle, label,
+    edge_across, edge_down, folding, folding_with, heading, icon_button, icon_toggle, label,
     text_button, tree_row,
 };
 use crate::sidebar::{canvas_title, sidebar};
@@ -97,7 +96,7 @@ const DOCUMENT_KINDS: [&str; 3] = ["graffle", "gstencil", "gtemplate"];
 const SIDEBAR_WIDTH: f64 = 220.0;
 
 /// How wide the inspector is, and each of its squares of color.
-const INSPECTOR_WIDTH: f64 = 290.0;
+const INSPECTOR_WIDTH: f64 = 240.0;
 const SWATCH: f64 = 20.0;
 
 /// The fewest and the most pixels to the inch a picture is exported at:
@@ -232,9 +231,8 @@ enum Command {
     MoveHere(usize),
     /// Show or hide the panel that says how what is selected is drawn.
     Inspector,
-    /// Open the color picker for a property in the inspector, or close
-    /// it if it is the one open.
-    Pick(&'static str),
+    /// Do something with the panel a color is chosen in.
+    ColorPanel(PanelDo),
     /// Give a property of what is selected a value, by the name the
     /// engine's table of properties has for it.
     Set(&'static str, Setting),
@@ -371,12 +369,17 @@ enum Tab {
 
 /// What can be done with the palettes, which are the program's and not a
 /// window's: every window picks from the same one.
+// Load, SaveAs and Restore are tested and wait for a window in which
+// palettes are edited (the owner's decision, 3 December 2026): nothing in
+// the window offers them meanwhile.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PaletteDo {
     /// Take one into use, by its place among them.
     Choose(usize),
-    /// Add the color a property of what is selected has to the palette in
-    /// use, or take it out if it is there.
+    /// Add the color being chosen in the color panel (or that a property
+    /// of what is selected has) to the palette in use, or take it out if
+    /// it is there. The panel offers it only to add.
     Keep(&'static str),
     /// Load one from a file, which is asked for.
     Load,
@@ -384,6 +387,42 @@ enum PaletteDo {
     SaveAs,
     /// Put the one in use back as it came with the program.
     Restore,
+}
+
+/// What can be done with the panel a color is chosen in (the owner's
+/// design, 3 December 2026). What is chosen in it shows on the drawing at
+/// once, and is one step to undo when the panel closes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PanelDo {
+    /// Open it for a property, beside its swatch, which is at this place
+    /// in the window. One open already is closed first, keeping its color.
+    Open(&'static str, xilem::masonry::kurbo::Rect),
+    /// A square of a palette: this color, at the opacity there is now.
+    Square([u8; 4]),
+    /// This color, opacity and all: from the picker or the hex field.
+    Try([u8; 4]),
+    /// Close it, keeping the color chosen in it: Done, Return, Tab.
+    Done,
+    /// Close it, putting the color back as it was: Cancel, Escape.
+    Cancel,
+    /// A press on the panel (`inside`) or anywhere else, which keeps the
+    /// color and closes it.
+    Press { inside: bool },
+}
+
+/// The panel a color is chosen in, while it is open.
+#[derive(Debug, Clone, PartialEq)]
+struct ColorPanel {
+    /// The property it chooses for.
+    name: &'static str,
+    /// Where the swatch it was opened from is, in the window.
+    place: xilem::masonry::kurbo::Rect,
+    /// The color chosen in it, if one has been.
+    color: Option<[u8; 4]>,
+    /// Whether the press being heard began on the panel itself, so that
+    /// the layer round it, which hears every press after the panel, leaves
+    /// it open.
+    pressed_inside: bool,
 }
 
 /// What can be done to a layer from the sidebar.
@@ -409,6 +448,9 @@ enum Setting {
     /// So much more than it is now, or with a negative number less.
     Step(f64),
     /// A color: red, green, blue and how much of it shows.
+    // The color panel gives its colors by `Win::picked`; tests give one
+    // in a step this way.
+    #[cfg_attr(not(test), allow(dead_code))]
     Color([u8; 4]),
 }
 
@@ -557,8 +599,8 @@ struct Win {
     can_paste: bool,
     /// What the keys are for now: commands, or letters being typed.
     keys: Keys,
-    /// The property whose color picker is open in the inspector.
-    picking: Option<&'static str>,
+    /// The panel a color is being chosen in, if it is open.
+    color_panel: Option<ColorPanel>,
     /// The palettes, as the program has them now (`App::palettes`).
     palette: Arc<palettes::Shown>,
     /// The export sheet, while it is up. Nothing else in the window is

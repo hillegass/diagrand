@@ -40,6 +40,9 @@ pub(crate) fn key_name(key: &Key) -> Option<KeyName> {
         Key::Named(NamedKey::ArrowDown) => Some(KeyName::ArrowDown),
         Key::Named(NamedKey::Backspace) => Some(KeyName::Backspace),
         Key::Named(NamedKey::Delete) => Some(KeyName::Delete),
+        Key::Named(NamedKey::Escape) => Some(KeyName::Escape),
+        Key::Named(NamedKey::Enter) => Some(KeyName::Enter),
+        Key::Named(NamedKey::Tab) => Some(KeyName::Tab),
         Key::Character(typed) => {
             let mut characters = typed.chars();
             let first = characters.next()?;
@@ -273,6 +276,6 @@ mod tests {
             Some(KeyName::Character('o'))
         );
         assert_eq!(key_name(&Key::Character("ab".into())), None);
-        assert_eq!(key_name(&Key::Named(NamedKey::Enter)), None);
+        assert_eq!(key_name(&Key::Named(NamedKey::F1)), None);
     }
 }

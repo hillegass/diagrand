@@ -327,6 +327,21 @@ impl Win {
         let of_the_menus = bindings(menus)
             .into_iter()
             .filter(|binding| style == MenuStyle::InWindow || !binding.shortcut.primary);
+        // While a color is chosen in its panel, Escape puts the color back
+        // and closes it, and Return and Tab keep the color and close it.
+        if self.color_panel.is_some() {
+            for (key, what) in [
+                (KeyName::Escape, PanelDo::Cancel),
+                (KeyName::Enter, PanelDo::Done),
+                (KeyName::Tab, PanelDo::Done),
+            ] {
+                keys.push(Binding {
+                    shortcut: Shortcut::plain(key),
+                    command: Command::ColorPanel(what),
+                    enabled: true,
+                });
+            }
+        }
         if self.is_typing() {
             // The arrows and the keys that delete are the editor's.
             keys.extend(of_the_menus);
