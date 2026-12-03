@@ -167,6 +167,7 @@ it is small.
 
 - Arrowheads grow with the line by (4 + width) / 5, sit back from the end, and are stroked as wide as the line. A curved line's handles are 0.283305 of the span. These are OmniGraffle's numbers, measured, and cost only a constant each.
 - `Star` is read as `AdjustableStar`.
+- OmniGraffle's names for outlines are kept as it spells them, `Trapazoid` among them, and the inspector's list of outlines shows other words for a few (`outline_words` in `crates/diagrand-app/src/choices.rs`: "Box" for `Rectangle`, "Trapezoid", "Star" for `AdjustableStar`). A table of names to show, kept only because the names in the file are OmniGraffle's.
 - A shadow is lowered to an image before it reaches the screen, and what a shadow should look like is still unconfirmed.
 - A value equal to the default is never written, and numbers in geometry are written as C's `%.17g`, so that Diagrand's files match OmniGraffle's byte for byte where they say the same thing. Useful for tests; not needed for compatibility.
 

@@ -155,6 +155,25 @@ documentation, with an example of a widget that has an editable child.
 **Where:** `on_pointer_event` in `crates/diagrand-app/src/canvas.rs`.
 **State:** to check.
 
+### A menu that opens takes the focus from what was being typed in
+
+Opening a menu of our menu bar, or one of our pop-up lists, gave the focus
+to the menu's subwindow. The canvas took the focus leaving it as the end of
+the typing, so a command from the Format menu found no words selected to act
+on. We made a menu borrow the focus and give it back when it closes
+(`lent_from` in `MenuBarWidget`, `MenuPopup` and `PopupButton`), and the
+canvas asks whether a menu is open before it ends the typing
+(`a_menu_is_open`). Two smaller things made this harder: `set_focus` can be
+called only from an event or an action, not where a subwindow is made; and
+nothing tells a widget why it lost the focus.
+
+**Suggestion:** a way for a pop-up subwindow to take the keys without taking
+the focus from its owner, as menus do on every desktop; or failing that, a
+reason given with the loss of focus. **Seen at:** the pinned commit.
+**Where:** `crates/diagrand-masonry-extras/src/menu_bar.rs`,
+`popup_list.rs`, and `on_pointer_event` and the focus handling in
+`crates/diagrand-app/src/canvas.rs`. **State:** to check.
+
 ### A column left to find its own width takes its widest row's
 
 A panel laid out as a column of rows grew as wide as its widest row would
