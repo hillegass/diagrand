@@ -399,12 +399,13 @@ thread_local! {
     static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
 }
 
-/// Whether this machine has a family of fonts by this name, asked of the
-/// editor's fonts, so that the window waits on no worker.
-pub fn has_family(name: &str) -> bool {
+/// Every family of fonts this machine has, each with the PostScript name
+/// of its plainest face, asked of the editor's fonts, so that the window
+/// waits on no worker.
+pub fn families() -> Vec<(String, String)> {
     FONTS.with(|fonts| {
         let mut fonts = fonts.borrow_mut();
-        fonts.get_or_insert_with(Fonts::system).has_family(name)
+        fonts.get_or_insert_with(Fonts::system).families()
     })
 }
 

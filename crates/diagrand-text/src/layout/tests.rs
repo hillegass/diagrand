@@ -1421,3 +1421,42 @@ fn every_boundary_between_characters_has_a_place_for_a_caret() {
         .collect();
     assert!(first.windows(2).all(|pair| pair[0] < pair[1]), "{first:?}");
 }
+
+#[test]
+fn a_family_is_listed_once_whatever_its_weights() {
+    let families = fonts().families();
+    assert!(!families.is_empty());
+    let names: Vec<&str> = families.iter().map(|(name, _)| name.as_str()).collect();
+    // In alphabetical order, each once.
+    let lower: Vec<String> = names.iter().map(|name| name.to_lowercase()).collect();
+    assert!(lower.windows(2).all(|pair| pair[0] < pair[1]), "{names:?}");
+    // No family is another with a weight after it, as fonts name
+    // themselves for programs that know only regular and bold.
+    const WEIGHTS: [&str; 12] = [
+        "Thin",
+        "Hair",
+        "ExtraLight",
+        "Light",
+        "Book",
+        "Medium",
+        "SemiBold",
+        "Bold",
+        "ExtraBold",
+        "Black",
+        "Heavy",
+        "UltraLight",
+    ];
+    for name in &names {
+        for weight in WEIGHTS {
+            if let Some(base) = name.strip_suffix(&format!(" {weight}")) {
+                assert!(!names.contains(&base), "{name} beside {base}");
+            }
+        }
+    }
+    // Each is set by the PostScript name of one of its faces.
+    assert!(
+        families
+            .iter()
+            .all(|(_, postscript)| !postscript.is_empty())
+    );
+}

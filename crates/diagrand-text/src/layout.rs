@@ -16,7 +16,7 @@
 //! collection, table by table, without looking inside the tables.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::ops::Range;
 
@@ -422,6 +422,90 @@ impl Fonts {
     /// Whether this machine has a family of fonts by this name.
     pub fn has_family(&mut self, name: &str) -> bool {
         self.context.collection.family_by_name(name).is_some()
+    }
+
+    /// Every family of fonts this machine has, in alphabetical order, each
+    /// with the PostScript name of its plainest face (upright, of regular
+    /// weight and width), which is how a document names the font.
+    ///
+    /// A family is what the fonts call their typographic family: a font
+    /// may also give an older family name with its weight in it, for
+    /// programs that know only regular, bold and italic ("Fira Sans
+    /// ExtraBold"), and the system lists both. Here the faces of all those
+    /// go under the one family ("Fira Sans"). A family none of whose faces
+    /// has a PostScript name is given by its own name.
+    pub fn families(&mut self) -> Vec<(String, String)> {
+        let names: Vec<String> = self
+            .context
+            .collection
+            .family_names()
+            .filter(|name| !name.contains('\0') && !name.starts_with('.'))
+            .map(str::to_owned)
+            .collect();
+        // Each face once, under its typographic family.
+        let mut seen = std::collections::HashSet::new();
+        let mut grouped: BTreeMap<String, (String, Vec<(String, Traits)>)> = BTreeMap::new();
+        for name in names {
+            let Some(family) = self.context.collection.family_by_name(&name) else {
+                continue;
+            };
+            for font in family.fonts() {
+                let Some(data) = font.load(Some(&mut self.context.source_cache)) else {
+                    continue;
+                };
+                let bytes = data.data();
+                let Some(postscript) = name_of(bytes, font.index(), StringId::POSTSCRIPT_NAME)
+                else {
+                    continue;
+                };
+                if !seen.insert(postscript.clone()) {
+                    continue;
+                }
+                let typographic = name_of(bytes, font.index(), StringId::TYPOGRAPHIC_FAMILY_NAME)
+                    .or_else(|| name_of(bytes, font.index(), StringId::FAMILY_NAME))
+                    .unwrap_or_else(|| name.clone());
+                let traits = Traits {
+                    weight: font.weight(),
+                    style: font.style(),
+                    width: font.width(),
+                };
+                grouped
+                    .entry(typographic.to_lowercase())
+                    .or_insert_with(|| (typographic.clone(), Vec::new()))
+                    .1
+                    .push((postscript, traits));
+            }
+            // A family with no face that names itself is still a family.
+            if family.fonts().iter().all(|font| {
+                font.load(Some(&mut self.context.source_cache))
+                    .and_then(|data| name_of(data.data(), font.index(), StringId::POSTSCRIPT_NAME))
+                    .is_none()
+            }) {
+                grouped
+                    .entry(name.to_lowercase())
+                    .or_insert_with(|| (name.clone(), vec![(name.clone(), Traits::default())]));
+            }
+        }
+        let plain = Traits::default();
+        let distance = |traits: &Traits| {
+            let weight = (traits.weight.value() - plain.weight.value()).abs();
+            let slanted = if traits.style == plain.style {
+                0.0
+            } else {
+                1000.0
+            };
+            let width = (traits.width.ratio() - plain.width.ratio()).abs() * 1000.0;
+            weight + slanted + width
+        };
+        grouped
+            .into_values()
+            .filter_map(|(family, faces)| {
+                let plainest = faces
+                    .into_iter()
+                    .min_by(|a, b| distance(&a.1).total_cmp(&distance(&b.1)))?;
+                Some((family, plainest.0))
+            })
+            .collect()
     }
 
     /// The families that are looked in, in order, for a character that the

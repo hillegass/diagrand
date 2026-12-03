@@ -1273,10 +1273,13 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1])));
-    assert_eq!(shown(&mut bench, None), [None]);
+    for title in ["Fill", "Stroke", "Shadow", "Shape"] {
+        bench.run(Command::Fold(title));
+    }
+    assert_eq!(shown(&mut bench, Some("fonts-open.png")), [None]);
     // All of it in one font, it is that one.
     bench.run(Command::Set("font", Setting::To("HelveticaNeue")));
-    let (_, names, _) = crate::choices::fonts(Some("HelveticaNeue"));
+    let (_, names, _) = crate::choices::fonts(Some("HelveticaNeue"), &[]);
     let chosen = shown(&mut bench, None);
     assert_eq!(chosen.len(), 1);
     let at = chosen[0].expect("a font in force");

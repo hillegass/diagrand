@@ -90,53 +90,21 @@ fn picture(head: &diagrand_geom::Arrowhead, at_tail: bool) -> Glyph {
     }
 }
 
-/// Families of fonts in common use on the Mac and on Linux, each with the
-/// name a document gives its plain face. Those this machine has are
-/// offered.
-const FAMILIES: [(&str, &str); 26] = [
-    ("Helvetica Neue", "HelveticaNeue"),
-    ("Helvetica", "Helvetica"),
-    ("Arial", "ArialMT"),
-    ("Avenir", "Avenir-Book"),
-    ("Futura", "Futura-Medium"),
-    ("Gill Sans", "GillSans"),
-    ("Verdana", "Verdana"),
-    ("Trebuchet MS", "TrebuchetMS"),
-    ("Georgia", "Georgia"),
-    ("Times New Roman", "TimesNewRomanPSMT"),
-    ("Palatino", "Palatino-Roman"),
-    ("Baskerville", "Baskerville"),
-    ("Courier New", "CourierNewPSMT"),
-    ("Menlo", "Menlo-Regular"),
-    ("Noto Sans", "NotoSans-Regular"),
-    ("Noto Serif", "NotoSerif-Regular"),
-    ("Noto Sans Mono", "NotoSansMono-Regular"),
-    ("DejaVu Sans", "DejaVuSans"),
-    ("DejaVu Serif", "DejaVuSerif"),
-    ("DejaVu Sans Mono", "DejaVuSansMono"),
-    ("Liberation Sans", "LiberationSans"),
-    ("Liberation Serif", "LiberationSerif"),
-    ("Liberation Mono", "LiberationMono"),
-    ("Ubuntu", "Ubuntu-Regular"),
-    ("Fira Sans", "FiraSans-Regular"),
-    ("Inter", "Inter-Regular"),
-];
-
-/// The families offered, as (what is shown, the name a document gives),
-/// worked out once: the common ones this machine has.
-fn installed() -> &'static Vec<(&'static str, &'static str)> {
-    static FOUND: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+/// Every family of fonts this machine has, as (what is shown, the name a
+/// document gives its plainest face), worked out once.
+fn installed() -> &'static Vec<(String, &'static str)> {
+    static FOUND: OnceLock<Vec<(String, &'static str)>> = OnceLock::new();
     FOUND.get_or_init(|| {
-        FAMILIES
-            .iter()
-            .copied()
-            .filter(|(family, _)| crate::rich::has_family(family))
+        crate::rich::families()
+            .into_iter()
+            .map(|(family, postscript)| (family, crate::rich::font_name(&postscript)))
             .collect()
     })
 }
 
 /// The family a font's name is of, as a key to compare by: its words with
-/// no spaces, before any `-` and without the endings of PostScript names.
+/// no spaces, before any `-` and without the endings of PostScript names,
+/// in small letters.
 fn family_key(name: &str) -> String {
     let family = name.split('-').next().unwrap_or(name);
     let family = family
@@ -146,26 +114,86 @@ fn family_key(name: &str) -> String {
     family.replace(' ', "").to_lowercase()
 }
 
+/// The installed family a font's name is of, if there is one.
+fn installed_family(name: &str) -> Option<&'static (String, &'static str)> {
+    let key = family_key(name);
+    installed()
+        .iter()
+        .find(|(family, postscript)| family_key(family) == key || family_key(postscript) == key)
+}
+
+/// The fonts the words on a canvas are set in, and that its shapes with no
+/// words yet will set theirs in: each by its name as a document gives it.
+pub(crate) fn used_on(canvas: &diagrand_model::Canvas) -> Vec<String> {
+    let mut used = Vec::new();
+    canvas.walk(|graphic, _| {
+        let Some(shape) = graphic.as_shape() else {
+            return;
+        };
+        let words = shape
+            .text
+            .rtf
+            .as_deref()
+            .map(|rtf| diagrand_text::rtf::read_attributed(rtf).attributed)
+            .unwrap_or_default();
+        if words.text.is_empty() {
+            used.push(graphic.font.effective_font().to_owned());
+        }
+        for run in &words.runs {
+            let font = run
+                .attributes
+                .font
+                .clone()
+                .unwrap_or_else(|| graphic.font.effective_font().to_owned());
+            used.push(font);
+        }
+    });
+    used
+}
+
 /// The fonts offered for words that are set in `now` (or in several,
-/// `None`): the common families this machine has, and `now` first if it is
-/// not one of them; with the name each is set by, and which is in force.
-pub(crate) fn fonts(now: Option<&str>) -> (Vec<Choice>, Vec<&'static str>, Option<usize>) {
+/// `None`): first those `used` on the canvas, each family once and in
+/// alphabetical order, then below a line every family this machine has
+/// (the owner's wish, 2 December 2026: a diagram uses two or three); with
+/// the name each is set by, and which is in force.
+pub(crate) fn fonts(
+    now: Option<&str>,
+    used: &[String],
+) -> (Vec<Choice>, Vec<&'static str>, Option<usize>) {
+    // The families in use, as shown and as set: the installed family a
+    // name is of, or the name itself for a font this machine lacks.
+    let mut top: Vec<(String, &'static str)> = Vec::new();
+    for name in used.iter().map(String::as_str).chain(now) {
+        let entry = match installed_family(name) {
+            Some((family, postscript)) => (family.clone(), *postscript),
+            // Not on this machine: shown by its family, written as words,
+            // and set by its family's name, its plain face.
+            None => {
+                let family = name.split('-').next().unwrap_or(name);
+                (spaced(family), crate::rich::font_name(family))
+            }
+        };
+        if !top
+            .iter()
+            .any(|(_, set)| family_key(set) == family_key(entry.1))
+        {
+            top.push(entry);
+        }
+    }
+    top.sort_by_key(|(shown, _)| shown.to_lowercase());
     let mut choices = Vec::new();
     let mut names = Vec::new();
-    let known = now.is_some_and(|now| {
-        installed()
-            .iter()
-            .any(|(_, name)| family_key(name) == family_key(now))
-    });
-    if let Some(now) = now.filter(|_| !known) {
-        choices.push(Choice::item(now));
-        names.push(crate::rich::font_name(now));
+    for (shown, set) in &top {
+        choices.push(Choice::item(shown.clone()));
+        names.push(*set);
+    }
+    if !top.is_empty() {
         choices.push(Choice::Separator);
         names.push("");
     }
-    for (family, name) in installed() {
-        choices.push(Choice::item(*family));
-        names.push(name);
+    for (family, postscript) in installed() {
+        choices.push(Choice::item(family.clone()));
+        names.push(*postscript);
     }
     let chosen = now.and_then(|now| {
         names
@@ -182,5 +210,42 @@ mod tests {
         assert_eq!(super::spaced("FilledArrow"), "Filled Arrow");
         assert_eq!(super::spaced("UMLInheritance"), "UML Inheritance");
         assert_eq!(super::spaced("Ball"), "Ball");
+    }
+
+    #[test]
+    fn the_fonts_in_use_come_first_then_every_family() {
+        use diagrand_ui_kit::Choice;
+        let used = [
+            "HelveticaNeue-Bold".to_owned(),
+            "HelveticaNeue".to_owned(),
+            "Georgia".to_owned(),
+        ];
+        let (choices, names, chosen) = super::fonts(Some("HelveticaNeue"), &used);
+        let shown: Vec<&str> = choices
+            .iter()
+            .map(|choice| match choice {
+                Choice::Item { label, .. } => label.as_str(),
+                Choice::Separator => "--",
+            })
+            .collect();
+        // Two families in use, each once, in alphabetical order, and the
+        // line under them; the one in force is the first.
+        let line = shown.iter().position(|shown| *shown == "--").unwrap();
+        assert_eq!(line, 2, "{shown:?}");
+        assert!(shown[0].to_lowercase().starts_with("georgia"), "{shown:?}");
+        assert!(
+            shown[1]
+                .to_lowercase()
+                .replace(' ', "")
+                .starts_with("helveticaneue")
+        );
+        assert_eq!(chosen, Some(1));
+        assert_eq!(names[line], "");
+        // Below, every family this machine has, in alphabetical order.
+        let rest: Vec<String> = shown[line + 1..].iter().map(|s| s.to_lowercase()).collect();
+        assert!(rest.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert_eq!(rest.len(), super::installed().len());
+        // With none in force, nothing is chosen.
+        assert_eq!(super::fonts(None, &used).2, None);
     }
 }

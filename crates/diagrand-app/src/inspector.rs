@@ -230,9 +230,11 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             "Font",
             (
                 named("Family", {
-                    // The common families this machine has, and the font
-                    // in force if it is none of them; Mixed with several.
-                    let (choices, names, chosen) = crate::choices::fonts(read("font").as_deref());
+                    // The fonts used on the canvas, then every family this
+                    // machine has; Mixed with several in force.
+                    let used = crate::choices::used_on(canvas);
+                    let (choices, names, chosen) =
+                        crate::choices::fonts(read("font").as_deref(), &used);
                     popup_list(choices, chosen, move |app: &mut App, index| {
                         if let Some(name) = names.get(index).filter(|name| !name.is_empty()) {
                             app.run(id, Command::Set("font", Setting::To(name)));
