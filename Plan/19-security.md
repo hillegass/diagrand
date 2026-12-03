@@ -129,7 +129,7 @@ linked images, and run in the desktop's sandbox where one is available.
 | Protection | State |
 |---|---|
 | Expanded-size cap on zip archives, gzip layers and packages, counted as bytes arrive; truncated and corrupt input rejected | Done, with tests |
-| Entry names used only as keys; packages are not written until names can be made into paths safely | Done |
+| Entry names used only as keys; a package's are made into paths only when every part is a plain name (not empty, `.` or `..`, no backslash, not `data.plist`), checked before anything is written | Done |
 | Symbolic links inside a package are not followed, including a linked `data.plist` | Done, with tests |
 | Atomic saves | Done, with tests |
 | A cap on group nesting; deeper content is kept and reported, not read | Done, with tests |

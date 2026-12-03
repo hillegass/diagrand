@@ -158,7 +158,7 @@ spending more on it.
 
 A document may be a zip, a package (a folder) or a flat file, and the plist
 inside XML, binary or gzipped. `graffle.rs` is about 900 lines; it reads all of
-them and writes all but packages. Reading must stay. *Writing* could be one
+them and writes them all. Reading must stay. *Writing* could be one
 form (zipped, XML) for anything Diagrand creates, which it already is; the
 saving would be in not preserving the form of a document that is edited, and
 it is small.

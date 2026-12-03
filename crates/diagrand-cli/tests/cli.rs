@@ -4271,3 +4271,44 @@ fn some_words_are_styled_and_the_rest_keep_theirs() {
     }
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn a_package_is_saved_as_a_package_with_each_image_once() {
+    use diagrand_format::graffle::{Container, read_graffle_file, write_graffle_file};
+    // The probe's sixteen shapes all show one image. As a package, with a
+    // picture of itself and a file nobody here understands beside it.
+    let directory = scratch("package-save");
+    let package = directory.join("images.graffle");
+    let mut file = read_graffle_file(repository_document("probes/images.graffle")).unwrap();
+    file.form.container = Container::Package;
+    file.resources
+        .insert("preview.jpeg".into(), b"an old picture".to_vec());
+    file.resources
+        .insert("Extras/notes.txt".into(), b"kept".to_vec());
+    let image = file.resources["image1.png"].clone();
+    write_graffle_file(&file, &package).unwrap();
+
+    let report = listing(&["move", package.to_str().unwrap(), "#1", "--by", "10,0"]);
+    assert!(report.ends_with("wrote images.graffle\n"), "{report}");
+
+    // Still a package, the image in it once and as it was, the file nobody
+    // understands kept, and the picture of what the document was left out.
+    assert!(package.is_dir());
+    let saved = read_graffle_file(&package).unwrap();
+    assert_eq!(saved.form, file.form);
+    let names: Vec<&str> = saved.resources.keys().map(String::as_str).collect();
+    assert_eq!(names, ["Extras/notes.txt", "image1.png"]);
+    assert_eq!(saved.resources["image1.png"], image);
+    assert_eq!(saved.resources["Extras/notes.txt"], b"kept");
+    let info = listing(&["info", package.to_str().unwrap()]);
+    assert!(info.contains("(package,"), "{info}");
+    assert!(info.contains("16 images"), "{info}");
+    let described = listing(&["describe", package.to_str().unwrap()]);
+    assert!(described.contains("image 1  (30,20)"), "{described}");
+    // Nothing is left beside it.
+    let beside: Vec<_> = fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(beside, ["images.graffle"]);
+}

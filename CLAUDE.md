@@ -115,7 +115,7 @@ These are the owner's decisions. Do not reopen them.
 
 | Path | What it is |
 |---|---|
-| `crates/diagrand-format` | Plists and containers: zip, package, flat; XML, binary, gzip. Writes all but packages. Atomic saves. Size caps. |
+| `crates/diagrand-format` | Plists and containers: zip, package, flat; XML, binary, gzip. Writes them all, a package as a whole new directory moved into place. Atomic saves. Size caps. |
 | `crates/diagrand-model` | The typed document. `raw.rs` is the heart: read it before touching the model. |
 | `crates/diagrand-text` | RTF to plain text or to attributed text (`rtf`, `attributed`), text back to RTF in one style or with all its styles (`rtf_write`), and layout with Parley into positioned glyphs (`layout`): in a rectangle, or line by line in whatever room a shape's outline leaves (`layout_in`). Symbols the named font lacks get a font that has them. `shape` says what room a shape's text has and what it is laid out with, for whoever draws it and whoever asks whether it fits. |
 | `crates/diagrand-geom` | Geometry: `shapes` (every built-in outline, drawn by us), `arrows`, `lines` (aim, route, cut, arrowheads, labels), `frame` (rotation, flips, magnets), `path`. |
@@ -400,8 +400,10 @@ of several styles through an edit; the flowchart test (a person draws a
 flowchart in the window, saves it, and OmniGraffle opens it looking the
 same); a run of the evaluation tasks, which are built and wait for the
 owner's word, since a run spends usage; then the window, as use directs; and
-writing packages. Layout, `build` from DOT and the four checks on that list
-are done.
+writing packages. Layout, `build` from DOT, the four checks on that list and
+writing packages are done. **A package is saved as a package** (`write_package`,
+2 December 2026), by the window and the command line alike, with every file it
+held; whether OmniGraffle opens one Diagrand wrote is not yet known.
 
 **A text of several styles keeps them when its font, size, color or
 alignment is set** (`properties::restyle`, `rtf_write::write_attributed`;

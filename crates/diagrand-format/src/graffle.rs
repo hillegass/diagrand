@@ -137,6 +137,10 @@ pub enum GraffleError {
     TooLarge { limit: u64 },
     /// A flat document cannot hold resources; `name` is one that would be lost.
     ResourcesNeedContainer { name: String },
+    /// A resource's name would put it outside its package, or over its
+    /// document, or names no file: empty, absolute, with a part that is
+    /// empty, `.` or `..`.
+    BadResourceName { name: String },
     /// Something Diagrand does not do yet.
     Unsupported(&'static str),
 }
@@ -156,6 +160,9 @@ impl fmt::Display for GraffleError {
                 f,
                 "a flat document cannot hold {name:?}; save it zipped instead"
             ),
+            Self::BadResourceName { name } => {
+                write!(f, "a package cannot hold a file named {name:?}")
+            }
             Self::Unsupported(what) => write!(f, "{what} is not supported yet"),
         }
     }
@@ -170,6 +177,7 @@ impl std::error::Error for GraffleError {
             Self::MissingData
             | Self::TooLarge { .. }
             | Self::ResourcesNeedContainer { .. }
+            | Self::BadResourceName { .. }
             | Self::Unsupported(_) => None,
         }
     }
@@ -382,16 +390,15 @@ fn read_package(directory: &Path, budget: &mut Budget) -> Result<GraffleFile, Gr
 ///
 /// The document is written to a temporary file beside the destination and
 /// moved into place, so a save that fails leaves an existing file as it was.
+/// A package is written the same way, as a whole new directory
+/// ([`write_package`]).
 pub fn write_graffle_file(file: &GraffleFile, path: impl AsRef<Path>) -> Result<(), GraffleError> {
     let path = path.as_ref();
+    if file.form.container == Container::Package {
+        return write_package(file, path);
+    }
     let bytes = write_graffle_bytes(file)?;
-
-    let mut name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path names no file"))?
-        .to_owned();
-    name.push(format!(".{}.tmp", std::process::id()));
-    let temporary = path.with_file_name(name);
+    let temporary = beside(path, "tmp")?;
 
     let written = (|| {
         let mut output = File::create(&temporary)?;
@@ -405,11 +412,98 @@ pub fn write_graffle_file(file: &GraffleFile, path: impl AsRef<Path>) -> Result<
     Ok(written?)
 }
 
+/// A name beside `path` for a file of this process's own, ending in
+/// `.{pid}.{ending}`.
+fn beside(path: &Path, ending: &str) -> io::Result<PathBuf> {
+    let mut name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path names no file"))?
+        .to_owned();
+    name.push(format!(".{}.{ending}", std::process::id()));
+    Ok(path.with_file_name(name))
+}
+
+/// Writes a package: `data.plist` and every resource, each under its own
+/// name, those with `/` in their names in directories of the same names. The
+/// resources are written as they were read, whether Diagrand understands
+/// them or not.
+///
+/// The whole package is written to a new directory beside the destination
+/// and only then put in its place: what was there is moved aside, the new
+/// one moved in, and what was there removed. A save that fails before the
+/// last step leaves what was there as it was. Between the two moves there
+/// is a moment when nothing is at the destination; a program that dies just
+/// then leaves the old package beside it, ending `.old`.
+fn write_package(file: &GraffleFile, path: &Path) -> Result<(), GraffleError> {
+    // Every name is checked before anything is written.
+    for name in file.resources.keys() {
+        let parts: Vec<&str> = name.split('/').collect();
+        let bad = name == DATA_ENTRY
+            || parts.iter().any(|part| {
+                part.is_empty() || *part == "." || *part == ".." || part.contains('\\')
+            });
+        if bad {
+            return Err(GraffleError::BadResourceName { name: name.clone() });
+        }
+    }
+    let plist = encode_plist(&file.data, file.form)?;
+    let temporary = beside(path, "tmp")?;
+    let aside = beside(path, "old")?;
+
+    let write = |into: &Path, name: &str, contents: &[u8]| -> io::Result<()> {
+        let to = into.join(name);
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut output = File::create(&to)?;
+        output.write_all(contents)?;
+        output.sync_all()
+    };
+    let written = (|| {
+        if fs::symlink_metadata(&temporary).is_ok() {
+            fs::remove_dir_all(&temporary)?;
+        }
+        fs::create_dir(&temporary)?;
+        write(&temporary, DATA_ENTRY, &plist)?;
+        for (name, contents) in &file.resources {
+            write(&temporary, name, contents)?;
+        }
+        Ok::<_, io::Error>(())
+    })();
+    if let Err(error) = written {
+        let _ = fs::remove_dir_all(&temporary);
+        return Err(error.into());
+    }
+
+    // Into place.
+    let there = fs::symlink_metadata(path).ok();
+    if there.is_some()
+        && let Err(error) = fs::rename(path, &aside)
+    {
+        let _ = fs::remove_dir_all(&temporary);
+        return Err(error.into());
+    }
+    if let Err(error) = fs::rename(&temporary, path) {
+        if there.is_some() {
+            let _ = fs::rename(&aside, path);
+        }
+        let _ = fs::remove_dir_all(&temporary);
+        return Err(error.into());
+    }
+    match there {
+        Some(was) if was.is_dir() => fs::remove_dir_all(&aside)?,
+        Some(_) => fs::remove_file(&aside)?,
+        None => {}
+    }
+    Ok(())
+}
+
 /// Encodes a document in memory, in the form it records.
 ///
 /// A zipped document holds `data.plist` first, then the resources in name
 /// order. A flat document is the plist alone, and cannot hold resources.
-/// Packages cannot be written yet.
+/// A package is a directory, and is not bytes: [`write_graffle_file`]
+/// writes one.
 pub fn write_graffle_bytes(file: &GraffleFile) -> Result<Vec<u8>, GraffleError> {
     let plist = encode_plist(&file.data, file.form)?;
     match file.form.container {
@@ -418,7 +512,9 @@ pub fn write_graffle_bytes(file: &GraffleFile) -> Result<Vec<u8>, GraffleError> 
             None => Ok(plist),
         },
         Container::Zip => write_zipped(&plist, &file.resources),
-        Container::Package => Err(GraffleError::Unsupported("writing a package directory")),
+        Container::Package => Err(GraffleError::Unsupported(
+            "a package in memory (a package is a directory)",
+        )),
     }
 }
 
@@ -750,6 +846,126 @@ mod tests {
 
         let error = write_graffle_bytes(&file).unwrap_err();
         assert!(matches!(error, GraffleError::Unsupported(_)), "{error}");
+    }
+
+    /// Every file under a directory, by its name within it, and what it holds.
+    fn listing(directory: &Path) -> BTreeMap<String, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        let mut pending = vec![(directory.to_owned(), String::new())];
+        while let Some((path, prefix)) = pending.pop() {
+            for entry in fs::read_dir(&path).unwrap() {
+                let entry = entry.unwrap();
+                let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+                if entry.file_type().unwrap().is_dir() {
+                    pending.push((entry.path(), format!("{name}/")));
+                } else {
+                    found.insert(name, fs::read(entry.path()).unwrap());
+                }
+            }
+        }
+        found
+    }
+
+    /// A package of the tiny document, with a picture and a file in a
+    /// directory of its own.
+    fn a_package() -> GraffleFile {
+        let mut file = tiny(Form {
+            container: Container::Package,
+            encoding: Encoding::Binary,
+            gzip: true,
+        });
+        file.resources.insert("image1.png".into(), b"png".to_vec());
+        file.resources
+            .insert("QuickLook/Preview.pdf".into(), b"pdf".to_vec());
+        file
+    }
+
+    #[test]
+    fn a_package_is_written_and_read_back_the_same() {
+        let scratch = Scratch::new();
+        let path = scratch.path("Shapes.graffle");
+        let file = a_package();
+        write_graffle_file(&file, &path).unwrap();
+        assert_eq!(read_graffle_file(&path).unwrap(), file);
+        let names: Vec<String> = listing(&path).into_keys().collect();
+        assert_eq!(names, ["QuickLook/Preview.pdf", "data.plist", "image1.png"]);
+        // Nothing is left beside it.
+        let beside: Vec<_> = fs::read_dir(&scratch.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(beside, ["Shapes.graffle"]);
+    }
+
+    #[test]
+    fn a_package_replaces_the_one_that_was_there() {
+        let scratch = Scratch::new();
+        let path = scratch.path("Shapes.graffle");
+        write_graffle_file(&a_package(), &path).unwrap();
+        // A file the document no longer has goes with the old package, and
+        // one it has is written anew.
+        let mut file = a_package();
+        file.resources.remove("QuickLook/Preview.pdf");
+        file.resources.insert("image1.png".into(), b"new".to_vec());
+        write_graffle_file(&file, &path).unwrap();
+        assert_eq!(read_graffle_file(&path).unwrap(), file);
+        assert!(!path.join("QuickLook").join("Preview.pdf").exists());
+        let beside: Vec<_> = fs::read_dir(&scratch.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(beside, ["Shapes.graffle"]);
+    }
+
+    #[test]
+    fn a_package_cannot_be_written_outside_itself() {
+        let scratch = Scratch::new();
+        let path = scratch.path("Shapes.graffle");
+        write_graffle_file(&a_package(), &path).unwrap();
+        let before = listing(&path);
+        for name in [
+            "../escaped",
+            "/etc/escaped",
+            "a//b",
+            "./a",
+            "data.plist",
+            "",
+            "a/",
+        ] {
+            let mut file = a_package();
+            file.resources.insert(name.into(), b"no".to_vec());
+            let error = write_graffle_file(&file, &path).unwrap_err();
+            assert!(
+                matches!(&error, GraffleError::BadResourceName { name: bad } if bad == name),
+                "{name}: {error}"
+            );
+        }
+        // What was there is as it was, and nothing was written anywhere.
+        assert_eq!(listing(&path), before);
+        assert!(!scratch.path("escaped").exists());
+        let beside: Vec<_> = fs::read_dir(&scratch.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(beside, ["Shapes.graffle"]);
+    }
+
+    #[test]
+    fn a_package_that_cannot_be_written_leaves_the_old_one() {
+        let scratch = Scratch::new();
+        let path = scratch.path("Shapes.graffle");
+        write_graffle_file(&a_package(), &path).unwrap();
+        let before = listing(&path);
+        // A file and a directory of the same name cannot both be written.
+        let mut file = a_package();
+        file.resources.insert("QuickLook".into(), b"file".to_vec());
+        assert!(write_graffle_file(&file, &path).is_err());
+        assert_eq!(listing(&path), before);
+        let beside: Vec<_> = fs::read_dir(&scratch.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(beside, ["Shapes.graffle"]);
     }
 
     #[test]

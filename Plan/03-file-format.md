@@ -31,7 +31,7 @@ plist bytes ──▶ starts 1f 8b?  ── yes ──▶ gunzip
 | Zip: `data.plist`, `preview.jpeg`, `imageN.ext` | Done | Done | OmniGraffle's default since 7.16. Diagrand's default too. |
 | Flat plist, XML or binary | Done | Done | |
 | Flat plist, gzip-compressed | Done | Done | |
-| Package directory | Done | Later | All the bundled stencils and templates use it. Symbolic links inside one are not followed. Writing waits on a safe way to turn resource names into paths ([19-security.md](19-security.md)). |
+| Package directory | Done | Done | All the bundled stencils and templates use it. Symbolic links inside one are not followed. Written (2 December 2026) as a whole new directory beside the old, then moved into its place; every file it held is written back, understood or not, an image once under its one name however many shapes show it; a resource's name that is empty, absolute, or has a part empty, `.` or `..`, is refused before anything is written ([19-security.md](19-security.md)). Not yet seen: whether OmniGraffle opens a package Diagrand wrote. |
 | bzip2-compressed plist | Later | No | Offered by OmniGraffle's own tools; never seen in a sample. |
 
 The form a document was read in (container, plist encoding, gzip) is kept with

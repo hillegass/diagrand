@@ -17,9 +17,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use diagrand_engine::save::file_for;
-use diagrand_format::graffle::{
-    Container, Form, GraffleFile, read_graffle_file, write_graffle_file,
-};
+use diagrand_format::graffle::{Form, GraffleFile, read_graffle_file, write_graffle_file};
 use diagrand_model::{Canvas, CanvasSizing, Document, Size};
 use diagrand_render::{
     Colors, DisplayList, DocumentImages, Options, Picture, ShapeText, build_with, canvas_area,
@@ -478,12 +476,6 @@ pub fn export(
 /// it would now show something else.
 pub fn save(loaded: &Loaded) -> Result<(), String> {
     let file = file_for(&loaded.file, &loaded.document);
-    if file.form.container == Container::Package {
-        return Err(format!(
-            "{} is a package, and Diagrand cannot write packages yet",
-            loaded.name
-        ));
-    }
     let Some(path) = &loaded.path else {
         return Err(format!(
             "{} has not been given a place to be saved",

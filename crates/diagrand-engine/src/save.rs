@@ -4,8 +4,15 @@ use diagrand_format::graffle::GraffleFile;
 use diagrand_format::plist_io::Value;
 use diagrand_model::Document;
 
-/// The names under which a container holds a picture of its document.
-const PREVIEWS: [&str; 2] = ["preview.jpeg", "preview.jpg"];
+/// The names under which a container holds a picture of its document. The
+/// two under `QuickLook` are what older packages hold (unconfirmed by
+/// OmniGraffle: no package it saved has been looked at).
+const PREVIEWS: [&str; 4] = [
+    "preview.jpeg",
+    "preview.jpg",
+    "QuickLook/Preview.pdf",
+    "QuickLook/Thumbnail.jpg",
+];
 
 /// The key under which a flat document holds a picture of itself.
 const FLAT_PREVIEW: &str = "!Preview";

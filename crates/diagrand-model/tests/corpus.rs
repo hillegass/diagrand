@@ -5,6 +5,7 @@ use std::path::Path;
 use diagrand_corpus::{installed_documents, repository_documents};
 use diagrand_format::graffle::{
     Container, GraffleFile, read_graffle_bytes, read_graffle_file, write_graffle_bytes,
+    write_graffle_file,
 };
 use diagrand_model::{Document, GraphicKind, IssueKind};
 
@@ -34,13 +35,25 @@ fn round_trip(path: &Path) -> usize {
     );
 
     // Saved in the form it came in and opened again, the file is the same too.
-    // (Packages cannot be written yet.)
-    if file.form.container != Container::Package {
+    // A package is a directory, and is written to one.
+    {
         let saved = GraffleFile {
             data: written.clone(),
             ..file.clone()
         };
-        let reopened = read_graffle_bytes(&write_graffle_bytes(&saved).unwrap()).unwrap();
+        let reopened = if file.form.container == Container::Package {
+            let place = std::env::temp_dir().join(format!(
+                "diagrand-corpus-{}-{}",
+                std::process::id(),
+                path.file_name().unwrap().to_string_lossy()
+            ));
+            write_graffle_file(&saved, &place).unwrap();
+            let reopened = read_graffle_file(&place).unwrap();
+            std::fs::remove_dir_all(&place).unwrap();
+            reopened
+        } else {
+            read_graffle_bytes(&write_graffle_bytes(&saved).unwrap()).unwrap()
+        };
         assert!(
             reopened == file,
             "{}: the file changed on being saved",

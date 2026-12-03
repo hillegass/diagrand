@@ -13,7 +13,7 @@ use std::path::Path;
 use diagrand_engine::properties;
 use diagrand_engine::save::file_for;
 use diagrand_engine::session::{Along, Axis, ChangeReport, Command, Depth, LayerSetting, Session};
-use diagrand_format::graffle::{Container, GraffleFile, write_graffle_file};
+use diagrand_format::graffle::{GraffleFile, write_graffle_file};
 use diagrand_model::{Canvas, Graphic, Point, Rect, Vec2};
 use diagrand_text::attributed::AttributedText;
 use diagrand_text::layout::{Fonts, LayoutOptions};
@@ -269,30 +269,19 @@ impl<'a> Edit<'a> {
             writeln!(out, "dry run: nothing written")?;
             return Ok(());
         }
-        let mut file = file_for(&self.original, self.session.document());
-        let mut note = String::new();
-        if file.form.container == Container::Package {
-            if self.target.output.is_none() {
-                return Err(Failure::new(format!(
-                    "{} is a package, and Diagrand cannot write packages yet",
-                    self.target.file.display()
-                ))
-                .hint("write a zipped copy instead with -o NAME.graffle, or see the effect with --dry-run"));
-            }
-            file.form.container = Container::Zip;
-            note.push_str(", as a zipped document");
-        }
+        // A package is written as a package, under another name as well.
+        let file = file_for(&self.original, self.session.document());
         write_graffle_file(&file, to)
             .map_err(|error| Failure::new(format!("cannot write {}: {error}", to.display())))?;
         match self.target.output {
-            Some(_) if self.target.scratch => writeln!(out, "wrote {}{note}", display_name(to))?,
+            Some(_) if self.target.scratch => writeln!(out, "wrote {}", display_name(to))?,
             Some(_) => writeln!(
                 out,
-                "wrote {}{note}; {} is unchanged",
+                "wrote {}; {} is unchanged",
                 display_name(to),
                 display_name(self.target.file)
             )?,
-            None => writeln!(out, "wrote {}{note}", display_name(to))?,
+            None => writeln!(out, "wrote {}", display_name(to))?,
         }
         Ok(())
     }
