@@ -1020,3 +1020,34 @@ fn a_shape_moved_near_others_is_lined_up_with_them() {
     tool.drag(ON_START + Vec2::new(3.0, 50.0), false);
     assert!(tool.overlay(canvas).guides.is_empty());
 }
+
+#[test]
+fn an_edge_dragged_near_another_shape_is_lined_up_with_it() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // #3 is at (60,330), 160 by 60: its right edge is at 220. The diamond
+    // #2 above it ends at 200.
+    tool.down(canvas, Point::new(140.0, 360.0), 4.0, false, 1);
+    tool.up();
+    tool.down(canvas, Point::new(220.0, 360.0), 4.0, false, 1);
+    tool.drag(Point::new(202.0, 360.0), false);
+    let Some(Gesture::Resize { graphic: 3, bounds }) = tool.trying() else {
+        panic!("not resized: {:?}", tool.trying());
+    };
+    assert_eq!(bounds.max_x(), 200.0, "{bounds:?}");
+    let guides = tool.overlay(canvas).guides;
+    assert!(
+        guides
+            .iter()
+            .any(|guide| guide.p0.x == 200.0 && guide.p1.x == 200.0),
+        "{guides:?}"
+    );
+    // Nowhere near another's edge, it goes where it is dragged.
+    tool.drag(Point::new(250.0, 360.0), false);
+    let Some(Gesture::Resize { bounds, .. }) = tool.trying() else {
+        panic!("not resized");
+    };
+    assert_eq!(bounds.max_x(), 250.0);
+    assert!(tool.overlay(canvas).guides.is_empty());
+}

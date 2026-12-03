@@ -125,6 +125,8 @@ pub(super) enum Press {
         graphics: Vec<i64>,
         handle: Handle,
         frame: Frame,
+        /// What is round it, to line the edges dragged up with.
+        guides: Guides,
     },
     /// Dragging a point of the one line selected that is not an end.
     Pointing { line: i64, point: usize, was: Point },
@@ -342,6 +344,7 @@ pub(super) fn down(
             && distance <= reach
         {
             let press = Press::Resizing {
+                guides: Guides::of(canvas, &graphics),
                 graphics,
                 handle,
                 frame,
@@ -529,53 +532,10 @@ pub(super) fn trying(press: &Press, pointer: &Pointer, by: Vec2) -> Option<Gestu
             })
         }
         Press::Resizing {
-            graphics,
-            handle,
-            frame,
+            graphics, frame, ..
         } => {
             let bounds = &frame.bounds;
-            // A turned shape is resized in its own frame: the drag as the
-            // shape sees it, upright.
-            let turn = frame.to_canvas();
-            let upright = frame.is_upright();
-            let by = if upright {
-                by
-            } else {
-                let back = turn.inverse();
-                back * (pointer.from + by) - back * pointer.from
-            };
-            let pulled = handle.pulled(bounds, by, pointer.constrain);
-            // To whole points, as a move is; or, where things snap to
-            // the grid, the edges that are dragged go to its lines. A
-            // shape kept in proportion cannot have both, and is; nor can
-            // a turned one, whose edges do not lie along the grid.
-            let grid = pointer.grid.filter(|_| !pointer.constrain && upright);
-            let edge = |value: f64, dragged: bool| settled(value, grid.filter(|_| dragged));
-            let left = edge(pulled.x, handle.across < 0);
-            let top = edge(pulled.y, handle.down < 0);
-            let right = edge(pulled.max_x(), handle.across > 0);
-            let bottom = edge(pulled.max_y(), handle.down > 0);
-            let mut pulled = Rect::new(
-                left.min(right - 1.0),
-                top.min(bottom - 1.0),
-                (right - left).max(1.0),
-                (bottom - top).max(1.0),
-            );
-            // A turned shape turns about its middle, which moves as it is
-            // resized: it is put where the handle across from the one
-            // dragged stays where it was on the canvas.
-            if !upright {
-                let stays = handle.opposite();
-                let was = turn * stays.place(bounds);
-                let now = Frame {
-                    bounds: pulled,
-                    ..*frame
-                }
-                .to_canvas()
-                    * stays.place(&pulled);
-                pulled.x += was.x - now.x;
-                pulled.y += was.y - now.y;
-            }
+            let (pulled, _) = resized(press, pointer, by);
             // One graphic is given the box; several are stretched as
             // the box that holds them is.
             (pulled != *bounds).then(|| match graphics.as_slice() {
@@ -660,9 +620,14 @@ pub(super) fn overlay(
         overlay.handles_turn = frame.to_canvas();
     }
     overlay.band = press.and_then(|press| band(press, pointer));
-    // While something is moved, what it has been lined up with.
+    // While something is moved or resized, what it has been lined up
+    // with.
     if let (Some(press), Some(by)) = (press, pointer.dragged()) {
-        overlay.guides = moved_by(press, pointer, by).1;
+        overlay.guides = match press {
+            Press::Moving { .. } => moved_by(press, pointer, by).1,
+            Press::Resizing { .. } => resized(press, pointer, by).1,
+            _ => Vec::new(),
+        };
     }
     if let Some(Press::Ending {
         over: Some(target), ..
@@ -773,6 +738,35 @@ impl Guides {
         }
     }
 
+    /// The place nearest `at` (across, or down) among the edges and
+    /// middles of the shapes round about, within `reach`, and a line
+    /// through it from `box_` to that shape: for an edge being dragged.
+    fn edge(&self, at: f64, across: bool, box_: &Rect, reach: f64) -> Option<(f64, kurbo::Line)> {
+        let places = |rect: &Rect| {
+            if across {
+                [rect.x, rect.x + rect.width / 2.0, rect.max_x()]
+            } else {
+                [rect.y, rect.y + rect.height / 2.0, rect.max_y()]
+            }
+        };
+        let (place, other) = self
+            .others
+            .iter()
+            .flat_map(|other| places(other).map(|place| (place, other)))
+            .filter(|(place, _)| (place - at).abs() <= reach)
+            .min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs()))?;
+        let line = if across {
+            let top = box_.y.min(other.y);
+            let bottom = box_.max_y().max(other.max_y());
+            kurbo::Line::new((place, top), (place, bottom))
+        } else {
+            let left = box_.x.min(other.x);
+            let right = box_.max_x().max(other.max_x());
+            kurbo::Line::new((left, place), (right, place))
+        };
+        Some((place, line))
+    }
+
     /// The distance moved, brought onto the nearest edge or middle of
     /// another shape within `reach` each way that is moving, and a line
     /// for each that it now meets.
@@ -833,4 +827,96 @@ impl Guides {
         }
         (by, lines)
     }
+}
+
+/// The box a handle being dragged gives, and the guides that show what its
+/// edges have been lined up with. A turned shape is resized in its own
+/// frame and put where the handle across from the one dragged stays; an
+/// upright one has the edges dragged brought to whole points, or to the
+/// grid where the canvas snaps to one, or else onto another shape's edges
+/// and middles within reach (the smart guides). One kept in proportion is
+/// left as the proportion makes it.
+pub(super) fn resized(press: &Press, pointer: &Pointer, by: Vec2) -> (Rect, Vec<kurbo::Line>) {
+    let Press::Resizing {
+        handle,
+        frame,
+        guides,
+        ..
+    } = press
+    else {
+        return (Rect::new(0.0, 0.0, 0.0, 0.0), Vec::new());
+    };
+    let bounds = &frame.bounds;
+    // A turned shape is resized in its own frame: the drag as the shape
+    // sees it, upright.
+    let turn = frame.to_canvas();
+    let upright = frame.is_upright();
+    let by = if upright {
+        by
+    } else {
+        let back = turn.inverse();
+        back * (pointer.from + by) - back * pointer.from
+    };
+    let pulled = handle.pulled(bounds, by, pointer.constrain);
+    // To whole points, as a move is; or, where things snap to the grid,
+    // the edges that are dragged go to its lines. A shape kept in
+    // proportion cannot have both, and is; nor can a turned one, whose
+    // edges do not lie along the grid.
+    let grid = pointer.grid.filter(|_| !pointer.constrain && upright);
+    let edge = |value: f64, dragged: bool| settled(value, grid.filter(|_| dragged));
+    let mut left = edge(pulled.x, handle.across < 0);
+    let mut top = edge(pulled.y, handle.down < 0);
+    let mut right = edge(pulled.max_x(), handle.across > 0);
+    let mut bottom = edge(pulled.max_y(), handle.down > 0);
+    // Where there is no grid, the edges dragged go onto those of the
+    // shapes round about, within reach.
+    let mut lines = Vec::new();
+    if upright && grid.is_none() && pointer.grid.is_none() && !pointer.constrain {
+        let reach = pointer.slack;
+        let now = Rect::new(left, top, right - left, bottom - top);
+        if handle.across != 0 {
+            let at = if handle.across < 0 { left } else { right };
+            if let Some((to, line)) = guides.edge(at, true, &now, reach) {
+                if handle.across < 0 {
+                    left = to;
+                } else {
+                    right = to;
+                }
+                lines.push(line);
+            }
+        }
+        if handle.down != 0 {
+            let at = if handle.down < 0 { top } else { bottom };
+            if let Some((to, line)) = guides.edge(at, false, &now, reach) {
+                if handle.down < 0 {
+                    top = to;
+                } else {
+                    bottom = to;
+                }
+                lines.push(line);
+            }
+        }
+    }
+    let mut pulled = Rect::new(
+        left.min(right - 1.0),
+        top.min(bottom - 1.0),
+        (right - left).max(1.0),
+        (bottom - top).max(1.0),
+    );
+    // A turned shape turns about its middle, which moves as it is
+    // resized: it is put where the handle across from the one dragged
+    // stays where it was on the canvas.
+    if !upright {
+        let stays = handle.opposite();
+        let was = turn * stays.place(bounds);
+        let now = Frame {
+            bounds: pulled,
+            ..*frame
+        }
+        .to_canvas()
+            * stays.place(&pulled);
+        pulled.x += was.x - now.x;
+        pulled.y += was.y - now.y;
+    }
+    (pulled, lines)
 }
