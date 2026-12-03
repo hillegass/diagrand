@@ -18,7 +18,7 @@ use masonry::core::{
     Widget, WidgetMut,
 };
 use masonry::imaging::Painter;
-use masonry::kurbo::{Affine, Axis, BezPath, Cap, Join, Size, Stroke};
+use masonry::kurbo::{Affine, Axis, BezPath, Cap, Join, Rect, Size, Stroke};
 use masonry::layout::{LenReq, Length};
 use masonry::peniko::Color;
 
@@ -30,6 +30,25 @@ pub struct Glyph {
     weight: f64,
     strokes: Vec<BezPath>,
     fills: Vec<BezPath>,
+}
+
+/// Paints a glyph in one color, as large as fits in the middle of `area`.
+pub(crate) fn paint_glyph(painter: &mut Painter<'_>, glyph: &Glyph, area: Rect, color: Color) {
+    let side = area.width().min(area.height());
+    let scale = side / glyph.grid;
+    let place = Affine::translate((
+        area.x0 + (area.width() - side) / 2.0,
+        area.y0 + (area.height() - side) / 2.0,
+    )) * Affine::scale(scale);
+    for path in &glyph.fills {
+        painter.fill(&(place * path.clone()), color).draw();
+    }
+    let line = Stroke::new(glyph.weight * scale)
+        .with_caps(Cap::Round)
+        .with_join(Join::Round);
+    for path in &glyph.strokes {
+        painter.stroke(&(place * path.clone()), &line, color).draw();
+    }
 }
 
 impl Glyph {
@@ -172,24 +191,7 @@ impl Widget for Icon {
         _props: &PropertiesRef<'_>,
         painter: &mut Painter<'_>,
     ) {
-        // As large as fits, in the middle of whatever room it was given.
-        let side = self.size.width.min(self.size.height);
-        let scale = side / self.glyph.grid;
-        let place = Affine::translate((
-            (self.size.width - side) / 2.0,
-            (self.size.height - side) / 2.0,
-        )) * Affine::scale(scale);
-        for path in &self.glyph.fills {
-            painter.fill(&(place * path.clone()), self.color).draw();
-        }
-        let line = Stroke::new(self.glyph.weight * scale)
-            .with_caps(Cap::Round)
-            .with_join(Join::Round);
-        for path in &self.glyph.strokes {
-            painter
-                .stroke(&(place * path.clone()), &line, self.color)
-                .draw();
-        }
+        paint_glyph(painter, &self.glyph, self.size.to_rect(), self.color);
     }
 
     fn accessibility_role(&self) -> Role {

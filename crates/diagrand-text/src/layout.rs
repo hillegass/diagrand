@@ -419,6 +419,11 @@ impl Fonts {
         true
     }
 
+    /// Whether this machine has a family of fonts by this name.
+    pub fn has_family(&mut self, name: &str) -> bool {
+        self.context.collection.family_by_name(name).is_some()
+    }
+
     /// The families that are looked in, in order, for a character that the
     /// font asked for lacks and the system offers no other font for. They
     /// are the ones of a fixed list that this collection has.

@@ -14,6 +14,7 @@
 
 mod app;
 mod canvas;
+mod choices;
 mod editing;
 mod host;
 mod icons;
@@ -45,8 +46,8 @@ use diagrand_model::{Document, Graphic, GraphicKind, RulerScale};
 use diagrand_ui_kit::theme::{self, colors};
 use diagrand_ui_kit::{
     Binding, Entry, Glyph, Item, KeyName, Menu, MenuColors, Platform, Pressed, Shortcut,
-    TooltipColors, bindings, color_picker, focus_watch, icon, menu_bar, press_watch, shortcuts,
-    tooltip,
+    TooltipColors, bindings, color_picker, focus_watch, icon, menu_bar, popup_list, press_watch,
+    shortcuts, tooltip,
 };
 use kurbo::Vec2;
 use xilem::core::one_of::Either;

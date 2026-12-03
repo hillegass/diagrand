@@ -99,7 +99,7 @@ impl Default for MenuColors {
 }
 
 /// Sets one line of text in the system's interface font.
-fn set_text(
+pub(crate) fn set_text(
     (font_ctx, layout_ctx): (&mut FontContext, &mut LayoutContext<BrushIndex>),
     text: &str,
 ) -> Layout<BrushIndex> {

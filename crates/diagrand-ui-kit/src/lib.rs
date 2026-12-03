@@ -14,6 +14,7 @@ mod icon;
 mod menu_bar;
 #[cfg(target_os = "macos")]
 mod native;
+mod popup_list;
 mod press_watch;
 mod shortcuts;
 pub mod theme;
@@ -26,12 +27,14 @@ pub use diagrand_masonry_extras::{
     Item, KeyName, Menu, MenuBarWidget, MenuColors, MenuPopup, Picked, Platform, PressWatch,
     Pressed, RootEvent, Shortcut, ShortcutsWidget, a_menu_is_open, bindings,
 };
+pub use diagrand_masonry_extras::{Choice, PopupButton, PopupChosen, PopupList};
 pub use diagrand_masonry_extras::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};
 pub use focus_watch::{Watched, focus_watch};
 pub use icon::{IconView, icon};
 pub use menu_bar::{MenuBar, menu_bar};
 #[cfg(target_os = "macos")]
 pub use native::NativeMenus;
+pub use popup_list::{PopupView, popup_list};
 pub use press_watch::{PressWatched, press_watch};
 pub use shortcuts::{Shortcuts, shortcuts};
 pub use tooltip::{Tipped, tooltip};

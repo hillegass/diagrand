@@ -194,8 +194,19 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             ),
         )
     });
+    // An arrowhead, chosen from a list of them all with a picture of each.
+    let arrow = |name: &'static str, at_tail: bool| {
+        let (choices, names) = crate::choices::arrowheads(at_tail);
+        let chosen = read(name).and_then(|now| {
+            names
+                .iter()
+                .position(|known| known.eq_ignore_ascii_case(&now))
+        });
+        popup_list(choices.clone(), chosen, move |app: &mut App, index| {
+            app.run(id, Command::Set(name, Setting::To(names[index])));
+        })
+    };
     let line = has("line.type").then(|| {
-        let arrows = [("None", "none"), ("Arrow", "FilledArrow")];
         folding(
             win,
             "Line",
@@ -208,8 +219,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                         ("Square", "orthogonal"),
                     ],
                 ),
-                named("Head", one_of("head", &arrows)),
-                named("Tail", one_of("tail", &arrows)),
+                named("Head", arrow("head", false)),
+                named("Tail", arrow("tail", true)),
             ),
         )
     });
@@ -218,7 +229,16 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             win,
             "Font",
             (
-                named("Family", field("font", 160.0)),
+                named("Family", {
+                    // The common families this machine has, and the font
+                    // in force if it is none of them; Mixed with several.
+                    let (choices, names, chosen) = crate::choices::fonts(read("font").as_deref());
+                    popup_list(choices, chosen, move |app: &mut App, index| {
+                        if let Some(name) = names.get(index).filter(|name| !name.is_empty()) {
+                            app.run(id, Command::Set("font", Setting::To(name)));
+                        }
+                    })
+                }),
                 number("Size", "font.size", 1.0),
                 colors("text.color"),
             ),

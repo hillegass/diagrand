@@ -20,6 +20,7 @@ pub mod command;
 mod focus_watch;
 mod icon;
 mod menu_bar;
+mod popup_list;
 mod press_watch;
 mod shortcuts;
 mod tooltip;
@@ -29,6 +30,7 @@ pub use command::{Binding, Entry, Held, Item, KeyName, Menu, Platform, Shortcut,
 pub use focus_watch::{FocusWatch, FocusWithin};
 pub use icon::{Glyph, Icon};
 pub use menu_bar::{BAR_HEIGHT, MenuBarWidget, MenuColors, MenuPopup, a_menu_is_open};
+pub use popup_list::{Choice, PopupButton, PopupChosen, PopupList};
 pub use press_watch::{PressWatch, Pressed};
 pub use shortcuts::{Chosen, RootEvent, ShortcutsWidget};
 pub use tooltip::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};

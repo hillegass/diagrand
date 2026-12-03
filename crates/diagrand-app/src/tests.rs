@@ -1212,6 +1212,78 @@ fn words_are_styled_before_the_shape_they_go_in_is_drawn() {
 }
 
 #[test]
+fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
+    use diagrand_ui_kit::PopupButton;
+    // What each pop-up list in the window shows as chosen, top to bottom;
+    // and, with `open`, a picture of the first opened.
+    fn shown(bench: &mut Bench, open: Option<&'static str>) -> Vec<Option<usize>> {
+        let front = bench.app.front;
+        let found = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = found.clone();
+        let mut steps: Vec<Step> = vec![Box::new(move |harness| {
+            harness.inspect_widgets(|widget| {
+                if let Some(button) = widget.downcast::<PopupButton>() {
+                    let place = widget.ctx().bounding_box();
+                    into.lock()
+                        .unwrap()
+                        .push((place.y0, button.inner().chosen(), place.center()));
+                }
+            });
+        })];
+        if let Some(name) = open {
+            let found = found.clone();
+            steps.push(Box::new(move |harness| {
+                let mut all = found.lock().unwrap().clone();
+                all.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let at = all[0].2;
+                harness.mouse_move(at);
+                harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+                harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+                if let Ok(directory) = std::env::var("DIAGRAND_APP_DUMP") {
+                    let _ = harness
+                        .render()
+                        .save(std::path::Path::new(&directory).join(name));
+                }
+            }));
+        }
+        driven(bench, front, steps);
+        let mut all = found.lock().unwrap().clone();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.into_iter().map(|(_, chosen, _)| chosen).collect()
+    }
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "pop-up-lists");
+    // #6 is a line with a filled arrow at its head and none at its tail.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![6])));
+    for title in ["Stroke", "Shadow"] {
+        bench.run(Command::Fold(title));
+    }
+    let (_, names) = crate::choices::arrowheads(false);
+    let filled = names.iter().position(|name| *name == "FilledArrow");
+    assert_eq!(
+        shown(&mut bench, Some("arrowheads-open.png")),
+        [filled, Some(0)]
+    );
+
+    // The styled words: in two fonts, so Mixed, which no row is.
+    let mut bench = Bench::new();
+    bench.open_copy("features/styled.graffle", "pop-up-fonts");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    assert_eq!(shown(&mut bench, None), [None]);
+    // All of it in one font, it is that one.
+    bench.run(Command::Set("font", Setting::To("HelveticaNeue")));
+    let (_, names, _) = crate::choices::fonts(Some("HelveticaNeue"));
+    let chosen = shown(&mut bench, None);
+    assert_eq!(chosen.len(), 1);
+    let at = chosen[0].expect("a font in force");
+    assert!(names[at] == "HelveticaNeue", "{:?}", names);
+}
+
+#[test]
 fn the_question_before_closing_is_answered_in_the_window() {
     // Pressing one of the sheet's buttons by its words, as a person would.
     fn press(bench: &mut Bench, id: WindowId, words: &'static str) -> usize {
