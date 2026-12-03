@@ -195,14 +195,13 @@ impl Widget for ColorPicker {
                     ctx.request_paint_only();
                 }
             }
-            PointerEvent::Up(..) | PointerEvent::Cancel(..) => {
-                if self.held.take().is_some() {
-                    ctx.submit_action::<Picked>(Picked {
-                        rgba: self.rgba(),
-                        done: true,
-                    });
-                    ctx.request_paint_only();
-                }
+            PointerEvent::Up(..) | PointerEvent::Cancel(..) if self.held.is_some() => {
+                self.held = None;
+                ctx.submit_action::<Picked>(Picked {
+                    rgba: self.rgba(),
+                    done: true,
+                });
+                ctx.request_paint_only();
             }
             _ => {}
         }

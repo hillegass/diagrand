@@ -376,11 +376,16 @@ Tier 0 and tier 1 are built, and tier 2 is well under way: `diagrand add`
 `diff`, which stand in for looking. As of 2 December 2026, on the Mac: 608 tests pass, clippy and
 rustfmt are clean, and the workspace type-checks for Linux; that was the
 last state on the Mac before the work moved. The same day on Linux,
-after the first fixes there and kept tools: 611 tests pass and rustfmt is clean; at the end of that day, after the editor of styled words, pop-up lists and writing packages, 658. Clippy on Linux gives two
-warnings the Mac did not (a `collapsible_match` in `color_picker.rs`, and
-the CLI's allowance for `large_unopt_stack_frames`, a lint this newer
-toolchain no longer knows); they come from the toolchain, not from a change,
-and are left until it is settled which toolchain CI and both machines use. `new` makes a
+after the first fixes there and kept tools: 611 tests pass and rustfmt is clean; at the end of that day, after the editor of styled words, pop-up lists and writing packages, 658. **CI runs clippy with `-D warnings`, so a warning
+fails it**: the `collapsible_match` in `color_picker.rs` that the newer
+toolchain found on Linux failed every run from the first push there until
+it was mended on 3 December 2026, and nobody saw, since the runs were not
+looked at. Check `gh run list` after pushing. What is left is the CLI's
+allowance for `large_unopt_stack_frames`, a lint this toolchain no longer
+knows, which says so and does not fail (`-D warnings` does not cover
+`unknown_lints`). **From the afternoon of 3 December 2026 GitHub started no
+CI jobs at all, the account's payments having failed**: until the owner
+mends that, nothing pushed is checked on macOS. `new` makes a
 document from nothing, and `skills/diagrand/SKILL.md` teaches the tool.
 Editing in the window has begun: select by pointing or by a box, drag to
 move, nudge by the arrow keys, resize by handles, draw shapes and lines,
