@@ -2,8 +2,9 @@
 //!
 //! A palette is not part of a document. It is what a person picks colors
 //! from while drawing, so that a diagram, or all of a company's diagrams,
-//! keep to one set. Two come with the program ([`Palette::standard`]); the
-//! rest are files.
+//! keep to one set. Since 3 December 2026 the program picks colors from a
+//! brand ([`crate::brand`]), and a palette is read as a brand of colors
+//! alone; none comes with the program.
 //!
 //! The file is a GIMP palette (`.gpl`), which GIMP, Inkscape, Krita and
 //! many other programs read and write, so that a palette a company already
@@ -11,7 +12,7 @@
 //!
 //! ```text
 //! GIMP Palette
-//! Name: Soft
+//! Name: Warm
 //! Columns: 11
 //! #
 //! 255 255 255  White
@@ -59,6 +60,10 @@ pub struct Palette {
 /// not for showing: no control characters, and none of those that turn
 /// the direction of the text round it, since the window shows a name as
 /// it is.
+pub(crate) fn tidy_name(name: &str) -> String {
+    tidy(name)
+}
+
 fn tidy(name: &str) -> String {
     let turns = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     name.chars()
@@ -70,49 +75,6 @@ fn tidy(name: &str) -> String {
 }
 
 impl Palette {
-    /// The palettes that come with the program: `Soft` and `Bold`. Both
-    /// begin with the same white, greys, black and beige, and go on with
-    /// the same six hues, pale in the one and strong in the other, so that
-    /// a diagram drawn in one can be turned into the other color for
-    /// color.
-    pub fn standard() -> Vec<Self> {
-        let neutrals = [
-            ("White", [255, 255, 255]),
-            ("Light gray", [230, 230, 230]),
-            ("Dark gray", [102, 102, 102]),
-            ("Black", [0, 0, 0]),
-            ("Beige", [245, 240, 225]),
-        ];
-        let soft = [
-            ("Pink", [248, 206, 204]),
-            ("Peach", [255, 230, 204]),
-            ("Yellow", [255, 242, 204]),
-            ("Green", [213, 232, 212]),
-            ("Blue", [218, 232, 252]),
-            ("Lavender", [225, 213, 231]),
-        ];
-        let bold = [
-            ("Red", [224, 49, 49]),
-            ("Orange", [240, 140, 0]),
-            ("Yellow", [255, 212, 59]),
-            ("Green", [47, 158, 68]),
-            ("Blue", [25, 113, 194]),
-            ("Purple", [112, 72, 232]),
-        ];
-        let made = |name: &str, hues: [(&str, [u8; 3]); 6]| Self {
-            name: name.to_owned(),
-            colors: neutrals
-                .into_iter()
-                .chain(hues)
-                .map(|(name, rgb)| Swatch {
-                    name: name.to_owned(),
-                    rgb,
-                })
-                .collect(),
-        };
-        vec![made("Soft", soft), made("Bold", bold)]
-    }
-
     /// Whether a color is in the palette.
     pub fn has(&self, rgb: [u8; 3]) -> bool {
         self.colors.iter().any(|swatch| swatch.rgb == rgb)
@@ -333,52 +295,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_standard_palettes_share_their_neutrals_and_differ_in_their_hues() {
-        let standard = Palette::standard();
-        let names: Vec<&str> = standard
-            .iter()
-            .map(|palette| palette.name.as_str())
-            .collect();
-        assert_eq!(names, ["Soft", "Bold"]);
-        let (soft, bold) = (&standard[0], &standard[1]);
-        assert_eq!(soft.colors.len(), 11);
-        assert_eq!(bold.colors.len(), 11);
-        // White, light gray, dark gray, black and beige, in both.
-        assert_eq!(soft.colors[..5], bold.colors[..5]);
-        let called: Vec<&str> = soft.colors[..5].iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(
-            called,
-            ["White", "Light gray", "Dark gray", "Black", "Beige"]
-        );
-        // Then six hues: pale in the one, strong in the other. A pastel
-        // has every part high; a strong color has one part low.
-        for (pale, strong) in soft.colors[5..].iter().zip(&bold.colors[5..]) {
-            assert!(pale.rgb.iter().all(|part| *part >= 200), "{pale:?}");
-            assert!(strong.rgb.iter().any(|part| *part <= 80), "{strong:?}");
-        }
-        // No color twice in either.
-        for palette in &standard {
-            for swatch in &palette.colors {
-                let times = palette
-                    .colors
-                    .iter()
-                    .filter(|c| c.rgb == swatch.rgb)
-                    .count();
-                assert_eq!(times, 1, "{} {swatch:?}", palette.name);
-            }
-        }
-        assert_eq!(soft.colors[5].hex(), "#F8CECC");
-    }
-
-    #[test]
     fn a_palette_written_is_the_palette_read() {
-        for palette in Palette::standard() {
-            let text = palette.write();
-            assert!(text.starts_with("GIMP Palette\nName: "), "{text}");
-            assert_eq!(Palette::parse(&text, "other").unwrap(), palette);
-        }
+        let mut palette = Palette {
+            name: "Warm".to_owned(),
+            colors: vec![
+                Swatch {
+                    name: "White".to_owned(),
+                    rgb: [255, 255, 255],
+                },
+                Swatch {
+                    name: "Red".to_owned(),
+                    rgb: [224, 49, 49],
+                },
+            ],
+        };
+        let text = palette.write();
+        assert!(text.starts_with("GIMP Palette\nName: Warm\n"), "{text}");
+        assert_eq!(Palette::parse(&text, "other").unwrap(), palette);
         // A color with no name comes back with none.
-        let mut palette = Palette::standard().remove(0);
         assert!(palette.add([1, 2, 3]));
         assert!(!palette.add([1, 2, 3]), "a color is in a palette once");
         assert_eq!(Palette::parse(&palette.write(), "").unwrap(), palette);

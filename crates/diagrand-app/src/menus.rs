@@ -279,6 +279,9 @@ impl Win {
                     format(TextFormat::Align(Alignment::Right), "Align Right", None),
                     format(TextFormat::Align(Alignment::Justified), "Justify", None),
                 ]
+                .into_iter()
+                .chain(self.brand_style_entries())
+                .collect()
             }),
             Menu::new("Canvas", canvases),
         ];
@@ -330,7 +333,7 @@ impl Win {
         // While a sheet is up (the export sheet, or the question before a
         // window closes) nothing else in the window is done, and the
         // menus say so: every entry is greyed.
-        if self.exporting.is_some() || self.asking() {
+        if self.exporting.is_some() || self.asking() || self.new_sheet {
             for entry in menus.iter_mut().flat_map(|menu| &mut menu.items) {
                 if let Item::Entry(entry) = entry {
                     entry.enabled = false;
@@ -368,6 +371,8 @@ impl Win {
             Some(Command::Exporting(ExportDo::Cancel))
         } else if self.asking() {
             Some(Command::Answer(Answer::Cancel))
+        } else if self.new_sheet {
+            Some(Command::NewDoc(NewDo::Cancel))
         } else {
             None
         };
@@ -375,6 +380,14 @@ impl Win {
             keys.push(Binding {
                 shortcut: Shortcut::plain(KeyName::Escape),
                 command,
+                enabled: true,
+            });
+        }
+        // Return makes the new document.
+        if self.new_sheet {
+            keys.push(Binding {
+                shortcut: Shortcut::plain(KeyName::Enter),
+                command: Command::NewDoc(NewDo::Create),
                 enabled: true,
             });
         }
@@ -428,5 +441,26 @@ impl Win {
         });
         keys.extend(of_the_menus);
         keys
+    }
+
+    /// An entry for each style of the brand in use, in the Format menu and
+    /// the menu of the second button, which gives it to what is selected:
+    /// offered where it would give something to something.
+    pub(crate) fn brand_style_entries(&self) -> Vec<Item<Command>> {
+        let styles = &self.brand.brand.styles;
+        if styles.is_empty() {
+            return Vec::new();
+        }
+        let typing = self.words.is_some();
+        std::iter::once(Item::Separator)
+            .chain(styles.iter().enumerate().map(|(index, style)| {
+                Entry::new(
+                    Command::ApplyBrandStyle(index),
+                    format!("Style: {}", style.name),
+                )
+                .enabled(!typing && !self.brand_style_commands(index).is_empty())
+                .into()
+            }))
+            .collect()
     }
 }

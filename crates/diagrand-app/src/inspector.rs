@@ -5,7 +5,7 @@ use super::*;
 
 /// The titles of the inspector's parts, every one that folds: those of
 /// the Object tab in their order, then those of the Canvas tab.
-pub(crate) const PARTS: [&str; 12] = [
+pub(crate) const PARTS: [&str; 13] = [
     "Fill",
     "Stroke",
     "Shadow",
@@ -16,6 +16,7 @@ pub(crate) const PARTS: [&str; 12] = [
     "Text Position",
     "Geometry",
     "Canvas Size",
+    "Background",
     "Grid",
     "Diagram Layout",
 ];
@@ -264,8 +265,15 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                     // The fonts used on the canvas, then every family this
                     // machine has; Mixed with several in force.
                     let used = crate::choices::used_on(canvas);
+                    let brand: Vec<String> = win
+                        .brand
+                        .brand
+                        .fonts
+                        .iter()
+                        .map(|font| font.family.clone())
+                        .collect();
                     let (choices, names, chosen) =
-                        crate::choices::fonts(read("font").as_deref(), &used);
+                        crate::choices::fonts(read("font").as_deref(), &brand, &used);
                     popup_list(choices, chosen, move |app: &mut App, index| {
                         if let Some(name) = names.get(index).filter(|name| !name.is_empty()) {
                             app.run(id, Command::Set("font", Setting::To(name)));
@@ -399,6 +407,36 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                 size,
             ),
         );
+        // Its background, and a button to give it the brand's (the owner's
+        // design, 3 December 2026): a brand never repaints a canvas by
+        // itself.
+        let now = background_of(canvas);
+        let brand = win.brand.brand.background;
+        let background = folding(
+            win,
+            "Background",
+            (
+                row(label(match now {
+                    Some(rgb) => format!(
+                        "{} (#{:02X}{:02X}{:02X})",
+                        diagrand_engine::palette::color_name(rgb),
+                        rgb[0],
+                        rgb[1],
+                        rgb[2]
+                    ),
+                    None => "None".to_owned(),
+                })),
+                brand.map(|rgb| {
+                    row(xilem::view::button(
+                        label(format!("Use {}'s Background", win.brand.brand.name)),
+                        move |app: &mut App| {
+                            app.run(id, Command::SetCanvas(CanvasSetting::Background(rgb)));
+                        },
+                    )
+                    .disabled(now == Some(rgb)))
+                }),
+            ),
+        );
         let grid = &canvas.grid;
         let grid = folding(
             win,
@@ -461,7 +499,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                 row(command_button(id, "Lay Out Now", Command::LayOut)),
             ),
         );
-        (canvas_size, grid, laid_out)
+        (canvas_size, background, grid, laid_out)
     });
 
     // Across the top, the tabs, the one showing dark; and under them its
@@ -479,9 +517,47 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     // line (the owner's wish, 3 December 2026).
     let title = match win.tab {
         Tab::Object => row((heading("Object"), Some(label(what).color(colors::DIM)))),
-        Tab::Canvas => row((heading("Canvas"), None)),
+        // The brand the document was made in, as it says (the owner's
+        // decision, 3 December 2026).
+        Tab::Canvas => row((
+            heading("Canvas"),
+            open.loaded.document.brand().map(|brand| {
+                let shown: String = brand
+                    .chars()
+                    .filter(|c| !c.is_control() && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+                    .take(40)
+                    .collect();
+                label(format!("made in {shown}")).color(colors::DIM)
+            }),
+        )),
     };
-    panel((tabs, title, object, about_canvas), INSPECTOR_WIDTH)
+    // The brand's styles that would give something to what is selected,
+    // to give it one (the owner's design, 3 December 2026). The list does
+    // something and shows nothing: no style is ever in force in it.
+    let styles: Vec<(String, Command)> = if win.tab == Tab::Object && !template {
+        win.brand
+            .brand
+            .styles
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !win.brand_style_commands(*index).is_empty())
+            .map(|(index, style)| (style.name.clone(), Command::ApplyBrandStyle(index)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let brand_style = (!styles.is_empty()).then(|| {
+        row(sized_box(
+            pick(id, styles, None)
+                .none("Brand Style…")
+                .label("brand.style"),
+        )
+        .fixed_width(Length::const_px(ROOM)))
+    });
+    panel(
+        (tabs, title, brand_style, object, about_canvas),
+        INSPECTOR_WIDTH,
+    )
 }
 
 /// The colors a document uses that the palette in use lacks: at most a
@@ -673,3 +749,21 @@ fn turn_row(win: &Win, canvas: &diagrand_model::Canvas) -> impl WidgetView<App> 
 /// the room beside its name.
 const TURN_FIELD: f64 = (NUMBER - 26.0) * 0.55;
 const TURN_SLIDER: f64 = BESIDE_NAME - TURN_FIELD - rows::GAP;
+
+/// The color a canvas's background shows, as red, green and blue: its
+/// background's fill, white where it has none or states no color, and
+/// `None` where its fill is not drawn. (The oldest documents state a
+/// canvas's color alone, and are read here as white.)
+pub(crate) fn background_of(canvas: &diagrand_model::Canvas) -> Option<[u8; 3]> {
+    match &canvas.background {
+        Some(graphic) if !graphic.style.fill.draws => None,
+        Some(graphic) => {
+            let hex = properties::find("fill.color")?.read(graphic);
+            Some(
+                hex.and_then(|hex| rgba(&hex))
+                    .map_or([255, 255, 255], |[r, g, b, _]| [r, g, b]),
+            )
+        }
+        None => Some([255, 255, 255]),
+    }
+}

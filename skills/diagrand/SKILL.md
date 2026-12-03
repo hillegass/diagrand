@@ -229,6 +229,6 @@ right.
 - Lines are listed with what they join (`#1 → #2`); a line shown with coordinates instead is attached to nothing.
 - To restyle many objects, one `set` with several objects and several `name=value` words.
 - Colors are `#RRGGBB`. Sizes and places are plain numbers, in points.
-- Keep to one palette, so the diagram looks of a piece: `diagrand palettes` lists the two that come with the tool (`Soft`: white, greys, black, beige and six pastels; `Bold`: the same with six strong colors), and `diagrand palettes NAME` names each color. If the user has a palette of their own, it is a `.gpl` file: `diagrand palettes FILE.gpl`.
+- Keep to one brand, so the diagram looks of a piece: `diagrand brands` lists the two that come with the tool (`Light`: white canvases, pale colors, dark gray borders and lines, black words; `Dark`: black canvases, deep colors, dark gray shapes with thin white borders, white lines and words), and `diagrand brands NAME` names each color. If the user has a brand of their own, it is a TOML file (`diagrand brands FILE.toml`), with its colors, its fonts, and named styles whose settings are given to `set` as they stand (a style's `for` says whether it is for shapes, lines or text); a GIMP palette (`.gpl`) is read as a brand of colors alone.
 - When an error has a `hint:`, it says what to type instead.
 - Text is measured with the fonts on this machine. On another machine a box may be a few points off; `check` there will say if it matters.

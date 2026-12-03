@@ -33,7 +33,7 @@ impl App {
             resizes: host::Resizes::default(),
             last_keyed: None,
             clipboard: None,
-            palettes: palettes::Palettes::standard(),
+            brands: brands::Brands::standard(),
             pastes: 0,
             #[cfg(target_os = "macos")]
             system_menus: None,
@@ -97,6 +97,11 @@ impl App {
         if asking && !matches!(command, Command::Answer(_) | Command::Quit) {
             return;
         }
+        // Nor one choosing the brand of a new document.
+        let choosing = self.win(id).is_some_and(|win| win.new_sheet);
+        if choosing && !matches!(command, Command::NewDoc(_) | Command::Quit) {
+            return;
+        }
         match command {
             Command::Quit => self.quit(),
             Command::Close => self.close(id),
@@ -107,12 +112,38 @@ impl App {
                 self.leave();
                 self.settle();
             }
-            Command::New | Command::NewExample => {
-                let made = if command == Command::New {
-                    work::fresh()
-                } else {
-                    work::example()
+            // A new document is made in a brand chosen for it (the owner's
+            // wish, 3 December 2026): in the empty window, from the choice
+            // there; in a window with a document, from a sheet put up
+            // first, Light chosen on it to begin with.
+            Command::New => {
+                let Some(win) = self.win(id) else {
+                    return;
                 };
+                if win.open.is_none() {
+                    let brand = win.new_brand;
+                    self.make_new(id, brand);
+                } else {
+                    win.new_brand = win.light();
+                    win.new_sheet = true;
+                }
+            }
+            Command::NewDoc(what) => {
+                let Some(win) = self.win(id) else {
+                    return;
+                };
+                match what {
+                    NewDo::Brand(index) => win.new_brand = index,
+                    NewDo::Cancel => win.new_sheet = false,
+                    NewDo::Create => {
+                        win.new_sheet = false;
+                        let brand = win.new_brand;
+                        self.make_new(id, brand);
+                    }
+                }
+            }
+            Command::NewExample => {
+                let made = work::example();
                 // An empty window takes the new document; one with a
                 // document keeps it, and the new one gets its own.
                 if let Some(win) = self.win(id) {
@@ -147,7 +178,7 @@ impl App {
                     self.pastes += 1;
                 }
             }
-            Command::Palette(what) => self.palette(id, what),
+            Command::Brand(what) => self.brand(id, what),
             _ => {
                 if let Some(win) = self.win(id) {
                     win.run(command);
@@ -156,13 +187,29 @@ impl App {
         }
     }
 
-    /// Does something with the palettes, for a window, and says in that
+    /// Makes a new document in a brand, by its place among the brands:
+    /// its canvas is given the brand's background, and nothing else
+    /// changes; the brand in use stays as it was (the owner's rule,
+    /// 3 December 2026).
+    fn make_new(&mut self, id: WindowId, brand: usize) {
+        let made = work::fresh_in(self.brands.get(brand));
+        if let Some(win) = self.win(id) {
+            if win.open.is_none() {
+                win.show(made);
+            } else {
+                win.arrivals.push(made);
+            }
+        }
+        self.settle();
+    }
+
+    /// Does something with the brands, for a window, and says in that
     /// window what came of it if it is worth saying.
-    fn palette(&mut self, id: WindowId, what: PaletteDo) {
+    fn brand(&mut self, id: WindowId, what: BrandDo) {
         let came = match what {
-            PaletteDo::Choose(index) => self.palettes.choose(index).map(|()| None),
-            PaletteDo::Restore => self.palettes.restore().map(|()| None),
-            PaletteDo::Keep(name) => {
+            BrandDo::Choose(index) => self.brands.choose(index).map(|()| None),
+            BrandDo::Restore => self.brands.restore().map(|()| None),
+            BrandDo::Keep(name) => {
                 // The color being chosen in the panel, if it is open.
                 let Some([red, green, blue, _]) = self
                     .win(id)
@@ -170,38 +217,38 @@ impl App {
                 else {
                     return;
                 };
-                self.palettes.toggle([red, green, blue]).map(|_| None)
+                self.brands.toggle([red, green, blue]).map(|_| None)
             }
             // The file is asked for away from the window, and the answer
             // comes back to `heard`.
-            PaletteDo::Load => {
+            BrandDo::Load => {
                 let mut dialog = rfd::AsyncFileDialog::new()
-                    .set_title("Load a palette")
-                    .add_filter("GIMP palette", &["gpl"]);
-                if let Some(folder) = self.palettes.folder().filter(|folder| folder.is_dir()) {
+                    .set_title("Load a brand")
+                    .add_filter("Brand", &["toml", "gpl"]);
+                if let Some(folder) = self.brands.folder().filter(|folder| folder.is_dir()) {
                     dialog = dialog.set_directory(folder);
                 }
                 let dialog = dialog.pick_file();
                 if let Some(win) = self.win(id) {
                     win.send(Request::Choose(
-                        Purpose::LoadPalette,
+                        Purpose::LoadBrand,
                         Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
                     ));
                 }
                 return;
             }
-            PaletteDo::SaveAs => {
+            BrandDo::SaveAs => {
                 let mut dialog = rfd::AsyncFileDialog::new()
-                    .set_title("Save the palette as")
-                    .add_filter("GIMP palette", &["gpl"])
-                    .set_file_name(format!("{}.gpl", self.palettes.current().name));
-                if let Some(folder) = self.palettes.folder().filter(|folder| folder.is_dir()) {
+                    .set_title("Save the brand as")
+                    .add_filter("Brand", &["toml", "gpl"])
+                    .set_file_name(format!("{}.toml", self.brands.current().name));
+                if let Some(folder) = self.brands.folder().filter(|folder| folder.is_dir()) {
                     dialog = dialog.set_directory(folder);
                 }
                 let dialog = dialog.save_file();
                 if let Some(win) = self.win(id) {
                     win.send(Request::Choose(
-                        Purpose::SavePalette,
+                        Purpose::SaveBrand,
                         Box::pin(async move {
                             let mut path = dialog.await?.path().to_owned();
                             if path.extension().is_none() {
@@ -217,7 +264,7 @@ impl App {
         self.said(id, came);
     }
 
-    /// Tells a window what came of something done with the palettes:
+    /// Tells a window what came of something done with the brands:
     /// what went wrong, or a few words on what was done, or nothing.
     fn said(&mut self, id: WindowId, came: Result<Option<String>, String>) {
         let message = match came {
@@ -251,16 +298,15 @@ impl App {
 
     /// Takes in what came of some work a window asked for.
     pub(crate) fn heard(&mut self, id: WindowId, reply: Reply) {
-        // A file chosen for a palette is the program's affair, whichever
+        // A file chosen for a brand is the program's affair, whichever
         // window asked.
-        if let Reply::Chosen(purpose @ (Purpose::LoadPalette | Purpose::SavePalette), path) = &reply
-        {
+        if let Reply::Chosen(purpose @ (Purpose::LoadBrand | Purpose::SaveBrand), path) = &reply {
             if let Some(path) = path {
                 let came = match purpose {
-                    Purpose::LoadPalette => self.palettes.load(path),
-                    _ => self.palettes.save_as(path),
+                    Purpose::LoadBrand => self.brands.load(path),
+                    _ => self.brands.save_as(path),
                 };
-                self.said(id, came.map(|name| Some(format!("palette: {name}"))));
+                self.said(id, came.map(|name| Some(format!("brand: {name}"))));
             }
             return;
         }
@@ -327,11 +373,19 @@ impl App {
     /// Gives each document that was read for a window which already had one
     /// a window of its own, looked at the way the window it came from is.
     pub(crate) fn settle(&mut self) {
-        // Every window offers the palettes as they now are.
-        let palette = self.palettes.shown();
+        // Every window offers the brands as they now are.
+        let brand = self.brands.shown();
         for win in &mut self.windows {
-            if !Arc::ptr_eq(&win.palette, &palette) {
-                win.palette = palette.clone();
+            if !Arc::ptr_eq(&win.brand, &brand) {
+                // Another brand, or other styles in it, and the drawing tools
+                // begin again in its styles; a color added changes nothing
+                // of them.
+                let restyle = win.brand.brand.name != brand.brand.name
+                    || win.brand.brand.styles != brand.brand.styles;
+                win.brand = brand.clone();
+                if restyle {
+                    (win.templates, win.shape) = Templates::of_brand(&brand.brand);
+                }
             }
         }
         for index in 0..self.windows.len() {

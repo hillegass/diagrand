@@ -815,7 +815,19 @@ fn a_style_on_the_canvas_is_taken_from_the_panel_under_the_well() {
     bench.run(Command::DrawShape("Rectangle"));
     bench.run(Command::Styles);
     let panel = bench.front().styles.as_ref().expect("open");
-    assert_eq!(panel.current, "Rectangle");
+    // Begun in the brand's style for shapes (the Default brand's).
+    assert_eq!(
+        panel.current,
+        "Rectangle, stroke: Gray, width: 2, corner: 4"
+    );
+    // The brand's styles for shapes come first: the Default brand has one.
+    assert_eq!(
+        panel.brand,
+        [(
+            0,
+            "Shape: Rectangle, stroke: Gray, width: 2, corner: 4".to_owned()
+        )]
+    );
     assert_eq!(panel.choices.len(), 6, "{:?}", panel.choices);
     // The style last drawn in first: by the newest graphic of each.
     let ids: Vec<i64> = panel.choices.iter().map(|(id, _)| *id).collect();
@@ -826,11 +838,11 @@ fn a_style_on_the_canvas_is_taken_from_the_panel_under_the_well() {
         said.contains("dash: 1") && said.contains("fill: Light Blue, to: White"),
         "{said}"
     );
-    // Its pictures come from the worker: one for the style in use and one
-    // for each choice.
+    // Its pictures come from the worker: one for the style in use, one
+    // for the brand's and one for each choice.
     assert_eq!(bench.work(), 1);
     let panel = bench.front().styles.as_ref().unwrap();
-    assert_eq!(panel.pictures.len(), 7);
+    assert_eq!(panel.pictures.len(), 8);
     assert!(panel.pictures.iter().all(Option::is_some));
     painted(&mut bench, "styles-panel");
 
@@ -875,6 +887,35 @@ fn a_style_on_the_canvas_is_taken_from_the_panel_under_the_well() {
     for name in ["stroke.color", "line.type", "head"] {
         assert_eq!(read(&bench, made, name), read(&bench, 7, name), "{name}");
     }
+
+    // The brand's style for lines is offered, and taken: the tool draws in
+    // it again, as when it began.
+    bench.run(Command::DrawLine);
+    bench.run(Command::Styles);
+    let panel = bench.front().styles.as_ref().unwrap();
+    assert_eq!(panel.brand.len(), 1, "{:?}", panel.brand);
+    assert_eq!(panel.brand[0].0, 1);
+    assert!(panel.brand[0].1.starts_with("Line: "), "{:?}", panel.brand);
+    bench.run(Command::TakeBrandStyle(1));
+    bench.front_mut().pressed(Report::Done(Gesture::AddLine {
+        tail: EndPlace::Free(diagrand_model::Point::new(500.0, 700.0)),
+        via: Vec::new(),
+        head: EndPlace::Free(diagrand_model::Point::new(600.0, 740.0)),
+    }));
+    bench.work();
+    let made = bench.front().open.as_ref().unwrap().selection[0];
+    assert_eq!(read(&bench, made, "stroke.width").as_deref(), Some("2"));
+    assert_eq!(
+        read(&bench, made, "stroke.color").as_deref(),
+        Some("#666666")
+    );
+    assert_eq!(read(&bench, made, "shadow").as_deref(), Some("no"));
+    // The text tool's is Light's Text, black words.
+    bench.run(Command::WriteText);
+    bench.run(Command::Styles);
+    let panel = bench.front().styles.as_ref().unwrap();
+    assert_eq!(panel.brand.len(), 1, "{:?}", panel.brand);
+    assert!(panel.brand[0].1.starts_with("Text: "), "{:?}", panel.brand);
 }
 
 #[test]
@@ -1008,7 +1049,7 @@ fn a_color_square_says_what_its_color_is_called() {
         })],
     );
     let said = said.lock().unwrap();
-    // The palette's white and dark red, by name and exactly.
+    // The brand's white and dark red, by name and exactly.
     for words in [
         "White (#FFFFFF)",
         "Dark Red (#990000)",
@@ -1016,7 +1057,7 @@ fn a_color_square_says_what_its_color_is_called() {
     ] {
         assert!(said.iter().any(|said| said == words), "{words} in {said:?}");
     }
-    // And the colors the document uses that the palette lacks; and the
+    // And the colors the document uses that the brand lacks; and the
     // swatch of the inspector, which says the fill's own: #3 is light
     // blue, twice over, a square of the panel and the swatch.
     let blue = said
@@ -1325,7 +1366,8 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     assert_eq!(shown(&mut bench, "font", Some("fonts-open.png")), None);
     // All of it in one font, it is that one.
     bench.run(Command::Set("font", Setting::To("HelveticaNeue")));
-    let (_, names, _) = crate::choices::fonts(Some("HelveticaNeue"), &[]);
+    let brand = ["Helvetica Neue".to_owned(), "Georgia".to_owned()];
+    let (_, names, _) = crate::choices::fonts(Some("HelveticaNeue"), &brand, &[]);
     let at = shown(&mut bench, "font", None).expect("a font in force");
     assert!(names[at] == "HelveticaNeue", "{:?}", names);
 }
@@ -2560,7 +2602,7 @@ fn a_field_of_the_inspector_is_typed_in() {
     // The colors the document uses are offered, the typed one among
     // them now, and none of those that are offered anyway.
     let front = bench.front();
-    let colors = used_besides(&front.open.as_ref().unwrap().colors, &front.palette.colors);
+    let colors = used_besides(&front.open.as_ref().unwrap().colors, &front.brand.colors);
     assert!(colors.contains(&[0x3A, 0x7B, 0xD5, 0xFF]), "{colors:?}");
     assert!(colors.contains(&[0x12, 0x34, 0x56, 0xFF]));
     assert!(!colors.contains(&[0xFF, 0xFF, 0xFF, 0xFF]));
@@ -2618,31 +2660,176 @@ fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
 }
 
 #[test]
-fn colors_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
+fn the_empty_window_makes_a_new_document_in_the_brand_chosen_there() {
     let mut bench = Bench::new();
-    bench.open_copy("features/flow.graffle", "palettes");
-    let directory =
-        std::env::temp_dir().join(format!("diagrand-app-palettes-{}", std::process::id()));
-    let colors = |bench: &Bench| bench.front().palette.colors.clone();
-    let names = |bench: &Bench| bench.front().palette.names.clone();
+    assert_eq!(bench.front().new_brand, 0, "Light to begin with");
+    painted(&mut bench, "empty-window");
+    bench.run(Command::NewDoc(NewDo::Brand(1)));
+    bench.run(Command::New);
+    bench.work();
+    assert!(!bench.front().new_sheet, "no sheet in the empty window");
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(
+        inspector::background_of(&open.loaded.document.canvases[0]),
+        Some([0, 0, 0])
+    );
+    assert_eq!(bench.front().brand.current, 0, "Light is still in use");
+    // It says which brand it was made in, in its UserInfo, and so does
+    // the file it is saved to.
+    let document = &bench.front().open.as_ref().unwrap().loaded.document;
+    assert_eq!(document.brand(), Some("Dark"));
+    let root = document.to_plist();
+    let info = root.as_dictionary().unwrap()["UserInfo"]
+        .as_dictionary()
+        .unwrap();
+    assert_eq!(info["Brand"].as_string(), Some("Dark"));
+    bench.run(Command::Inspect(Tab::Canvas));
+    painted(&mut bench, "made-in-dark");
+}
 
-    // The window offers the palette in use: Soft to begin with, of the
+#[test]
+fn the_dark_brand_gives_black_canvases_and_light_lines() {
+    let mut bench = Bench::new();
+    // Light's background is white, which a canvas is with none: a new
+    // document under it has no background of its own.
+    bench.run(Command::New);
+    bench.work();
+    let canvas = |bench: &Bench, at: usize| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[at]
+            .clone()
+    };
+    assert!(canvas(&bench, 0).background.is_none());
+
+    // Dark: its drawing tools begin in its styles at once.
+    bench.run(Command::Brand(BrandDo::Choose(1)));
+    let read = |graphic: &Graphic, name: &str| properties::find(name).unwrap().read(graphic);
+    let front = bench.front();
+    let shape = front.templates.of(Mode::Shape).unwrap();
+    assert_eq!(read(shape, "fill.color").as_deref(), Some("#333333"));
+    assert_eq!(read(shape, "stroke.color").as_deref(), Some("#FFFFFF"));
+    assert_eq!(read(shape, "stroke.width").as_deref(), Some("1"));
+    assert_eq!(read(shape, "text.color").as_deref(), Some("#FFFFFF"));
+    let line = front.templates.of(Mode::Line).unwrap();
+    assert_eq!(read(line, "stroke.color").as_deref(), Some("#FFFFFF"));
+    let text = front.templates.of(Mode::Text).unwrap();
+    assert_eq!(read(text, "text.color").as_deref(), Some("#FFFFFF"));
+
+    // The canvas already there keeps its white until asked.
+    assert!(canvas(&bench, 0).background.is_none());
+    open_only(&mut bench, &["Background"]);
+    bench.run(Command::Inspect(Tab::Canvas));
+    painted(&mut bench, "dark-before");
+    bench.run(Command::SetCanvas(CanvasSetting::Background([0, 0, 0])));
+    assert_eq!(
+        inspector::background_of(&canvas(&bench, 0)),
+        Some([0, 0, 0])
+    );
+    bench.run(Command::Undo);
+    assert_eq!(
+        inspector::background_of(&canvas(&bench, 0)),
+        Some([255, 255, 255])
+    );
+
+    // A new canvas is black, in the step that makes it.
+    bench.run(Command::AddCanvas);
+    assert_eq!(
+        inspector::background_of(&canvas(&bench, 1)),
+        Some([0, 0, 0])
+    );
+    bench.run(Command::Undo);
+    assert_eq!(
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases
+            .len(),
+        1
+    );
+
+    // A new document is made from a sheet, Light chosen on it whatever
+    // the brand in use; while it is up nothing else is done, the menus
+    // are greyed, and Escape puts it away.
+    bench.run(Command::New);
+    assert!(bench.front().new_sheet);
+    assert_eq!(bench.front().new_brand, 0, "Light");
+    assert!(!enabled(&bench, Command::Undo));
+    bench.run(Command::DrawShape("Rectangle"));
+    assert_eq!(bench.front().tool, Mode::Select, "nothing else is done");
+    let escape = bench
+        .front()
+        .keys(MenuStyle::InWindow, &bench.front().menus())
+        .into_iter()
+        .find(|binding| binding.shortcut == Shortcut::plain(KeyName::Escape))
+        .map(|binding| binding.command);
+    assert_eq!(escape, Some(Command::NewDoc(NewDo::Cancel)));
+    painted(&mut bench, "new-sheet");
+    bench.run(Command::NewDoc(NewDo::Cancel));
+    assert!(!bench.front().new_sheet);
+    assert_eq!(bench.app.windows.len(), 1);
+
+    // Dark chosen there, the new document is black, with nothing to undo
+    // or save.
+    bench.run(Command::New);
+    bench.run(Command::NewDoc(NewDo::Brand(1)));
+    bench.run(Command::NewDoc(NewDo::Create));
+    bench.work();
+    assert_eq!(bench.app.windows.len(), 2);
+    assert_eq!(bench.front().brand.current, 1);
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(
+        inspector::background_of(&open.loaded.document.canvases[0]),
+        Some([0, 0, 0])
+    );
+    assert!(!open.edited());
+    // A shape drawn there is Dark's.
+    bench.run(Command::DrawShape("Rectangle"));
+    bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(100.0, 100.0, 160.0, 80.0),
+    }));
+    bench.work();
+    let made = bench.front().open.as_ref().unwrap().selection[0];
+    assert_eq!(read_property(&bench, made, "fill.color"), "#333333");
+    painted(&mut bench, "dark-brand");
+}
+
+#[test]
+fn colors_are_picked_from_a_brand_that_can_be_changed_loaded_and_saved() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "brands");
+    let directory =
+        std::env::temp_dir().join(format!("diagrand-app-brands-{}", std::process::id()));
+    let colors = |bench: &Bench| bench.front().brand.colors.clone();
+    let names = |bench: &Bench| bench.front().brand.names.clone();
+
+    // The window offers the brand in use: Light to begin with, of the
     // two that come with the program. Nothing is kept anywhere in a test.
-    assert_eq!(names(&bench), ["Soft", "Bold"]);
-    assert_eq!(bench.front().palette.current, 0);
-    assert!(bench.app.palettes.folder().is_none());
+    assert_eq!(names(&bench), ["Light", "Dark"]);
+    assert_eq!(bench.front().brand.current, 0);
+    assert!(bench.app.brands.folder().is_none());
     let soft = colors(&bench);
     assert_eq!(soft.len(), 11);
     assert_eq!(soft[5], [0xF8, 0xCE, 0xCC, 0xFF]);
 
     // Another is chosen, in every window at once.
     bench.run(Command::New);
+    bench.run(Command::NewDoc(NewDo::Create));
     bench.work();
     assert_eq!(bench.app.windows.len(), 2);
-    bench.run(Command::Palette(PaletteDo::Choose(1)));
+    bench.run(Command::Brand(BrandDo::Choose(1)));
     for win in &bench.app.windows {
-        assert_eq!(win.palette.current, 1);
-        assert_eq!(win.palette.colors[5], [224, 49, 49, 255], "Bold's red");
+        assert_eq!(win.brand.current, 1);
+        assert_eq!(win.brand.colors[5], [0x9B, 0x2C, 0x2C, 255], "Dark's red");
     }
     let new = bench.app.front;
     bench.app.close(new);
@@ -2650,32 +2837,32 @@ fn colors_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
     assert_eq!(bench.app.windows.len(), 1);
     bench.app.front = bench.app.windows[0].id;
 
-    // The color a shape has is added to the palette, and taken out by
+    // The color a shape has is added to the brand, and taken out by
     // the same command. With nothing selected there is no color to add.
-    bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
+    bench.run(Command::Brand(BrandDo::Keep("fill.color")));
     assert_eq!(colors(&bench).len(), 11);
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![2])));
-    bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
+    bench.run(Command::Brand(BrandDo::Keep("fill.color")));
     assert_eq!(colors(&bench).len(), 12);
     assert_eq!(
         colors(&bench)[11],
         [0xFF, 0xF2, 0xCC, 0xFF],
         "the diamond's"
     );
-    assert!(bench.front().palette.restorable);
-    // What the document uses and the palette now has is not offered twice.
+    assert!(bench.front().brand.restorable);
+    // What the document uses and the brand now has is not offered twice.
     let front = bench.front();
-    let besides = used_besides(&front.open.as_ref().unwrap().colors, &front.palette.colors);
+    let besides = used_besides(&front.open.as_ref().unwrap().colors, &front.brand.colors);
     assert!(!besides.contains(&[0xFF, 0xF2, 0xCC, 0xFF]), "{besides:?}");
     assert!(besides.contains(&[0xD5, 0xE8, 0xD4, 0xFF]), "{besides:?}");
-    bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
+    bench.run(Command::Brand(BrandDo::Keep("fill.color")));
     assert_eq!(colors(&bench).len(), 11);
-    assert!(!bench.front().palette.restorable);
-    // A palette that came with the program is put back as it came.
-    bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
-    bench.run(Command::Palette(PaletteDo::Restore));
+    assert!(!bench.front().brand.restorable);
+    // A brand that came with the program is put back as it came.
+    bench.run(Command::Brand(BrandDo::Keep("fill.color")));
+    bench.run(Command::Brand(BrandDo::Restore));
     assert_eq!(colors(&bench).len(), 11);
     // None of that touched the document.
     assert!(!bench.front().open.as_ref().unwrap().edited());
@@ -2683,11 +2870,11 @@ fn colors_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
     // Loading and saving ask for a file in a dialog, which no test may
     // open (making one shows it): a test answers as the dialog would. One
     // dismissed changes nothing.
-    bench.heard(Reply::Chosen(Purpose::LoadPalette, None));
-    bench.heard(Reply::Chosen(Purpose::SavePalette, None));
-    assert_eq!(names(&bench), ["Soft", "Bold"]);
+    bench.heard(Reply::Chosen(Purpose::LoadBrand, None));
+    bench.heard(Reply::Chosen(Purpose::SaveBrand, None));
+    assert_eq!(names(&bench), ["Light", "Dark"]);
 
-    // A company's palette, from a file.
+    // A company's palette, from a GIMP file, is a brand of colors alone.
     std::fs::create_dir_all(&directory).unwrap();
     let brand = directory.join("brand.gpl");
     std::fs::write(
@@ -2695,11 +2882,11 @@ fn colors_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
         "GIMP Palette\nName: Acme\n#\n0 82 155 Acme blue\n255 184 28 Acme gold\n",
     )
     .unwrap();
-    bench.heard(Reply::Chosen(Purpose::LoadPalette, Some(brand)));
-    assert_eq!(names(&bench), ["Soft", "Bold", "Acme"]);
-    assert_eq!(bench.front().palette.current, 2);
+    bench.heard(Reply::Chosen(Purpose::LoadBrand, Some(brand)));
+    assert_eq!(names(&bench), ["Light", "Dark", "Acme"]);
+    assert_eq!(bench.front().brand.current, 2);
     assert_eq!(colors(&bench), [[0, 82, 155, 255], [255, 184, 28, 255]]);
-    assert_eq!(bench.front().message.as_deref(), Some("palette: Acme"));
+    assert_eq!(bench.front().message.as_deref(), Some("brand: Acme"));
     // A color from it is given like any other.
     let blue = colors(&bench)[0];
     bench.run(Command::Set("fill.color", Setting::Color(blue)));
@@ -2713,44 +2900,44 @@ fn colors_are_picked_from_a_palette_that_can_be_changed_loaded_and_saved() {
         Some("#00529B")
     );
 
-    // Saved under another name, it is a palette of that name, in use.
-    let copy = directory.join("Acme two.gpl");
-    bench.heard(Reply::Chosen(Purpose::SavePalette, Some(copy.clone())));
-    assert_eq!(names(&bench), ["Soft", "Bold", "Acme", "Acme two"]);
-    assert_eq!(bench.front().palette.current, 3);
+    // Saved under another name, it is a brand of that name, in use.
+    let copy = directory.join("Acme two.toml");
+    bench.heard(Reply::Chosen(Purpose::SaveBrand, Some(copy.clone())));
+    assert_eq!(names(&bench), ["Light", "Dark", "Acme", "Acme two"]);
+    assert_eq!(bench.front().brand.current, 3);
     let written = std::fs::read_to_string(&copy).unwrap();
+    assert!(written.contains("name = \"Acme two\"\n"), "{written}");
     assert!(
-        written.starts_with("GIMP Palette\nName: Acme two\n"),
+        written.contains("name = \"Acme blue\"\nhex = \"#00529B\"\n"),
         "{written}"
     );
-    assert!(written.contains("  0  82 155\tAcme blue\n"), "{written}");
 
-    // What is not a palette is not loaded, and the window says why.
-    let other = directory.join("notes.gpl");
+    // What is not a brand is not loaded, and the window says why.
+    let other = directory.join("notes.toml");
     std::fs::write(&other, "Dear all,\n").unwrap();
-    bench.heard(Reply::Chosen(Purpose::LoadPalette, Some(other)));
+    bench.heard(Reply::Chosen(Purpose::LoadBrand, Some(other)));
     assert_eq!(names(&bench).len(), 4);
     let said = bench.front().message.clone().unwrap();
-    assert!(said.contains("notes.gpl was not loaded"), "{said}");
+    assert!(said.contains("notes.toml was not loaded"), "{said}");
 
-    // And all of it is in the window: the palette's squares, its name
+    // And all of it is in the window: the brand's colors, its name
     // among the others, the picker with the means to add to it.
     bench.run(open_panel("fill.color"));
-    let picture = painted(&mut bench, "window-palette");
+    let picture = painted(&mut bench, "window-brand");
     let blues = picture
         .pixels
         .iter()
         .filter(|pixel| **pixel == [0, 82, 155, 255])
         .count();
-    assert!(blues > 150, "the palette's blue is on {blues} pixels");
-    // With nothing selected the palettes can still be chosen from.
+    assert!(blues > 150, "the brand's blue is on {blues} pixels");
+    // With nothing selected the brands can still be chosen from.
     bench.run(Command::ColorPanel(PanelDo::Cancel));
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(Vec::new())));
-    bench.run(Command::Palette(PaletteDo::Choose(1)));
-    bench.run(Command::Palette(PaletteDo::Keep("fill.color")));
-    painted(&mut bench, "window-palettes");
+    bench.run(Command::Brand(BrandDo::Choose(1)));
+    bench.run(Command::Brand(BrandDo::Keep("fill.color")));
+    painted(&mut bench, "window-brands");
 }
 
 #[test]
@@ -2896,8 +3083,10 @@ fn a_new_document_is_made_and_saved_where_it_is_told() {
     };
     assert_eq!((count(&first), count(&second)), (2, 3));
 
-    // With a document open, a new one gets a window of its own.
+    // With a document open, a new one gets a window of its own, once its
+    // brand is chosen on the sheet File ▸ New puts up.
     bench.run(Command::New);
+    bench.run(Command::NewDoc(NewDo::Create));
     bench.work();
     assert_eq!(
         bench.titles(),
@@ -2925,6 +3114,7 @@ fn a_new_document_is_made_and_saved_where_it_is_told() {
     assert_eq!(count(&third), 1);
     // Had the question of where been dismissed, it would have stayed.
     bench.run(Command::New);
+    bench.run(Command::NewDoc(NewDo::Create));
     bench.work();
     let another = bench.app.front;
     bench.front_mut().pressed(Report::Done(Gesture::AddShape {
@@ -3966,8 +4156,8 @@ fn a_color_is_tried_in_its_panel_and_kept_in_one_step_when_it_closes() {
     // A square shows at once, and changes nothing until the panel closes.
     bench.run(open_panel("fill.color"));
     painted(&mut bench, "color-panel");
-    // Of palettes it offers which is in use, and adding a color the
-    // palette lacks; nothing more (the owner's decision, 3 December 2026).
+    // Of brands it offers which is in use, and adding a color the
+    // brand lacks; nothing more (the owner's decision, 3 December 2026).
     let words = |bench: &mut Bench| {
         let found = Arc::new(std::sync::Mutex::new(Vec::new()));
         let into = found.clone();
@@ -3985,11 +4175,11 @@ fn a_color_is_tried_in_its_panel_and_kept_in_one_step_when_it_closes() {
         found.lock().unwrap().clone()
     };
     let said = words(&mut bench);
-    assert!(said.iter().any(|said| said == "Palette"), "{said:?}");
-    for gone in ["Load…", "Save As…", "Restore", "Remove from palette"] {
+    assert!(said.iter().any(|said| said == "Brand"), "{said:?}");
+    for gone in ["Load…", "Save As…", "Restore", "Remove from brand"] {
         assert!(!said.iter().any(|said| said == gone), "{gone} in {said:?}");
     }
-    assert!(said.iter().any(|said| said == "Add to palette"));
+    assert!(said.iter().any(|said| said == "Add to brand"));
     bench.run(Command::ColorPanel(PanelDo::Cancel));
 
     // Opened low in the window, the panel is moved up to stay inside it;
@@ -4022,7 +4212,7 @@ fn a_color_is_tried_in_its_panel_and_kept_in_one_step_when_it_closes() {
     )));
     let first = top_at(&mut bench);
     assert!(first.y1 <= 600.0, "inside the window: {first:?}");
-    // A color the palette lacks, and one it has.
+    // A color the brand lacks, and one it has.
     bench.run(Command::ColorPanel(PanelDo::Try([0x12, 0x34, 0x56, 0xFF])));
     assert_eq!(top_at(&mut bench), first);
     bench.run(Command::ColorPanel(PanelDo::Square([0x99, 0, 0, 0xFF])));
@@ -4489,6 +4679,77 @@ fn the_menu_of_the_second_button_does_what_the_menus_do() {
     let said = words(&mut bench);
     assert!(said.iter().any(|said| said == "Select All"), "{said:?}");
     assert!(!said.iter().any(|said| said == "Delete"), "{said:?}");
+}
+
+#[test]
+fn a_style_of_the_brand_is_given_to_what_is_selected() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "brand-style");
+    let front = bench.app.front;
+    // The diamond and a line: the Default brand's two styles, each for
+    // one of them, both offered.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![2, 5])));
+    assert!(enabled(&bench, Command::ApplyBrandStyle(0)));
+    assert!(enabled(&bench, Command::ApplyBrandStyle(1)));
+    // In the inspector, a list of them that does something.
+    let found = Arc::new(std::sync::Mutex::new(None));
+    let into = found.clone();
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(move |harness| {
+            harness.inspect_widgets(|widget| {
+                if let Some(button) = widget.downcast::<diagrand_ui_kit::PopupButton>()
+                    && button.inner().label() == Some("brand.style")
+                {
+                    let words: Vec<String> = button
+                        .inner()
+                        .choices()
+                        .iter()
+                        .filter_map(|choice| choice.label().map(str::to_owned))
+                        .collect();
+                    *into.lock().unwrap() = Some((words, button.inner().chosen()));
+                }
+            });
+        })],
+    );
+    assert_eq!(
+        found.lock().unwrap().clone(),
+        Some((vec!["Shape".to_owned(), "Line".to_owned()], None))
+    );
+    painted(&mut bench, "brand-style");
+
+    // The style for shapes is given to the diamond alone, in one step.
+    bench.run(Command::ApplyBrandStyle(0));
+    let read = |bench: &Bench, id, name| read_property(bench, id, name);
+    assert_eq!(read(&bench, 2, "shape"), "Rectangle");
+    assert_eq!(read(&bench, 2, "stroke.width"), "2");
+    assert_eq!(read(&bench, 2, "stroke.color"), "#666666");
+    assert_eq!(read(&bench, 2, "stroke.corner"), "4");
+    assert_eq!(read(&bench, 2, "shadow"), "no");
+    assert_eq!(read(&bench, 5, "stroke.width"), "1", "the line is left");
+    bench.run(Command::ApplyBrandStyle(1));
+    assert_eq!(read(&bench, 5, "stroke.width"), "2");
+    bench.run(Command::Undo);
+    assert_eq!(read(&bench, 5, "stroke.width"), "1");
+    assert_eq!(read(&bench, 2, "stroke.width"), "2");
+    bench.run(Command::Undo);
+    assert_eq!(read(&bench, 2, "shape"), "Diamond");
+    assert_eq!(read(&bench, 2, "stroke.width"), "1");
+
+    // With only a line chosen, the style for shapes gives nothing and is
+    // not offered; nor is either with nothing chosen.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![5])));
+    assert!(!enabled(&bench, Command::ApplyBrandStyle(0)));
+    assert!(enabled(&bench, Command::ApplyBrandStyle(1)));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(Vec::new())));
+    assert!(!enabled(&bench, Command::ApplyBrandStyle(1)));
 }
 
 #[test]

@@ -8,6 +8,7 @@
 //! wider after it was drawn leaves the tool as it was.
 
 use super::*;
+use diagrand_engine::brand::{Brand, StyleFor};
 use diagrand_engine::styles::{DRAWN, shows};
 
 /// One template to a drawing tool.
@@ -55,6 +56,78 @@ impl Templates {
                 name: None,
             }),
         }
+    }
+
+    /// Each in the brand's style for what it makes, if it has one
+    /// ([`Brand::first_for`]), and the outline the shape tool draws: the
+    /// one that style names, if the tool draws it, or else a rectangle.
+    pub(crate) fn of_brand(brand: &Brand) -> (Self, &'static str) {
+        let mut made = Self::new();
+        let mut outline = SHAPES[0].1;
+        for (tool, kind) in [
+            (Mode::Shape, StyleFor::Shapes),
+            (Mode::Line, StyleFor::Lines),
+            (Mode::Text, StyleFor::Text),
+        ] {
+            let Some(template) = made.of_mut(tool) else {
+                continue;
+            };
+            let Some(style) = brand.first_for(kind, template) else {
+                continue;
+            };
+            *template = style.on(template);
+            if tool == Mode::Shape
+                && let Some(shape) = template.as_shape()
+                && let Some((_, drawn)) = SHAPES.iter().find(|(_, drawn)| *drawn == shape.shape)
+            {
+                outline = drawn;
+            }
+        }
+        (made, outline)
+    }
+
+    /// What a brand's style would be for, made by a tool.
+    pub(crate) fn kind_of(tool: Mode) -> Option<StyleFor> {
+        match tool {
+            Mode::Select => None,
+            Mode::Shape => Some(StyleFor::Shapes),
+            Mode::Line => Some(StyleFor::Lines),
+            Mode::Text => Some(StyleFor::Text),
+        }
+    }
+
+    /// The brand's styles a tool may draw in, each with its place among
+    /// them and the tool's own graphic in that style, as a tool nobody has
+    /// touched would draw it: those for what the tool makes, and those
+    /// that say nothing and fit it.
+    pub(crate) fn brand_styles(tool: Mode, brand: &Brand) -> Vec<(usize, Arc<Graphic>)> {
+        let (Some(kind), Some(plain)) = (Self::kind_of(tool), Self::new().of(tool).cloned()) else {
+            return Vec::new();
+        };
+        brand
+            .styles
+            .iter()
+            .enumerate()
+            .filter(|(_, style)| style.is_for(kind, &plain))
+            .map(|(at, style)| (at, style.on(&plain)))
+            .collect()
+    }
+
+    /// Has a tool draw in a style of the brand from now on: its own graphic
+    /// as nobody has touched it, given that style. Returns the outline the
+    /// style names, if it names one.
+    pub(crate) fn take_brand(&mut self, tool: Mode, brand: &Brand, index: usize) -> Option<String> {
+        let (_, made) = Self::brand_styles(tool, brand)
+            .into_iter()
+            .find(|(at, _)| *at == index)?;
+        let outline = made.as_shape().map(|shape| shape.shape.clone());
+        *self.of_mut(tool)? = made;
+        outline.filter(|_| {
+            brand.styles[index]
+                .settings
+                .iter()
+                .any(|(name, _)| name == "shape")
+        })
     }
 
     /// The template of a tool, if it draws.
@@ -239,6 +312,11 @@ impl Templates {
             like: like.clone(),
         }
     }
+}
+
+/// What a brand's style would be for that is such a graphic.
+pub(crate) fn kind_made(graphic: &Graphic) -> Option<StyleFor> {
+    made_by(graphic).and_then(Templates::kind_of)
 }
 
 /// Which tool makes such a graphic: a line the line tool, words with no

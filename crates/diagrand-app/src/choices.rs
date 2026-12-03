@@ -207,14 +207,46 @@ pub(crate) fn used_on(canvas: &diagrand_model::Canvas) -> Vec<String> {
 }
 
 /// The fonts offered for words that are set in `now` (or in several,
-/// `None`): first those `used` on the canvas, each family once and in
-/// alphabetical order, then below a line every family this machine has
-/// (the owner's wish, 2 December 2026: a diagram uses two or three); with
-/// the name each is set by, and which is in force.
+/// `None`): first the families of the brand in use, in its order (the
+/// owner's design, 3 December 2026), then below a line those `used` on the
+/// canvas that the brand has not, each family once and in alphabetical
+/// order, then below a line every family this machine has (the owner's
+/// wish, 2 December 2026: a diagram uses two or three); with the name each
+/// is set by, and which is in force.
 pub(crate) fn fonts(
     now: Option<&str>,
+    brand: &[String],
     used: &[String],
 ) -> (Vec<Choice>, Vec<&'static str>, Option<usize>) {
+    let mut choices = Vec::new();
+    let mut names = Vec::new();
+    // The brand's, as shown and as set: a family is set by its plainest
+    // face, or one this machine lacks by its name without spaces, as a
+    // PostScript name is written.
+    let mut branded: Vec<(String, &'static str)> = Vec::new();
+    for family in brand {
+        let entry = match installed_family(family) {
+            Some((family, postscript)) => (family.clone(), *postscript),
+            None => (
+                family.clone(),
+                crate::rich::font_name(&family.replace(' ', "")),
+            ),
+        };
+        if !branded
+            .iter()
+            .any(|(_, set)| family_key(set) == family_key(entry.1))
+        {
+            branded.push(entry);
+        }
+    }
+    for (shown, set) in &branded {
+        choices.push(Choice::item(shown.clone()));
+        names.push(*set);
+    }
+    if !branded.is_empty() {
+        choices.push(Choice::Separator);
+        names.push("");
+    }
     // The families in use, as shown and as set: the installed family a
     // name is of, or the name itself for a font this machine lacks.
     let mut top: Vec<(String, &'static str)> = Vec::new();
@@ -230,14 +262,13 @@ pub(crate) fn fonts(
         };
         if !top
             .iter()
+            .chain(&branded)
             .any(|(_, set)| family_key(set) == family_key(entry.1))
         {
             top.push(entry);
         }
     }
     top.sort_by_key(|(shown, _)| shown.to_lowercase());
-    let mut choices = Vec::new();
-    let mut names = Vec::new();
     for (shown, set) in &top {
         choices.push(Choice::item(shown.clone()));
         names.push(*set);
@@ -260,6 +291,29 @@ pub(crate) fn fonts(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_brands_fonts_come_first_and_once() {
+        let brand = ["Helvetica Neue".to_owned(), "Georgia".to_owned()];
+        let used = ["Georgia".to_owned(), "Courier".to_owned()];
+        let (choices, names, chosen) = super::fonts(Some("Georgia"), &brand, &used);
+        let key = |name: &str| super::family_key(name);
+        // The brand's two, in its order, then a line.
+        assert_eq!(key(names[0]), "helveticaneue");
+        assert_eq!(key(names[1]), "georgia");
+        assert_eq!(names[2], "");
+        assert_eq!(chosen, Some(1), "Georgia, where the brand has it");
+        // Then what the canvas uses that the brand has not, then a line.
+        assert_eq!(
+            key(names[3]),
+            key(super::installed_family("Courier").map_or("Courier", |(_, set)| set))
+        );
+        assert_eq!(names[4], "");
+        assert_eq!(choices.len(), names.len());
+        // With no brand fonts, no line for them.
+        let (_, names, _) = super::fonts(None, &[], &used);
+        assert_ne!(names[0], "");
+    }
+
     #[test]
     fn a_name_is_written_as_words() {
         assert_eq!(super::spaced("FilledArrow"), "Filled Arrow");
@@ -300,7 +354,7 @@ mod tests {
             "HelveticaNeue".to_owned(),
             "Georgia".to_owned(),
         ];
-        let (choices, names, chosen) = super::fonts(Some("HelveticaNeue"), &used);
+        let (choices, names, chosen) = super::fonts(Some("HelveticaNeue"), &[], &used);
         let shown: Vec<&str> = choices
             .iter()
             .map(|choice| match choice {
@@ -326,6 +380,6 @@ mod tests {
         assert!(rest.windows(2).all(|pair| pair[0] <= pair[1]));
         assert_eq!(rest.len(), super::installed().len());
         // With none in force, nothing is chosen.
-        assert_eq!(super::fonts(None, &used).2, None);
+        assert_eq!(super::fonts(None, &[], &used).2, None);
     }
 }

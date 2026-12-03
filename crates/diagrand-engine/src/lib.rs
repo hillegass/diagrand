@@ -6,6 +6,8 @@
 //!   and undoes them.
 //! - `arrange` moves and resizes graphics, and has the lines and labels that
 //!   depend on them follow.
+//! - [`brand`] is how an organization's diagrams look: colors, fonts and
+//!   named styles, kept as TOML.
 //! - [`check`] looks a canvas over for what a person would see as mistakes.
 //! - `create` makes shapes and connections, and takes graphics away.
 //! - [`diff`] says what differs between two documents.
@@ -23,6 +25,7 @@
 //! behind it.
 
 mod arrange;
+pub mod brand;
 pub mod check;
 mod create;
 pub mod diff;

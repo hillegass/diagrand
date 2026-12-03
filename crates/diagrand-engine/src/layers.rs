@@ -49,6 +49,10 @@ pub enum CanvasSetting {
     GridSnaps(bool),
     /// Whether its grid is drawn.
     GridShows(bool),
+    /// The color of its background, as red, green and blue: a brand's
+    /// (3 December 2026). A canvas with no background of its own is given
+    /// one, the graphic OmniGraffle keeps a canvas's background in.
+    Background([u8; 3]),
 }
 
 /// A number as a report gives it: at most two decimals.
@@ -141,6 +145,36 @@ pub(crate) fn set_canvas(
             let before = yes_no(canvas.grid.visible);
             canvas.grid.visible = shows;
             ("grid.shows", before, yes_no(shows))
+        }
+        CanvasSetting::Background([red, green, blue]) => {
+            let fill = crate::properties::find("fill.color").expect("a property");
+            let hex = format!("#{red:02X}{green:02X}{blue:02X}");
+            // What it shows now: its background's fill, white where it has
+            // none, and nothing where its fill is not drawn.
+            let before = match &canvas.background {
+                Some(graphic) if !graphic.style.fill.draws => "none".to_owned(),
+                Some(graphic) => fill.read(graphic).unwrap_or_else(|| "#FFFFFF".to_owned()),
+                None => "#FFFFFF".to_owned(),
+            };
+            if before != hex {
+                let id = crate::create::next_id(canvas);
+                let size = canvas.size.unwrap_or(Size::new(800.0, 600.0));
+                let background = canvas.background.get_or_insert_with(|| {
+                    Arc::new(Graphic::new(
+                        id,
+                        diagrand_model::GraphicKind::Shape(diagrand_model::Shape {
+                            class: diagrand_model::ShapeClass::CanvasBackground,
+                            bounds: diagrand_model::Rect::new(0.0, 0.0, size.width, size.height),
+                            ..Default::default()
+                        }),
+                    ))
+                });
+                let graphic = Arc::make_mut(background);
+                graphic.style.fill.draws = true;
+                let value = fill.parse(&hex).expect("a color");
+                crate::properties::set_on(graphic, fill, &value);
+            }
+            ("background", before, hex)
         }
     };
     Ok(if did.1 == did.2 {

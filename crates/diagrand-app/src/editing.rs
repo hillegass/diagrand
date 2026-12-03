@@ -83,6 +83,43 @@ impl Win {
     }
 
     /// Whether anything selected has words, for the Format menu.
+    /// The commands that give what is selected a style of the brand in
+    /// use, by its place among the brand's styles: to each thing selected
+    /// that the style is for (a group by what is in it), each setting
+    /// that applies. Empty where it would give nothing to anything.
+    pub(crate) fn brand_style_commands(&self, index: usize) -> Vec<Change> {
+        let Some(open) = &self.open else {
+            return Vec::new();
+        };
+        let Some(style) = self.brand.brand.styles.get(index) else {
+            return Vec::new();
+        };
+        let document = open.session.document();
+        let canvas = &document.canvases[open.canvas];
+        let ids: Vec<i64> = self
+            .chosen()
+            .into_iter()
+            .filter(|&id| {
+                style.for_.is_empty()
+                    || canvas.find(id).is_some_and(|graphic| {
+                        matches!(graphic.kind, GraphicKind::Group(_) | GraphicKind::Table(_))
+                            || templates::kind_made(graphic)
+                                .is_some_and(|kind| style.for_.contains(&kind))
+                    })
+            })
+            .collect();
+        style.commands(open.canvas, canvas, &ids)
+    }
+
+    /// Gives what is selected a style of the brand in use, in one step
+    /// (the owner's design, 3 December 2026).
+    pub(crate) fn apply_brand_style(&mut self, index: usize) {
+        let commands = self.brand_style_commands(index);
+        if !commands.is_empty() {
+            self.change(&Change::Together(commands));
+        }
+    }
+
     pub(crate) fn has_words_chosen(&self) -> bool {
         let Some(open) = &self.open else {
             return false;
@@ -811,10 +848,23 @@ impl Win {
                 layer,
             },
             // The new canvas is like the one showing: its size, its grid.
-            Command::AddCanvas => Change::AddCanvas {
-                name: None,
-                like: Some(canvas),
-            },
+            // And the brand's background, as one step.
+            Command::AddCanvas => {
+                let add = Change::AddCanvas {
+                    name: None,
+                    like: Some(canvas),
+                };
+                match self.brand.brand.background {
+                    Some(rgb) => Change::Together(vec![
+                        add,
+                        Change::SetCanvas {
+                            canvas: open.loaded.document.canvases.len(),
+                            to: CanvasSetting::Background(rgb),
+                        },
+                    ]),
+                    None => add,
+                }
+            }
             Command::DeleteCanvas => Change::DeleteCanvas { canvas },
             _ => return,
         };

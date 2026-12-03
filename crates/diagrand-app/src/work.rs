@@ -500,13 +500,32 @@ const NEW_CANVAS: (f64, f64) = (800.0, 600.0);
 /// A new document, with one canvas and one layer and nothing on them, that
 /// has no file yet.
 pub fn fresh() -> Loaded {
+    fresh_in(None)
+}
+
+/// The same, made in a brand: its canvas given the brand's background, and
+/// the brand's name kept in its `UserInfo`, so that whoever opens it later
+/// knows which brand it was made in.
+pub fn fresh_in(brand: Option<&diagrand_engine::brand::Brand>) -> Loaded {
+    let background = brand.and_then(|brand| brand.background);
     let mut document = Document::new();
+    if let Some(brand) = brand {
+        document.set_brand(Some(&brand.name));
+    }
     document.creator = Some(CREATOR.to_owned());
     document.modifier = Some(CREATOR.to_owned());
     let canvas = Arc::make_mut(&mut document.canvases[0]);
     canvas.name = "Canvas 1".to_owned();
     canvas.size = Some(Size::new(NEW_CANVAS.0, NEW_CANVAS.1));
     canvas.sizing = CanvasSizing::Fixed;
+    if let Some(rgb) = background {
+        let mut session = diagrand_engine::session::Session::new(document);
+        let _ = session.apply(&diagrand_engine::session::Command::SetCanvas {
+            canvas: 0,
+            to: diagrand_engine::session::CanvasSetting::Background(rgb),
+        });
+        document = Document::clone(session.document());
+    }
     // The document says which form it is in, as one made by `diagrand new`
     // does: OmniGraffle keeps a flat document flat only if it says so. It
     // is read back, so that the document carries the key with it.
@@ -575,10 +594,10 @@ pub enum Purpose {
     Export,
     /// Where to save the document.
     SaveAs,
-    /// A palette to load.
-    LoadPalette,
-    /// Where to save the palette in use, under what name.
-    SavePalette,
+    /// A brand to load.
+    LoadBrand,
+    /// Where to save the brand in use, under what name.
+    SaveBrand,
 }
 
 /// A file dialog that is open: it ends with the file chosen, or with none.

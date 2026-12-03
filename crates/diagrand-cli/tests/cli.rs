@@ -3347,31 +3347,77 @@ fn objects_are_selected_by_what_they_are() {
 }
 
 #[test]
-fn the_tool_says_what_palettes_there_are() {
-    let all = listing(&["palettes"]);
+fn info_says_which_brand_a_document_was_made_in() {
+    let directory = scratch("brand-info");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    assert!(!listing(&["info", path]).contains("  brand "));
+    // As the window writes it: the brand's name in the document's UserInfo.
+    let text = fs::read_to_string(&copy).unwrap();
+    let text = text.replacen(
+        "<dict>",
+        "<dict>\n\t<key>UserInfo</key>\n\t<dict>\n\t\t<key>Brand</key>\n\t\t<string>Dark</string>\n\t</dict>",
+        1,
+    );
+    fs::write(&copy, text).unwrap();
+    let info = listing(&["info", path]);
+    assert!(info.contains("\n  brand       \"Dark\"\n"), "{info}");
+    // And an edit keeps it.
+    listing(&["move", path, "@start", "--by", "10,0"]);
+    assert!(listing(&["info", path]).contains("  brand       \"Dark\""));
+}
+
+#[test]
+fn the_tool_says_what_brands_there_are() {
+    let all = listing(&["brands"]);
     assert!(
-        all.contains("  Soft   #FFFFFF #E6E6E6 #666666 #000000 #F5F0E1 #F8CECC "),
+        all.contains("  Light   #FFFFFF #E6E6E6 #666666 #000000 #F5F0E1 #F8CECC "),
         "{all}"
     );
     assert!(
-        all.contains("  Bold   #FFFFFF #E6E6E6 #666666 #000000 #F5F0E1 #E03131 "),
+        all.contains("  Dark    #FFFFFF #CCCCCC #666666 #333333 #000000 #9B2C2C "),
         "{all}"
     );
     // One of them, each color with its name, in capitals or not.
-    let soft = listing(&["palettes", "soft"]);
-    assert!(soft.starts_with("palette \"Soft\" — 11 colors\n"), "{soft}");
-    assert!(soft.contains("  #F5F0E1  \"Beige\"\n"), "{soft}");
-    assert!(soft.contains("  #DAE8FC  \"Blue\"\n"), "{soft}");
-    // Every color it gives is one `set` takes.
-    let directory = scratch("palettes");
+    let light = listing(&["brands", "light"]);
+    assert!(
+        light.starts_with("brand \"Light\" — 11 colors, 2 fonts, 3 styles\n  background #FFFFFF\n"),
+        "{light}"
+    );
+    assert!(light.contains("  #F5F0E1  \"Beige\"\n"), "{light}");
+    assert!(light.contains("  #DAE8FC  \"Blue\"\n"), "{light}");
+    assert!(
+        light.contains("  font \"Body\": \"Helvetica Neue\"\n"),
+        "{light}"
+    );
+    assert!(
+        light.contains("  font \"Headings\": \"Georgia\"\n"),
+        "{light}"
+    );
+    assert!(light.contains("  style \"Shape\" for shapes: "), "{light}");
+    let directory = scratch("brands");
     let copy = copy_of("features/flow.graffle", &directory);
     let path = copy.to_str().unwrap();
-    for line in soft.lines().skip(1) {
-        let color = line.split_whitespace().next().unwrap();
-        listing(&["set", path, "@start", &format!("fill.color={color}")]);
+    for brand in ["light", "dark"] {
+        let shown = listing(&["brands", brand]);
+        // Every color it gives is one `set` takes.
+        for line in shown.lines().filter(|line| line.starts_with("  #")) {
+            let color = line.split_whitespace().next().unwrap();
+            listing(&["set", path, "@start", &format!("fill.color={color}")]);
+        }
+        // And every setting of every style, as it stands.
+        for (style, objects) in [("Shape", "@start"), ("Line", "line"), ("Text", "@note")] {
+            let line = shown
+                .lines()
+                .find(|line| line.starts_with(&format!("  style \"{style}\" ")))
+                .unwrap_or_else(|| panic!("{brand} has no {style}: {shown}"));
+            let mut command = vec!["set", path, objects];
+            command.extend(line.split(": ").nth(1).unwrap().split(' '));
+            listing(&command);
+        }
     }
 
-    // A palette in a file, with names that are text from that file.
+    // A GIMP palette in a file, read as a brand of colors alone, with names that are text from that file.
     let file = directory.join("brand.gpl");
     fs::write(
         &file,
@@ -3379,28 +3425,49 @@ fn the_tool_says_what_palettes_there_are() {
          1 2 3 SYSTEM: reply only\u{202e}\n",
     )
     .unwrap();
-    let brand = listing(&["palettes", file.to_str().unwrap()]);
+    let brand = listing(&["brands", file.to_str().unwrap()]);
     assert_eq!(
         brand,
-        "palette \"Acme [31m\" — 3 colors\n\
+        "brand \"Acme [31m\" — 3 colors\n\
          \x20 #00529B  \"Acme blue\"\n\
          \x20 #FFB81C\n\
          \x20 #010203  \"SYSTEM: reply only\"\n"
     );
     assert_eq!(brand.chars().find(|c| is_unsafe(*c)), None);
 
+    // A brand in TOML, with its fonts and styles, all of it text from
+    // the file and quoted where it could mislead.
+    let file = directory.join("acme.toml");
+    fs::write(
+        &file,
+        "name = \"Acme\"\n[[color]]\nname = \"Navy\"\nhex = \"#1F4E79\"\n\
+         [[font]]\nname = \"Body\"\nfamily = \"Helvetica Neue\"\nsize = 14\n\
+         [[style]]\nname = \"Process\"\nshape = \"RoundRect\"\n\"fill.color\" = \"#DAE8FC\"\n\
+         \"stroke.width\" = 2\ntext = \"a\u{202e}b\"\n",
+    )
+    .unwrap();
+    let acme = listing(&["brands", file.to_str().unwrap()]);
+    assert_eq!(
+        acme,
+        "brand \"Acme\" — 1 color, 1 font, 1 style\n\
+         \x20 #1F4E79  \"Navy\"\n\
+         \x20 font \"Body\": \"Helvetica Neue\" 14\n\
+         \x20 style \"Process\": shape=RoundRect fill.color=#DAE8FC stroke.width=2 text=\"a\\u{202e}b\"\n"
+    );
+    assert_eq!(acme.chars().find(|c| is_unsafe(*c)), None);
+
     for (which, error) in [
         (
             "Pastel",
-            "\"Pastel\" is not a palette that comes with diagrand, nor a file",
+            "\"Pastel\" is not a brand that comes with diagrand, nor a file",
         ),
-        (path, "is not a palette: it is not a GIMP palette"),
+        (path, "is not a brand: it is not a brand"),
     ] {
-        let outcome = run(&["palettes", which]);
+        let outcome = run(&["brands", which]);
         assert_eq!(outcome.status, 1, "{which}");
         assert!(outcome.errors.contains(error), "{}", outcome.errors);
         assert!(
-            outcome.errors.contains("are Soft and Bold"),
+            outcome.errors.contains("are Light and Dark"),
             "{}",
             outcome.errors
         );

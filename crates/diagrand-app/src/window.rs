@@ -6,6 +6,8 @@ use super::*;
 impl Win {
     /// A window with nothing in it.
     pub(crate) fn new(place: usize) -> Self {
+        let brand = brands::Brands::standard().shown();
+        let (templates, shape) = Templates::of_brand(&brand.brand);
         Self {
             id: WindowId::next(),
             place,
@@ -32,8 +34,10 @@ impl Win {
             keys: Keys::Commands,
             color_panel: None,
             context_menu: None,
-            palette: palettes::Palettes::standard().shown(),
+            brand,
             exporting: None,
+            new_brand: 0,
+            new_sheet: false,
             previews: 0,
             tab: Tab::Object,
             // The shadow's details seldom matter: its part begins folded,
@@ -41,10 +45,10 @@ impl Win {
             folded: std::collections::BTreeSet::from(["Shadow"]),
             layout: layout::Settings::default(),
             tool: Mode::Select,
-            shape: SHAPES[0].1,
+            shape,
             tool_kept: false,
             kept_made: (0, Vec::new()),
-            templates: Templates::new(),
+            templates,
             words: None,
             styles: None,
             swatches_asked: 0,
@@ -553,6 +557,22 @@ impl Win {
         let on_canvas = Templates::on_canvas(self.tool, canvas);
         let more = on_canvas.len().saturating_sub(MOST_STYLES);
         let mut samples = vec![Arc::new(current.clone())];
+        // The brand's first (the owner's design, 3 December 2026).
+        let mut brand = Vec::new();
+        for (at, sample) in Templates::brand_styles(self.tool, &self.brand.brand) {
+            let mut sample = Graphic::clone(&sample);
+            if let GraphicKind::Shape(shape) = &mut sample.kind
+                && !self.brand.brand.styles[at]
+                    .settings
+                    .iter()
+                    .any(|(name, _)| name == "shape")
+            {
+                shape.shape = self.shape.to_owned();
+            }
+            let said = Templates::describe(self.tool, &sample);
+            brand.push((at, format!("{}: {said}", self.brand.brand.styles[at].name)));
+            samples.push(Arc::new(sample));
+        }
         let mut choices = Vec::new();
         for graphic in on_canvas.iter().take(MOST_STYLES) {
             if let Some(sample) = self.sample(graphic) {
@@ -565,6 +585,7 @@ impl Win {
         let document = open.loaded.clone();
         self.styles = Some(StylesPanel {
             current: Templates::describe(self.tool, &current),
+            brand,
             choices,
             more,
             pictures: Vec::new(),
@@ -620,6 +641,16 @@ impl Win {
         self.leaving == Some(Leaving::Asked)
     }
 
+    /// Where Light is among the brands, which a new document is made in
+    /// unless another is chosen: the first, if none is called so.
+    pub(crate) fn light(&self) -> usize {
+        self.brand
+            .names
+            .iter()
+            .position(|name| name == "Light")
+            .unwrap_or(0)
+    }
+
     /// Does what a menu, a key or a button asked.
     pub(crate) fn run(&mut self, command: Command) {
         // While the export sheet is up, it is all there is to do.
@@ -628,6 +659,10 @@ impl Win {
         }
         // While it asks whether to save, it waits for the answer.
         if self.asking() && !matches!(command, Command::Answer(_)) {
+            return;
+        }
+        // While a new document's brand is chosen, that is all.
+        if self.new_sheet && !matches!(command, Command::NewDoc(_)) {
             return;
         }
         // Anything else done closes the menu of the second button, and a
@@ -663,7 +698,10 @@ impl Win {
         // Anything else done puts the panel of styles away.
         if !matches!(
             command,
-            Command::Styles | Command::TakeStyle(_) | Command::StylesPress { .. }
+            Command::Styles
+                | Command::TakeStyle(_)
+                | Command::TakeBrandStyle(_)
+                | Command::StylesPress { .. }
         ) {
             self.styles = None;
         }
@@ -673,7 +711,7 @@ impl Win {
             | Command::Cut
             | Command::Copy
             | Command::Paste
-            | Command::Palette(_)
+            | Command::Brand(_)
             | Command::Close
             | Command::Answer(_) => {}
             // A tool chosen is for one use, unless it is then kept.
@@ -738,7 +776,18 @@ impl Win {
                     self.shape = outline;
                 }
             }
+            Command::TakeBrandStyle(index) => {
+                self.styles = None;
+                let brand = self.brand.brand.clone();
+                if let Some(outline) = self.templates.take_brand(self.tool, &brand, index)
+                    && let Some((_, drawn)) = SHAPES.iter().find(|(_, drawn)| **drawn == outline)
+                    && self.tool == Mode::Shape
+                {
+                    self.shape = drawn;
+                }
+            }
             Command::Format(format) => self.format(format),
+            Command::ApplyBrandStyle(index) => self.apply_brand_style(index),
             Command::KeepTool => {
                 self.tool_kept = true;
                 let on = self.open.as_ref().map_or(0, |open| open.canvas);
@@ -982,7 +1031,7 @@ impl Win {
                 }
             }
             // The program's affair: it may need another window.
-            Command::New | Command::NewExample => {}
+            Command::New | Command::NewExample | Command::NewDoc(_) => {}
             Command::Undo | Command::Redo => {
                 let stepped = self.open.as_mut().is_some_and(|open| {
                     if command == Command::Undo {
@@ -1078,10 +1127,9 @@ impl Win {
                 }
             }
             // A dialog for opening or exporting that was dismissed; and
-            // a file for a palette, which the program hears of and not
+            // a file for a brand, which the program hears of and not
             // the window (`App::heard`).
-            Reply::Chosen(_, None)
-            | Reply::Chosen(Purpose::LoadPalette | Purpose::SavePalette, _) => {}
+            Reply::Chosen(_, None) | Reply::Chosen(Purpose::LoadBrand | Purpose::SaveBrand, _) => {}
             Reply::Chosen(Purpose::Open, Some(path)) => {
                 self.busy = Some("opening");
                 self.send(Request::Open(path));

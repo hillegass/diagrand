@@ -15,6 +15,10 @@ use crate::raw::{self, Fields, Source, Written};
 /// knows.
 pub const CURRENT_VERSION: i64 = 16;
 
+/// The key in a document's `UserInfo` that names the brand it was made in
+/// (the owner's decision, 3 December 2026).
+pub const BRAND_KEY: &str = "Brand";
+
 /// A whole document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
@@ -33,6 +37,11 @@ pub struct Document {
     pub modified: Option<String>,
     /// The names of the image files the document holds, such as `image3.png`.
     pub images: Vec<String>,
+    /// `UserInfo`: what is said of the document beside its drawing, as a
+    /// dictionary (OmniGraffle keeps Spotlight's description and subject
+    /// there). Diagrand keeps the brand a document was made in there, under
+    /// [`BRAND_KEY`]. Kept whole, whatever else it holds.
+    pub user_info: Option<Dictionary>,
     layout: Layout,
     source: Source,
 }
@@ -167,6 +176,7 @@ impl Document {
             created: raw::string(dict, "CreationDate"),
             modified: raw::string(dict, "ModificationDate"),
             images: strings("ImageList"),
+            user_info: raw::dictionary(dict, "UserInfo").cloned(),
             layout: Layout::Sheets,
             source,
         }
@@ -188,7 +198,32 @@ impl Document {
         if !self.images.is_empty() {
             fields.value("ImageList", strings(&self.images));
         }
+        if let Some(user_info) = &self.user_info {
+            fields.value("UserInfo", Value::Dictionary(user_info.clone()));
+        }
         fields.finish()
+    }
+
+    /// The name of the brand the document was made in, as its `UserInfo`
+    /// says, if it says.
+    pub fn brand(&self) -> Option<&str> {
+        self.user_info.as_ref()?.get(BRAND_KEY)?.as_string()
+    }
+
+    /// Says in the document's `UserInfo` which brand it was made in, or
+    /// says nothing of one, keeping whatever else is there. A `UserInfo`
+    /// left with nothing in it is taken away.
+    pub fn set_brand(&mut self, brand: Option<&str>) {
+        let mut info = self.user_info.take().unwrap_or_default();
+        match brand {
+            Some(name) => {
+                info.insert(BRAND_KEY.to_owned(), Value::String(name.to_owned()));
+            }
+            None => {
+                info.remove(BRAND_KEY);
+            }
+        }
+        self.user_info = (!info.is_empty()).then_some(info);
     }
 
     /// The ICC color profiles the document carries, each with the name a
@@ -401,6 +436,47 @@ mod tests {
             ),
             ("Sheets", Value::Array(vec![Value::Dictionary(sheet)])),
         ]))
+    }
+
+    #[test]
+    fn the_brand_is_kept_in_the_user_info_beside_what_else_is_there() {
+        let mut root = Dictionary::new();
+        root.insert("GraphDocumentVersion".into(), 16.into());
+        let mut info = Dictionary::new();
+        info.insert("kMDItemSubject".into(), "Flows".into());
+        root.insert("UserInfo".into(), Value::Dictionary(info));
+        let read = Document::from_plist(&Value::Dictionary(root.clone()))
+            .unwrap()
+            .document;
+        assert_eq!(read.brand(), None);
+        // Untouched, written back as it was.
+        assert_eq!(
+            read.to_plist().as_dictionary().unwrap()["UserInfo"],
+            root["UserInfo"]
+        );
+        let mut branded = read.clone();
+        branded.set_brand(Some("Dark"));
+        let written = branded.to_plist();
+        let info = written.as_dictionary().unwrap()["UserInfo"]
+            .as_dictionary()
+            .unwrap();
+        assert_eq!(info["Brand"].as_string(), Some("Dark"));
+        assert_eq!(info["kMDItemSubject"].as_string(), Some("Flows"));
+        let again = Document::from_plist(&written).unwrap().document;
+        assert_eq!(again.brand(), Some("Dark"));
+        // Said of no brand, the rest stays; with nothing left, it goes.
+        branded.set_brand(None);
+        assert_eq!(branded.user_info, read.user_info);
+        let mut bare = Document::new();
+        bare.set_brand(Some("Light"));
+        bare.set_brand(None);
+        assert!(
+            !bare
+                .to_plist()
+                .as_dictionary()
+                .unwrap()
+                .contains_key("UserInfo")
+        );
     }
 
     #[test]

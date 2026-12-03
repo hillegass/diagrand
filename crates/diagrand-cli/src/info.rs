@@ -168,6 +168,10 @@ fn write_document(out: &mut String, document: &Document) -> std::fmt::Result {
             writeln!(out, "  {label}    {}", parts.join(" "))?;
         }
     }
+    // The brand it was made in, as its UserInfo says.
+    if let Some(brand) = document.brand() {
+        writeln!(out, "  brand       {}", quote(brand))?;
+    }
 
     writeln!(out, "  canvases    {}", document.canvases.len())?;
     let mut all = Tally::default();

@@ -447,17 +447,19 @@ enum Command {
     Shapes,
     /// Say how objects are named and selected, wherever a command takes OBJECTS.
     Selectors,
-    /// List the palettes that come with diagrand, or the colors of one, or of a palette
-    /// in a file.
+    /// List the brands that come with diagrand, or what is in one, or in a brand in a file.
     ///
-    /// A palette is a few colors chosen to go together. Keeping to one makes a diagram
-    /// look of a piece. Soft is white, greys, black, beige and six pastels; Bold is the
-    /// same with six strong colors. A file is a GIMP palette (.gpl), which is what the
-    /// window loads and saves.
+    /// A brand is how an organization's diagrams look: a few colors chosen to go together,
+    /// its fonts, and named styles, each a set of properties as `set` takes them. Keeping to
+    /// one makes a diagram look of a piece. Light is white canvases, pale colors, dark gray
+    /// borders and lines and black words; Dark is black canvases, deep colors, dark gray
+    /// shapes with thin white borders, white lines and white words. A file is TOML (.toml),
+    /// which is what the window keeps a brand in; a GIMP palette (.gpl) is read as a brand
+    /// of colors alone.
     ///
-    /// Example: diagrand palettes Soft
-    Palettes {
-        /// One of the palettes that come with diagrand, or a .gpl file.
+    /// Example: diagrand brands Light
+    Brands {
+        /// One of the brands that come with diagrand, or a .toml or .gpl file.
         #[arg(value_name = "NAME or FILE")]
         which: Option<String>,
     },
@@ -1447,7 +1449,7 @@ pub fn run(
         Command::Properties { name } => discover::run_properties(name.as_deref(), &mut listing),
         Command::Shapes => discover::run_shapes(&mut listing),
         Command::Selectors => select::list(&mut listing),
-        Command::Palettes { which } => discover::run_palettes(which.as_deref(), &mut listing),
+        Command::Brands { which } => discover::run_brands(which.as_deref(), &mut listing),
         Command::Arrows => discover::run_arrows(&mut listing),
     };
 

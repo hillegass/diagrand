@@ -82,7 +82,7 @@ Core structure:
 | `ImageList` | array of string | 8 | Attachment file names, e.g. `["image121.pdf", "image11.png", "image10.tiff"]`. Order is not significant for lookup (section 2.11). |
 | `ImageLinkBack` | array of dict | 8 | Parallel to `ImageList`; every entry observed is an empty dict (LinkBack data of an image pasted from another app, inference). |
 | `ColorProfiles` | array of `{space, data}` | 41 | ICC profile table (section 3.2). |
-| `UserInfo` | dict | 8 stencils | Document metadata, Spotlight-style keys `kMDItemDescription`, `kMDItemSubject`. Other keys unobserved. |
+| `UserInfo` | dict | 8 stencils | Document metadata, Spotlight-style keys `kMDItemDescription`, `kMDItemSubject`. Other keys unobserved. Diagrand writes `Brand` here, the name of the brand a document was made in (3 December 2026); whether OmniGraffle keeps it is not yet known. |
 | `CreationDate`, `ModificationDate` | string | 40, 58 | `yyyy-MM-dd HH:mm:ss Z` (strings contain exactly this format), e.g. `2026-11-30 18:50:18 +0000`. Never a plist `<date>`. Old files use local offsets (`-0700`). |
 | `Creator`, `Modifier` | string | 40, 57 | User names. |
 | `ReadOnly` | "YES"/"NO" | 60 | Document locked. |

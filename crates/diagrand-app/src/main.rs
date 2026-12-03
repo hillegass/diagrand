@@ -13,6 +13,7 @@
 //! hears of the result when it is ready.
 
 mod app;
+mod brands;
 mod canvas;
 mod choices;
 mod editing;
@@ -20,7 +21,6 @@ mod host;
 mod icons;
 mod inspector;
 mod menus;
-mod palettes;
 mod replay;
 mod rich;
 mod rows;
@@ -253,8 +253,8 @@ enum Command {
     /// Give a property of what is selected a value, by the name the
     /// engine's table of properties has for it.
     Set(&'static str, Setting),
-    /// Do something with the palettes colors are picked from.
-    Palette(PaletteDo),
+    /// Do something with the brands colors are picked from.
+    Brand(BrandDo),
     /// Do something on the sheet that a picture is exported from.
     Exporting(ExportDo),
     /// Show another tab of the inspector.
@@ -281,6 +281,12 @@ enum Command {
     /// Have the tool in hand draw as a graphic of the canvas showing is
     /// drawn, by its ID.
     TakeStyle(i64),
+    /// Has the drawing tool in hand draw in a style of the brand in use,
+    /// by its place among the brand's styles.
+    TakeBrandStyle(usize),
+    /// Gives what is selected a style of the brand in use, by its place
+    /// among the brand's styles.
+    ApplyBrandStyle(usize),
     /// A press was let go while the panel of styles is open: on the panel
     /// itself, or anywhere else in the window, which puts it away.
     StylesPress {
@@ -289,6 +295,9 @@ enum Command {
     /// Answer the question put before a window with changes not saved is
     /// closed.
     Answer(Answer),
+    /// Does something on the sheet a new document is made from, or with
+    /// the empty window's choice of brand.
+    NewDoc(NewDo),
 }
 
 /// Words being typed on the canvas, as the editor last said them.
@@ -305,13 +314,16 @@ struct Words {
 struct StylesPanel {
     /// How the tool draws now, in a few words.
     current: String,
+    /// The brand's styles the tool may draw in, each by its place among
+    /// the brand's styles and in a few words.
+    brand: Vec<(usize, String)>,
     /// The styles on the canvas, each as a graphic drawn so (by its ID on
     /// the canvas showing) and in a few words.
     choices: Vec<(i64, String)>,
     /// How many more there were than are offered.
     more: usize,
-    /// A small picture of the tool's style and of each choice, in that
-    /// order, once they have been drawn.
+    /// A small picture of the tool's style, of each of the brand's and of
+    /// each choice, in that order, once they have been drawn.
     pictures: Vec<Option<xilem::masonry::peniko::ImageBrush>>,
     /// Which asking the pictures answer.
     serial: u64,
@@ -323,6 +335,17 @@ struct StylesPanel {
 
 /// The most styles the panel offers.
 const MOST_STYLES: usize = 16;
+
+/// What can be done in choosing the brand of a new document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NewDo {
+    /// Choose a brand, by its place among them.
+    Brand(usize),
+    /// Make the document, in the brand chosen.
+    Create,
+    /// Put the sheet away and make nothing.
+    Cancel,
+}
 
 /// What is answered when a window with changes not saved is to close:
 /// whether to save them first.
@@ -386,18 +409,18 @@ enum Tab {
     Canvas,
 }
 
-/// What can be done with the palettes, which are the program's and not a
+/// What can be done with the brands, which are the program's and not a
 /// window's: every window picks from the same one.
 // Load, SaveAs and Restore are tested and wait for a window in which
-// palettes are edited (the owner's decision, 3 December 2026): nothing in
+// brands are edited (the owner's decision, 3 December 2026): nothing in
 // the window offers them meanwhile.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PaletteDo {
+enum BrandDo {
     /// Take one into use, by its place among them.
     Choose(usize),
     /// Add the color being chosen in the color panel (or that a property
-    /// of what is selected has) to the palette in use, or take it out if
+    /// of what is selected has) to the brand in use, or take it out if
     /// it is there. The panel offers it only to add.
     Keep(&'static str),
     /// Load one from a file, which is asked for.
@@ -416,7 +439,7 @@ enum PanelDo {
     /// Open it for a property, beside its swatch, which is at this place
     /// in the window. One open already is closed first, keeping its color.
     Open(&'static str, xilem::masonry::kurbo::Rect),
-    /// A square of a palette: this color, at the opacity there is now.
+    /// A square of a brand: this color, at the opacity there is now.
     Square([u8; 4]),
     /// This color, opacity and all: from the picker or the hex field.
     Try([u8; 4]),
@@ -624,11 +647,19 @@ struct Win {
     /// second button, if it is open: where, in the window, and whether the
     /// press being heard began on it.
     context_menu: Option<(kurbo::Point, bool)>,
-    /// The palettes, as the program has them now (`App::palettes`).
-    palette: Arc<palettes::Shown>,
+    /// The brands, as the program has them now (`App::brands`).
+    brand: Arc<brands::Shown>,
     /// The export sheet, while it is up. Nothing else in the window is
     /// done until it is put away.
     exporting: Option<ExportSheet>,
+    /// The brand a new document is to be made in, by its place among the
+    /// brands: chosen in the empty window, or on the sheet File ▸ New puts
+    /// up. Light to begin with, each time (the owner's wish, 3 December
+    /// 2026).
+    new_brand: usize,
+    /// Whether the sheet a new document is made from is up. Nothing else
+    /// in the window is done until it is put away.
+    new_sheet: bool,
     /// How many previews the sheet has asked for.
     previews: u64,
     /// The tab of the inspector that shows.
@@ -728,9 +759,9 @@ struct App {
     /// pastes from it. It is the program's own, and not the system's:
     /// nothing is shared with other programs.
     clipboard: Option<Arc<Clip>>,
-    /// The palettes colors are picked from, and which is in use: the
+    /// The brands colors are picked from, and which is in use: the
     /// same for every window, and kept from one run to the next.
-    palettes: palettes::Palettes,
+    brands: brands::Brands,
     /// How many times it has been pasted, which is how many steps aside
     /// the next pasting is put so as not to lie on the last. What was cut
     /// is first put back where it was; what was copied, one step aside.
@@ -748,10 +779,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let mut app = App::new(MenuStyle::here());
-    // The user's own palettes, which only the program as a person runs it
+    // The user's own brands, which only the program as a person runs it
     // reads or writes: `App::new` has none, so that no test does.
-    if let Some(folder) = palettes::user_folder() {
-        app.palettes = palettes::Palettes::at(folder);
+    if let Some(folder) = brands::user_folder() {
+        app.brands = brands::Brands::at(folder);
     }
     if let Some(path) = path {
         // A document named on the command line that cannot be opened is an

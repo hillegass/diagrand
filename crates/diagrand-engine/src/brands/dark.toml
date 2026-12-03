@@ -1,0 +1,87 @@
+# Dark, a brand that comes with Diagrand: black canvases; deep colors;
+# the same fonts as Light; rectangles filled in dark gray with thin white
+# borders and corners a little rounded; white lines two points wide;
+# white words; no shadows.
+# A style's settings are properties as `diagrand set` takes them
+# (`diagrand properties` lists them); a name with a dot in it is quoted.
+# What a style is `for` ("shapes", "lines" or "text") is the drawing tool
+# that begins in it. `background` is the color new canvases are given.
+
+name = "Dark"
+background = "#000000"
+
+[[color]]
+name = "White"
+hex = "#FFFFFF"
+
+[[color]]
+name = "Light gray"
+hex = "#CCCCCC"
+
+[[color]]
+name = "Gray"
+hex = "#666666"
+
+[[color]]
+name = "Dark gray"
+hex = "#333333"
+
+[[color]]
+name = "Black"
+hex = "#000000"
+
+[[color]]
+name = "Red"
+hex = "#9B2C2C"
+
+[[color]]
+name = "Orange"
+hex = "#A0521A"
+
+[[color]]
+name = "Yellow"
+hex = "#8C7A1C"
+
+[[color]]
+name = "Green"
+hex = "#2F6B3A"
+
+[[color]]
+name = "Blue"
+hex = "#245A8C"
+
+[[color]]
+name = "Purple"
+hex = "#5E3D82"
+
+[[font]]
+name = "Body"
+family = "Helvetica Neue"
+
+[[font]]
+name = "Headings"
+family = "Georgia"
+
+[[style]]
+name = "Shape"
+for = "shapes"
+shape = "Rectangle"
+fill = "solid"
+"fill.color" = "#333333"
+"stroke.corner" = 4
+"stroke.width" = 1
+"stroke.color" = "#FFFFFF"
+"text.color" = "#FFFFFF"
+shadow = false
+
+[[style]]
+name = "Line"
+for = "lines"
+"stroke.width" = 2
+"stroke.color" = "#FFFFFF"
+shadow = false
+
+[[style]]
+name = "Text"
+for = "text"
+"text.color" = "#FFFFFF"

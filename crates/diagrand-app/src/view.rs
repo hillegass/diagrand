@@ -16,8 +16,13 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         } else {
             status
         };
+        // The brand the new document is made in, Light to begin with.
+        let brand =
+            sized_box(flex_row((label("Brand"), brand_choice(win))).gap(Length::const_px(8.0)))
+                .fixed_width(Length::const_px(210.0));
         return Either::A(flex_col((
             label(news),
+            brand,
             button("New Empty Document", Command::New),
             button("New Example Document", Command::NewExample),
             button("Open…", Command::Open),
@@ -189,6 +194,7 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
     let question = win
         .asking()
         .then(|| question_sheet(win.id, &open.loaded.name));
+    let new_sheet = win.new_sheet.then(|| new_sheet(win));
     Either::B(xilem::view::zstack((
         flex_col((
             toolbar,
@@ -207,6 +213,7 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         context_menu(win, open),
         sheet,
         question,
+        new_sheet,
     )))
 }
 
@@ -249,12 +256,32 @@ fn styles_panel(win: &Win) -> Option<impl WidgetView<App> + use<>> {
         .border_color(xilem::Color::TRANSPARENT)
         .padding(Length::const_px(3.0))
     };
+    let brand: Vec<_> = panel
+        .brand
+        .iter()
+        .enumerate()
+        .map(|(at, (index, words))| {
+            row(
+                at + 1,
+                words.clone(),
+                false,
+                Command::TakeBrandStyle(*index),
+            )
+        })
+        .collect();
+    let after = panel.brand.len() + 1;
+    let brand = (!brand.is_empty()).then(|| (heading("Brand Styles"), brand, edge_across()));
     let choices: Vec<_> = panel
         .choices
         .iter()
         .enumerate()
         .map(|(at, (graphic, words))| {
-            row(at + 1, words.clone(), false, Command::TakeStyle(*graphic))
+            row(
+                at + after,
+                words.clone(),
+                false,
+                Command::TakeStyle(*graphic),
+            )
         })
         .collect();
     let none = panel
@@ -268,6 +295,7 @@ fn styles_panel(win: &Win) -> Option<impl WidgetView<App> + use<>> {
             heading("Current Style"),
             row(0, panel.current.clone(), true, Command::Styles),
             edge_across(),
+            brand,
             heading("Canvas Styles"),
             none,
             choices,
@@ -304,8 +332,8 @@ fn styles_panel(win: &Win) -> Option<impl WidgetView<App> + use<>> {
 }
 
 /// The panel a color is chosen in, beside the swatch it was opened from
-/// (the owner's design, 3 December 2026): the palette's squares and the
-/// document's own colors, the picker, the color's hex, which palette is
+/// (the owner's design, 3 December 2026): the brand's squares and the
+/// document's own colors, the picker, the color's hex, which brand is
 /// in use and a button to add the color to it, and Cancel and Done. What is chosen shows on the drawing at once;
 /// it is kept, in one step, by Done, Return, Tab or a press anywhere else,
 /// and put back by Cancel or Escape.
@@ -314,44 +342,44 @@ fn color_panel(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> {
     let id = win.id;
     let name = panel.name;
     let now = win.panel_color().unwrap_or([0, 0, 0, 255]);
-    let palette = &win.palette;
+    let brand = &win.brand;
     let [red, green, blue, alpha] = now;
     let hex = if alpha == 255 {
         format!("#{red:02X}{green:02X}{blue:02X}")
     } else {
         format!("#{red:02X}{green:02X}{blue:02X}{alpha:02X}")
     };
-    let used = used_besides(&open.colors, &palette.colors);
+    let used = used_besides(&open.colors, &brand.colors);
     let used = (!used.is_empty()).then(|| {
         (
             label("In this document").color(colors::DIM),
             squares(id, &used, |rgba| Command::ColorPanel(PanelDo::Square(rgba))),
         )
     });
-    // A color the palette lacks can be added to it. Taking colors out,
-    // loading, saving and restoring palettes wait for a window of their
+    // A color the brand lacks can be added to it. Taking colors out,
+    // loading, saving and restoring brands wait for a window of their
     // own (the owner's decision, 3 December 2026). The button is always
-    // there, and greyed for a color the palette has, so that the panel
+    // there, and greyed for a color the brand has, so that the panel
     // stays the same height whatever is chosen: one that grew or shrank
     // was moved to stay in the window, and jumped under the pointer.
-    let in_palette = palette.colors.contains(&[red, green, blue, 255]);
+    let in_brand = brand.colors.contains(&[red, green, blue, 255]);
     let add = row(
-        xilem::view::button(label("Add to palette"), move |app: &mut App| {
-            app.run(id, Command::Palette(PaletteDo::Keep(name)));
+        xilem::view::button(label("Add to brand"), move |app: &mut App| {
+            app.run(id, Command::Brand(BrandDo::Keep(name)));
         })
-        .disabled(in_palette),
+        .disabled(in_brand),
     );
-    let choices = palette
+    let choices = brand
         .names
         .iter()
         .enumerate()
-        .map(|(index, name)| (name.clone(), Command::Palette(PaletteDo::Choose(index))))
+        .map(|(index, name)| (name.clone(), Command::Brand(BrandDo::Choose(index))))
         .collect();
-    let palettes = named("Palette", pick(id, choices, Some(palette.current)));
+    let brands = named("Brand", pick(id, choices, Some(brand.current)));
     let whole = sized_box(
         flex_col((
             heading(color_title(name)),
-            squares(id, &palette.colors, |rgba| {
+            squares(id, &brand.colors, |rgba| {
                 Command::ColorPanel(PanelDo::Square(rgba))
             }),
             used,
@@ -360,7 +388,7 @@ fn color_panel(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> {
             }),
             named("Hex", typed_field(win, "color.hex", hex, 110.0)),
             edge_across(),
-            palettes,
+            brands,
             add,
             edge_across(),
             row((
@@ -438,6 +466,22 @@ fn context_menu(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> 
             ],
             turns,
             vec![Some(Command::Group), Some(Command::Ungroup)],
+            // The brand's styles that would give something to what is
+            // selected (the owner's design, 3 December 2026).
+            win.brand
+                .brand
+                .styles
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !win.brand_style_commands(*index).is_empty())
+                .map(|(index, _)| Some(Command::ApplyBrandStyle(index)))
+                .fold(Vec::new(), |mut rows, row| {
+                    if rows.is_empty() {
+                        rows.push(None);
+                    }
+                    rows.push(row);
+                    rows
+                }),
         ]
         .concat()
     };
@@ -561,6 +605,52 @@ pub(crate) fn question_sheet(id: WindowId, name: &str) -> impl WidgetView<App> +
         .gap(Length::const_px(12.0)),
     )
     .fixed_width(Length::const_px(QUESTION_WIDTH))
+    .padding(Length::const_px(16.0))
+    .background_color(colors::BAR)
+    .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+    .corner_radius(Length::const_px(10.0));
+    on_veil(whole)
+}
+
+/// The pop-up a new document's brand is chosen from.
+fn brand_choice(win: &Win) -> impl WidgetView<App> + use<> {
+    let choices = win
+        .brand
+        .names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.clone(), Command::NewDoc(NewDo::Brand(index))))
+        .collect();
+    sized_box(pick(win.id, choices, Some(win.new_brand)).label("new.brand"))
+        .fixed_width(Length::const_px(160.0))
+}
+
+/// The sheet File ▸ New puts up in a window with a document, over a veil
+/// as the others are: the brand the new document is to be made in, Light
+/// chosen to begin with (the owner's wish, 3 December 2026), and Cancel
+/// and Create, each saying its key.
+fn new_sheet(win: &Win) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    let doing = move |what: NewDo| move |app: &mut App| app.run(id, Command::NewDoc(what));
+    let create = xilem::view::button(
+        label("Create (Return)").color(colors::ON_STRONG),
+        doing(NewDo::Create),
+    )
+    .background_color(colors::ACCENT);
+    let whole = sized_box(
+        flex_col((
+            heading("New Document"),
+            named("Brand", brand_choice(win)),
+            flex_row((
+                xilem::view::FlexSpacer::Flex(1.0),
+                text_button("Cancel (Esc)", doing(NewDo::Cancel)),
+                create,
+            )),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(12.0)),
+    )
+    .fixed_width(Length::const_px(320.0))
     .padding(Length::const_px(16.0))
     .background_color(colors::BAR)
     .border(colors::CONTROL_EDGE, Length::const_px(1.0))

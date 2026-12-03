@@ -1,0 +1,87 @@
+# Light, a brand that comes with Diagrand and the one it begins with:
+# white canvases; pale colors; a font without serifs for words and one
+# with serifs for headings; rectangles with corners a little rounded;
+# borders and lines two points wide in dark gray; black words; no shadows.
+#
+# It is also an example of a brand file.
+# A style's settings are properties as `diagrand set` takes them
+# (`diagrand properties` lists them); a name with a dot in it is quoted.
+# What a style is `for` ("shapes", "lines" or "text") is the drawing tool
+# that begins in it. `background` is the color new canvases are given.
+
+name = "Light"
+background = "#FFFFFF"
+
+[[color]]
+name = "White"
+hex = "#FFFFFF"
+
+[[color]]
+name = "Light gray"
+hex = "#E6E6E6"
+
+[[color]]
+name = "Dark gray"
+hex = "#666666"
+
+[[color]]
+name = "Black"
+hex = "#000000"
+
+[[color]]
+name = "Beige"
+hex = "#F5F0E1"
+
+[[color]]
+name = "Pink"
+hex = "#F8CECC"
+
+[[color]]
+name = "Peach"
+hex = "#FFE6CC"
+
+[[color]]
+name = "Yellow"
+hex = "#FFF2CC"
+
+[[color]]
+name = "Green"
+hex = "#D5E8D4"
+
+[[color]]
+name = "Blue"
+hex = "#DAE8FC"
+
+[[color]]
+name = "Lavender"
+hex = "#E1D5E7"
+
+[[font]]
+name = "Body"
+family = "Helvetica Neue"
+
+[[font]]
+name = "Headings"
+family = "Georgia"
+
+[[style]]
+name = "Shape"
+for = "shapes"
+shape = "Rectangle"
+"stroke.corner" = 4
+"stroke.width" = 2
+"stroke.color" = "#666666"
+"text.color" = "#000000"
+shadow = false
+
+[[style]]
+name = "Line"
+for = "lines"
+"stroke.width" = 2
+"stroke.color" = "#666666"
+shadow = false
+
+[[style]]
+name = "Text"
+for = "text"
+"text.color" = "#000000"

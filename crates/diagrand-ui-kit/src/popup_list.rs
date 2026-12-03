@@ -21,6 +21,7 @@ where
 {
     PopupView {
         label: None,
+        none: None,
         choices,
         chosen,
         colors: MenuColors::LIGHT,
@@ -32,6 +33,7 @@ where
 #[must_use = "View values do nothing unless provided to Xilem."]
 pub struct PopupView<State, F> {
     label: Option<String>,
+    none: Option<String>,
     choices: Vec<Choice>,
     chosen: Option<usize>,
     colors: MenuColors,
@@ -44,6 +46,14 @@ impl<State, F> PopupView<State, F> {
     /// how a test finds it.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// What it says with no choice in force, in place of "Mixed": for a
+    /// list that does something rather than shows something. Given when
+    /// it is built, and not changed after.
+    pub fn none(mut self, none: impl Into<String>) -> Self {
+        self.none = Some(none.into());
         self
     }
 
@@ -65,9 +75,12 @@ where
     type ViewState = ();
 
     fn build(&self, ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
-        let button = PopupButton::new(self.choices.clone(), self.chosen)
+        let mut button = PopupButton::new(self.choices.clone(), self.chosen)
             .with_colors(self.colors)
             .with_label(self.label.clone());
+        if let Some(none) = &self.none {
+            button = button.with_none(none.clone());
+        }
         (ctx.with_action_widget(|ctx| ctx.create_pod(button)), ())
     }
 
