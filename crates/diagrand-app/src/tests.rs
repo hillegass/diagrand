@@ -4351,3 +4351,142 @@ fn a_copy_dragged_away_is_made_there_and_selected() {
     bench.run(Command::Undo);
     assert_eq!(count(&bench), before);
 }
+
+#[test]
+fn the_menu_of_the_second_button_does_what_the_menus_do() {
+    use xilem::masonry::core::TextEvent;
+    use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "context-menu");
+    let front = bench.app.front;
+    // The words of the window's labels, and a step that presses the one
+    // that says `words`.
+    let words = |bench: &mut Bench| {
+        let found = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = found.clone();
+        driven(
+            bench,
+            front,
+            vec![Box::new(move |harness| {
+                harness.inspect_widgets(|widget| {
+                    if let Some(label) = widget.downcast::<xilem::masonry::widgets::Label>() {
+                        into.lock().unwrap().push(label.inner().text().to_string());
+                    }
+                });
+            })],
+        );
+        found.lock().unwrap().clone()
+    };
+    let at = kurbo::Point::new(300.0, 200.0);
+    // On the circle #1, chosen.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    bench.front_mut().pressed(Report::Context(at));
+    painted(&mut bench, "context-menu");
+    let said = words(&mut bench);
+    for row in [
+        "Cut",
+        "Copy",
+        "Duplicate",
+        "Delete",
+        "Bring to Front",
+        "Group",
+        "Rotate Left 90°",
+        "Rotate Right 90°",
+    ] {
+        assert!(said.iter().any(|said| said == row), "{row} in {said:?}");
+    }
+    // Delete, chosen from it, deletes; and the menu is gone.
+    let count = |bench: &Bench| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .graphics()
+            .count()
+    };
+    let before = count(&bench);
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(|harness| {
+            let mut found = None;
+            harness.inspect_widgets(|widget| {
+                let label = widget.downcast::<xilem::masonry::widgets::Label>();
+                if label.is_some_and(|label| label.inner().text().as_ref() == "Delete") {
+                    found = Some(widget.ctx().bounding_box().center());
+                }
+            });
+            let at = found.expect("a row says Delete");
+            harness.mouse_move(at);
+            harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+            harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+        })],
+    );
+    bench.work();
+    assert!(count(&bench) < before, "nothing was deleted");
+    assert!(bench.front().context_menu.is_none());
+    bench.run(Command::Undo);
+
+    // Escape closes it; so does a press anywhere else.
+    bench.front_mut().pressed(Report::Context(at));
+    let escape = TextEvent::Keyboard(KeyboardEvent {
+        state: KeyState::Down,
+        key: Key::Named(NamedKey::Escape),
+        ..KeyboardEvent::default()
+    });
+    told(&mut bench, front, escape);
+    assert!(bench.front().context_menu.is_none());
+    bench.front_mut().pressed(Report::Context(at));
+    bench.run(Command::ContextMenu {
+        inside: Some(false),
+    });
+    assert!(bench.front().context_menu.is_none());
+
+    // Turned, each shape turns from where it is, kept from 0 to 360; one
+    // step to undo.
+    let turn = |bench: &Bench, id: i64| read_property(bench, id, "rotation");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    bench.run(Command::Set("rotation", Setting::To("45")));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 2])));
+    bench.run(Command::Turn(-90.0));
+    assert_eq!(
+        (turn(&bench, 1), turn(&bench, 2)),
+        ("315".to_owned(), "270".to_owned())
+    );
+    bench.run(Command::Undo);
+    assert_eq!(
+        (turn(&bench, 1), turn(&bench, 2)),
+        ("45".to_owned(), "0".to_owned())
+    );
+    // With only a line chosen, there is nothing to turn, and the menu
+    // does not offer it.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![5])));
+    bench.front_mut().pressed(Report::Context(at));
+    let said = words(&mut bench);
+    assert!(
+        !said.iter().any(|said| said.starts_with("Rotate")),
+        "{said:?}"
+    );
+    bench.run(Command::ContextMenu { inside: None });
+
+    // On nothing, it offers what is done to the canvas.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(Vec::new())));
+    bench.front_mut().pressed(Report::Context(at));
+    let said = words(&mut bench);
+    assert!(said.iter().any(|said| said == "Select All"), "{said:?}");
+    assert!(!said.iter().any(|said| said == "Delete"), "{said:?}");
+}

@@ -70,6 +70,8 @@ impl Win {
         let spacing = |command, label: &str| -> Entry<Command> {
             Entry::new(command, label).enabled(not_lines >= 3)
         };
+        // Turning is for shapes; a line has no turn of its own.
+        let turnable = not_lines >= 1;
         let arrange: Vec<Item<Command>> = vec![
             arranging(Command::Order(Depth::Front), "Bring to Front", 1)
                 .shortcut(Shortcut::primary('f').with_shift())
@@ -85,6 +87,15 @@ impl Win {
                 .into(),
             arranging(Command::Ungroup, "Ungroup", 1)
                 .shortcut(Shortcut::primary('u').with_shift())
+                .into(),
+            Item::Separator,
+            // (The owner's wish, 3 December 2026, for the menu of the
+            // second button, which takes its rows from these.)
+            Entry::new(Command::Turn(-90.0), "Rotate Left 90°")
+                .enabled(turnable)
+                .into(),
+            Entry::new(Command::Turn(90.0), "Rotate Right 90°")
+                .enabled(turnable)
                 .into(),
             Item::Separator,
             arranging(Command::Align(Along::Left), "Align Left Edges", 2).into(),
@@ -343,6 +354,14 @@ impl Win {
         let of_the_menus = bindings(menus)
             .into_iter()
             .filter(|binding| style == MenuStyle::InWindow || !binding.shortcut.primary);
+        // Escape closes the menu of the second button.
+        if self.context_menu.is_some() {
+            keys.push(Binding {
+                shortcut: Shortcut::plain(KeyName::Escape),
+                command: Command::ContextMenu { inside: None },
+                enabled: true,
+            });
+        }
         // Escape puts a sheet away: the export sheet, exporting nothing;
         // the question before a window closes, as Cancel.
         let sheet = if self.exporting.is_some() {

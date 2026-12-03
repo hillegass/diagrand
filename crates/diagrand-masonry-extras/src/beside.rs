@@ -25,6 +25,9 @@ pub struct Beside {
     child: WidgetPod<dyn Widget>,
     /// What the child is put beside, in this widget's coordinates.
     anchor: Rect,
+    /// Whether it goes to the right of it, where there is room, and not
+    /// the left.
+    right: bool,
 }
 
 impl Beside {
@@ -32,7 +35,20 @@ impl Beside {
         Self {
             child: child.erased().to_pod(),
             anchor,
+            right: false,
         }
+    }
+
+    /// Puts the child to the right of the rectangle where there is room,
+    /// as a menu at the pointer goes.
+    pub fn to_the_right(mut self) -> Self {
+        self.right = true;
+        self
+    }
+
+    pub fn set_right(this: &mut WidgetMut<'_, Self>, right: bool) {
+        this.widget.right = right;
+        this.ctx.request_layout();
     }
 
     pub fn child_mut<'t>(this: &'t mut WidgetMut<'_, Self>) -> WidgetMut<'t, dyn Widget> {
@@ -47,11 +63,16 @@ impl Beside {
     /// Where a child of a size goes in a room of a size.
     fn place(&self, child: Size, room: Size) -> Point {
         let left = self.anchor.x0 - GAP - child.width;
-        let x = if left >= GAP {
+        let right = self.anchor.x1 + GAP;
+        let fits_right = right + child.width <= room.width - GAP;
+        let x = if self.right && fits_right {
+            right
+        } else if left >= GAP {
             left
         } else {
-            // No room to the left: to the right, as far in as it fits.
-            (self.anchor.x1 + GAP).min(room.width - GAP - child.width)
+            // No room on the side it would go: the other, as far in as it
+            // fits.
+            right.min(room.width - GAP - child.width)
         };
         let y = self.anchor.y0.min(room.height - GAP - child.height);
         Point::new(x.max(GAP.min(room.width)), y.max(GAP.min(room.height)))
@@ -124,6 +145,7 @@ mod tests {
         let beside = |anchor: Rect| Beside {
             child: NewWidget::new(Label::new("")).erased().to_pod(),
             anchor,
+            right: false,
         };
         let room = Size::new(800.0, 600.0);
         let panel = Size::new(200.0, 300.0);
@@ -136,5 +158,13 @@ mod tests {
         // No room to the left: to the right.
         let at = beside(Rect::new(50.0, 100.0, 90.0, 120.0)).place(panel, room);
         assert_eq!(at, Point::new(98.0, 100.0));
+        // Asked for the right, it goes there; with no room there, left.
+        let pointer = |x: f64| {
+            let mut it = beside(Rect::new(x, 100.0, x, 100.0));
+            it.right = true;
+            it.place(panel, room)
+        };
+        assert_eq!(pointer(300.0), Point::new(308.0, 100.0));
+        assert_eq!(pointer(700.0), Point::new(492.0, 100.0));
     }
 }

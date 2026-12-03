@@ -660,6 +660,44 @@ impl Win {
         self.carry_or_try(changes, done);
     }
 
+    /// Turns each shape selected so many degrees clockwise from where it
+    /// is, as one step: each from its own turn, kept from 0 to 360.
+    pub(crate) fn turn(&mut self, by: f64) {
+        let (Some(open), Some(property)) = (&self.open, properties::find("rotation")) else {
+            return;
+        };
+        let canvas = open.canvas;
+        let on = &open.session.document().canvases[canvas];
+        // What is selected, by the turn it will have.
+        let mut by_turn: Vec<(f64, Vec<i64>)> = Vec::new();
+        for id in self.chosen() {
+            let Some(now) = on
+                .find(id)
+                .and_then(|graphic| property.read(graphic))
+                .and_then(|now| now.parse::<f64>().ok())
+            else {
+                continue;
+            };
+            let turned = (now + by).rem_euclid(360.0);
+            match by_turn.iter_mut().find(|(seen, _)| *seen == turned) {
+                Some((_, ids)) => ids.push(id),
+                None => by_turn.push((turned, vec![id])),
+            }
+        }
+        let changes: Vec<Change> = by_turn
+            .into_iter()
+            .map(|(turned, graphics)| Change::Set {
+                canvas,
+                graphics,
+                property: "rotation".to_owned(),
+                value: properties::Value::Number(turned),
+            })
+            .collect();
+        if !changes.is_empty() {
+            self.carry_or_try(changes, true);
+        }
+    }
+
     /// Carries out changes in one step, or with `done` false only shows
     /// the document as they would leave it.
     fn carry_or_try(&mut self, changes: Vec<Change>, done: bool) {

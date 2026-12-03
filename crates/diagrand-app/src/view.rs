@@ -204,6 +204,7 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         .gap(Length::const_px(0.0)),
         styles_panel(win),
         color_panel(win, open),
+        context_menu(win, open),
         sheet,
         question,
     )))
@@ -392,6 +393,125 @@ fn color_panel(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> {
         },
     ))
 }
+
+/// The menu of what can be done to what was pressed on with the second
+/// button, where it was pressed: each row a command of the window's menus,
+/// with its name, its key, and whether it can be done now, as the menus
+/// have them (3 December 2026).
+fn context_menu(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> {
+    let (at, _) = win.context_menu?;
+    let id = win.id;
+    let menus = win.menus();
+    let entry = |command: Command| {
+        menus
+            .iter()
+            .flat_map(|menu| menu.items.iter())
+            .find_map(|item| match item {
+                Item::Entry(entry) if entry.command == command => Some(entry.clone()),
+                _ => None,
+            })
+    };
+    // On something: what is done to what is selected; on nothing, what
+    // is done to the canvas.
+    // Turning, only where a shape is chosen (the owner's wish, 3 December
+    // 2026).
+    let turnable = entry(Command::Turn(90.0)).is_some_and(|entry| entry.enabled);
+    let commands: Vec<Option<Command>> = if open.selection.is_empty() {
+        vec![Some(Command::Paste), None, Some(Command::SelectAll)]
+    } else {
+        let turns = if turnable {
+            vec![Some(Command::Turn(-90.0)), Some(Command::Turn(90.0)), None]
+        } else {
+            Vec::new()
+        };
+        [
+            vec![
+                Some(Command::Cut),
+                Some(Command::Copy),
+                Some(Command::Paste),
+                Some(Command::Duplicate),
+                Some(Command::Delete),
+                None,
+                Some(Command::Order(Depth::Front)),
+                Some(Command::Order(Depth::Back)),
+                None,
+            ],
+            turns,
+            vec![Some(Command::Group), Some(Command::Ungroup)],
+        ]
+        .concat()
+    };
+    let rows: Vec<_> = commands
+        .into_iter()
+        .map(|command| {
+            let row = command.and_then(entry).map(|entry| {
+                let key = entry
+                    .shortcut
+                    .map(|key| key.label(Platform::here()))
+                    .unwrap_or_default();
+                let words = if entry.enabled {
+                    colors::TEXT
+                } else {
+                    colors::DIM
+                };
+                let command = entry.command;
+                xilem::view::button(
+                    flex_row((
+                        label(entry.label.clone()).color(words),
+                        xilem::view::FlexSpacer::Flex(1.0),
+                        label(key).color(colors::DIM),
+                    ))
+                    .gap(Length::const_px(16.0)),
+                    move |app: &mut App| {
+                        // The menu goes first: some commands are the
+                        // program's, and never reach the window.
+                        app.run(id, Command::ContextMenu { inside: None });
+                        app.run(id, command);
+                    },
+                )
+                .disabled(!entry.enabled)
+                .background_color(colors::BAR)
+                .border_color(xilem::Color::TRANSPARENT)
+                .padding(Length::const_px(3.0))
+            });
+            match row {
+                Some(row) => Either::A(row),
+                None => Either::B(edge_across()),
+            }
+        })
+        .collect();
+    let whole = sized_box(
+        flex_col(rows)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(Length::const_px(0.0)),
+    )
+    .fixed_width(Length::const_px(CONTEXT_WIDTH))
+    .padding(Length::const_px(4.0))
+    .background_color(colors::BAR)
+    .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+    .corner_radius(Length::const_px(6.0));
+    let whole = press_watch(whole, move |app: &mut App, _| {
+        app.run(id, Command::ContextMenu { inside: Some(true) });
+    });
+    // At the pointer, to its right where there is room, kept inside the
+    // window. The layer that places it covers the window: a press anywhere
+    // else closes it, and is heard by nothing under it.
+    let anchor = kurbo::Rect::from_origin_size(at, (0.0, 0.0));
+    Some(press_watch(
+        beside(whole, anchor).to_the_right(),
+        move |app: &mut App, _| {
+            app.run(
+                id,
+                Command::ContextMenu {
+                    inside: Some(false),
+                },
+            );
+        },
+    ))
+}
+
+/// How wide the menu of the second button is.
+const CONTEXT_WIDTH: f64 = 220.0;
 
 /// What a color property is called at the head of its panel.
 fn color_title(name: &str) -> &'static str {

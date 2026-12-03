@@ -31,6 +31,7 @@ impl Win {
             can_paste: false,
             keys: Keys::Commands,
             color_panel: None,
+            context_menu: None,
             palette: palettes::Palettes::standard().shown(),
             exporting: None,
             previews: 0,
@@ -423,6 +424,7 @@ impl Win {
             }
             // Words are being typed on the canvas, or no longer are. (If
             // the keys have gone on to a field meanwhile, they stay its.)
+            Report::Context(at) => self.context_menu = Some((at, false)),
             Report::Typing(true) => self.keys = Keys::Canvas,
             Report::Typing(false) => {
                 self.words = None;
@@ -619,6 +621,31 @@ impl Win {
         // While it asks whether to save, it waits for the answer.
         if self.asking() && !matches!(command, Command::Answer(_)) {
             return;
+        }
+        // Anything else done closes the menu of the second button, and a
+        // press anywhere but on it.
+        match command {
+            Command::ContextMenu { inside: Some(true) } => {
+                if let Some((_, pressed)) = &mut self.context_menu {
+                    *pressed = true;
+                }
+                return;
+            }
+            Command::ContextMenu {
+                inside: Some(false),
+            } => {
+                if let Some((_, pressed)) = &mut self.context_menu
+                    && !std::mem::take(pressed)
+                {
+                    self.context_menu = None;
+                }
+                return;
+            }
+            Command::ContextMenu { inside: None } => {
+                self.context_menu = None;
+                return;
+            }
+            _ => self.context_menu = None,
         }
         // Anything else done closes the panel a color is chosen in,
         // keeping the color.
@@ -844,6 +871,7 @@ impl Win {
             | Command::Align(_)
             | Command::Distribute(_)
             | Command::SameSize(_) => self.arrange(command),
+            Command::Turn(by) => self.turn(by),
             Command::Grid => {
                 self.grid = !self.grid;
                 // Every canvas is now drawn wrongly; each is drawn again
@@ -891,6 +919,8 @@ impl Win {
             | Command::DeleteCanvas
             | Command::Layer(..)
             | Command::MoveHere(_) => self.layers(command),
+            // Dealt with above.
+            Command::ContextMenu { .. } => {}
             Command::ColorPanel(what) => self.color_panel(what),
             Command::StepTyped(name, by) => {
                 if let Some(now) = self.typed_number(name) {

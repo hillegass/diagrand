@@ -221,6 +221,9 @@ enum Command {
     /// Make what is selected as wide (across) or as tall (down) as the
     /// largest of it.
     SameSize(Axis),
+    /// Turn each shape selected so many degrees clockwise about its
+    /// middle, from where it is: -90 to the left, 90 to the right.
+    Turn(f64),
     /// A number of a field that is not a property, by its name as
     /// `Win::set_as_typed` knows it (the canvas's size, its grid's
     /// spacing, the gaps of a layout), made so much more or less.
@@ -241,6 +244,11 @@ enum Command {
     Inspector,
     /// Do something with the panel a color is chosen in.
     ColorPanel(PanelDo),
+    /// A press on the menu of the second button (`inside`) or anywhere
+    /// else, which closes it; or close it.
+    ContextMenu {
+        inside: Option<bool>,
+    },
     /// Give a property of what is selected a value, by the name the
     /// engine's table of properties has for it.
     Set(&'static str, Setting),
@@ -609,6 +617,10 @@ struct Win {
     keys: Keys,
     /// The panel a color is being chosen in, if it is open.
     color_panel: Option<ColorPanel>,
+    /// The menu of what can be done to what was pressed on with the
+    /// second button, if it is open: where, in the window, and whether the
+    /// press being heard began on it.
+    context_menu: Option<(kurbo::Point, bool)>,
     /// The palettes, as the program has them now (`App::palettes`).
     palette: Arc<palettes::Shown>,
     /// The export sheet, while it is up. Nothing else in the window is

@@ -23,6 +23,7 @@ where
     BesideView {
         child,
         anchor,
+        right: false,
         phantom: PhantomData,
     }
 }
@@ -31,7 +32,17 @@ where
 pub struct BesideView<State, Action, V> {
     child: V,
     anchor: Rect,
+    right: bool,
     phantom: PhantomData<fn() -> (State, Action)>,
+}
+
+impl<State, Action, V> BesideView<State, Action, V> {
+    /// Puts it to the right of the anchor where there is room, as a menu
+    /// at the pointer goes.
+    pub fn to_the_right(mut self) -> Self {
+        self.right = true;
+        self
+    }
 }
 
 impl<State, Action, V> ViewMarker for BesideView<State, Action, V> {}
@@ -47,7 +58,11 @@ where
 
     fn build(&self, ctx: &mut ViewCtx, state: &mut State) -> (Self::Element, Self::ViewState) {
         let (child, child_state) = ctx.with_id(CONTENT, |ctx| self.child.build(ctx, state));
-        let pod = ctx.create_pod(Beside::new(child.new_widget, self.anchor));
+        let mut beside = Beside::new(child.new_widget, self.anchor);
+        if self.right {
+            beside = beside.to_the_right();
+        }
+        let pod = ctx.create_pod(beside);
         (pod, child_state)
     }
 
@@ -61,6 +76,9 @@ where
     ) {
         if prev.anchor != self.anchor {
             Beside::set_anchor(&mut element, self.anchor);
+        }
+        if prev.right != self.right {
+            Beside::set_right(&mut element, self.right);
         }
         ctx.with_id(CONTENT, |ctx| {
             self.child.rebuild(

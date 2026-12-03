@@ -119,6 +119,10 @@ pub enum Report {
         selection: std::ops::Range<usize>,
         typing: Option<Box<diagrand_text::attributed::CharacterAttributes>>,
     },
+    /// The second button was pressed, for a menu of what can be done to
+    /// what was pressed on, which has been chosen as a click chooses it:
+    /// where, in the window.
+    Context(Point),
 }
 
 /// Words being typed, in the editor that lies over the picture.
@@ -1058,6 +1062,37 @@ impl Widget for DiagramWidget {
             ctx.request_layout();
         }
         match event {
+            // The second button: what is under the pointer is chosen as a
+            // click chooses it (what is chosen already stays so), and a
+            // menu of what can be done to it is asked for. Nothing is
+            // dragged or drawn.
+            PointerEvent::Down(PointerButtonEvent {
+                state,
+                button: Some(PointerButton::Secondary),
+                ..
+            }) => {
+                put_away!(self, ctx);
+                ctx.request_focus();
+                let at = ctx.local_position(state.position);
+                if let Some(canvas) = self.canvas.clone() {
+                    let point = self.view().inverse() * at;
+                    let down = self.tool.down(&canvas, point, REACH / self.zoom, false, 1);
+                    self.tool.cancel();
+                    if let Down::Held {
+                        selected: Some(selected),
+                    } = down
+                    {
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
+                            Gesture::Select(selected),
+                        )));
+                    }
+                }
+                ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Context(
+                    ctx.to_window(at),
+                )));
+                ctx.request_paint_only();
+                ctx.set_handled();
+            }
             PointerEvent::Down(PointerButtonEvent { state, button, .. }) => {
                 // A press outside the editor ends the typing, and is then
                 // whatever it would have been.
@@ -1697,7 +1732,10 @@ mod tests {
             .into_iter()
             .filter_map(|report| match report {
                 Report::Done(gesture) => Some(gesture),
-                Report::Trying(_) | Report::Typing(_) | Report::Words { .. } => None,
+                Report::Trying(_)
+                | Report::Typing(_)
+                | Report::Words { .. }
+                | Report::Context(_) => None,
             })
             .collect()
     }
@@ -2400,6 +2438,32 @@ mod tests {
             text.len() == "Save record".len() + 1 && text.contains('x'),
             "{text:?}"
         );
+    }
+
+    #[test]
+    fn the_second_button_chooses_and_asks_for_a_menu() {
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        reports(&mut harness);
+        // On the circle #1, which is not chosen: it is, and a menu is
+        // asked for where the pointer is.
+        let at = view * START_AT;
+        harness.mouse_move(at);
+        harness.mouse_button_press(Some(PointerButton::Secondary));
+        let reported = reports(&mut harness);
+        let [
+            Report::Done(Gesture::Select(chosen)),
+            Report::Context(where_),
+        ] = &reported[..]
+        else {
+            panic!("{reported:?}");
+        };
+        assert_eq!(chosen, &[1]);
+        assert!(where_.distance(at) < 1.0, "{where_:?} against {at:?}");
+        // Moved and let go, it is not dragged.
+        harness.mouse_move(at + Vec2::new(60.0, 40.0));
+        harness.mouse_button_release(Some(PointerButton::Secondary));
+        assert_eq!(gestures(&mut harness), []);
     }
 
     #[test]

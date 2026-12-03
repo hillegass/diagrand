@@ -117,11 +117,20 @@ impl Shortcut {
             KeyName::ArrowRight => "→".to_owned(),
             KeyName::ArrowUp => "↑".to_owned(),
             KeyName::ArrowDown => "↓".to_owned(),
-            KeyName::Backspace => "⌫".to_owned(),
-            KeyName::Delete => "⌦".to_owned(),
-            KeyName::Escape => "⎋".to_owned(),
-            KeyName::Enter => "↩".to_owned(),
-            KeyName::Tab => "⇥".to_owned(),
+            // On a Mac, the symbols its keyboards and menus have. Elsewhere
+            // the words on the keys: the symbols are not the custom there,
+            // and many fonts lack them, which showed an empty box for
+            // Delete in a menu on Linux (3 December 2026).
+            KeyName::Backspace if platform == Platform::Mac => "⌫".to_owned(),
+            KeyName::Delete if platform == Platform::Mac => "⌦".to_owned(),
+            KeyName::Escape if platform == Platform::Mac => "⎋".to_owned(),
+            KeyName::Enter if platform == Platform::Mac => "↩".to_owned(),
+            KeyName::Tab if platform == Platform::Mac => "⇥".to_owned(),
+            KeyName::Backspace => "Backspace".to_owned(),
+            KeyName::Delete => "Del".to_owned(),
+            KeyName::Escape => "Esc".to_owned(),
+            KeyName::Enter => "Enter".to_owned(),
+            KeyName::Tab => "Tab".to_owned(),
         };
         let mut label = String::new();
         match platform {
@@ -403,5 +412,21 @@ mod tests {
         assert_eq!(bound.len(), 2);
         assert_eq!(bound[0].command, "open");
         assert!(bound[0].enabled && !bound[1].enabled);
+    }
+}
+
+#[cfg(test)]
+mod key_words {
+    use super::*;
+
+    #[test]
+    fn keys_with_no_letter_are_written_as_the_platform_writes_them() {
+        let delete = Shortcut::plain(KeyName::Backspace);
+        assert_eq!(delete.label(Platform::Mac), "⌫");
+        assert_eq!(delete.label(Platform::Other), "Backspace");
+        assert_eq!(
+            Shortcut::plain(KeyName::Escape).label(Platform::Other),
+            "Esc"
+        );
     }
 }
