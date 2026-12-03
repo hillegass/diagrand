@@ -2989,7 +2989,7 @@ fn the_sidebar_manages_layers_and_canvases() {
 
     // A layer is added in front and is the one in hand; named by the
     // field for it; and what is drawn next goes on it.
-    bench.run(Command::AddLayer);
+    bench.run(Command::AddLayer(0));
     assert_eq!(layers(&bench), ["Layer 3", "Notes", "Flow"]);
     assert_eq!(active(&bench), 0);
     bench.front_mut().field_focus("layer.name", true);
@@ -3036,8 +3036,15 @@ fn the_sidebar_manages_layers_and_canvases() {
     bench.work();
 
     // A canvas is added, like the one showing, and is the one shown;
-    // it is named by its field; something is drawn on it.
+    // it is named by its field; something is drawn on it. It is in the
+    // File menu.
     assert_eq!(bench.front().open.as_ref().unwrap().canvas, 0);
+    let menus = bench.front().menus();
+    let file = menus.iter().find(|menu| menu.title == "File").unwrap();
+    assert!(file.items.iter().any(|item| matches!(
+        item,
+        Item::Entry(entry) if entry.command == Command::AddCanvas && entry.enabled
+    )));
     bench.run(Command::AddCanvas);
     bench.work();
     let open = bench.front().open.as_ref().unwrap();
@@ -3052,6 +3059,29 @@ fn the_sidebar_manages_layers_and_canvases() {
     bench.front_mut().field_entered("canvas.name", "Appendix");
     let open = bench.front().open.as_ref().unwrap();
     assert_eq!(open.loaded.document.canvases[2].name, "Appendix");
+    // A layer added to a canvas that is not showing, by the + beside its
+    // name, goes on that canvas, which is shown then: only the canvas
+    // showing lists its layers.
+    let had = |bench: &Bench, canvas: usize| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[canvas]
+            .layers
+            .len()
+    };
+    let (first, here) = (had(&bench, 0), had(&bench, 2));
+    bench.run(Command::AddLayer(0));
+    bench.work();
+    assert_eq!((had(&bench, 0), had(&bench, 2)), (first + 1, here));
+    assert_eq!(bench.front().open.as_ref().unwrap().canvas, 0);
+    bench.run(Command::Undo);
+    bench.run(Command::Canvas(2));
+    bench.work();
     bench.front_mut().pressed(Report::Done(Gesture::AddShape {
         bounds: diagrand_model::Rect::new(10.0, 10.0, 50.0, 50.0),
     }));

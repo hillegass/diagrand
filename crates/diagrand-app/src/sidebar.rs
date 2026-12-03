@@ -126,13 +126,22 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
             };
             let command = Command::Canvas(index);
             group((
-                tree_row(
-                    Some(mark),
-                    canvas_title(index, &canvas.name),
-                    showing,
-                    showing,
-                    move |app: &mut App| app.run(id, command),
-                ),
+                // Its name, and a + beside it that gives it a new layer
+                // (the owner's wish, 3 December 2026).
+                flex_row((
+                    tree_row(
+                        Some(mark),
+                        canvas_title(index, &canvas.name),
+                        showing,
+                        showing,
+                        move |app: &mut App| app.run(id, command),
+                    )
+                    .flex(1.0),
+                    icon_button(&icons::ADD, "New Layer", false, move |app: &mut App| {
+                        app.run(id, Command::AddLayer(index))
+                    }),
+                ))
+                .gap(Length::const_px(3.0)),
                 showing.then(|| layers.take()).flatten().map(group),
             ))
         })
@@ -146,16 +155,6 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
         .unwrap_or_default();
     panel(
         (
-            row((
-                heading("Layers"),
-                xilem::view::FlexSpacer::Flex(1.0),
-                icon_button(&icons::ADD, "New Layer", false, move |app: &mut App| {
-                    app.run(id, Command::AddLayer)
-                }),
-                icon_button(&icons::CANVAS, "New Canvas", false, move |app: &mut App| {
-                    app.run(id, Command::AddCanvas)
-                }),
-            )),
             group(canvases),
             edge_across(),
             // The canvas showing: its name, and the means to be rid of it.

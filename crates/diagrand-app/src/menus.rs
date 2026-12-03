@@ -152,6 +152,12 @@ impl Win {
                         .enabled(has_document)
                         .into(),
                     Item::Separator,
+                    // (The owner's wish, 3 December 2026: the sidebar has
+                    // no button for it now.)
+                    Entry::new(Command::AddCanvas, "Add New Canvas")
+                        .enabled(has_document)
+                        .into(),
+                    Item::Separator,
                     Entry::new(Command::Export, "Export…")
                         .shortcut(Shortcut::primary('e'))
                         .enabled(has_document)

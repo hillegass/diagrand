@@ -856,7 +856,7 @@ impl Win {
                     self.change(&change);
                 }
             }
-            Command::AddLayer
+            Command::AddLayer(_)
             | Command::DeleteLayer
             | Command::AddCanvas
             | Command::DeleteCanvas

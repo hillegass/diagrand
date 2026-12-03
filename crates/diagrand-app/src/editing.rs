@@ -702,7 +702,10 @@ impl Win {
         let on = &open.loaded.document.canvases[canvas];
         let active = on.active_layer.min(on.layers.len().saturating_sub(1));
         let change = match command {
-            Command::AddLayer => Change::AddLayer { canvas, name: None },
+            Command::AddLayer(to) => Change::AddLayer {
+                canvas: to,
+                name: None,
+            },
             Command::DeleteLayer => Change::DeleteLayer {
                 canvas,
                 layer: active,
@@ -746,11 +749,18 @@ impl Win {
         let Some(report) = self.carry_out(&change) else {
             return;
         };
-        // A canvas that has just been made is the one to look at.
+        // A canvas that has just been made is the one to look at, and so
+        // is one just given a layer: only the canvas showing lists its
+        // layers.
         if command == Command::AddCanvas
             && let Some(made) = report.changes.first()
         {
             self.turn_to(made.canvas);
+        }
+        if let Command::AddLayer(to) = command
+            && to != canvas
+        {
+            self.turn_to(to);
         }
     }
 
