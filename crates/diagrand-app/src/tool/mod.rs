@@ -73,13 +73,20 @@ pub enum Gesture {
         head: EndPlace,
     },
     /// The words of a shape or a label were typed over: what they are now.
-    /// With none, it has no text.
-    SetText { graphic: i64, text: String },
+    /// With none, it has no text. `grown` is the shape's bounds if it grew
+    /// to hold them.
+    SetText {
+        graphic: i64,
+        text: String,
+        grown: Option<Rect>,
+    },
     /// The words of a shape or a label were typed over, styles and all:
-    /// what they are now.
+    /// what they are now, and as for `SetText` the shape's bounds if it
+    /// grew to hold them.
     SetRich {
         graphic: i64,
         text: diagrand_text::attributed::AttributedText,
+        grown: Option<Rect>,
     },
     /// Words were typed on a line with the text tool, to be a new label of
     /// it, a share of the way along it from its tail: the words with their

@@ -263,17 +263,35 @@ impl Win {
                 via,
                 head,
             },
-            Gesture::SetText { graphic, text } => Change::Set {
-                canvas,
-                graphics: vec![graphic],
-                property: "text".to_owned(),
-                value: diagrand_engine::properties::Value::Text(text),
-            },
-            Gesture::SetRich { graphic, text } => Change::SetRichText {
-                canvas,
+            Gesture::SetText {
                 graphic,
                 text,
-            },
+                grown,
+            } => grow(
+                canvas,
+                graphic,
+                grown,
+                Change::Set {
+                    canvas,
+                    graphics: vec![graphic],
+                    property: "text".to_owned(),
+                    value: diagrand_engine::properties::Value::Text(text),
+                },
+            ),
+            Gesture::SetRich {
+                graphic,
+                text,
+                grown,
+            } => grow(
+                canvas,
+                graphic,
+                grown,
+                Change::SetRichText {
+                    canvas,
+                    graphic,
+                    text,
+                },
+            ),
             Gesture::AddText { at, text, size } => Change::AddRichText {
                 canvas,
                 at,
@@ -1218,5 +1236,21 @@ impl Win {
             status.push_str(news);
         }
         status
+    }
+}
+
+/// The change that gives a shape its words, and with them, if it grew to
+/// hold them, its new bounds: both one step.
+fn grow(canvas: usize, graphic: i64, grown: Option<diagrand_model::Rect>, words: Change) -> Change {
+    match grown {
+        Some(bounds) => Change::Together(vec![
+            words,
+            Change::SetBounds {
+                canvas,
+                graphic,
+                bounds,
+            },
+        ]),
+        None => words,
     }
 }

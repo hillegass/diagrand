@@ -32,7 +32,7 @@ issues, so that what a drag does and what `diagrand move` does are one thing.
 
 Not built: everything else in this file. In particular:
 
-- More of typing: text in several styles becomes text in one when it is typed over (as `set text` makes it); a shape does not grow as words are typed into it, and a turned shape is typed in upright; the editor breaks lines as the toolkit does, which is near to how they are drawn and not the same; magnifying ends the typing; a line is not given a label by typing on it; Undo and Redo wait until the typing is done, and Save writes the document without words still being typed. Smart guides (snapping to other shapes). Drilling into groups, rotating, choosing the magnet an end is attached at, the pen and the other tools, a tool kept in hand for several uses, a different pointer for each tool.
+- More of typing: a turned shape is typed in upright, and does not grow to hold its words; magnifying ends the typing; Undo and Redo wait until the typing is done, and Save writes the document without words still being typed. (Text of several styles kept through typing, a label typed onto a line, and a shape that grows to hold its words were done on 2 and 3 December 2026.) Smart guides (snapping to other shapes). Drilling into groups, rotating, choosing the magnet an end is attached at, the pen and the other tools, a different pointer for each tool.
 - The display list cached per object: the whole canvas is drawn again for each step of a drag, which is quick for a small document and will not be for a large one.
 - A question when the system ends the program some other way than by its Quit: from the Dock, or at logging out. The toolkit does not pass that on.
 

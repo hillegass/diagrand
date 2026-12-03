@@ -187,6 +187,10 @@ pub enum Command {
         made: Box<Command>,
         like: Arc<diagrand_model::Graphic>,
     },
+    /// Several commands carried out in turn as one: all of them or none,
+    /// one undo step, and what each did in one report. The window gives a
+    /// shape its typed words and the height they need so.
+    Together(Vec<Command>),
     /// Draws a line through points, attached to nothing, with no
     /// arrowheads.
     AddLine {
@@ -1008,6 +1012,11 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
             let (set, followed) = properties::set_rich(on, *canvas, *graphic, text)?;
             record(&mut report, *canvas, set, followed);
+        }
+        Command::Together(commands) => {
+            for command in commands {
+                report.changes.extend(run(document, command)?.changes);
+            }
         }
         Command::Like { made, like } => {
             report = run(document, made)?;

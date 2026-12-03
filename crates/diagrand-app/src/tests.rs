@@ -1076,9 +1076,11 @@ fn words_typed_over_keep_their_styles_and_the_format_menu_sets_them() {
     let mut text = rich(&bench);
     let at = text.text.find("record").unwrap();
     text.replace(at..at + 6, "file", None);
-    bench
-        .front_mut()
-        .pressed(Report::Done(Gesture::SetRich { graphic: 1, text }));
+    bench.front_mut().pressed(Report::Done(Gesture::SetRich {
+        graphic: 1,
+        text,
+        grown: None,
+    }));
     bench.work();
     let now = rich(&bench);
     assert!(now.text.starts_with("Save the file"), "{:?}", now.text);
@@ -2151,6 +2153,7 @@ fn words_typed_on_the_canvas_become_the_shapes_text() {
     let set = |text: &str| Gesture::SetText {
         graphic: 1,
         text: text.to_owned(),
+        grown: None,
     };
 
     // Typing begins: no key runs a command by itself, since every key
@@ -3092,6 +3095,7 @@ fn what_is_only_being_tried_is_never_saved() {
         .pressed(Report::Trying(Some(Gesture::SetText {
             graphic: 1,
             text: String::new(),
+            grown: None,
         })));
     let open = bench.front().open.as_ref().unwrap();
     assert!(open.tried.is_some());
@@ -4248,4 +4252,50 @@ fn an_empty_window_offers_the_example_document() {
     assert_eq!(open.loaded.document.canvases[0].name, "Shapes and styles");
     assert!(!open.edited());
     assert_eq!(bench.app.windows.len(), 1);
+}
+
+#[test]
+fn words_and_the_height_they_need_are_one_step_to_undo() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "grows");
+    let was = where_is(&bench, 3);
+    let words = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        let graphic = open.loaded.document.canvases[0].find(3).unwrap();
+        properties::find("text").unwrap().read(graphic).unwrap()
+    };
+    let before = words(&bench);
+    let taller = diagrand_model::Rect {
+        height: was.height + 40.0,
+        ..was
+    };
+    // While the words are typed the window shows it taller, without its
+    // words, and nothing is changed yet.
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(Gesture::SetText {
+            graphic: 3,
+            text: String::new(),
+            grown: Some(taller),
+        })));
+    bench.work();
+    let shown = bench.front().open.as_ref().unwrap().shown().canvases[0]
+        .find(3)
+        .unwrap()
+        .bounds()
+        .unwrap();
+    assert_eq!(shown, taller);
+    assert_eq!(where_is(&bench, 3), was);
+    painted(&mut bench, "window-growing");
+    bench.front_mut().pressed(Report::Done(Gesture::SetRich {
+        graphic: 3,
+        text: diagrand_text::attributed::AttributedText::plain("Save\nthe\nrecord\nnow"),
+        grown: Some(taller),
+    }));
+    bench.work();
+    assert_eq!(where_is(&bench, 3), taller);
+    assert!(words(&bench).contains("now"));
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 3), was);
+    assert_eq!(words(&bench), before);
 }

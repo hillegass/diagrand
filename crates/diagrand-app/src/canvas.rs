@@ -142,9 +142,50 @@ struct Typing {
     zoom: f64,
     /// How big the words are as the editor last set them, in points.
     measured: Option<(f64, f64)>,
+    /// How the shape grows if the words need more room than it has, if it
+    /// is one that does; and its bounds now, if it has grown.
+    grows: Option<Grows>,
+    grown: Option<diagrand_model::Rect>,
     /// Whether the keys have gone elsewhere, to the inspector say, and not
     /// yet come back.
     away: bool,
+}
+
+/// How a shape grows taller to hold the words typed into it (the owner's
+/// rule, 3 December 2026): never smaller than it was drawn, from its top
+/// edge, its room for words keeping its share of its height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Grows {
+    /// Its bounds as they were when the typing began.
+    bounds: diagrand_model::Rect,
+    /// The room its outline gives words then, padding and all.
+    area: diagrand_model::Rect,
+    /// The padding kept clear above and below the words.
+    padding: f64,
+}
+
+impl Grows {
+    /// The bounds the shape needs for words of a height, and the room the
+    /// words then have: `None` if it has room enough as it was.
+    fn for_words(&self, height: f64) -> Option<(diagrand_model::Rect, diagrand_model::Rect)> {
+        let share = self.area.height / self.bounds.height;
+        let needed = (height + 2.0 * self.padding) / share;
+        if needed <= self.bounds.height + 0.5 {
+            return None;
+        }
+        let needed = needed.ceil();
+        let scale = needed / self.bounds.height;
+        let bounds = diagrand_model::Rect {
+            height: needed,
+            ..self.bounds
+        };
+        let area = diagrand_model::Rect {
+            y: self.bounds.y + (self.area.y - self.bounds.y) * scale,
+            height: self.area.height * scale,
+            ..self.area
+        };
+        Some((bounds, area))
+    }
 }
 
 /// What words being typed belong to.
@@ -668,6 +709,7 @@ impl DiagramWidget {
         } else {
             set_of(graphic)
         };
+        let mut grows = None;
         let (room, wraps, down) = match (target, graphic) {
             // New words are set where they will stand: inside the room a
             // box keeps clear round its words, the box's corner where the
@@ -714,6 +756,19 @@ impl DiagramWidget {
                     Some("bottom") => 1.0,
                     _ => 0.5,
                 };
+                // A shape grows to hold more words than it has room for;
+                // not a label, which is placed by its line, nor words that
+                // stand alone, which fit themselves, nor a turned shape.
+                grows = (shape.label_of.is_none()
+                    && shape.text_fit != diagrand_model::TextFit::ResizeBoth
+                    && graphic.rotation == 0.0
+                    && shape.bounds.height > 0.0
+                    && area.height > 0.0)
+                    .then_some(Grows {
+                        bounds: shape.bounds,
+                        area,
+                        padding: upright,
+                    });
                 (room, shape.wraps, down)
             }
             (Written::Over(_), None) => return,
@@ -795,6 +850,8 @@ impl DiagramWidget {
             down,
             zoom: self.zoom,
             measured: None,
+            grows,
+            grown: None,
             away: false,
         });
         let (zoom, caret) = (self.zoom, set.color);
@@ -812,6 +869,7 @@ impl DiagramWidget {
                 Gesture::SetText {
                     graphic,
                     text: String::new(),
+                    grown: None,
                 },
             ))));
         }
@@ -828,6 +886,7 @@ impl DiagramWidget {
                 Some(Report::Done(Gesture::SetRich {
                     graphic,
                     text: typing.text,
+                    grown: typing.grown,
                 }))
             }
             // Nothing was changed: the picture shows the words again.
@@ -924,6 +983,31 @@ impl Widget for DiagramWidget {
                 if let Some(typing) = &mut self.typing {
                     typing.text = text.clone();
                     typing.measured = Some(*measured);
+                    // A shape too small for its words grows to hold them,
+                    // as they are typed: the room for them with it, and
+                    // the picture shows it taller.
+                    if let (Some(grows), Written::Over(graphic)) = (typing.grows, typing.target) {
+                        let now = grows.for_words(measured.1);
+                        let grown = now.map(|(bounds, _)| bounds);
+                        if grown != typing.grown {
+                            typing.grown = grown;
+                            let area = now.map_or(grows.area, |(_, area)| area);
+                            let side = typing.room.x - area.x;
+                            typing.room = diagrand_model::Rect::new(
+                                area.x + side,
+                                area.y + grows.padding,
+                                typing.room.width,
+                                (area.height - 2.0 * grows.padding).max(0.0),
+                            );
+                            ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Trying(
+                                Some(Gesture::SetText {
+                                    graphic,
+                                    text: String::new(),
+                                    grown,
+                                }),
+                            )));
+                        }
+                    }
                 }
                 // Changed from the inspector or a menu, the words have the
                 // keys back, to go on typing.
@@ -2046,6 +2130,7 @@ mod tests {
         let set = |graphic: i64, text: &str| Gesture::SetText {
             graphic,
             text: text.to_owned(),
+            grown: None,
         };
         // The circle #1 says "Start". Double-clicked, it is selected, the
         // window is told that words are being typed, and the picture is
@@ -2086,7 +2171,7 @@ mod tests {
         assert!(
             matches!(
                 &reported[..],
-                [Report::Done(Gesture::SetRich { graphic: 1, text }), Report::Typing(false)]
+                [Report::Done(Gesture::SetRich { graphic: 1, text, grown: None }), Report::Typing(false)]
                     if text.text == "Go"
             ),
             "{reported:?}"
@@ -2116,7 +2201,7 @@ mod tests {
             matches!(
                 &reported[..],
                 [
-                    Report::Done(Gesture::SetRich { graphic: 1, text }),
+                    Report::Done(Gesture::SetRich { graphic: 1, text, grown: None }),
                     Report::Typing(false),
                     Report::Done(Gesture::Select(chosen)),
                 ] if text.text == "Begin" && chosen == &[2]
@@ -2312,6 +2397,87 @@ mod tests {
             text.len() == "Save record".len() + 1 && text.contains('x'),
             "{text:?}"
         );
+    }
+
+    #[test]
+    fn a_shape_grows_from_its_top_to_hold_the_words_typed_into_it() {
+        use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent, NamedKey};
+
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_mode(&mut widget, Mode::Text);
+        });
+        reports(&mut harness);
+        let key = |named: NamedKey| {
+            TextEvent::Keyboard(KeyboardEvent {
+                state: KeyState::Down,
+                key: Key::Named(named),
+                ..KeyboardEvent::default()
+            })
+        };
+        // #3 says "Save record", in 160 by 60 at (60,330): room for a line
+        // or two. Four lines more need more.
+        harness.mouse_move(view * Point::new(140.0, 360.0));
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        assert!(typing(&mut harness));
+        reports(&mut harness);
+        for line in ["one", "two", "three", "four"] {
+            harness.process_text_event(key(NamedKey::Enter));
+            harness.keyboard_type_chars(line);
+        }
+        // As it is typed it is shown taller, its top where it was.
+        let tried = reports(&mut harness);
+        let taller = tried.iter().rev().find_map(|report| match report {
+            Report::Trying(Some(Gesture::SetText {
+                graphic: 3,
+                grown: Some(bounds),
+                ..
+            })) => Some(*bounds),
+            _ => None,
+        });
+        let taller = taller.unwrap_or_else(|| panic!("not shown growing: {tried:?}"));
+        assert_eq!((taller.x, taller.y, taller.width), (60.0, 330.0, 160.0));
+        assert!(taller.height > 60.0, "{taller:?}");
+        if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+            harness
+                .render()
+                .save(std::path::Path::new(&directory).join("canvas-growing.png"))
+                .unwrap();
+        }
+        // Done, the words and the new height go together.
+        harness.process_text_event(key(NamedKey::Escape));
+        let reported = reports(&mut harness);
+        let [
+            Report::Done(Gesture::SetRich {
+                graphic: 3,
+                text,
+                grown: Some(bounds),
+            }),
+            Report::Typing(false),
+        ] = &reported[..]
+        else {
+            panic!("{reported:?}");
+        };
+        assert!(text.text.ends_with("four"));
+        assert_eq!(*bounds, taller);
+
+        // A word or two more, which it has room for, and it is the size it
+        // was drawn.
+        harness.mouse_move(view * Point::new(140.0, 360.0));
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        reports(&mut harness);
+        harness.keyboard_type_chars("!");
+        harness.process_text_event(key(NamedKey::Escape));
+        assert!(matches!(
+            &reports(&mut harness)[..],
+            [
+                Report::Done(Gesture::SetRich { grown: None, .. }),
+                Report::Typing(false)
+            ]
+        ));
     }
 
     #[test]
