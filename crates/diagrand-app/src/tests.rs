@@ -2848,6 +2848,47 @@ fn magnets_are_set_on_the_properties_tab() {
 }
 
 #[test]
+fn a_label_is_turned_from_the_label_part() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "label-turn");
+    let front = bench.app.front;
+    // The label "yes", #9, on the line going down.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![9])));
+    open_only(&mut bench, &["Label"]);
+    let look = |bench: &mut Bench| {
+        let found = Arc::new(std::sync::Mutex::new((None, false)));
+        let into = found.clone();
+        driven(
+            bench,
+            front,
+            vec![Box::new(move |harness| {
+                let chosen = pop_up(harness, "label.turn").0;
+                let mut field = false;
+                harness.inspect_widgets(|widget| {
+                    if let Some(watch) = widget.downcast::<diagrand_ui_kit::FocusWatch>() {
+                        field |= watch.inner().label() == Some("label.angle");
+                    }
+                });
+                *into.lock().unwrap() = (chosen, field);
+            })],
+        );
+        *found.lock().unwrap()
+    };
+    // Horizontal, the first, and no angle to give.
+    assert_eq!(look(&mut bench), (Some(0), false));
+    bench.run(Command::Set("label.turn", Setting::To("angle-to-line")));
+    assert_eq!(look(&mut bench), (Some(5), true), "the angle shows");
+    bench.front_mut().set_label_angle(30.0, true);
+    assert_eq!(read_property(&bench, 9, "label.angle"), "30");
+    bench.work();
+    painted(&mut bench, "label-turned");
+    bench.run(Command::Undo);
+    assert_eq!(read_property(&bench, 9, "label.angle"), "0");
+}
+
+#[test]
 fn a_brand_is_made_from_the_document_in_a_window() {
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "make-brand");

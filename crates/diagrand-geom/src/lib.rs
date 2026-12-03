@@ -19,6 +19,6 @@ mod shapes;
 
 pub use arrows::{Arrowhead, arrowhead, arrowhead_names};
 pub use frame::{Frame, magnet_point};
-pub use lines::{RoutedLine, logical_path, magnet_place, route};
+pub use lines::{RoutedLine, label_turn, logical_path, magnet_place, route};
 pub use path::{round_corners, rounded_rect};
 pub use shapes::{Outline, builtin_names, is_known_shape, outline};

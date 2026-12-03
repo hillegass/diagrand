@@ -478,8 +478,18 @@ pub struct LabelAttachment {
     /// 0 horizontal, 1 vertical, 2 parallel to the line, 3 perpendicular,
     /// 4 a custom angle.
     pub orientation: i64,
+    /// Diagrand's own: with a custom angle, that angle is kept from the
+    /// line's direction and not from the page, in degrees, so that the
+    /// label turns as its line does (the owner's design, 3 December 2026).
+    /// OmniGraffle knows no such thing: the label's own `Rotation` is
+    /// written as the angle it has now, which is what it draws. Kept in the
+    /// key [`RELATIVE_ANGLE_KEY`] beside OmniGraffle's.
+    pub relative: Option<f64>,
     source: Source,
 }
+
+/// The key, among a label's `Line` keys, that keeps its angle from its line.
+pub const RELATIVE_ANGLE_KEY: &str = "DiagrandAngleToLine";
 
 impl LabelAttachment {
     /// A horizontal label at the middle of a line.
@@ -489,6 +499,7 @@ impl LabelAttachment {
             position: 0.5,
             offset: 0.0,
             orientation: 0,
+            relative: None,
             source: Source::New,
         }
     }
@@ -499,6 +510,7 @@ impl LabelAttachment {
         fields.real_unless("Position", self.position, 0.0);
         fields.real_unless("Offset", self.offset, 0.0);
         fields.integer("RotationType", self.orientation);
+        fields.optional_real(RELATIVE_ANGLE_KEY, self.relative);
         fields.finish()
     }
 
@@ -519,6 +531,7 @@ impl Node for LabelAttachment {
             position: raw::number(dict, "Position").unwrap_or(0.0),
             offset: raw::number(dict, "Offset").unwrap_or(0.0),
             orientation: raw::integer(dict, "RotationType").unwrap_or(0),
+            relative: raw::number(dict, RELATIVE_ANGLE_KEY).filter(|angle| angle.is_finite()),
             source: Source::read(dict, |_, _| false),
         }
     }

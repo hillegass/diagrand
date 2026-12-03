@@ -583,3 +583,58 @@ fn a_shape_whose_words_are_all_taken_away_keeps_their_style() {
         Some("HelveticaNeue-Bold")
     );
 }
+
+#[test]
+fn a_label_is_turned_as_its_orientation_says() {
+    let mut session = session();
+    // #9 is the label of #6, which runs straight down from the diamond
+    // (140,260) to #3 (140,330): its direction is a quarter turn.
+    let turn = |session: &Session| graphic(session, 9).rotation;
+    assert_eq!(
+        read(&session, 9, "label.turn").as_deref(),
+        Some("horizontal")
+    );
+    assert_eq!(read(&session, 9, "label.angle"), None, "only at an angle");
+    set(&mut session, &[9], "label.turn", "along");
+    assert_eq!(turn(&session), 90.0);
+    set(&mut session, &[9], "label.turn", "across");
+    assert_eq!(
+        turn(&session),
+        0.0,
+        "across a line going down, the right way up"
+    );
+    set(&mut session, &[9], "label.turn", "vertical");
+    assert_eq!(turn(&session), 270.0, "reading upward");
+    // An angle of its own, which the line moving does not change.
+    set(&mut session, &[9], "label.turn", "angle");
+    set(&mut session, &[9], "label.angle", "30");
+    assert_eq!(turn(&session), 30.0);
+    set(&mut session, &[3], "x", "300");
+    assert_eq!(turn(&session), 30.0);
+    // An angle to the line, which it keeps as the line turns.
+    set(&mut session, &[9], "label.turn", "angle-to-line");
+    set(&mut session, &[9], "label.angle", "45");
+    assert_eq!(read(&session, 9, "label.angle").as_deref(), Some("45"));
+    let canvas = &session.document().canvases[0];
+    let line = graphic(&session, 6);
+    let direction = diagrand_geom::route(line, canvas)
+        .unwrap()
+        .label_direction(0.5)
+        .unwrap();
+    let expected = ((direction + 45.0).rem_euclid(360.0) * 100.0).round() / 100.0;
+    assert_eq!(turn(&session), expected);
+    set(&mut session, &[3], "x", "60");
+    assert_eq!(turn(&session), 135.0, "the line down again, 45 from it");
+    // Written for OmniGraffle as a custom angle, the one it has now, with
+    // Diagrand's own key beside it.
+    let root = session.document().to_plist();
+    let text = format!("{root:?}");
+    assert!(text.contains("DiagrandAngleToLine"), "kept");
+    let label = graphic(&session, 9)
+        .as_shape()
+        .unwrap()
+        .label_of
+        .clone()
+        .unwrap();
+    assert_eq!((label.orientation, label.relative), (4, Some(45.0)));
+}

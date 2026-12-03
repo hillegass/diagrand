@@ -1382,12 +1382,24 @@ pub(crate) fn settle(canvas: &mut Canvas, changed: &BTreeSet<i64>) -> Vec<Effect
 /// not there already.
 pub(crate) fn place_label(canvas: &mut Canvas, id: i64) -> Option<Effect> {
     let label = canvas.find(id)?.as_shape()?.label_of.clone()?;
-    let center = canvas
-        .find(label.line)
-        .and_then(|line| route(line, canvas))
+    let routed = canvas.find(label.line).and_then(|line| route(line, canvas));
+    let center = routed
+        .as_ref()
         .and_then(|routed| routed.label_center(label.position, label.offset))?;
     if !(center.x.is_finite() && center.y.is_finite()) {
         return None;
+    }
+    // Turned as its orientation says, where the line now runs: what the
+    // file says of its turn is what is drawn, and a label kept at an angle
+    // to its line has that angle again (written as OmniGraffle's custom
+    // angle, which it draws as it is).
+    let direction = routed
+        .as_ref()
+        .and_then(|routed| routed.label_direction(label.position));
+    let own = canvas.find(id).map_or(0.0, |graphic| graphic.rotation);
+    let turn = diagrand_geom::label_turn(&label, own, direction);
+    if turn != own {
+        canvas.modify(id, |graphic| graphic.rotation = turn);
     }
     let old = canvas.find(id).and_then(Graphic::bounds)?;
     let new = Rect::new(

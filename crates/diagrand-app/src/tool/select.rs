@@ -598,8 +598,31 @@ pub(super) fn overlay(
                 overlay.lines.push(routed.path);
             }
         } else if label_line(graphic).is_some() {
-            // A label, where it is drawn.
-            overlay.boxes.extend(label_place(graphic, canvas));
+            // A label, where it is drawn, and turned as it is drawn.
+            if let Some(place) = label_place(graphic, canvas) {
+                let label = graphic.as_shape().and_then(|shape| shape.label_of.as_ref());
+                let turn = label.map_or(graphic.rotation, |label| {
+                    let direction = canvas
+                        .find(label.line)
+                        .and_then(|line| route(line, canvas))
+                        .and_then(|routed| routed.label_direction(label.position));
+                    diagrand_geom::label_turn(label, graphic.rotation, direction)
+                });
+                if turn == 0.0 {
+                    overlay.boxes.push(place);
+                } else {
+                    let frame = Frame {
+                        bounds: place,
+                        rotation: turn,
+                        flipped_horizontally: false,
+                        flipped_vertically: false,
+                    };
+                    let corners = kurbo::Rect::new(place.x, place.y, place.max_x(), place.max_y());
+                    overlay
+                        .outlines
+                        .push(frame.to_canvas() * kurbo::Shape::to_path(&corners, 0.1));
+                }
+            }
         } else {
             outlines(graphic, canvas, &mut overlay.outlines);
         }

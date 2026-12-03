@@ -169,6 +169,55 @@ impl RoutedLine {
         let (point, direction) = path::point_and_direction(&run, place);
         Some(point + Vec2::new(direction.y, -direction.x) * offset)
     }
+
+    /// Which way the line runs where a label a share of the way along it
+    /// sits, as a turn in degrees clockwise from across to the right, as a
+    /// graphic's `Rotation` is measured. `None` if none of the line shows.
+    pub fn label_direction(&self, position: f64) -> Option<f64> {
+        let run = path::segments(&self.between);
+        let along = path::length(&run) * position.clamp(0.0, 1.0);
+        let place = path::at_distance(&run, along, false)?;
+        let (_, direction) = path::point_and_direction(&run, place);
+        Some(direction.y.atan2(direction.x).to_degrees())
+    }
+}
+
+/// The turn a label is drawn at, in degrees clockwise, as its orientation
+/// says (`RotationType`): none for horizontal; a quarter turn back for
+/// vertical, so that it reads upward (OmniGraffle's own is not confirmed);
+/// along its line or across it where it sits, the right way up; and with a
+/// custom angle, its own turn, or Diagrand's angle from the line where it
+/// keeps one. `own` is the label's own `Rotation`, `direction` its line's
+/// where it sits (`RoutedLine::label_direction`), if known.
+pub fn label_turn(
+    label: &diagrand_model::LabelAttachment,
+    own: f64,
+    direction: Option<f64>,
+) -> f64 {
+    // A turn that would put the words upside down is turned half round.
+    let upright = |turn: f64| {
+        let turn = (turn + 180.0).rem_euclid(360.0) - 180.0;
+        if turn > 90.0 {
+            turn - 180.0
+        } else if turn <= -90.0 {
+            turn + 180.0
+        } else {
+            turn
+        }
+    };
+    let turn = match (label.orientation, direction, label.relative) {
+        (0, ..) => 0.0,
+        (1, ..) => -90.0,
+        (2, Some(along), _) => upright(along),
+        (3, Some(along), _) => upright(along + 90.0),
+        (4, Some(along), Some(relative)) => along + relative,
+        _ => own,
+    };
+    let turn = turn.rem_euclid(360.0);
+    // Tidied to a hundredth of a degree, so that a file says 45 and not
+    // 44.99999999999999.
+    let turn = (turn * 100.0).round() / 100.0;
+    if turn >= 360.0 { 0.0 } else { turn }
 }
 
 /// An arrowhead on a particular line.

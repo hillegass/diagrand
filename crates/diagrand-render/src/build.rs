@@ -387,6 +387,22 @@ impl Builder<'_> {
         ))
     }
 
+    /// The turn a label is drawn at, from its orientation and where its
+    /// line runs; `None` for what is not a label.
+    fn label_rotation(&self, graphic: &Graphic, shape: &Shape) -> Option<f64> {
+        let label = shape.label_of.as_ref()?;
+        let direction = self
+            .canvas
+            .find(label.line)
+            .and_then(|line| route(line, self.canvas))
+            .and_then(|routed| routed.label_direction(label.position));
+        Some(diagrand_geom::label_turn(
+            label,
+            graphic.rotation,
+            direction,
+        ))
+    }
+
     fn shape(&mut self, graphic: &Graphic, shape: &Shape, silhouette: bool) {
         let moved;
         let shape = match self.label_bounds(shape) {
@@ -399,9 +415,13 @@ impl Builder<'_> {
             }
             None => shape,
         };
+        // A label is turned as its orientation says: along its line, say.
+        let rotation = self
+            .label_rotation(graphic, shape)
+            .unwrap_or(graphic.rotation);
         let frame = Frame {
             bounds: shape.bounds,
-            rotation: graphic.rotation,
+            rotation,
             flipped_horizontally: graphic.flipped_horizontally,
             flipped_vertically: graphic.flipped_vertically,
         };

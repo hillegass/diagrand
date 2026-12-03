@@ -714,6 +714,14 @@ fn hex(rgba: [f64; 4]) -> String {
 }
 
 const FILLS: &[&str] = &["none", "solid", "linear", "radial"];
+const LABEL_TURNS: &[&str] = &[
+    "horizontal",
+    "vertical",
+    "along",
+    "across",
+    "angle",
+    "angle-to-line",
+];
 const STROKES: &[&str] = &["none", "single", "inner", "outer"];
 const CAPS: &[&str] = &["butt", "round", "square"];
 const JOINS: &[&str] = &["miter", "round", "bevel"];
@@ -1328,6 +1336,85 @@ pub static PROPERTIES: &[Property] = &[
         |graphic, value| {
             if let Some(label) = shape_mut(graphic).and_then(|shape| shape.label_of.as_mut()) {
                 label.offset = as_number(value);
+            }
+            true
+        },
+    ),
+    field(
+        "label.turn",
+        Kind::Choice(LABEL_TURNS),
+        "labels of lines",
+        "How a label is turned: horizontal, vertical, along its line, across it, at an angle \
+         of its own (label.angle), or at an angle to its line that it keeps as the line turns \
+         (angle-to-line, with label.angle).",
+        |graphic| {
+            let label = shape(graphic)?.label_of.as_ref()?;
+            Some(
+                match (label.orientation, label.relative) {
+                    (0, _) => "horizontal",
+                    (1, _) => "vertical",
+                    (2, _) => "along",
+                    (3, _) => "across",
+                    (_, Some(_)) => "angle-to-line",
+                    _ => "angle",
+                }
+                .to_owned(),
+            )
+        },
+        |graphic, value| {
+            let Value::Choice(choice) = value else {
+                return false;
+            };
+            if let Some(label) = shape_mut(graphic).and_then(|shape| shape.label_of.as_mut()) {
+                let (orientation, relative) = match choice.as_str() {
+                    "horizontal" => (0, None),
+                    "vertical" => (1, None),
+                    "along" => (2, None),
+                    "across" => (3, None),
+                    // At the angle it has now, so that nothing jumps.
+                    "angle" => (4, None),
+                    // Along its line to begin with, ready to be turned from it.
+                    _ => (4, Some(label.relative.unwrap_or(0.0))),
+                };
+                label.orientation = orientation;
+                label.relative = relative;
+            }
+            true
+        },
+    ),
+    field(
+        "label.angle",
+        Kind::Number {
+            least: -180.0,
+            most: 180.0,
+        },
+        "labels of lines at an angle",
+        "The angle of a label turned at an angle (label.turn=angle), in degrees clockwise from \
+         horizontal; or kept at an angle to its line (angle-to-line), from the line's direction.",
+        |graphic| {
+            let label = shape(graphic)?.label_of.as_ref()?;
+            if label.orientation != 4 {
+                return None;
+            }
+            let angle = label
+                .relative
+                .unwrap_or((graphic.rotation + 180.0).rem_euclid(360.0) - 180.0);
+            Some(number(angle))
+        },
+        |graphic, value| {
+            let angle = as_number(value);
+            let relative = shape(graphic)
+                .and_then(|shape| shape.label_of.as_ref())
+                .is_some_and(|label| label.relative.is_some());
+            if relative {
+                if let Some(label) = shape_mut(graphic).and_then(|shape| shape.label_of.as_mut()) {
+                    label.relative = Some(angle);
+                }
+            } else {
+                if let Some(label) = shape_mut(graphic).and_then(|shape| shape.label_of.as_mut()) {
+                    label.orientation = 4;
+                }
+                graphic.rotation = angle.rem_euclid(360.0);
             }
             true
         },

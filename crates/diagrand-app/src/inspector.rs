@@ -318,13 +318,35 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     });
     // Where a label sits on its line: how far along it, and how far to
     // one side (the owner's request, 3 December 2026).
+    // And how it is turned (the owner's design, 3 December 2026): one of
+    // OmniGraffle's orientations, or an angle to the line that it keeps;
+    // the two angles have a field and a slider for the angle.
     let label_place = has("label.offset").then(|| {
+        let angled = matches!(
+            read("label.turn").as_deref(),
+            Some("angle" | "angle-to-line")
+        );
         folding(
             win,
             "Label",
             (
                 number("Offset", "label.offset", 1.0),
                 number("Along", "label.position", 0.05),
+                // The whole of the row: its longest choice is long, and
+                // each says what it is.
+                row(sized_box(one_of(
+                    "label.turn",
+                    &[
+                        ("Horizontal", "horizontal"),
+                        ("Vertical", "vertical"),
+                        ("Along the Line", "along"),
+                        ("Across the Line", "across"),
+                        ("At an Angle", "angle"),
+                        ("At an Angle to the Line", "angle-to-line"),
+                    ],
+                ))
+                .fixed_width(Length::const_px(ROOM))),
+                angled.then(|| named("Angle", label_angle_row(win, canvas))),
             ),
         )
     });
@@ -826,6 +848,31 @@ fn turn_row(win: &Win, canvas: &diagrand_model::Canvas) -> impl WidgetView<App> 
         sized_box(slider(share, move |app: &mut App, share, done| {
             if let Some(win) = app.win(id) {
                 win.set_turn(share * 360.0 - 180.0, done);
+            }
+        }))
+        .fixed_width(Length::const_px(TURN_SLIDER)),
+    ))
+}
+
+/// A label's angle, at an angle or at an angle to its line: a field that
+/// says it from -180 to 180 and a slider over the same, tried as it is
+/// dragged and given when let go, as Turn is.
+fn label_angle_row(win: &Win, canvas: &diagrand_model::Canvas) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    let now = match win.reading("label.angle", canvas) {
+        Some(properties::Reading::One(angle)) => angle.parse::<f64>().ok(),
+        _ => None,
+    };
+    let shown = now.map_or_else(String::new, |angle| {
+        format!("{}", (angle * 100.0).round() / 100.0)
+    });
+    let placeholder = if now.is_none() { "Mixed" } else { "" };
+    let share = now.map(|angle| (angle.clamp(-180.0, 180.0) + 180.0) / 360.0);
+    row((
+        typed_field_saying(win, "label.angle", shown, TURN_FIELD, placeholder),
+        sized_box(slider(share, move |app: &mut App, share, done| {
+            if let Some(win) = app.win(id) {
+                win.set_label_angle(share * 360.0 - 180.0, done);
             }
         }))
         .fixed_width(Length::const_px(TURN_SLIDER)),

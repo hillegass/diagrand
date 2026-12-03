@@ -755,6 +755,16 @@ impl Win {
         }
     }
 
+    /// Gives the labels selected an angle, from the slider: tried as it is
+    /// dragged, and one step when let go.
+    pub(crate) fn set_label_angle(&mut self, degrees: f64, done: bool) {
+        let value = properties::Value::Number(degrees.round().clamp(-180.0, 180.0));
+        let changes = self.changes_to_set("label.angle", value);
+        if !changes.is_empty() {
+            self.carry_or_try(changes, done);
+        }
+    }
+
     /// Carries out changes in one step, or with `done` false only shows
     /// the document as they would leave it.
     fn carry_or_try(&mut self, changes: Vec<Change>, done: bool) {
