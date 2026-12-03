@@ -218,6 +218,10 @@ enum Command {
     /// Make what is selected as wide (across) or as tall (down) as the
     /// largest of it.
     SameSize(Axis),
+    /// A number of a field that is not a property, by its name as
+    /// `Win::set_as_typed` knows it (the canvas's size, its grid's
+    /// spacing, the gaps of a layout), made so much more or less.
+    StepTyped(&'static str, f64),
     /// Add a layer to a canvas, by its place in the document, which is
     /// then the one showing; or a canvas to the document; or take away
     /// the layer in hand, or the canvas showing.

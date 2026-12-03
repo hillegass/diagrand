@@ -23,7 +23,10 @@ impl Win {
             message: None,
             grid: true,
             rulers: true,
-            sidebar: true,
+            // Closed to begin with: canvases and layers would puzzle
+            // someone new to the program (the owner's wish, 3 December
+            // 2026). View ▸ Sidebar opens it.
+            sidebar: false,
             inspector: true,
             can_paste: false,
             keys: Keys::Commands,
@@ -863,6 +866,12 @@ impl Win {
             | Command::Layer(..)
             | Command::MoveHere(_) => self.layers(command),
             Command::ColorPanel(what) => self.color_panel(what),
+            Command::StepTyped(name, by) => {
+                if let Some(now) = self.typed_number(name) {
+                    let stepped = (now + by).max(0.0);
+                    self.set_as_typed(name, &format!("{stepped}"));
+                }
+            }
             Command::Set(name, setting) => self.set(name, setting),
             Command::Canvas(canvas) => self.turn_to(canvas),
             Command::PreviousCanvas => {

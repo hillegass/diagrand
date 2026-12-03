@@ -35,6 +35,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             read(name).unwrap_or_default(),
             if mixed { "Mixed" } else { "" },
             step,
+            |name, by| Command::Set(name, Setting::Step(by)),
         )
     };
     // A color: a swatch, which opens the panel a color is chosen in
@@ -344,13 +345,28 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             diagrand_model::CanvasSizing::Infinite,
         );
         let whole = |value: f64| format!("{}", (value * 100.0).round() / 100.0);
+        // A number of the canvas's, or of a layout's, with a stepper, as
+        // every number of the inspector has (the owner's design,
+        // 3 December 2026).
+        let stepped = |name: &'static str, now: String, step: f64| {
+            stepped_field(win, name, now, "", step, Command::StepTyped)
+        };
+        let number = |name: &'static str, now: String, step: f64| {
+            row(sized_box(stepped(name, now, step)).fixed_width(Length::const_px(NUMBER)))
+        };
+        // Its size as a row of a table, as Geometry's is.
         let size = canvas.size.filter(|_| canvas.sizing == fixed).map(|size| {
-            row((
-                label("W"),
-                typed_field(win, "canvas.width", whole(size.width), 60.0),
-                label("H"),
-                typed_field(win, "canvas.height", whole(size.height), 60.0),
+            let letter = |text: &'static str| {
+                sized_box(label(text).text_alignment(xilem::TextAlign::End))
+                    .fixed_width(Length::const_px(LETTER))
+            };
+            flex_row((
+                letter("W"),
+                stepped("canvas.width", whole(size.width), 10.0).flex(1.0),
+                letter("H"),
+                stepped("canvas.height", whole(size.height), 10.0).flex(1.0),
             ))
+            .gap(Length::const_px(4.0))
         });
         let canvas_size = folding(
             win,
@@ -380,12 +396,11 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             (
                 named(
                     "Spacing",
-                    row(typed_field(
-                        win,
+                    number(
                         "grid.spacing",
                         grid.spacing.map(whole).unwrap_or_default(),
-                        72.0,
-                    )),
+                        1.0,
+                    ),
                 ),
                 named(
                     "Snap",
@@ -430,17 +445,9 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                 named("Direction", way),
                 named(
                     "Ranks",
-                    row(typed_field(
-                        win,
-                        "layout.rank",
-                        whole(win.layout.rank_gap),
-                        72.0,
-                    )),
+                    number("layout.rank", whole(win.layout.rank_gap), 10.0),
                 ),
-                named(
-                    "Between",
-                    row(typed_field(win, "layout.gap", whole(win.layout.gap), 72.0)),
-                ),
+                named("Between", number("layout.gap", whole(win.layout.gap), 10.0)),
                 row(command_button(id, "Lay Out Now", Command::LayOut)),
             ),
         );

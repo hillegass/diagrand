@@ -391,19 +391,23 @@ pub(crate) fn typed_field_saying(
 /// A field for a number, as wide as the room it is given, with a stepper
 /// beside it that makes the number `step` more or less (the owner's
 /// design, 3 December 2026).
+/// What a step of it runs is `to` of the name and the step: a property
+/// of what is selected is stepped by `Command::Set`, anything else the
+/// window keeps by `Command::StepTyped`.
 pub(crate) fn stepped_field(
     win: &Win,
     name: &'static str,
     now: String,
     placeholder: &'static str,
     step: f64,
+    to: fn(&'static str, f64) -> Command,
 ) -> impl WidgetView<App> + use<> {
     let id = win.id;
     flex_row((
         field_of(win, name, now, placeholder).flex(1.0),
         stepper(move |app: &mut App, up: bool| {
             let by = if up { step } else { -step };
-            app.run(id, Command::Set(name, Setting::Step(by)));
+            app.run(id, to(name, by));
         }),
     ))
     .gap(Length::const_px(2.0))

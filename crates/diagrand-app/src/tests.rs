@@ -1963,6 +1963,10 @@ fn the_whole_window_is_laid_out() {
     assert!(empty.colors(0..200, 13) > 2, "no menu titles");
 
     bench.open("features/flow.graffle");
+    // The list of canvases and layers begins closed (the owner's wish,
+    // 3 December 2026); here it is opened.
+    assert!(!bench.front().sidebar);
+    bench.run(Command::Sidebar);
     // With a shape and a line selected the inspector has every part.
     bench
         .front_mut()
@@ -3371,7 +3375,8 @@ fn a_window_is_the_size_that_suits_its_document() {
         MenuStyle::InWindow => diagrand_ui_kit::BAR_HEIGHT,
         MenuStyle::System => 0.0,
     };
-    let across = width - SIDEBAR_WIDTH - INSPECTOR_WIDTH - canvas::RULER;
+    // (The sidebar begins closed.)
+    let across = width - INSPECTOR_WIDTH - canvas::RULER;
     let down = height - TOOLBAR_HEIGHT - canvas::RULER - bar;
     assert!(
         (across / down - 800.0 / 600.0).abs() < 0.02,
@@ -3390,7 +3395,7 @@ fn a_window_is_the_size_that_suits_its_document() {
     assert_ne!(with_bar, without);
     bench.run(Command::Inspector);
     let (width, height) = bench.front().fitting_size(false).unwrap();
-    let across = width - SIDEBAR_WIDTH - canvas::RULER;
+    let across = width - canvas::RULER;
     let down = height - TOOLBAR_HEIGHT - canvas::RULER;
     assert!((across / down - 800.0 / 600.0).abs() < 0.02);
 
@@ -3677,6 +3682,23 @@ fn the_canvas_tab_sizes_the_canvas_sets_its_grid_and_lays_it_out() {
     assert_eq!(canvas(&bench).sizing, CanvasSizing::Flexible);
     bench.run(Command::Undo);
     assert_eq!(canvas(&bench).sizing, CanvasSizing::Fixed);
+
+    // Each number has a stepper: a step of the canvas's is one to undo,
+    // and a layout's gaps are the window's.
+    let width = |bench: &Bench| canvas(bench).size.map(|size| size.width);
+    let was = width(&bench).unwrap();
+    bench.run(Command::StepTyped("canvas.width", 10.0));
+    assert_eq!(width(&bench), Some(was + 10.0));
+    bench.run(Command::StepTyped("canvas.width", -10.0));
+    bench.run(Command::StepTyped("canvas.width", -10.0));
+    assert_eq!(width(&bench), Some(was - 10.0));
+    bench.run(Command::Undo);
+    assert_eq!(width(&bench), Some(was));
+    bench.run(Command::Undo);
+    let gap = bench.front().layout.gap;
+    bench.run(Command::StepTyped("layout.gap", 10.0));
+    assert_eq!(bench.front().layout.gap, gap + 10.0);
+    bench.run(Command::StepTyped("layout.gap", -10.0));
 
     // Its grid.
     let snapped = canvas(&bench).grid.snaps;
@@ -4115,4 +4137,54 @@ fn a_color_is_tried_in_its_panel_and_kept_in_one_step_when_it_closes() {
     }
     bench.run(Command::Undo);
     assert_eq!(colors(&bench), before);
+}
+
+#[test]
+fn while_a_sheet_is_up_the_menus_are_greyed_and_escape_puts_it_away() {
+    use xilem::masonry::core::TextEvent;
+    use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
+    let escape = || {
+        TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Escape),
+            ..KeyboardEvent::default()
+        })
+    };
+    let all_greyed = |bench: &Bench| {
+        bench
+            .front()
+            .menus()
+            .iter()
+            .flat_map(|menu| menu.items.iter())
+            .all(|item| !matches!(item, Item::Entry(entry) if entry.enabled))
+    };
+    let mut bench = Bench::new();
+    let copy = bench.open_copy("features/flow.graffle", "sheet-escape");
+    let front = bench.app.front;
+    assert!(!all_greyed(&bench));
+
+    // The export sheet.
+    bench.run(Command::Export);
+    assert!(bench.front().exporting.is_some());
+    assert!(all_greyed(&bench));
+    told(&mut bench, front, escape());
+    assert!(bench.front().exporting.is_none());
+    assert!(!all_greyed(&bench));
+
+    // The question before a window with changes closes: Escape is Cancel,
+    // and the window stays.
+    let moved = Change::Move {
+        canvas: 0,
+        graphics: vec![3],
+        by: Vec2::new(40.0, 0.0),
+    };
+    assert!(bench.front_mut().change(&moved));
+    bench.work();
+    bench.app.close(front);
+    assert!(bench.front().asking());
+    assert!(all_greyed(&bench));
+    told(&mut bench, front, escape());
+    assert!(!bench.front().asking());
+    assert_eq!(bench.app.windows.len(), 1);
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
 }

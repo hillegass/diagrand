@@ -312,6 +312,21 @@ impl Win {
         }
     }
 
+    /// The number a field that is not a property shows: the canvas's
+    /// size, its grid's spacing, the gaps of a layout.
+    pub(crate) fn typed_number(&self, name: &str) -> Option<f64> {
+        let open = self.open.as_ref()?;
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        match name {
+            "canvas.width" => canvas.size.map(|size| size.width),
+            "canvas.height" => canvas.size.map(|size| size.height),
+            "grid.spacing" => Some(canvas.grid.spacing.unwrap_or(0.0)),
+            "layout.rank" => Some(self.layout.rank_gap),
+            "layout.gap" => Some(self.layout.gap),
+            _ => None,
+        }
+    }
+
     /// Gives a property of what is selected a value: of as much of it as
     /// the property belongs to, so that with shapes and lines selected a
     /// color for filling goes to the shapes. It is one step to undo.

@@ -332,11 +332,13 @@ impl App {
         for index in 0..self.windows.len() {
             let from = &mut self.windows[index];
             let arrivals = std::mem::take(&mut from.arrivals);
-            let (grid, rulers, sidebar) = (from.grid, from.rulers, from.sidebar);
+            // A new window takes the grid and the rulers of the one it was
+            // opened from; its sidebar begins closed, as every window's does.
+            let (grid, rulers) = (from.grid, from.rulers);
             for loaded in arrivals {
                 let mut win = Win::new(self.opened);
                 self.opened += 1;
-                (win.grid, win.rulers, win.sidebar) = (grid, rulers, sidebar);
+                (win.grid, win.rulers) = (grid, rulers);
                 win.can_paste = self.clipboard.is_some();
                 win.show(loaded);
                 // A new window comes up in front.

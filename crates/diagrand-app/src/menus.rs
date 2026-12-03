@@ -316,6 +316,16 @@ impl Win {
                 }
             }
         }
+        // While a sheet is up (the export sheet, or the question before a
+        // window closes) nothing else in the window is done, and the
+        // menus say so: every entry is greyed.
+        if self.exporting.is_some() || self.asking() {
+            for entry in menus.iter_mut().flat_map(|menu| &mut menu.items) {
+                if let Item::Entry(entry) = entry {
+                    entry.enabled = false;
+                }
+            }
+        }
         menus
     }
 
@@ -333,6 +343,22 @@ impl Win {
         let of_the_menus = bindings(menus)
             .into_iter()
             .filter(|binding| style == MenuStyle::InWindow || !binding.shortcut.primary);
+        // Escape puts a sheet away: the export sheet, exporting nothing;
+        // the question before a window closes, as Cancel.
+        let sheet = if self.exporting.is_some() {
+            Some(Command::Exporting(ExportDo::Cancel))
+        } else if self.asking() {
+            Some(Command::Answer(Answer::Cancel))
+        } else {
+            None
+        };
+        if let Some(command) = sheet {
+            keys.push(Binding {
+                shortcut: Shortcut::plain(KeyName::Escape),
+                command,
+                enabled: true,
+            });
+        }
         // While a color is chosen in its panel, Escape puts the color back
         // and closes it, and Return and Tab keep the color and close it.
         if self.color_panel.is_some() {
