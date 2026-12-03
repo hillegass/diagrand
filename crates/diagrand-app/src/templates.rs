@@ -180,8 +180,15 @@ impl Templates {
             _ => String::new(),
         }];
         let read = |graphic: &Graphic, name: &str| properties::find(name)?.read(graphic);
+        // The text tool's styles are told apart by their font: its family
+        // is always said, first (the owner's wish, 3 December 2026).
+        if tool == Mode::Text
+            && let Some(font) = read(graphic, "font")
+        {
+            words.push(crate::choices::family_of(&font));
+        }
         for &name in DRAWN {
-            if !shows(graphic, name) {
+            if !shows(graphic, name) || (tool == Mode::Text && name == "font") {
                 continue;
             }
             let (Some(value), was) = (read(graphic, name), read(plain, name)) else {

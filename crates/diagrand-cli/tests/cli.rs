@@ -4312,3 +4312,46 @@ fn a_package_is_saved_as_a_package_with_each_image_once() {
         .collect();
     assert_eq!(beside, ["images.graffle"]);
 }
+
+#[test]
+fn canvases_are_sized_shapes_made_alike_labels_added_and_paragraphs_aligned() {
+    let directory = scratch("newer");
+    let file = directory.join("newer.graffle");
+    let path = file.to_str().unwrap();
+    listing(&["new", path, "--force"]);
+    let script = directory.join("script.txt");
+    fs::write(
+        &script,
+        "canvas size 1 1000 760\n\
+         canvas grid 1 10 snap show\n\
+         add shape --name a --at 40,40 --width 80 --height 40 --text \"First\\nSecond\"\n\
+         add shape --name b --at 40,140 --width 160 --height 60\n\
+         connect @a @b\n\
+         same-size @a @b --width --height\n\
+         add label --on 'line:from(@a)' --text yes --along 0.25 --name yes label.offset=12\n\
+         style @a --words Second align=right\n",
+    )
+    .unwrap();
+    listing(&["apply", path, script.to_str().unwrap()]);
+    let info = listing(&["info", path]);
+    assert!(info.contains("1000×760"), "{info}");
+    // As wide and as tall as the larger, each middle where it was.
+    let a = listing(&["show", path, "@a"]);
+    assert!(a.contains("(0,30) 160×60"), "{a}");
+    let label = listing(&["show", path, "@yes"]);
+    for part in ["label on", "label.position  0.25", "label.offset    12"] {
+        assert!(label.contains(part), "{part}\n{label}");
+    }
+    let raw = listing(&["raw", path, "--json"]);
+    assert!(
+        raw.contains("\\\\qr"),
+        "the second paragraph is set at the right"
+    );
+    // What cannot be done is said.
+    let wrong = run(&["same-size", path, "@a"]);
+    assert!(wrong.status != 0 && wrong.errors.contains("--width|--height"));
+    let wrong = run(&["canvas", path, "grid", "1", "ten"]);
+    assert!(wrong.status != 0 && wrong.errors.contains("snap, no-snap"));
+    let wrong = run(&["style", path, "@a", "align=middle"]);
+    assert!(wrong.status != 0 && wrong.errors.contains("left, center, right or justify"));
+}

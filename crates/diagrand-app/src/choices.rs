@@ -167,6 +167,16 @@ fn installed_family(name: &str) -> Option<&'static (String, &'static str)> {
         .find(|(family, postscript)| family_key(family) == key || family_key(postscript) == key)
 }
 
+/// The family a font is of, as a person would call it: the installed
+/// family, or for a font this machine lacks, its name written as words
+/// ("HelveticaNeue-Bold" as "Helvetica Neue").
+pub(crate) fn family_of(name: &str) -> String {
+    match installed_family(name) {
+        Some((family, _)) => family.clone(),
+        None => spaced(name.split('-').next().unwrap_or(name)),
+    }
+}
+
 /// The fonts the words on a canvas are set in, and that its shapes with no
 /// words yet will set theirs in: each by its name as a document gives it.
 pub(crate) fn used_on(canvas: &diagrand_model::Canvas) -> Vec<String> {

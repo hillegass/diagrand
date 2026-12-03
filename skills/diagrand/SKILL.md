@@ -52,6 +52,8 @@ diagrand add flow.graffle shape --text "Show an error" --right-of @check --gap 8
 diagrand connect flow.graffle @start @check
 diagrand connect flow.graffle @check @save --label yes
 diagrand connect flow.graffle @check @fail --label no
+diagrand add flow.graffle label --on 'line:from(@start)' --text "begin" --along 0.4 label.offset=10
+diagrand same-size flow.graffle @check @save --width
 diagrand describe flow.graffle
 diagrand check flow.graffle
 diagrand show flow.graffle @check
@@ -67,7 +69,7 @@ Things to notice:
 - A shape given no `--width` and `--height` is 120 by 60, or the size of the object it is beside, **and grows to hold its text**. Give both to fix the size.
 - `connect FROM TO` draws a line that stays attached when either end moves. The arrowhead is at TO.
 - `name=value` words set properties as the object is made.
-- `diagrand style FILE OBJECT --words "go on" bold color=#C00000` styles some of an object's words, wherever its text has them (all of them without `--words`), and keeps every other style: `bold`, `italic`, `underline`, `no-bold` and so on, `font=NAME`, `size=POINTS`, `color=#RRGGBB`. `set font=` or `set font.size=` changes all the words at once and keeps the rest of their styles too; only `set text=` makes the words one style.
+- `diagrand style FILE OBJECT --words "go on" bold color=#C00000` styles some of an object's words, wherever its text has them (all of them without `--words`), and keeps every other style: `bold`, `italic`, `underline`, `no-bold` and so on, `font=NAME`, `size=POINTS`, `color=#RRGGBB`, and `align=left` (`center`, `right`, `justify`) for the paragraphs the words are in. `set font=` or `set font.size=` changes all the words at once and keeps the rest of their styles too; only `set text=` makes the words one style.
 - `--like OBJECT`, on `add` and `connect`, draws the new object as another of its kind is drawn: fill, stroke, shadow, how its words are set, and for a line its arrowheads and kind. It is the quick way to keep a diagram consistent: `add FILE shape --text "Try again" --right-of @fail --like @fail`. `name=value` words given with it are set after, and win.
 - A line runs straight between its two shapes. To send it another way, give it a point to pass through: `connect FILE @check @enter --label no --via 300,190`, or for a line already there `diagrand bend FILE '#9' --via 300,190` (`--straight` undoes it). **Two lines between the same two shapes lie on one another** unless one of them is bent this way; `check` says so (`doubled-line`) and gives the command.
 
@@ -136,12 +138,14 @@ diagrand add flow.graffle text --text "Draft" --at 300,40 --name draft
 diagrand layer flow.graffle hide Notes
 diagrand layer flow.graffle activate 2
 diagrand canvas flow.graffle add Details
+diagrand canvas flow.graffle size Details 600 400
+diagrand canvas flow.graffle grid Details 10 snap show
 diagrand add flow.graffle shape --text "More about saving" --at 40,40 --canvas Details
 ```
 
 - A layer is named by its **number from the front (1 is the front one)**, as `describe` numbers it, or by its name. A new layer goes in front and becomes the active one: **new objects go on the active layer**, so `activate` another when you are done with it.
 - A hidden layer is not drawn or exported, but its objects are still there and still listed. A layer marked `no-print` is drawn unless `render` is given `--printing-only`, which leaves it out as an export from the window does. A locked layer's objects cannot be changed until it is unlocked.
-- A new canvas has the size and grid of the one being worked on (`--like CANVAS` for another's). Every command works on the first canvas unless given `--canvas`; a script works on one canvas throughout.
+- A new canvas has the size and grid of the one being worked on (`--like CANVAS` for another's). `canvas FILE size CANVAS W H` gives it a page of that size, `fit` makes it as large as what is on it, `infinite` gives it no edges; `canvas FILE grid CANVAS` takes any of a spacing, `snap` or `no-snap`, `show` or `hide`. Every command works on the first canvas unless given `--canvas`; a script works on one canvas throughout.
 - Deleting a layer or a canvas deletes what is on it. The report lists what went.
 
 ## The commands
@@ -170,13 +174,15 @@ Changing:
 | `add FILE shape [OUTLINE]` | a shape; `diagrand shapes` lists the outlines |
 | `add FILE text --text WORDS` | words with no box |
 | `add FILE line --from X,Y --to X,Y` | a line attached to nothing |
+| `add FILE label --on LINE --text WORDS [--along SHARE]` | a label on a line that is there, a share of the way along it (0.5 if not given); `label.offset=POINTS` moves it to one side |
 | `connect FILE FROM TO [--label WORDS] [--via X,Y]` | a line attached at both ends, by way of a point if one is given |
 | `bend FILE LINE --via X,Y` (or `--straight`) | the points a line passes through |
 | `set FILE OBJECTS name=value …` | properties; `diagrand properties` lists them |
 | `move FILE OBJECTS --by DX,DY` or `--to X,Y` | moves; attached lines and their labels follow |
 | `resize FILE OBJECTS --width W --height H` | a new size |
 | `align FILE FIRST OTHERS --left` (or `--center --right --top --middle --bottom`) | lines the others up with FIRST, **which stays where it is** |
-| `distribute FILE OBJECTS --across` or `--down`, `[--gap N]` | equal gaps |
+| `distribute FILE OBJECTS --across` or `--down`, `[--gap N]` | equal gaps; lines are not counted |
+| `same-size FILE OBJECTS --width` and/or `--height` | each as wide or as tall as the largest, its middle staying put; lines are passed over |
 | `order FILE OBJECTS --front` (or `--back --forward --backward`) | which is drawn on top |
 | `group FILE OBJECTS [--name N]`, `ungroup FILE GROUP` | groups |
 | `duplicate FILE OBJECTS [--by DX,DY]` | copies |
@@ -184,6 +190,7 @@ Changing:
 | `layer FILE move LAYER --front` (or `--back`, `--to N`) | which layer is in front of which |
 | `relayer FILE OBJECTS --to LAYER` | objects to another layer |
 | `canvas FILE add [NAME] [--like CANVAS]`, `canvas FILE delete CANVAS`, `canvas FILE rename CANVAS NAME` | a document's canvases |
+| `canvas FILE size CANVAS W H` (or `fit`, `infinite`), `canvas FILE grid CANVAS [SPACING] [snap\|no-snap] [show\|hide]` | a canvas's page and grid |
 | `layout FILE [OBJECTS]` | shapes placed in ranks by the lines between them |
 | `build GRAPH.dot -o FILE` | a new document from a graph in DOT, laid out |
 | `delete FILE OBJECTS` | removes them, and the lines attached to them (`--keep-lines` leaves those, let go) |

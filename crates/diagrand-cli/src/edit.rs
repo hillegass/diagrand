@@ -900,6 +900,73 @@ pub(crate) fn step_add_text(
     Ok("added 1 text".to_owned())
 }
 
+/// `add label`: words on a line that is there, a share of the way along
+/// it, as big as they are.
+pub(crate) fn step_add_label(
+    edit: &mut Edit<'_>,
+    on: Option<&str>,
+    along: Option<f64>,
+    text: Option<&str>,
+    name: Option<&str>,
+    settings: &[String],
+) -> Result<String, Failure> {
+    use diagrand_text::attributed::{Alignment, CharacterAttributes, ParagraphAttributes};
+    let example = "diagrand add FILE label --on '#9' --text yes --along 0.3";
+    let Some(on) = on else {
+        return Err(Failure::new("say which line the label goes on, with --on").hint(example));
+    };
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        return Err(Failure::new("say what the label says, with --text").hint(example));
+    };
+    let along = along.unwrap_or(0.5);
+    if !(0.0..=1.0).contains(&along) {
+        return Err(
+            Failure::new(format!("{} is not a share of a line", number(along)))
+                .hint("--along is from 0 at the tail to 1 at the head: --along 0.3"),
+        );
+    }
+    let line = match resolve(edit.canvas(), &[on.to_owned()])?.as_slice() {
+        [line] => *line,
+        _ => {
+            return Err(
+                Failure::new(format!("{} names more than one object", quote(on))).hint(example),
+            );
+        }
+    };
+    name_is_free(edit, name)?;
+    edit.on_bad_value = "a label goes on a line: diagrand describe FILE lists the lines";
+    // As connect makes a label: twelve points, in the middle, as big as
+    // its words and the room round them, measured here.
+    let words = AttributedText::uniform(
+        text,
+        CharacterAttributes {
+            size: Some(12.0),
+            ..CharacterAttributes::default()
+        },
+        ParagraphAttributes {
+            alignment: Alignment::Center,
+            ..ParagraphAttributes::default()
+        },
+    );
+    let set = Fonts::system().layout(&words, &LayoutOptions::default());
+    let padding = 2.0 * diagrand_model::Shape::default().text.side_padding.max(0.0);
+    let before = edit.report.changes.len();
+    edit.apply(&Command::AddLabel {
+        canvas: edit.canvas,
+        line,
+        position: along,
+        size: Some(((set.width + padding).ceil(), (set.height + padding).ceil())),
+        text: words,
+    })?;
+    let made = created(&edit.report, before);
+    if let Some(name) = name {
+        apply_settings(edit, &made, &[format!("name={name}")])?;
+    }
+    apply_settings(edit, &made, settings)?;
+    only_what_was_made(&mut edit.report, &made);
+    Ok(format!("added 1 label to #{line}"))
+}
+
 /// `add line`: a line through points, attached to nothing.
 pub(crate) fn step_add_line(
     edit: &mut Edit<'_>,
@@ -1009,6 +1076,49 @@ pub(crate) fn step_distribute(
         "spaced {} {way}, {how}; {} moved",
         count(ids.len(), "object", "objects"),
         changed(&edit.report, before, "position")
+    ))
+}
+
+/// `same-size`: as wide, as tall, or both, as the largest.
+pub(crate) fn step_same_size(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    width: bool,
+    height: bool,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.on_bad_value = "name two or more objects that are not lines: diagrand same-size FILE \
+                         '#1,#2' --width";
+    let before = edit.report.changes.len();
+    let mut ways = Vec::new();
+    if width {
+        ways.push((Axis::Across, "wide"));
+    }
+    if height {
+        ways.push((Axis::Down, "tall"));
+    }
+    for (axis, _) in &ways {
+        edit.apply(&Command::MatchSize {
+            canvas: edit.canvas,
+            graphics: ids.clone(),
+            axis: *axis,
+        })?;
+    }
+    let how = ways
+        .iter()
+        .map(|(_, way)| *way)
+        .collect::<Vec<_>>()
+        .join(" and as ");
+    // Each once, though both its width and its height changed.
+    let resized: std::collections::BTreeSet<_> = edit.report.changes[before..]
+        .iter()
+        .filter(|change| change.property == "size")
+        .filter_map(|change| change.graphic)
+        .collect();
+    Ok(format!(
+        "made {} as {how} as the largest; {} resized",
+        count(ids.len(), "object", "objects"),
+        resized.len()
     ))
 }
 
@@ -1332,8 +1442,27 @@ pub(crate) fn step_style(
     // Each style said, as a change to a run's attributes.
     type Change = Box<dyn Fn(&mut CharacterAttributes)>;
     let mut changes: Vec<Change> = Vec::new();
+    // The alignment of the paragraphs the words are in, if one is said.
+    let mut aligned = None;
     for style in styles {
         let (name, value) = style.split_once('=').unwrap_or((style.as_str(), ""));
+        if name == "align" {
+            use diagrand_text::attributed::Alignment;
+            aligned = Some(match value {
+                "left" => Alignment::Left,
+                "center" => Alignment::Center,
+                "right" => Alignment::Right,
+                "justify" => Alignment::Justified,
+                _ => {
+                    return Err(Failure::new(format!(
+                        "{} is not an alignment",
+                        crate::text::quote(value)
+                    ))
+                    .hint("left, center, right or justify: align=right"));
+                }
+            });
+            continue;
+        }
         let change: Change = match (name, value) {
             ("bold", "") => Box::new(|a| a.bold = true),
             ("italic", "") => Box::new(|a| a.italic = true),
@@ -1389,7 +1518,7 @@ pub(crate) fn step_style(
                 return Err(
                     Failure::new(format!("{} is not a style", crate::text::quote(style))).hint(
                         "bold, italic, underline, no-bold, no-italic, no-underline, font=NAME, \
-                     size=POINTS, color=#RRGGBB",
+                     size=POINTS, color=#RRGGBB, align=left|center|right|justify",
                     ),
                 );
             }
@@ -1422,6 +1551,9 @@ pub(crate) fn step_style(
                 change(attributes);
             }
         });
+        if let Some(alignment) = aligned {
+            rich.restyle_paragraphs(range.clone(), |paragraph| paragraph.alignment = alignment);
+        }
     }
     edit.apply(&Command::SetRichText {
         canvas: edit.canvas,
@@ -1836,6 +1968,79 @@ pub(crate) fn step_canvas(
         (CanvasAction::Rename, _) => Err(usage(
             "say which canvas, and what it is to be called",
             "rename 1 Overview",
+        )),
+        (CanvasAction::Size, [which, rest @ ..]) => {
+            use diagrand_engine::session::CanvasSetting;
+            use diagrand_model::CanvasSizing;
+            let canvas = choose_canvas(edit.session.document(), Some(which))?;
+            let called = titled(edit, canvas);
+            let settings = match rest {
+                [word] if word == "fit" => vec![CanvasSetting::Sizing(CanvasSizing::Flexible)],
+                [word] if word == "infinite" => {
+                    vec![CanvasSetting::Sizing(CanvasSizing::Infinite)]
+                }
+                [width, height] => {
+                    let side = |text: &str| {
+                        text.parse::<f64>()
+                            .ok()
+                            .filter(|side| side.is_finite() && *side > 0.0)
+                            .ok_or_else(|| {
+                                usage(&format!("{} is not a size", quote(text)), "size 1 1000 760")
+                            })
+                    };
+                    vec![
+                        CanvasSetting::Sizing(CanvasSizing::Fixed),
+                        CanvasSetting::Width(side(width)?),
+                        CanvasSetting::Height(side(height)?),
+                    ]
+                }
+                _ => {
+                    return Err(usage(
+                        "say the width and height in points, or fit, or infinite",
+                        "size 1 1000 760",
+                    ));
+                }
+            };
+            for to in settings {
+                edit.apply(&Command::SetCanvas { canvas, to })?;
+            }
+            Ok(format!("sized {called}"))
+        }
+        (CanvasAction::Grid, [which, rest @ ..]) if !rest.is_empty() => {
+            use diagrand_engine::session::CanvasSetting;
+            let canvas = choose_canvas(edit.session.document(), Some(which))?;
+            let called = titled(edit, canvas);
+            let mut settings = Vec::new();
+            for word in rest {
+                settings.push(match word.as_str() {
+                    "snap" => CanvasSetting::GridSnaps(true),
+                    "no-snap" => CanvasSetting::GridSnaps(false),
+                    "show" => CanvasSetting::GridShows(true),
+                    "hide" => CanvasSetting::GridShows(false),
+                    spacing => match spacing.parse::<f64>() {
+                        Ok(points) if points.is_finite() && points > 0.0 => {
+                            CanvasSetting::GridSpacing(points)
+                        }
+                        _ => {
+                            return Err(usage(
+                                &format!(
+                                    "{} is not a spacing, snap, no-snap, show or hide",
+                                    quote(word)
+                                ),
+                                "grid 1 10 snap show",
+                            ));
+                        }
+                    },
+                });
+            }
+            for to in settings {
+                edit.apply(&Command::SetCanvas { canvas, to })?;
+            }
+            Ok(format!("set the grid of {called}"))
+        }
+        (CanvasAction::Size | CanvasAction::Grid, _) => Err(usage(
+            "say which canvas, and what it is to be",
+            "grid 1 10 snap show",
         )),
     }
 }

@@ -789,6 +789,28 @@ fn a_style_on_the_canvas_is_taken_from_the_panel_under_the_well() {
     bench.run(Command::Styles);
     assert!(bench.front().styles.is_none());
 
+    // The text tool's say the font family, first, whatever else they say
+    // (on a machine without Helvetica Neue, its name written as words).
+    bench.run(Command::WriteText);
+    bench.run(Command::Styles);
+    let panel = bench.front().styles.as_ref().expect("open");
+    assert!(
+        panel.current.starts_with("Text, Helvetica Neue"),
+        "{}",
+        panel.current
+    );
+    assert!(
+        panel
+            .choices
+            .iter()
+            .all(|(_, said)| said.starts_with("Text, ") && said.len() > "Text, ".len()),
+        "{:?}",
+        panel.choices
+    );
+    bench.run(Command::Select);
+    // Its small pictures, asked for, come and go unseen.
+    bench.work();
+
     // The shape tool's: its own, and the six of the canvas's shapes.
     bench.run(Command::DrawShape("Rectangle"));
     bench.run(Command::Styles);

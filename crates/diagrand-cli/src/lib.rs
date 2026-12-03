@@ -230,7 +230,8 @@ enum Command {
     ///
     /// With --words, every place the object's text has those words; without, all of it.
     /// What to do is said in words: bold, italic, underline, and no-bold, no-italic,
-    /// no-underline to take them off; font=NAME, size=POINTS, color=#RRGGBB.
+    /// no-underline to take them off; font=NAME, size=POINTS, color=#RRGGBB; and
+    /// align=left, center, right or justify for the paragraphs the words are in.
     ///
     /// Example: diagrand style FILE '#3' --words Save bold color=#C00000
     Style(Box<StyleArgs>),
@@ -289,6 +290,13 @@ enum Command {
     /// one, the first (leftmost or topmost) stays and each of the others goes that far beyond
     /// the one before.
     Distribute(Box<DistributeArgs>),
+    /// Make objects as wide, or as tall, or both, as the largest of them.
+    ///
+    /// Each keeps its middle where it was. Lines are passed over: they follow what they
+    /// are attached to.
+    ///
+    /// Example: diagrand same-size FILE @start @check @save --width
+    SameSize(Box<SameSizeArgs>),
     /// Send objects to the front or the back, or one step either way.
     ///
     /// Among the others on their layer, or in their group. The labels of a line go with it.
@@ -316,13 +324,19 @@ enum Command {
     ///
     /// Example: diagrand relayer FILE @note --to Notes
     Relayer(Box<RelayerArgs>),
-    /// Add, delete or rename the canvases of a document.
+    /// Add, delete, rename or size the canvases of a document, and set their grids.
     ///
     /// A canvas is named by its position, 1 being the first, or by its title. A new canvas
     /// goes after the others, with one layer and nothing on it; --like gives it the size and
-    /// grid of another. Deleting a canvas deletes everything on it.
+    /// grid of another. Deleting a canvas deletes everything on it. A canvas is given a page
+    /// of a set size, or made as large as what is on it (fit), or given no edges (infinite).
+    /// Its grid has a spacing, and things may snap to it, and it may show.
     ///
     /// Example: diagrand canvas FILE add Appendix --like 1
+    ///
+    /// Example: diagrand canvas FILE size 1 1000 760
+    ///
+    /// Example: diagrand canvas FILE grid 1 10 snap show
     Canvas(Box<CanvasArgs>),
     /// Look a document over for what a person would see as a mistake.
     ///
@@ -545,6 +559,30 @@ struct DistributeArgs {
     write: WriteOptions,
 }
 
+/// What `same-size` is told.
+#[derive(clap::Args)]
+struct SameSizeArgs {
+    file: PathBuf,
+    #[arg(required = true, value_name = "OBJECTS")]
+    objects: Vec<String>,
+    #[command(flatten)]
+    ways: SizeWays,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// Which way `same-size` makes objects alike: one or both.
+#[derive(clap::Args)]
+#[group(required = true, multiple = true)]
+struct SizeWays {
+    /// Make them as wide as the widest.
+    #[arg(long)]
+    width: bool,
+    /// Make them as tall as the tallest.
+    #[arg(long)]
+    height: bool,
+}
+
 /// What `order` is told.
 #[derive(clap::Args)]
 struct OrderArgs {
@@ -692,7 +730,7 @@ struct StyleArgs {
     #[arg(value_name = "OBJECT")]
     object: String,
     /// What to do to them: bold, italic, underline, no-bold, no-italic, no-underline,
-    /// font=NAME, size=POINTS, color=#RRGGBB.
+    /// font=NAME, size=POINTS, color=#RRGGBB, align=left|center|right|justify.
     #[arg(value_name = "STYLE", required = true)]
     styles: Vec<String>,
     /// The words to style, wherever the text has them; all of it if not given.
@@ -738,16 +776,21 @@ pub(crate) enum CanvasAction {
     Add,
     Delete,
     Rename,
+    Size,
+    Grid,
 }
 
 /// What `canvas` is told.
 #[derive(clap::Args)]
 struct CanvasArgs {
     file: PathBuf,
-    /// What to do: add, delete or rename.
+    /// What to do: add, delete, rename, size or grid.
     action: CanvasAction,
     /// The canvas, by position (1 is the first) or by title; for rename, the new title
-    /// after it; for add, the new canvas's title, if it is to have one.
+    /// after it; for add, the new canvas's title, if it is to have one. For size, after it
+    /// the width and height in points, or fit (as large as what is on it) or infinite (no
+    /// edges). For grid, after it any of: the spacing in points, snap or no-snap, show or
+    /// hide.
     #[arg(value_name = "CANVAS")]
     words: Vec<String>,
     /// For add: a canvas whose size and grid the new one is to have.
@@ -833,7 +876,8 @@ struct DepthArgs {
 #[derive(clap::Args)]
 struct AddArgs {
     file: PathBuf,
-    /// What to add: a shape, text that stands alone, or a line attached to nothing.
+    /// What to add: a shape, text that stands alone, a line attached to nothing, or a label
+    /// on a line that is there (--on).
     #[arg(value_enum)]
     kind: AddKind,
     /// For a shape, its outline, such as Rectangle or Diamond (Rectangle if not given).
@@ -860,6 +904,13 @@ struct AddArgs {
     /// Where a line ends, as X,Y.
     #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
     to: Option<String>,
+    /// The line a label goes on: '#ID' or @name.
+    #[arg(long, value_name = "LINE")]
+    on: Option<String>,
+    /// How far along its line a label goes: 0 at the tail, 1 at the head (0.5 if not
+    /// given). label.offset=POINTS moves it to one side.
+    #[arg(long, value_name = "SHARE")]
+    along: Option<f64>,
     /// A point a line passes through on the way, as X,Y. May be given more than once.
     #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
     via: Vec<String>,
@@ -894,6 +945,7 @@ enum AddKind {
     Shape,
     Text,
     Line,
+    Label,
 }
 
 /// What every command that changes a document accepts.
@@ -932,6 +984,7 @@ fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
         | Command::Delete { file, write, .. } => Some((file, write)),
         Command::Align(told) => Some((&told.file, &told.write)),
         Command::Distribute(told) => Some((&told.file, &told.write)),
+        Command::SameSize(told) => Some((&told.file, &told.write)),
         Command::Order(told) => Some((&told.file, &told.write)),
         Command::Group(told) => Some((&told.file, &told.write)),
         Command::Ungroup(told) => Some((&told.file, &told.write)),
@@ -1027,6 +1080,19 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
                     "a line is given by its points",
                     "diagrand add FILE line --from 40,300 --to 400,300 stroke.dash=1",
                 )),
+                (AddKind::Label, []) => edit::step_add_label(
+                    edit,
+                    add.on.as_deref(),
+                    add.along,
+                    add.text.as_deref(),
+                    add.name.as_deref(),
+                    &settings,
+                ),
+                (AddKind::Label, [extra, ..]) => Err(one_too_many(
+                    extra,
+                    "the words go in --text",
+                    "diagrand add FILE label --on '#9' --text yes --along 0.3",
+                )),
             };
             edit::make_like(edit, None)?;
             done
@@ -1084,6 +1150,9 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             };
             edit::step_distribute(edit, &told.objects, axis, told.gap)
         }
+        Command::SameSize(told) => {
+            edit::step_same_size(edit, &told.objects, told.ways.width, told.ways.height)
+        }
         Command::Order(told) => {
             use diagrand_engine::session::Depth;
             let depth = &told.depth;
@@ -1116,7 +1185,8 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
         _ => Err(
             Failure::new("that command does not change a document").hint(
                 "a script may use: add, align, bend, canvas, connect, delete, distribute, \
-             duplicate, group, layer, layout, move, order, relayer, resize, set, ungroup",
+             duplicate, group, layer, layout, move, order, relayer, resize, same-size, set, \
+             style, ungroup",
             ),
         ),
     }
@@ -1322,6 +1392,7 @@ pub fn run(
         | Command::Delete { .. }
         | Command::Align(_)
         | Command::Distribute(_)
+        | Command::SameSize(_)
         | Command::Order(_)
         | Command::Group(_)
         | Command::Ungroup(_)
