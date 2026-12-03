@@ -14,19 +14,27 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     // While a drawing tool is in hand, what it will draw.
     let selected: Vec<&Graphic> = win.inspected(canvas);
     let template = win.template().is_some();
-    // What a property is now: for the first of what is selected that has
-    // it.
+    // What a property is now over what the inspector is about: its value
+    // where everything has the same, and where not, Mixed, which shows no
+    // value at all (no choice chosen, an empty field that says so).
     let read = |name: &str| -> Option<String> {
-        let property = properties::find(name)?;
-        selected.iter().find_map(|graphic| property.read(graphic))
+        win.reading(name, canvas)
+            .and_then(|reading| reading.one().map(str::to_owned))
     };
-    let has = |name: &str| read(name).is_some();
+    let has = |name: &str| win.reading(name, canvas).is_some();
     let one_of = |name: &'static str, options: &[(&str, &'static str)]| {
         choice(id, name, read(name).as_deref(), options)
     };
     // A field to type a value into, for a property of what is selected.
     let field = |name: &'static str, width: f64| {
-        typed_field(win, name, read(name).unwrap_or_default(), width)
+        let mixed = matches!(win.reading(name, canvas), Some(properties::Reading::Mixed));
+        typed_field_saying(
+            win,
+            name,
+            read(name).unwrap_or_default(),
+            width,
+            if mixed { "Mixed" } else { "" },
+        )
     };
     // Colors to pick from: those of the palette in use, then those the
     // document uses that the palette lacks, a field for any other as
@@ -223,7 +231,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             (
                 one_of(
                     "text.align",
-                    &[("Left", "left"), ("Centre", "center"), ("Right", "right")],
+                    &[("Left", "left"), ("Center", "center"), ("Right", "right")],
                 ),
                 one_of(
                     "text.placement",

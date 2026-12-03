@@ -429,54 +429,61 @@ impl TextPainter for ShapeText {
                 transform: turned,
             });
         }
-        for run in layout.runs {
-            let color = run
-                .color
-                .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
-            for decoration in [run.underline, run.strikethrough].into_iter().flatten() {
-                let line = kurbo::Rect::new(
-                    run.x,
-                    decoration.y,
-                    run.x + run.advance,
-                    decoration.y + decoration.thickness,
-                );
-                items.push(Item::Fill {
-                    path: line.to_path(0.1),
-                    brush: Brush::Solid(color),
-                    transform,
-                });
-            }
-            if run.glyphs.is_empty() {
-                continue;
-            }
-            items.push(Item::Glyphs(Box::new(GlyphRun {
-                font: run.font,
-                size: run.size,
-                glyphs: run
-                    .glyphs
-                    .iter()
-                    .map(|glyph| Glyph {
-                        id: glyph.id,
-                        x: glyph.x as f32,
-                        y: glyph.y as f32,
-                    })
-                    .collect(),
-                color,
-                transform,
-                skew: run.synthesis.skew,
-                normalized_coords: run.normalized_coords,
-                text: run.text,
-                family: run.family,
-                weight: run.weight,
-                italic: run.italic,
-                origin: Point::new(run.x, run.baseline),
-                advance: run.advance,
-            })));
-        }
+        layout_items(layout, transform, items);
         if clipped {
             items.push(Item::Pop);
         }
         true
+    }
+}
+
+/// Draws laid-out text: each glyph run, with its underline and its line
+/// through, placed by `transform`. What a shape's text is drawn with, and
+/// an editor's.
+pub fn layout_items(layout: Layout, transform: Affine, items: &mut Vec<Item>) {
+    for run in layout.runs {
+        let color = run
+            .color
+            .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+        for decoration in [run.underline, run.strikethrough].into_iter().flatten() {
+            let line = kurbo::Rect::new(
+                run.x,
+                decoration.y,
+                run.x + run.advance,
+                decoration.y + decoration.thickness,
+            );
+            items.push(Item::Fill {
+                path: line.to_path(0.1),
+                brush: Brush::Solid(color),
+                transform,
+            });
+        }
+        if run.glyphs.is_empty() {
+            continue;
+        }
+        items.push(Item::Glyphs(Box::new(GlyphRun {
+            font: run.font,
+            size: run.size,
+            glyphs: run
+                .glyphs
+                .iter()
+                .map(|glyph| Glyph {
+                    id: glyph.id,
+                    x: glyph.x as f32,
+                    y: glyph.y as f32,
+                })
+                .collect(),
+            color,
+            transform,
+            skew: run.synthesis.skew,
+            normalized_coords: run.normalized_coords,
+            text: run.text,
+            family: run.family,
+            weight: run.weight,
+            italic: run.italic,
+            origin: Point::new(run.x, run.baseline),
+            advance: run.advance,
+        })));
     }
 }
 

@@ -235,6 +235,10 @@ pub struct LineBox {
 /// drawn.
 #[derive(Debug, Clone)]
 pub struct GlyphRun {
+    /// Where a caret can stand among these glyphs: the offset in bytes of
+    /// the whole text before which it stands, and its x, in the order the
+    /// glyphs are drawn, the last after them all. For an editor.
+    pub carets: Vec<(usize, f64)>,
     pub font: FontData,
     /// The family of that font, read from the font itself. It is what was
     /// asked for unless the font was substituted or lacked the characters.
@@ -553,8 +557,15 @@ impl Fonts {
                     let style = usize::from(run.style_index())
                         .checked_sub(1)
                         .and_then(|index| styles.get(index));
-                    let glyph_run =
-                        glyph_run(&run, style, body, left, down, &mut self.families, options);
+                    let glyph_run = glyph_run(
+                        &run,
+                        style,
+                        (body, paragraph.range.start),
+                        left,
+                        down,
+                        &mut self.families,
+                        options,
+                    );
                     // A run that draws something visible in a font of last
                     // resort, or with the glyph a font keeps for what it
                     // lacks, is worth telling of.
@@ -1459,7 +1470,8 @@ fn finite(length: f64) -> f64 {
 fn glyph_run(
     run: &parley::GlyphRun<'_, ()>,
     style: Option<&Style>,
-    body: &str,
+    // The paragraph's words, and where they begin in the whole text.
+    (body, body_start): (&str, usize),
     left: f64,
     down: f64,
     families: &mut HashMap<(u64, u32), String>,
@@ -1501,10 +1513,27 @@ fn glyph_run(
             thickness: f64::from(decoration.size.unwrap_or(size)),
         })
     };
+    // Where a caret can stand in this run: before each of its clusters, in
+    // the order they are drawn, and after the last.
+    let mut carets = Vec::new();
+    let mut x = left + f64::from(run.offset());
+    let range = style.map_or(all.clone(), |style| {
+        all.start.max(style.range.start)..all.end.min(style.range.end)
+    });
+    for cluster in shaped.visual_clusters() {
+        let cluster_range = cluster.text_range();
+        if cluster_range.start < range.start || cluster_range.start >= range.end {
+            continue;
+        }
+        carets.push((body_start + cluster_range.start, x));
+        x += f64::from(cluster.advance());
+    }
+    carets.push((body_start + range.end, x));
     let drawn = run.style();
     let attributes = shaped.font_attrs();
     let synthesis = shaped.synthesis();
     GlyphRun {
+        carets,
         family,
         weight: attributes.weight.value(),
         italic: attributes.style != FontStyle::Normal,

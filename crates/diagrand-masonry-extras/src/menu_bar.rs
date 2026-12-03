@@ -150,8 +150,24 @@ pub struct MenuBarWidget {
     popup: Option<WidgetId>,
     /// The row of the open menu that the keys have reached.
     highlight: Option<usize>,
+    /// What had the keys before a menu was opened, to have them back when
+    /// it closes: the keys are lent to the menu, not taken from it.
+    lent_from: Option<WidgetId>,
     platform: Platform,
     colors: MenuColors,
+}
+
+thread_local! {
+    /// How many menus of menu bars are open on this thread.
+    static OPEN_MENUS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether a menu of a menu bar is open. A widget that loses the keys may
+/// ask: while a menu is open they are only lent to it, and come back when
+/// it closes, so that what was being done there, words being typed, say,
+/// need not end.
+pub fn a_menu_is_open() -> bool {
+    OPEN_MENUS.with(|open| open.get() > 0)
 }
 
 impl MenuBarWidget {
@@ -172,6 +188,7 @@ impl MenuBarWidget {
             open: None,
             popup: None,
             highlight: None,
+            lent_from: None,
             platform: Platform::here(),
         }
     }
@@ -210,7 +227,9 @@ impl MenuBarWidget {
     }
 
     fn forget_menu(&mut self) {
-        self.open = None;
+        if self.open.take().is_some() {
+            OPEN_MENUS.with(|open| open.set(open.get().saturating_sub(1)));
+        }
         self.popup = None;
         self.highlight = None;
     }
@@ -266,7 +285,13 @@ impl MenuBarWidget {
             ctx.to_window(Point::ORIGIN),
             Size::new(self.size.width, BAR_HEIGHT),
         ) - corner.to_vec2();
+        // Whatever had the keys lends them to the menu.
+        if self.open.is_none() {
+            self.lent_from = ctx.focus_target_id().filter(|id| *id != ctx.widget_id());
+            OPEN_MENUS.with(|open| open.set(open.get() + 1));
+        }
         let popup = NewWidget::new(MenuPopup::new(
+            self.lent_from,
             ctx.widget_id(),
             self.menus[index].rows.clone(),
             bar,
@@ -292,6 +317,10 @@ impl MenuBarWidget {
             ctx.remove_subwindow(popup);
         }
         self.forget_menu();
+        // The keys go back to what lent them.
+        if let Some(lent) = self.lent_from.take() {
+            ctx.set_focus(lent);
+        }
         ctx.request_render();
     }
 
@@ -495,6 +524,8 @@ struct RowText {
 
 /// An open menu: the rows of commands that hang from a title.
 pub struct MenuPopup {
+    /// What had the keys before the menu opened, to have them back.
+    lent_from: Option<WidgetId>,
     /// The menu bar this hangs from.
     bar: WidgetId,
     rows: Vec<Row>,
@@ -513,6 +544,7 @@ pub struct MenuPopup {
 
 impl MenuPopup {
     fn new(
+        lent_from: Option<WidgetId>,
         bar: WidgetId,
         rows: Vec<Row>,
         bar_box: Rect,
@@ -520,6 +552,7 @@ impl MenuPopup {
         colors: MenuColors,
     ) -> Self {
         Self {
+            lent_from,
             colors,
             bar,
             rows,
@@ -613,9 +646,14 @@ impl MenuPopup {
         let Some(this) = ctx.subwindow_id() else {
             return;
         };
+        // The keys go back to what lent them, before the command is done.
+        if let Some(lent) = self.lent_from {
+            ctx.set_focus(lent);
+        }
         ctx.mutate_later(self.bar, move |mut bar| {
             let mut bar = bar.downcast::<MenuBarWidget>();
             bar.widget.forget_menu();
+            bar.widget.lent_from = None;
             if let Some(index) = chosen {
                 bar.ctx.submit_action::<Chosen>(Chosen(index));
             }
@@ -886,6 +924,61 @@ mod tests {
             key: Key::Named(key),
             ..KeyboardEvent::default()
         }));
+    }
+
+    #[test]
+    fn the_keys_are_lent_to_an_open_menu_and_given_back() {
+        use masonry::core::WidgetTag;
+        use masonry::widgets::{Flex, TextArea};
+        let bar = WidgetTag::<MenuBarWidget>::named("bar");
+        let field = WidgetTag::<TextArea<true>>::named("field");
+        let root = Flex::column()
+            .with_fixed(
+                MenuBarWidget::new(menus())
+                    .on_platform(Platform::Other)
+                    .prepare()
+                    .with_tag(bar),
+            )
+            .with_fixed(TextArea::new_editable("words").prepare().with_tag(field));
+        let mut harness = TestHarness::create_with(
+            DefaultProperties::default(),
+            root.prepare().with_props(PropertySet::default()),
+            TestHarnessParams::default().with_size((400, 300)),
+        );
+        let field_id = harness.get_widget(field).id();
+        let bar_id = harness.get_widget(bar).id();
+        let file = {
+            let (left, right) = harness.get_widget(bar).inner().spans[0];
+            Point::new((left + right) / 2.0, BAR_HEIGHT / 2.0)
+        };
+        let key = |harness: &mut TestHarness<Flex>, key: NamedKey| {
+            harness.process_text_event(TextEvent::Keyboard(KeyboardEvent {
+                state: KeyState::Down,
+                key: Key::Named(key),
+                ..KeyboardEvent::default()
+            }));
+        };
+        // The field has the keys; a menu opened, the menu has them, and
+        // whoever asks is told that one is open.
+        harness.focus_on(field);
+        assert!(!a_menu_is_open());
+        harness.mouse_move(file);
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        assert!(a_menu_is_open());
+        assert_eq!(harness.focused_widget_id(), Some(bar_id));
+        // Put away with Escape, the field has them back.
+        key(&mut harness, NamedKey::Escape);
+        assert!(!a_menu_is_open());
+        assert_eq!(harness.focused_widget_id(), Some(field_id));
+        // And so when a row is chosen.
+        harness.mouse_move(file);
+        harness.mouse_button_press(None);
+        harness.mouse_button_release(None);
+        key(&mut harness, NamedKey::ArrowDown);
+        key(&mut harness, NamedKey::Enter);
+        assert!(!a_menu_is_open());
+        assert_eq!(harness.focused_widget_id(), Some(field_id));
     }
 
     #[test]

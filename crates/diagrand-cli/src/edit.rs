@@ -1309,6 +1309,145 @@ pub(crate) fn step_layout(
 }
 
 /// `bend`: the points a line passes through.
+/// `style`: some of an object's words, or all of them, given a style, the
+/// rest of their styles kept.
+pub(crate) fn step_style(
+    edit: &mut Edit<'_>,
+    object: &str,
+    words: Option<&str>,
+    styles: &[String],
+) -> Result<String, Failure> {
+    use diagrand_text::attributed::{
+        CharacterAttributes, Color as TextColor, ColorSpace, without_trait,
+    };
+    let example = "diagrand style FILE '#3' --words Save bold color=#C00000";
+    let id = match resolve(edit.canvas(), &[object.to_owned()])?.as_slice() {
+        [id] => *id,
+        _ => {
+            return Err(Failure::new(format!(
+                "{} names more than one object",
+                crate::text::quote(object)
+            ))
+            .hint(example));
+        }
+    };
+    let graphic = edit
+        .canvas()
+        .find(id)
+        .cloned()
+        .ok_or_else(|| Failure::new("no such object"))?;
+    let Some(rtf) = graphic.as_shape().and_then(|shape| shape.text.rtf.clone()) else {
+        return Err(Failure::new(format!("#{id} has no words")).hint(example));
+    };
+    let mut rich = rtf::read_attributed(&rtf).attributed;
+    // Each style said, as a change to a run's attributes.
+    type Change = Box<dyn Fn(&mut CharacterAttributes)>;
+    let mut changes: Vec<Change> = Vec::new();
+    for style in styles {
+        let (name, value) = style.split_once('=').unwrap_or((style.as_str(), ""));
+        let change: Change = match (name, value) {
+            ("bold", "") => Box::new(|a| a.bold = true),
+            ("italic", "") => Box::new(|a| a.italic = true),
+            ("underline", "") => Box::new(|a| a.underline = true),
+            ("no-bold", "") => Box::new(|a| {
+                a.bold = false;
+                a.font = a.font.as_deref().map(|font| without_trait(font, "Bold"));
+            }),
+            ("no-italic", "") => Box::new(|a| {
+                a.italic = false;
+                a.font = a
+                    .font
+                    .as_deref()
+                    .map(|font| without_trait(&without_trait(font, "Italic"), "Oblique"));
+            }),
+            ("no-underline", "") => Box::new(|a| a.underline = false),
+            ("font", font) if !font.trim().is_empty() => {
+                let font = font.trim().to_owned();
+                Box::new(move |a| a.font = Some(font.clone()))
+            }
+            ("size", size) => {
+                let size: f64 = size
+                    .parse()
+                    .ok()
+                    .filter(|size: &f64| size.is_finite() && *size >= 1.0 && *size <= 2000.0)
+                    .ok_or_else(|| {
+                        Failure::new(format!("{} is not a size", crate::text::quote(size)))
+                            .hint("a size is in points, from 1 to 2000: size=18")
+                    })?;
+                Box::new(move |a| a.size = Some(size))
+            }
+            ("color", color) => {
+                let property = properties::find("text.color").expect("in the table");
+                let Ok(properties::Value::Color([red, green, blue, alpha])) = property.parse(color)
+                else {
+                    return Err(Failure::new(format!(
+                        "{} is not a color",
+                        crate::text::quote(color)
+                    ))
+                    .hint("a color is #RRGGBB or #RRGGBBAA: color=#C00000"));
+                };
+                Box::new(move |a| {
+                    a.color = Some(TextColor {
+                        red,
+                        green,
+                        blue,
+                        alpha,
+                        space: ColorSpace::Srgb,
+                    })
+                })
+            }
+            _ => {
+                return Err(
+                    Failure::new(format!("{} is not a style", crate::text::quote(style))).hint(
+                        "bold, italic, underline, no-bold, no-italic, no-underline, font=NAME, \
+                     size=POINTS, color=#RRGGBB",
+                    ),
+                );
+            }
+        };
+        changes.push(change);
+    }
+    // Where: every place the words are, or all of it.
+    let ranges: Vec<std::ops::Range<usize>> = match words {
+        Some(words) if !words.is_empty() => rich
+            .text
+            .match_indices(words)
+            .map(|(at, found)| at..at + found.len())
+            .collect(),
+        Some(_) => Vec::new(),
+        None => {
+            let all = 0..rich.text.len();
+            vec![all]
+        }
+    };
+    if ranges.is_empty() {
+        return Err(Failure::new(format!(
+            "the words of #{id} do not have {}",
+            crate::text::quote(words.unwrap_or(""))
+        ))
+        .hint(format!("diagrand show FILE '#{id}' gives its words")));
+    }
+    for range in &ranges {
+        rich.restyle(range.clone(), |attributes| {
+            for change in &changes {
+                change(attributes);
+            }
+        });
+    }
+    edit.apply(&Command::SetRichText {
+        canvas: edit.canvas,
+        graphic: id,
+        text: rich,
+    })?;
+    Ok(format!(
+        "styled {} of #{id}",
+        match words {
+            Some(_) => count(ranges.len(), "place", "places"),
+            None => "all the words".to_owned(),
+        }
+    ))
+}
+
 pub(crate) fn step_bend(
     edit: &mut Edit<'_>,
     line: &str,

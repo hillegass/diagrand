@@ -70,12 +70,18 @@ pub enum Gesture {
     /// The words of a shape or a label were typed over: what they are now.
     /// With none, it has no text.
     SetText { graphic: i64, text: String },
+    /// The words of a shape or a label were typed over, styles and all:
+    /// what they are now.
+    SetRich {
+        graphic: i64,
+        text: diagrand_text::attributed::AttributedText,
+    },
     /// Words were typed where there was nothing, to stand there alone:
-    /// their box's top left corner, and its size if the words were
-    /// measured as they were typed.
+    /// their box's top left corner, its size if the words were measured as
+    /// they were typed, and the words with their styles.
     AddText {
         at: Point,
-        text: String,
+        text: diagrand_text::attributed::AttributedText,
         size: Option<(f64, f64)>,
     },
 }

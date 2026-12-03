@@ -346,11 +346,275 @@ impl AttributedText {
         }
         !self.paragraphs.is_empty() && at == text.len()
     }
+
+    /// The style a character typed at a byte offset is given: that of the
+    /// character before it, or where there is none the one after, or none
+    /// at all in an empty text.
+    pub fn style_at(&self, offset: usize) -> CharacterAttributes {
+        let before = self.text[..offset.min(self.text.len())]
+            .char_indices()
+            .next_back()
+            .map(|(at, _)| at);
+        before
+            .and_then(|at| self.attributes_at(at))
+            .or_else(|| self.attributes_at(offset))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Replaces a range of the text, in bytes, with other words, which take
+    /// `style`, or if none is given the style of the character before them
+    /// ([`style_at`](Self::style_at)). Paragraphs keep their attributes; one
+    /// a new line begins takes those of the paragraph it was begun in, and
+    /// paragraphs joined by taking a line out take those of the first. The
+    /// range is moved to the nearest boundaries between characters.
+    pub fn replace(
+        &mut self,
+        range: Range<usize>,
+        with: &str,
+        style: Option<&CharacterAttributes>,
+    ) {
+        let range = self.between_characters(range);
+        let style = style.cloned().unwrap_or_else(|| self.style_at(range.start));
+        let (mut characters, paragraphs) = self.parts();
+        // The paragraphs the range begins and ends in, by their number.
+        let paragraph_of = |offset: usize| self.text[..offset].matches('\n').count();
+        let (first, last) = (paragraph_of(range.start), paragraph_of(range.end));
+        let start = characters.partition_point(|(at, ..)| *at < range.start);
+        let end = characters.partition_point(|(at, ..)| *at < range.end);
+        let inserted: Vec<(usize, char, CharacterAttributes)> =
+            with.chars().map(|c| (0, c, style.clone())).collect();
+        characters.splice(start..end, inserted);
+        let mut kept = paragraphs[..first].to_vec();
+        kept.extend(std::iter::repeat_n(
+            paragraphs[first],
+            with.matches('\n').count() + 1,
+        ));
+        kept.extend_from_slice(&paragraphs[last + 1..]);
+        *self = Self::from_parts(&characters, &kept);
+    }
+
+    /// Changes how a range of the text, in bytes, is set: `change` is given
+    /// the attributes of each run in it, and may change them as it likes.
+    pub fn restyle(&mut self, range: Range<usize>, change: impl Fn(&mut CharacterAttributes)) {
+        let range = self.between_characters(range);
+        let (mut characters, paragraphs) = self.parts();
+        for (at, _, attributes) in &mut characters {
+            if range.contains(at) {
+                change(attributes);
+            }
+        }
+        *self = Self::from_parts(&characters, &paragraphs);
+    }
+
+    /// Changes how the paragraphs a range of the text touches are set; an
+    /// empty range touches the paragraph it is in.
+    pub fn restyle_paragraphs(
+        &mut self,
+        range: Range<usize>,
+        change: impl Fn(&mut ParagraphAttributes),
+    ) {
+        let range = self.between_characters(range);
+        // An empty range is in the one paragraph that holds it.
+        let holding = self
+            .paragraph_at(range.start)
+            .map(|paragraph| paragraph.range.clone());
+        for paragraph in &mut self.paragraphs {
+            let touched = if range.is_empty() {
+                holding.as_ref() == Some(&paragraph.range)
+            } else {
+                range.start < paragraph.range.end && paragraph.range.start < range.end
+            };
+            if touched {
+                change(&mut paragraph.attributes);
+            }
+        }
+    }
+
+    /// Whether every character of a range has what `test` asks: of an empty
+    /// range, whether the character typed there would.
+    pub fn all(&self, range: Range<usize>, test: impl Fn(&CharacterAttributes) -> bool) -> bool {
+        let range = self.between_characters(range);
+        if range.is_empty() {
+            return test(&self.style_at(range.start));
+        }
+        self.runs
+            .iter()
+            .filter(|run| run.range.start < range.end && range.start < run.range.end)
+            .all(|run| test(&run.attributes))
+    }
+
+    /// A range moved to the nearest boundaries between characters, within
+    /// the text.
+    fn between_characters(&self, range: Range<usize>) -> Range<usize> {
+        let boundary = |mut at: usize| {
+            at = at.min(self.text.len());
+            while !self.text.is_char_boundary(at) {
+                at -= 1;
+            }
+            at
+        };
+        let start = boundary(range.start);
+        start..boundary(range.end).max(start)
+    }
+
+    /// Each character with where it is and its attributes, and the
+    /// attributes of each paragraph in order.
+    fn parts(
+        &self,
+    ) -> (
+        Vec<(usize, char, CharacterAttributes)>,
+        Vec<ParagraphAttributes>,
+    ) {
+        let characters = self
+            .text
+            .char_indices()
+            .map(|(at, c)| (at, c, self.attributes_at(at).cloned().unwrap_or_default()))
+            .collect();
+        let paragraphs = self.paragraphs.iter().map(|p| p.attributes).collect();
+        (characters, paragraphs)
+    }
+
+    /// A text from its characters with their attributes, and the attributes
+    /// of each paragraph: as many as there are lines, the last of them used
+    /// again should there be more lines.
+    fn from_parts(
+        characters: &[(usize, char, CharacterAttributes)],
+        paragraphs: &[ParagraphAttributes],
+    ) -> Self {
+        let text: String = characters.iter().map(|(_, c, _)| *c).collect();
+        let mut runs: Vec<Run> = Vec::new();
+        let mut at = 0;
+        for (_, c, attributes) in characters {
+            let end = at + c.len_utf8();
+            match runs.last_mut() {
+                Some(last) if last.attributes == *attributes => last.range.end = end,
+                _ => runs.push(Run {
+                    range: at..end,
+                    attributes: attributes.clone(),
+                }),
+            }
+            at = end;
+        }
+        let mut uniform = Self::uniform(
+            text,
+            CharacterAttributes::default(),
+            ParagraphAttributes::default(),
+        );
+        uniform.runs = runs;
+        let last = paragraphs.last().copied().unwrap_or_default();
+        for (index, paragraph) in uniform.paragraphs.iter_mut().enumerate() {
+            paragraph.attributes = paragraphs.get(index).copied().unwrap_or(last);
+        }
+        uniform
+    }
+}
+
+/// A font's PostScript name without one of its traits ("Bold", "Italic",
+/// "Oblique"), as the name of the same family's face without it would
+/// usually be: `HelveticaNeue-Bold` is `HelveticaNeue`, `Georgia-BoldItalic`
+/// is `Georgia-Italic`, `Arial-BoldMT` is `ArialMT`. A name without the
+/// trait is given back as it is.
+pub fn without_trait(font: &str, name: &str) -> String {
+    let Some((family, face)) = font.split_once('-') else {
+        return font.to_owned();
+    };
+    if !face.contains(name) {
+        return font.to_owned();
+    }
+    let rest = face.replacen(name, "", 1);
+    match rest.as_str() {
+        "" => family.to_owned(),
+        "MT" | "PSMT" => format!("{family}{rest}"),
+        _ => format!("{family}-{rest}"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bold() -> CharacterAttributes {
+        CharacterAttributes {
+            bold: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn words_typed_take_the_style_of_the_character_before_them() {
+        // "Save the record": "Save" bold.
+        let mut text = AttributedText::plain("Save the record");
+        text.restyle(0..4, |attributes| attributes.bold = true);
+        assert!(text.is_consistent());
+        assert_eq!(text.runs.len(), 2);
+        // Typed at the end of "Save": bold; at the start of " the": also
+        // bold, as the character before is; at the very start: bold, from
+        // the character after.
+        text.replace(4..4, "d", None);
+        assert_eq!(text.text, "Saved the record");
+        assert!(text.attributes_at(4).unwrap().bold);
+        text.replace(0..0, "> ", None);
+        assert!(text.attributes_at(0).unwrap().bold);
+        // Over a stretch of both: the style of the character before.
+        let at = text.text.find("the").unwrap();
+        text.replace(at..at + 3, "a", None);
+        assert_eq!(text.text, "> Saved a record");
+        assert!(!text.attributes_at(at).unwrap().bold);
+        // Given a style, it is that.
+        text.replace(text.text.len()..text.text.len(), "!", Some(&bold()));
+        assert!(text.attributes_at(text.text.len() - 1).unwrap().bold);
+        assert!(text.is_consistent());
+    }
+
+    #[test]
+    fn paragraphs_keep_their_settings_as_lines_come_and_go() {
+        let mut text = AttributedText::plain("one\ntwo");
+        text.restyle_paragraphs(4..4, |paragraph| paragraph.alignment = Alignment::Right);
+        assert_eq!(text.paragraphs[0].attributes.alignment, Alignment::Natural);
+        assert_eq!(text.paragraphs[1].attributes.alignment, Alignment::Right);
+        // A new line in "two" makes a paragraph set as "two" was.
+        text.replace(6..6, "\n", None);
+        assert_eq!(text.text, "one\ntw\no");
+        assert_eq!(text.paragraphs.len(), 3);
+        assert_eq!(text.paragraphs[2].attributes.alignment, Alignment::Right);
+        // Joined to "one" by taking out the line between, they are set as
+        // "one" is.
+        text.replace(3..4, "", None);
+        assert_eq!(text.text, "onetw\no");
+        assert_eq!(text.paragraphs[0].attributes.alignment, Alignment::Natural);
+        assert!(text.is_consistent());
+    }
+
+    #[test]
+    fn a_range_is_tested_and_changed_as_a_whole() {
+        let mut text = AttributedText::plain("a bold word");
+        assert!(!text.all(2..6, |attributes| attributes.bold));
+        text.restyle(2..6, |attributes| attributes.bold = true);
+        assert!(text.all(2..6, |attributes| attributes.bold));
+        assert!(!text.all(0..6, |attributes| attributes.bold));
+        // An empty range asks of the character typed there.
+        assert!(text.all(6..6, |attributes| attributes.bold));
+        // A range not on boundaries between characters is moved to them.
+        let mut wide = AttributedText::plain("caf\u{e9}s");
+        wide.restyle(4..5, |attributes| attributes.italic = true);
+        assert!(wide.is_consistent());
+    }
+
+    #[test]
+    fn a_trait_is_taken_out_of_a_font_name() {
+        assert_eq!(without_trait("HelveticaNeue-Bold", "Bold"), "HelveticaNeue");
+        assert_eq!(
+            without_trait("Georgia-BoldItalic", "Bold"),
+            "Georgia-Italic"
+        );
+        assert_eq!(without_trait("Arial-BoldMT", "Bold"), "ArialMT");
+        assert_eq!(
+            without_trait("Helvetica-BoldOblique", "Oblique"),
+            "Helvetica-Bold"
+        );
+        assert_eq!(without_trait("HelveticaNeue", "Bold"), "HelveticaNeue");
+    }
 
     #[test]
     fn a_plain_text_has_one_run_and_a_paragraph_for_each_line() {

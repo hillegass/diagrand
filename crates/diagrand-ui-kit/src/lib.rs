@@ -24,7 +24,7 @@ pub use diagrand_masonry_extras::command;
 pub use diagrand_masonry_extras::{
     BAR_HEIGHT, Binding, Chosen, ColorPicker, Entry, FocusWatch, FocusWithin, Glyph, Held, Icon,
     Item, KeyName, Menu, MenuBarWidget, MenuColors, MenuPopup, Picked, Platform, PressWatch,
-    Pressed, RootEvent, Shortcut, ShortcutsWidget, bindings,
+    Pressed, RootEvent, Shortcut, ShortcutsWidget, a_menu_is_open, bindings,
 };
 pub use diagrand_masonry_extras::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};
 pub use focus_watch::{Watched, focus_watch};

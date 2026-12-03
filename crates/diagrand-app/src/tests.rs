@@ -998,19 +998,217 @@ fn a_color_square_says_what_its_color_is_called() {
 }
 
 #[test]
-fn typing_over_words_of_several_styles_says_they_are_now_one() {
+fn words_typed_over_keep_their_styles_and_the_format_menu_sets_them() {
+    use diagrand_engine::properties::has_several_styles;
     let mut bench = Bench::new();
     bench.open_copy("features/styled.graffle", "styled-typing");
-    bench.front_mut().pressed(Report::Done(Gesture::SetText {
-        graphic: 1,
-        text: "Typed over".to_owned(),
+    let rich = |bench: &Bench| {
+        let canvas = &bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0];
+        let rtf = canvas
+            .find(1)
+            .unwrap()
+            .as_shape()
+            .unwrap()
+            .text
+            .rtf
+            .clone()
+            .unwrap();
+        diagrand_text::rtf::read_attributed(&rtf).attributed
+    };
+    // The editor hands back the words with a word changed and the styles
+    // kept: they stay bold and red, and nothing is said of losing them.
+    let mut text = rich(&bench);
+    let at = text.text.find("record").unwrap();
+    text.replace(at..at + 6, "file", None);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::SetRich { graphic: 1, text }));
+    bench.work();
+    let now = rich(&bench);
+    assert!(now.text.starts_with("Save the file"), "{:?}", now.text);
+    let canvas = &bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0];
+    assert!(has_several_styles(canvas.find(1).unwrap()));
+    assert!(!bench.front().said().contains("several styles"));
+    // With the shape selected and nothing typed, Format sets all its words,
+    // and is one step to undo.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    assert!(enabled(&bench, Command::Format(TextFormat::Underline)));
+    bench.run(Command::Format(TextFormat::Underline));
+    assert!(rich(&bench).runs.iter().all(|run| run.attributes.underline));
+    bench.run(Command::Undo);
+    assert!(
+        rich(&bench)
+            .runs
+            .iter()
+            .all(|run| !run.attributes.underline)
+    );
+    // Nothing selected, there is nothing for it to set.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(Vec::new())));
+    assert!(!enabled(&bench, Command::Format(TextFormat::Bold)));
+}
+
+#[test]
+fn the_inspector_reads_mixed_and_sets_the_words_typed_or_all_of_them() {
+    use diagrand_engine::properties::Reading;
+    let mut bench = Bench::new();
+    bench.open_copy("features/styled.graffle", "mixed");
+    let reading = |bench: &Bench, name: &str| {
+        let win = bench.front();
+        let open = win.open.as_ref().unwrap();
+        win.reading(name, &open.loaded.document.canvases[open.canvas])
+    };
+    // The shape selected: three of its properties of words differ in its
+    // words, and read Mixed; its size is one.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    for name in ["font", "text.color", "text.align"] {
+        assert_eq!(reading(&bench, name), Some(Reading::Mixed), "{name}");
+    }
+    assert_eq!(
+        reading(&bench, "font.size"),
+        Some(Reading::One("12".into()))
+    );
+    painted(&mut bench, "inspector-mixed");
+    for title in ["Fill", "Stroke", "Shadow", "Shape"] {
+        bench.run(Command::Fold(title));
+    }
+    painted(&mut bench, "inspector-mixed-words");
+    for title in ["Fill", "Stroke", "Shadow", "Shape"] {
+        bench.run(Command::Fold(title));
+    }
+    // Left chosen for the shape: every line is left, and it reads so.
+    bench.run(Command::Set("text.align", Setting::To("left")));
+    assert_eq!(
+        reading(&bench, "text.align"),
+        Some(Reading::One("left".into()))
+    );
+
+    // While words are typed with "Save" selected, the inspector is about
+    // them: their font, and a color given goes to them, through the editor.
+    let canvas = &bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0];
+    let rtf = canvas
+        .find(1)
+        .unwrap()
+        .as_shape()
+        .unwrap()
+        .text
+        .rtf
+        .clone()
+        .unwrap();
+    let text = diagrand_text::rtf::read_attributed(&rtf).attributed;
+    bench.front_mut().pressed(Report::Typing(true));
+    bench.front_mut().pressed(Report::Words {
+        on: Some(1),
+        text,
+        selection: 0..4,
+        typing: None,
+    });
+    assert_eq!(
+        reading(&bench, "font"),
+        Some(Reading::One("HelveticaNeue-Bold".into()))
+    );
+    bench.run(Command::Set(
+        "text.color",
+        Setting::Color([0, 0x80, 0, 0xFF]),
+    ));
+    assert!(
+        matches!(
+            bench.front().command.1,
+            ViewCommand::Format(TextFormat::Color([red, _, _, _])) if red == 0.0
+        ),
+        "{:?}",
+        bench.front().command
+    );
+    // Not of words, the fill is the shape's still.
+    assert_eq!(reading(&bench, "fill"), Some(Reading::One("solid".into())));
+    bench.front_mut().pressed(Report::Typing(false));
+
+    // Two shapes of different fills: Mixed.
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "mixed-fills");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 2])));
+    assert_eq!(reading(&bench, "fill.color"), Some(Reading::Mixed));
+    assert_eq!(reading(&bench, "fill"), Some(Reading::One("solid".into())));
+}
+
+#[test]
+fn words_are_styled_before_the_shape_they_go_in_is_drawn() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "styled-before");
+    let read = |bench: &Bench, id: i64, name: &str| -> Option<String> {
+        let canvas = &bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0];
+        properties::find(name)?.read(canvas.find(id)?)
+    };
+    // The shape tool in hand, its words given a size and a color in the
+    // inspector, before anything is drawn.
+    bench.run(Command::DrawShape("Rectangle"));
+    bench.run(Command::Set("font.size", Setting::To("24")));
+    bench.run(Command::Set(
+        "text.color",
+        Setting::Color([0xC0, 0, 0, 0xFF]),
+    ));
+    {
+        let win = bench.front();
+        let canvas = &win.open.as_ref().unwrap().loaded.document.canvases[0];
+        assert_eq!(
+            win.reading("font.size", canvas),
+            Some(properties::Reading::One("24".into()))
+        );
+    }
+    bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(500.0, 500.0, 120.0, 60.0),
     }));
     bench.work();
-    let said = bench.front().said();
-    assert!(
-        said.contains("the text of #1 had several styles, and now has one"),
-        "{said}"
-    );
+    // The shape drawn has them as its own, with no words yet: the words
+    // typed into it will begin in them.
+    let made = bench.front().open.as_ref().unwrap().selection[0];
+    assert_eq!(read(&bench, made, "text").as_deref(), Some(""));
+    assert_eq!(read(&bench, made, "font.size").as_deref(), Some("24"));
+    assert_eq!(read(&bench, made, "text.color").as_deref(), Some("#C00000"));
+    let canvas = &bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0];
+    assert_eq!(canvas.find(made).unwrap().font.size, Some(24.0));
 }
 
 #[test]
@@ -1832,7 +2030,7 @@ fn words_typed_on_the_canvas_become_the_shapes_text() {
     assert_eq!(bench.front().tool, Mode::Text);
     bench.front_mut().pressed(Report::Done(Gesture::AddText {
         at: diagrand_model::Point::new(500.0, 400.0),
-        text: "A note".to_owned(),
+        text: diagrand_text::attributed::AttributedText::plain("A note"),
         size: Some((60.0, 30.0)),
     }));
     let open = bench.front().open.as_ref().unwrap();

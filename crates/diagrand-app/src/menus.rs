@@ -2,6 +2,7 @@
 //! itself.
 
 use super::*;
+use diagrand_text::attributed::Alignment;
 
 impl Win {
     /// The menus, as they stand now.
@@ -206,6 +207,44 @@ impl Win {
                         .into(),
                 ],
             ),
+            Menu::new("Format", {
+                // While words are typed on the canvas, for those selected;
+                // otherwise for all the words of what is selected.
+                let can = self.words.is_some() || self.has_words_chosen();
+                let format = |format, label: &str, key: Option<Shortcut>| -> Item<Command> {
+                    let entry = Entry::new(Command::Format(format), label).enabled(can);
+                    match key {
+                        Some(key) => entry.shortcut(key),
+                        None => entry,
+                    }
+                    .into()
+                };
+                vec![
+                    format(TextFormat::Bold, "Bold", Some(Shortcut::primary('b'))),
+                    format(TextFormat::Italic, "Italic", Some(Shortcut::primary('i'))),
+                    format(
+                        TextFormat::Underline,
+                        "Underline",
+                        Some(Shortcut::primary('u')),
+                    ),
+                    Item::Separator,
+                    format(
+                        TextFormat::Bigger,
+                        "Bigger",
+                        Some(Shortcut::primary('=').with_shift()),
+                    ),
+                    format(
+                        TextFormat::Smaller,
+                        "Smaller",
+                        Some(Shortcut::primary('-').with_shift()),
+                    ),
+                    Item::Separator,
+                    format(TextFormat::Align(Alignment::Left), "Align Left", None),
+                    format(TextFormat::Align(Alignment::Center), "Center", None),
+                    format(TextFormat::Align(Alignment::Right), "Align Right", None),
+                    format(TextFormat::Align(Alignment::Justified), "Justify", None),
+                ]
+            }),
             Menu::new("Canvas", canvases),
         ];
         if self.is_typing() {

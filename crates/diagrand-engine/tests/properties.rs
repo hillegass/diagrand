@@ -443,3 +443,113 @@ fn a_text_of_several_styles_keeps_them_when_one_is_changed() {
     set(&mut session, &[3], "text", "Keep it");
     assert!(!has_several_styles(graphic(&session, 3)));
 }
+
+#[test]
+fn a_styled_text_handed_back_keeps_its_styles() {
+    use diagrand_engine::properties::has_several_styles;
+    let (document, _) = open("features/styled.graffle");
+    let mut session = Session::new(document);
+    let rich = |session: &Session| {
+        let rtf = graphic(session, 1)
+            .as_shape()
+            .unwrap()
+            .text
+            .rtf
+            .clone()
+            .unwrap();
+        read_attributed(&rtf).attributed
+    };
+    let set_rich = |session: &mut Session, text| {
+        session.apply(&Command::SetRichText {
+            canvas: 0,
+            graphic: 1,
+            text,
+        })
+    };
+    // Words typed after "Save" are bold, as "Save" is; the red word stays red.
+    let mut text = rich(&session);
+    text.replace(4..4, "d", None);
+    set_rich(&mut session, text).unwrap();
+    let now = rich(&session);
+    assert!(now.text.starts_with("Saved the record"));
+    assert!(now.attributes_at(4).unwrap().font.as_deref() == Some("HelveticaNeue-Bold"));
+    assert!(has_several_styles(graphic(&session, 1)));
+    // A style changed and nothing else is a change, and one step to undo.
+    let mut text = rich(&session);
+    text.restyle(10..16, |attributes| attributes.italic = true);
+    let report = set_rich(&mut session, text).unwrap();
+    assert_eq!(report.changes.len(), 1);
+    assert!(rich(&session).attributes_at(10).unwrap().italic);
+    session.undo();
+    assert!(!rich(&session).attributes_at(10).unwrap().italic);
+    // The same text handed back changes nothing.
+    let same = rich(&session);
+    let report = set_rich(&mut session, same).unwrap();
+    assert!(report.changes.is_empty());
+}
+
+#[test]
+fn a_property_of_words_reads_mixed_until_they_agree() {
+    use diagrand_engine::properties::{Reading, read_over};
+    let (document, _) = open("features/styled.graffle");
+    let mut session = Session::new(document);
+    let over = |session: &Session, name: &str| read_over(name, graphic(session, 1));
+    // "Save" bold in another font, "record" red, centred then left.
+    for name in ["font", "text.color", "text.align"] {
+        assert_eq!(over(&session, name), Some(Reading::Mixed), "{name}");
+    }
+    assert_eq!(over(&session, "font.size"), Some(Reading::One("12".into())));
+    // Something that is not of words reads as it always did.
+    assert_eq!(over(&session, "fill"), Some(Reading::One("solid".into())));
+    // All of it given one color, one alignment, one font: one each, and
+    // the shape's own font is that font, as OmniGraffle keeps it.
+    set(&mut session, &[1], "text.color", "#00AA00");
+    set(&mut session, &[1], "text.align", "right");
+    set(&mut session, &[1], "font", "Georgia");
+    assert_eq!(
+        over(&session, "text.color"),
+        Some(Reading::One("#00AA00".into()))
+    );
+    assert_eq!(
+        over(&session, "text.align"),
+        Some(Reading::One("right".into()))
+    );
+    assert_eq!(over(&session, "font"), Some(Reading::One("Georgia".into())));
+    assert_eq!(graphic(&session, 1).font.font.as_deref(), Some("Georgia"));
+    // And the color: its words all made green, its text is green.
+    let color = graphic(&session, 1)
+        .font
+        .color
+        .as_ref()
+        .map(diagrand_model::Color::hex);
+    assert_eq!(color.as_deref(), Some("#00AA00"));
+    let shape = graphic(&session, 1).as_shape().unwrap();
+    assert_eq!(shape.text.alignment, diagrand_model::Alignment::Right);
+}
+
+#[test]
+fn a_property_of_words_set_to_what_the_first_already_has_reaches_the_rest() {
+    use diagrand_engine::properties::{Reading, read_over};
+    // Centred, then left: "center" is what the first paragraph has already,
+    // and the second must take it (the owner found it did not).
+    let (document, _) = open("features/styled.graffle");
+    let mut session = Session::new(document);
+    let report = set(&mut session, &[1], "text.align", "center");
+    assert_eq!(report.changes.len(), 1, "a change, and one to undo");
+    assert_eq!(
+        read_over("text.align", graphic(&session, 1)),
+        Some(Reading::One("center".into()))
+    );
+    // So with a color the first word has and the red word has not.
+    set(&mut session, &[1], "text.color", "#000000");
+    assert_eq!(
+        read_over("text.color", graphic(&session, 1)),
+        Some(Reading::One("#000000".into()))
+    );
+    // And undone, it is as it was: Mixed.
+    session.undo();
+    assert_eq!(
+        read_over("text.color", graphic(&session, 1)),
+        Some(Reading::Mixed)
+    );
+}

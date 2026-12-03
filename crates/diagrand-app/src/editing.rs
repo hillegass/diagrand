@@ -13,6 +13,140 @@ impl Win {
         self.templates.of(self.tool)
     }
 
+    /// What a property comes to over what the inspector is about: one
+    /// value, or Mixed where they differ (the owner's choice, 2 December
+    /// 2026). While words are typed, a property of words is read over the
+    /// words selected, or of the character typed next; otherwise over all
+    /// the words of everything selected, and any other property over
+    /// everything selected that has it. `None` where nothing has it.
+    pub(crate) fn reading(
+        &self,
+        name: &str,
+        canvas: &diagrand_model::Canvas,
+    ) -> Option<properties::Reading> {
+        use diagrand_text::attributed::AttributedText;
+        if let Some(words) = &self.words
+            && properties::OF_WORDS.contains(&name)
+        {
+            let template = self.templates.of(Mode::Text);
+            let graphic = words
+                .on
+                .and_then(|id| canvas.find(id))
+                .or(template.map(|template| &**template))?;
+            // With nothing selected and a style chosen for what is typed
+            // next, that style is what is read.
+            if words.selection.is_empty()
+                && let Some(style) = &words.typing
+            {
+                let paragraph = words
+                    .text
+                    .paragraph_at(words.selection.start)
+                    .map(|paragraph| paragraph.attributes)
+                    .unwrap_or_default();
+                let next = AttributedText::uniform("x", style.clone(), paragraph);
+                return properties::read_words(name, &next, 0..1, graphic);
+            }
+            return properties::read_words(name, &words.text, words.selection.clone(), graphic);
+        }
+        self.inspected(canvas)
+            .into_iter()
+            .filter_map(|graphic| properties::read_over(name, graphic))
+            .reduce(properties::Reading::and)
+    }
+
+    /// Gives a property of words a value while words are typed: to the
+    /// words selected, or to what is typed next, through the editor.
+    /// Returns whether it was one of words and so was given.
+    fn set_words(&mut self, name: &str, value: &properties::Value) -> bool {
+        if self.words.is_none() || !properties::OF_WORDS.contains(&name) {
+            return false;
+        }
+        let format = match (name, value) {
+            ("font", properties::Value::Text(font)) => {
+                TextFormat::Font(crate::rich::font_name(font))
+            }
+            ("font.size", properties::Value::Number(size)) => TextFormat::Size(*size),
+            ("text.color", properties::Value::Color(rgba)) => TextFormat::Color(*rgba),
+            ("text.align", properties::Value::Choice(choice)) => {
+                use diagrand_text::attributed::Alignment;
+                TextFormat::Align(match choice.as_str() {
+                    "left" => Alignment::Left,
+                    "right" => Alignment::Right,
+                    "justify" => Alignment::Justified,
+                    _ => Alignment::Center,
+                })
+            }
+            _ => return true,
+        };
+        self.ask(ViewCommand::Format(format));
+        true
+    }
+
+    /// Whether anything selected has words, for the Format menu.
+    pub(crate) fn has_words_chosen(&self) -> bool {
+        let Some(open) = &self.open else {
+            return false;
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        self.chosen().iter().any(|id| {
+            canvas
+                .find(*id)
+                .and_then(Graphic::as_shape)
+                .is_some_and(|shape| shape.text.rtf.is_some())
+        })
+    }
+
+    /// Changes how words are set, from the Format menu: while words are
+    /// typed on the canvas, the editor's, where they are selected;
+    /// otherwise all the words of each thing selected, in one step.
+    pub(crate) fn format(&mut self, format: TextFormat) {
+        if self.words.is_some() {
+            self.ask(ViewCommand::Format(format));
+            return;
+        }
+        let Some(open) = &self.open else {
+            return;
+        };
+        let canvas = open.canvas;
+        let on = &open.session.document().canvases[canvas];
+        let changes: Vec<Change> = self
+            .chosen()
+            .iter()
+            .filter_map(|id| {
+                let graphic = on.find(*id)?;
+                let shape = graphic.as_shape()?;
+                let words = diagrand_text::rtf::read_attributed(shape.text.rtf.as_deref()?);
+                if words.attributed.text.is_empty() {
+                    return None;
+                }
+                let size = diagrand_text::shape::setting(graphic, shape, &shape.bounds)
+                    .options
+                    .default_size;
+                let mut rich = crate::rich::Rich::new(words.attributed);
+                rich.format(format, size);
+                Some(Change::SetRichText {
+                    canvas,
+                    graphic: *id,
+                    text: rich.text,
+                })
+            })
+            .collect();
+        if changes.is_empty() {
+            return;
+        }
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        match open.session.apply_all(&changes) {
+            Ok(report) if report.changes.is_empty() => {}
+            Ok(_) => {
+                self.message = None;
+                self.changed();
+            }
+            Err(error) => self.message = Some(error.to_string()),
+        }
+    }
+
     /// What the inspector is about: the tool's template while a drawing
     /// tool is in hand, and otherwise what is selected, on a canvas.
     pub(crate) fn inspected<'a>(&'a self, canvas: &'a diagrand_model::Canvas) -> Vec<&'a Graphic> {
@@ -163,6 +297,33 @@ impl Win {
         let Some(open) = &self.open else {
             return;
         };
+        // A size stepped while words are typed is stepped for each of them
+        // from its own, as Bigger and Smaller are.
+        if let (Some(_), "font.size", Setting::Step(by)) = (&self.words, name, &setting) {
+            self.ask(ViewCommand::Format(TextFormat::SizeBy(*by)));
+            return;
+        }
+        // Any other property of words, given while words are typed, is
+        // theirs, whatever is selected.
+        if self.words.is_some() && properties::OF_WORDS.contains(&name) {
+            let Some(property) = properties::find(name) else {
+                return;
+            };
+            let value = match setting {
+                Setting::To(text) => property.parse(text),
+                Setting::Color(parts) => Ok(properties::Value::Color(
+                    parts.map(|part| f64::from(part) / 255.0),
+                )),
+                Setting::Step(_) => return,
+            };
+            match value {
+                Ok(value) => {
+                    self.set_words(name, &value);
+                }
+                Err(message) => self.message = Some(message),
+            }
+            return;
+        }
         let Some(property) = properties::find(name) else {
             return;
         };
@@ -254,6 +415,10 @@ impl Win {
     /// Gives a property of what is selected a value, as [`set`](Self::set)
     /// says.
     pub(crate) fn set_value(&mut self, name: &'static str, value: properties::Value) {
+        // While words are typed, a property of words is theirs.
+        if self.set_words(name, &value) {
+            return;
+        }
         // While a drawing tool is in hand, it is the tool's style that is
         // set: the document is not touched, and there is nothing to undo.
         if self.template().is_some() {
@@ -286,12 +451,19 @@ impl Win {
     pub(crate) fn color_now(&self, name: &str) -> Option<[u8; 4]> {
         let open = self.open.as_ref()?;
         let canvas = &open.shown().canvases[open.canvas];
-        let property = properties::find(name)?;
-        self.inspected(canvas)
-            .into_iter()
-            .find_map(|graphic| property.read(graphic))
-            .as_deref()
-            .and_then(rgba)
+        // Where it is Mixed, there is no one color: the picker begins at
+        // that of the first thing selected.
+        match self.reading(name, canvas)? {
+            properties::Reading::One(color) => rgba(&color),
+            properties::Reading::Mixed => {
+                let property = properties::find(name)?;
+                self.inspected(canvas)
+                    .into_iter()
+                    .find_map(|graphic| property.read(graphic))
+                    .as_deref()
+                    .and_then(rgba)
+            }
+        }
     }
 
     /// pointer is held the color is only tried: the document is shown as

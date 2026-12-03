@@ -39,13 +39,16 @@ written with all its styles and read again, comes back the same (a test).
 Setting `font`, `font.size`, `text.color` or `text.align` changes that one
 thing throughout and keeps every other style (`properties::restyle`); a text
 still of one style afterwards is written as one style always was, so that
-only text of several styles meets the new form. Setting `text`, or typing
-in the window, still makes the words one style, and says so when they had
-several. OmniGraffle reads a text written run by run in groups and keeps every
+only text of several styles meets the new form. Typing in the window keeps
+the styles too: since 2 December 2026 the window types into an editor of
+its own that holds them (`crates/diagrand-app/src/rich.rs`), with a Format
+menu for bold, italic, underline, size and alignment, and `diagrand style`
+does the same from the command line. Setting `text` still makes the words
+one style, and says so when they had several. OmniGraffle reads a text written run by run in groups and keeps every
 style (`corpus/probes/styled-set2.graffle`, 2 December 2026).
 
 Not done: tab stops; a table of substitutes for missing fonts, which all
-become a sans-serif; keeping several styles when the words are replaced, which waits for the rich-text editor. Nothing has been checked on Linux, where Fontique needs
+become a sans-serif; in the editor, the composing of an input method (what it commits is taken), the clipboard within the words, and choosing a font or a color for some words in the window, which the inspector still does for all of them. Nothing has been checked on Linux, where Fontique needs
 fontconfig, and line heights, superscripts and paragraph spacing follow
 guesses at Cocoa's rules that no picture has yet confirmed.
 

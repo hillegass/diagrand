@@ -67,6 +67,7 @@ Things to notice:
 - A shape given no `--width` and `--height` is 120 by 60, or the size of the object it is beside, **and grows to hold its text**. Give both to fix the size.
 - `connect FROM TO` draws a line that stays attached when either end moves. The arrowhead is at TO.
 - `name=value` words set properties as the object is made.
+- `diagrand style FILE OBJECT --words "go on" bold color=#C00000` styles some of an object's words, wherever its text has them (all of them without `--words`), and keeps every other style: `bold`, `italic`, `underline`, `no-bold` and so on, `font=NAME`, `size=POINTS`, `color=#RRGGBB`. `set font=` or `set font.size=` changes all the words at once and keeps the rest of their styles too; only `set text=` makes the words one style.
 - `--like OBJECT`, on `add` and `connect`, draws the new object as another of its kind is drawn: fill, stroke, shadow, how its words are set, and for a line its arrowheads and kind. It is the quick way to keep a diagram consistent: `add FILE shape --text "Try again" --right-of @fail --like @fail`. `name=value` words given with it are set after, and win.
 - A line runs straight between its two shapes. To send it another way, give it a point to pass through: `connect FILE @check @enter --label no --via 300,190`, or for a line already there `diagrand bend FILE '#9' --via 300,190` (`--straight` undoes it). **Two lines between the same two shapes lie on one another** unless one of them is bent this way; `check` says so (`doubled-line`) and gives the command.
 

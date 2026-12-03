@@ -101,19 +101,10 @@ impl Templates {
 
     /// What a tool would draw in the style of a graphic: its template, with
     /// each property of how the graphic is drawn ([`DRAWN`]) that the
-    /// template has. The template's words keep their own, empty or not.
+    /// template has, how its words are set among them.
     pub(crate) fn like(&self, tool: Mode, graphic: &Graphic) -> Option<Graphic> {
         let mut made = Graphic::clone(self.of(tool)?);
-        let has_words = |graphic: &Graphic| {
-            properties::find("text")
-                .and_then(|text| text.read(graphic))
-                .is_some_and(|text| !text.is_empty())
-        };
-        let words = has_words(&made) && has_words(graphic);
         for &name in DRAWN {
-            if !words && matches!(name, "font" | "font.size" | "text.color") {
-                continue;
-            }
             let Some(property) = properties::find(name) else {
                 continue;
             };

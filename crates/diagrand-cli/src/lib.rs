@@ -226,6 +226,14 @@ enum Command {
         #[command(flatten)]
         write: WriteOptions,
     },
+    /// Style some of an object's words, keeping the styles of the rest.
+    ///
+    /// With --words, every place the object's text has those words; without, all of it.
+    /// What to do is said in words: bold, italic, underline, and no-bold, no-italic,
+    /// no-underline to take them off; font=NAME, size=POINTS, color=#RRGGBB.
+    ///
+    /// Example: diagrand style FILE '#3' --words Save bold color=#C00000
+    Style(Box<StyleArgs>),
     /// Bend a line: give it points to pass through, or take them away.
     ///
     /// The points are passed through in the order given, from the line's tail, and take
@@ -676,6 +684,24 @@ struct LayoutArgs {
     write: WriteOptions,
 }
 
+/// What `style` is told.
+#[derive(clap::Args)]
+struct StyleArgs {
+    file: PathBuf,
+    /// The object whose words are styled: '#ID' or @name. Quote # in a shell.
+    #[arg(value_name = "OBJECT")]
+    object: String,
+    /// What to do to them: bold, italic, underline, no-bold, no-italic, no-underline,
+    /// font=NAME, size=POINTS, color=#RRGGBB.
+    #[arg(value_name = "STYLE", required = true)]
+    styles: Vec<String>,
+    /// The words to style, wherever the text has them; all of it if not given.
+    #[arg(long)]
+    words: Option<String>,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
 /// What `bend` is told.
 #[derive(clap::Args)]
 struct BendArgs {
@@ -913,6 +939,7 @@ fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
         Command::Layer(told) => Some((&told.file, &told.write)),
         Command::Relayer(told) => Some((&told.file, &told.write)),
         Command::Bend(told) => Some((&told.file, &told.write)),
+        Command::Style(told) => Some((&told.file, &told.write)),
         Command::Layout(told) => Some((&told.file, &told.write)),
         Command::Canvas(told) => Some((&told.file, &told.write)),
         Command::Add(add) => Some((&add.file, &add.write)),
@@ -1019,6 +1046,9 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             done
         }
         Command::Bend(told) => edit::step_bend(edit, &told.line, &told.via, told.straight),
+        Command::Style(told) => {
+            edit::step_style(edit, &told.object, told.words.as_deref(), &told.styles)
+        }
         Command::Layout(told) => {
             edit::step_layout(edit, &told.objects, told.direction, told.rank_gap, told.gap)
         }
@@ -1299,6 +1329,7 @@ pub fn run(
         | Command::Layer(_)
         | Command::Relayer(_)
         | Command::Bend(_)
+        | Command::Style(_)
         | Command::Layout(_)
         | Command::Canvas(_)) => match destination(editing) {
             Some((file, write)) => edit::run(&write.target(file), &mut listing, |edit| {

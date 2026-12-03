@@ -21,6 +21,7 @@ mod inspector;
 mod menus;
 mod palettes;
 mod replay;
+mod rich;
 mod rows;
 mod ruler;
 mod sidebar;
@@ -67,9 +68,11 @@ use crate::inspector::rgba;
 #[cfg(test)]
 use crate::inspector::used_besides;
 use crate::inspector::{colors_of, inspector};
+use crate::rich::Format as TextFormat;
 use crate::rows::SQUARES_ACROSS;
 use crate::rows::{
     choice, command_button, group, named, panel, row, sharing, squares, typed_field,
+    typed_field_saying,
 };
 use crate::rows::{
     chosen_button, edge_across, edge_down, folding, heading, icon_button, icon_toggle, label,
@@ -251,6 +254,9 @@ enum Command {
     Close,
     /// Keep the tool in hand for use after use, until another is chosen.
     KeepTool,
+    /// Change how words are set: those selected while typing, or all the
+    /// words of what is selected.
+    Format(TextFormat),
     /// Open the panel of styles for the tool in hand, or close it.
     Styles,
     /// Have the tool in hand draw as a graphic of the canvas showing is
@@ -264,6 +270,16 @@ enum Command {
     /// Answer the question put before a window with changes not saved is
     /// closed.
     Answer(Answer),
+}
+
+/// Words being typed on the canvas, as the editor last said them.
+struct Words {
+    /// Whose they are, if anyone's yet.
+    on: Option<i64>,
+    text: diagrand_text::attributed::AttributedText,
+    selection: std::ops::Range<usize>,
+    /// The style chosen for what is typed next, if one was.
+    typing: Option<diagrand_text::attributed::CharacterAttributes>,
 }
 
 /// The panel of styles a drawing tool can draw in.
@@ -566,6 +582,9 @@ struct Win {
     kept_made: (usize, Vec<i64>),
     /// The style each drawing tool draws in (`templates.rs`).
     templates: Templates,
+    /// The words being typed on the canvas and what is selected in them,
+    /// while they are: what the inspector and the Format menu are about.
+    words: Option<Words>,
     /// The panel that hangs from the well showing the tool in hand, if it
     /// is open: the tool's style and the styles on the canvas to choose.
     styles: Option<StylesPanel>,

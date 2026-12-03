@@ -148,6 +148,25 @@ pub enum Command {
         text: String,
         name: Option<String>,
     },
+    /// Makes words that stand alone, with all their styles, their box's top
+    /// left corner at a point and as big as `size` if they were measured:
+    /// what a window's editor hands back for words typed where there was
+    /// nothing.
+    AddRichText {
+        canvas: usize,
+        at: Point,
+        size: Option<(f64, f64)>,
+        text: diagrand_text::attributed::AttributedText,
+    },
+    /// Gives a shape a text with all its styles: what a window's editor
+    /// hands back when the typing is done, so that typing over words of
+    /// several styles keeps them. A text the one-style form holds whole is
+    /// written in that form.
+    SetRichText {
+        canvas: usize,
+        graphic: i64,
+        text: diagrand_text::attributed::AttributedText,
+    },
     /// Carries out a command that makes graphics (`AddShape`, `AddText`,
     /// `DrawLine`, `AddLine`), and gives what it made the style of
     /// another graphic, which need be on no canvas: its fill, stroke,
@@ -891,6 +910,38 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             let (removed, followed) = create::delete(on, *canvas, graphics, *keep_lines)?;
             note(&mut report, *canvas, &removed, "removed");
             record(&mut report, *canvas, Vec::new(), followed);
+        }
+        Command::AddRichText {
+            canvas,
+            at,
+            size,
+            text,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let id = create::add_text(on, *canvas, *at, *size, &text.text, None)?;
+            properties::set_rich(on, *canvas, id, text)?;
+            // As big as it was measured, whatever its styles would have it
+            // reckoned at.
+            if let Some((width, height)) = *size {
+                on.modify(id, |graphic| {
+                    if let diagrand_model::GraphicKind::Shape(shape) = &mut graphic.kind {
+                        shape.bounds.width = width;
+                        shape.bounds.height = height;
+                    }
+                });
+            }
+            note(&mut report, *canvas, &[id], "created");
+        }
+        Command::SetRichText {
+            canvas,
+            graphic,
+            text,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (set, followed) = properties::set_rich(on, *canvas, *graphic, text)?;
+            record(&mut report, *canvas, set, followed);
         }
         Command::Like { made, like } => {
             report = run(document, made)?;

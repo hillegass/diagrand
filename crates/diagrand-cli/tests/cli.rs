@@ -4240,3 +4240,34 @@ fn replacing_words_of_several_styles_says_they_are_now_one() {
     assert!(!report.contains("several styles"), "{report}");
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn some_words_are_styled_and_the_rest_keep_theirs() {
+    let directory = scratch("style");
+    let copy = copy_of("features/styled.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let report = listing(&["style", path, "#1", "--words", "go on", "bold", "size=18"]);
+    assert!(report.contains("styled 1 place of #1"), "{report}");
+    assert!(report.contains("text styles 3 → 4"), "{report}");
+    // All of it, and the words are the same words.
+    let report = listing(&["style", path, "#1", "underline"]);
+    assert!(report.contains("styled all the words of #1"), "{report}");
+    let show = listing(&["show", path, "#1"]);
+    assert!(show.contains("Save the record"), "{show}");
+    // Words it does not have, a style there is none of, an object that has
+    // no words: each said, and nothing written.
+    for (arguments, says) in [
+        (
+            vec!["style", path, "#1", "--words", "nowhere", "bold"],
+            "do not have",
+        ),
+        (vec!["style", path, "#1", "shiny"], "is not a style"),
+        (vec!["style", path, "#1", "size=big"], "is not a size"),
+        (vec!["style", path, "#1", "color=red"], "is not a color"),
+    ] {
+        let outcome = run(&arguments);
+        assert_ne!(outcome.status, 0, "{arguments:?}");
+        assert!(outcome.errors.contains(says), "{}", outcome.errors);
+    }
+    let _ = std::fs::remove_dir_all(&directory);
+}

@@ -28,7 +28,7 @@ pub use color_picker::{ColorPicker, Picked};
 pub use command::{Binding, Entry, Held, Item, KeyName, Menu, Platform, Shortcut, bindings};
 pub use focus_watch::{FocusWatch, FocusWithin};
 pub use icon::{Glyph, Icon};
-pub use menu_bar::{BAR_HEIGHT, MenuBarWidget, MenuColors, MenuPopup};
+pub use menu_bar::{BAR_HEIGHT, MenuBarWidget, MenuColors, MenuPopup, a_menu_is_open};
 pub use press_watch::{PressWatch, Pressed};
 pub use shortcuts::{Chosen, RootEvent, ShortcutsWidget};
 pub use tooltip::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};

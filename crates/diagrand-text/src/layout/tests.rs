@@ -1396,3 +1396,28 @@ fn a_line_that_does_not_fit_moves_down_to_where_it_does() {
     assert_eq!(narrow.lines[0].top, 0.0);
     assert!(narrow.lines[0].width > 20.0);
 }
+
+#[test]
+fn every_boundary_between_characters_has_a_place_for_a_caret() {
+    let mut fonts = Fonts::system();
+    let mut text = AttributedText::plain("Save the\nrecord");
+    text.restyle(0..4, |attributes| attributes.bold = true);
+    let set = fonts.layout(&text, &LayoutOptions::default());
+    let mut carets: Vec<(usize, f64)> =
+        set.runs.iter().flat_map(|run| run.carets.clone()).collect();
+    carets.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    carets.dedup_by_key(|caret| caret.0);
+    let offsets: Vec<usize> = carets.iter().map(|caret| caret.0).collect();
+    // Every boundary but the line's end before its break, which a line's
+    // own range gives.
+    for at in [0, 1, 4, 5, 8, 9, 15] {
+        assert!(offsets.contains(&at), "{at} in {offsets:?}");
+    }
+    // Along a line they run left to right.
+    let first: Vec<f64> = carets
+        .iter()
+        .filter(|caret| caret.0 <= 8)
+        .map(|caret| caret.1)
+        .collect();
+    assert!(first.windows(2).all(|pair| pair[0] < pair[1]), "{first:?}");
+}

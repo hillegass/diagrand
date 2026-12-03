@@ -48,8 +48,8 @@ pub const DRAWN: &[&str] = &[
 /// canvas: each property of [`DRAWN`] that both have and that differs is
 /// set as `set` would set it, and what follows is settled (a line aimed
 /// again for a wider stroke, a box of words fitted to a larger font). What
-/// one has and the other has not is left alone; so are the font, the size
-/// and the color of words where there are no words to carry them. A graphic
+/// one has and the other has not is left alone; a shape with no words is
+/// given the style its words will have. A graphic
 /// of another kind (a label, where the style is a line's) is left as it is.
 pub(crate) fn copy(
     from: &Graphic,
@@ -81,11 +81,8 @@ pub(crate) fn copy(
         let Some(to) = canvas.find(id) else {
             return Ok(());
         };
-        let carried = !matches!(name, "font" | "font.size" | "text.color")
-            || properties::find("text")
-                .and_then(|text| text.read(to))
-                .is_some_and(|text| !text.is_empty());
-        if !carried || property.read(to).is_none_or(|now| now == wanted) {
+        // A shape with no words is given the style its words will have.
+        if property.read(to).is_none_or(|now| now == wanted) {
             continue;
         }
         let Ok(value) = property.parse(&wanted) else {

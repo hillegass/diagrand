@@ -39,6 +39,7 @@ impl Win {
             tool_kept: false,
             kept_made: (0, Vec::new()),
             templates: Templates::new(),
+            words: None,
             styles: None,
             swatches_asked: 0,
             made: false,
@@ -258,12 +259,16 @@ impl Win {
                 property: "text".to_owned(),
                 value: diagrand_engine::properties::Value::Text(text),
             },
-            Gesture::AddText { at, text, size } => Change::AddText {
+            Gesture::SetRich { graphic, text } => Change::SetRichText {
+                canvas,
+                graphic,
+                text,
+            },
+            Gesture::AddText { at, text, size } => Change::AddRichText {
                 canvas,
                 at,
                 size,
                 text,
-                name: None,
             },
             Gesture::Move { graphics, by } => Change::Move {
                 canvas,
@@ -334,16 +339,7 @@ impl Win {
                     Gesture::AddShape { .. } | Gesture::AddLine { .. } | Gesture::AddText { .. }
                 );
                 // Words typed with the text tool: it is put down after.
-                let wrote = matches!(gesture, Gesture::SetText { .. });
-                // Words typed over words of several styles leave them in
-                // one, which the editor cannot yet keep: that is said.
-                let flattened = match &gesture {
-                    Gesture::SetText { graphic, .. } => open.session.document().canvases[canvas]
-                        .find(*graphic)
-                        .filter(|found| properties::has_several_styles(found))
-                        .map(|_| *graphic),
-                    _ => None,
-                };
+                let wrote = matches!(gesture, Gesture::SetText { .. } | Gesture::SetRich { .. });
                 let report = Self::command_for(canvas, shape, gesture)
                     .map(|change| templates.styled(change))
                     .and_then(|change| self.carry_out(&change));
@@ -365,14 +361,7 @@ impl Win {
                         }
                         self.put_down_tool();
                     }
-                    Some(_) => {
-                        if let Some(id) = flattened {
-                            self.message = Some(format!(
-                                "the text of #{id} had several styles, and now has one: \
-                                 Undo has them back"
-                            ));
-                        }
-                    }
+                    Some(_) => {}
                     // Nothing came of it: show the document as it is.
                     None if was_trying => self.changed(),
                     None => {}
@@ -385,9 +374,23 @@ impl Win {
             // the keys have gone on to a field meanwhile, they stay its.)
             Report::Typing(true) => self.keys = Keys::Canvas,
             Report::Typing(false) => {
+                self.words = None;
                 if self.keys == Keys::Canvas {
                     self.keys = Keys::Commands;
                 }
+            }
+            Report::Words {
+                on,
+                text,
+                selection,
+                typing,
+            } => {
+                self.words = Some(Words {
+                    on,
+                    text,
+                    selection,
+                    typing: typing.map(|style| *style),
+                });
             }
             Report::Trying(gesture) => {
                 let base = open.session.document().clone();
@@ -637,6 +640,7 @@ impl Win {
                     self.shape = outline;
                 }
             }
+            Command::Format(format) => self.format(format),
             Command::KeepTool => {
                 self.tool_kept = true;
                 let on = self.open.as_ref().map_or(0, |open| open.canvas);

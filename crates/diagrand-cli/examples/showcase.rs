@@ -326,7 +326,7 @@ fn shapes_and_styles(make: &mut Maker) {
     // Words: where they sit in their shape, how large, what color.
     for (column, (words, settings)) in [
         ("Left", vec![("text.align", "left")]),
-        ("Centre", vec![("text.align", "center")]),
+        ("Center", vec![("text.align", "center")]),
         ("Right", vec![("text.align", "right")]),
         ("Top", vec![("text.placement", "top")]),
         ("Bottom", vec![("text.placement", "bottom")]),

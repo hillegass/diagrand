@@ -215,49 +215,285 @@ pub fn has_several_styles(graphic: &Graphic) -> bool {
 
 /// Changes one thing about how the text of a shape is set, keeping every
 /// other style it has: `edit` is given the text with all its runs and
-/// paragraphs. A text left in one style is written as one style always
-/// was; only one of several styles is written with them all.
+/// paragraphs.
 fn restyle(graphic: &mut Graphic, edit: impl FnOnce(&mut AttributedText)) -> bool {
-    let several = has_several_styles(graphic);
+    let rich = shape(graphic)
+        .and_then(|shape| shape.text.rtf.as_deref())
+        .map(|rtf| read_attributed(rtf).attributed)
+        .filter(|rich| !rich.text.is_empty());
+    let Some(mut rich) = rich else {
+        // No words: the shape's own text style is what is changed, for the
+        // words typed into it later (and for a drawing tool's template,
+        // the shapes it draws).
+        restyle_defaults(graphic, edit);
+        return false;
+    };
+    edit(&mut rich);
+    merge_runs(&mut rich);
+    rewrite(graphic, &rich)
+}
+
+/// The style of a shape's words as it is shown and set: that of its first
+/// character and paragraph where it has words, and where it has none, the
+/// shape's own (`FontInfo` and its alignment), which words typed into it
+/// take.
+fn words_style(graphic: &Graphic, shape: &Shape) -> PlainStyle {
+    let words = text_of(shape);
+    if !words.0.is_empty() {
+        return words.1;
+    }
+    PlainStyle {
+        font: graphic.font.effective_font().to_owned(),
+        size: graphic.font.effective_size(),
+        color: graphic
+            .font
+            .color
+            .as_ref()
+            .map_or([0.0, 0.0, 0.0, 1.0], |color| {
+                color.to_rgba8().map(|part| f64::from(part) / 255.0)
+            }),
+        alignment: match shape.text.alignment {
+            Alignment::Left => ParagraphAlignment::Left,
+            Alignment::Right => ParagraphAlignment::Right,
+            Alignment::Justified => ParagraphAlignment::Justified,
+            Alignment::Center | Alignment::Other(_) => ParagraphAlignment::Center,
+        },
+    }
+}
+
+/// Changes the text style of a shape with no words: its own font, size,
+/// color and alignment, as `edit` changes a word in that style.
+fn restyle_defaults(graphic: &mut Graphic, edit: impl FnOnce(&mut AttributedText)) {
+    use diagrand_text::attributed::{CharacterAttributes, ParagraphAttributes};
+    let Some(shape) = shape(graphic) else {
+        return;
+    };
+    let style = words_style(graphic, shape);
+    let mut rich = AttributedText::uniform(
+        "x",
+        CharacterAttributes {
+            font: Some(style.font),
+            size: Some(style.size),
+            color: Some(srgb(style.color)),
+            ..Default::default()
+        },
+        ParagraphAttributes {
+            alignment: style.alignment,
+            ..Default::default()
+        },
+    );
+    edit(&mut rich);
+    let (Some(run), Some(paragraph)) = (rich.runs.first(), rich.paragraphs.first()) else {
+        return;
+    };
+    let run = run.attributes.clone();
+    let alignment = paragraph.attributes.alignment;
+    if run.font.as_deref() != Some(graphic.font.effective_font()) {
+        graphic.font.font = run.font.clone();
+    }
+    if run.size != Some(graphic.font.effective_size()) {
+        graphic.font.size = run.size;
+    }
+    if let Some(color) = run.color {
+        let [red, green, blue, alpha] = color.to_srgb().map(f64::from);
+        let mut model = Color::srgb(red, green, blue);
+        model.alpha = alpha;
+        let same = graphic.font.color.as_ref().map(Color::hex) == Some(model.hex())
+            || (graphic.font.color.is_none() && model.hex() == Color::black().hex());
+        if !same {
+            graphic.font.color = Some(model);
+        }
+    }
+    if let Some(shape) = shape_mut(graphic) {
+        shape.text.alignment = match alignment {
+            ParagraphAlignment::Left => Alignment::Left,
+            ParagraphAlignment::Right => Alignment::Right,
+            ParagraphAlignment::Justified => Alignment::Justified,
+            ParagraphAlignment::Center | ParagraphAlignment::Natural => Alignment::Center,
+        };
+    }
+}
+
+/// What a property comes to over a scope: one value throughout it, or more
+/// than one, which a person is shown as "Mixed".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reading {
+    One(String),
+    Mixed,
+}
+
+impl Reading {
+    /// What two readings come to together.
+    pub fn and(self, other: Reading) -> Reading {
+        match (self, other) {
+            (Reading::One(a), Reading::One(b)) if a == b => Reading::One(a),
+            _ => Reading::Mixed,
+        }
+    }
+
+    /// The value, where there is one.
+    pub fn one(&self) -> Option<&str> {
+        match self {
+            Reading::One(value) => Some(value),
+            Reading::Mixed => None,
+        }
+    }
+}
+
+/// The properties that words have, each character or paragraph its own:
+/// a shape's are a default its words may override, a range at a time.
+pub const OF_WORDS: [&str; 4] = ["font", "font.size", "text.color", "text.align"];
+
+/// Reads a property of words over a stretch of a text that belongs, or is
+/// to belong, to a graphic: one value if every character (or for
+/// `text.align` every paragraph) touched has it, Mixed if not. What a run
+/// does not state it has from the graphic, as it is drawn. An empty
+/// stretch reads the character typed there. `None` for a property that is
+/// not of words.
+pub fn read_words(
+    name: &str,
+    rich: &AttributedText,
+    range: std::ops::Range<usize>,
+    graphic: &Graphic,
+) -> Option<Reading> {
+    let shape = shape(graphic)?;
+    let character = |attributes: &diagrand_text::attributed::CharacterAttributes| match name {
+        "font" => Some(
+            attributes
+                .font
+                .clone()
+                .unwrap_or_else(|| graphic.font.effective_font().to_owned()),
+        ),
+        "font.size" => Some(number(
+            attributes
+                .size
+                .unwrap_or_else(|| graphic.font.effective_size()),
+        )),
+        "text.color" => Some(hex(attributes
+            .color
+            .map_or([0.0, 0.0, 0.0, 1.0], |color| color.to_srgb().map(f64::from)))),
+        _ => None,
+    };
+    let values: Vec<String> = match name {
+        "font" | "font.size" | "text.color" if range.is_empty() => {
+            vec![character(&rich.style_at(range.start))?]
+        }
+        "font" | "font.size" | "text.color" => rich
+            .runs
+            .iter()
+            .filter(|run| run.range.start < range.end && range.start < run.range.end)
+            .filter_map(|run| character(&run.attributes))
+            .collect(),
+        "text.align" => {
+            let said = |alignment| match alignment {
+                ParagraphAlignment::Left => "left",
+                ParagraphAlignment::Right => "right",
+                ParagraphAlignment::Justified => "justify",
+                ParagraphAlignment::Center => "center",
+                // Stating nothing, set as the shape says or at the left.
+                ParagraphAlignment::Natural => match shape.text.alignment {
+                    Alignment::Right => "right",
+                    Alignment::Justified => "justify",
+                    _ => "left",
+                },
+            };
+            rich.paragraphs
+                .iter()
+                .filter(|paragraph| {
+                    if range.is_empty() {
+                        rich.paragraph_at(range.start).map(|at| &at.range) == Some(&paragraph.range)
+                    } else {
+                        range.start < paragraph.range.end && paragraph.range.start < range.end
+                    }
+                })
+                .map(|paragraph| said(paragraph.attributes.alignment).to_owned())
+                .collect()
+        }
+        _ => return None,
+    };
+    values.into_iter().map(Reading::One).reduce(Reading::and)
+}
+
+/// Reads a property over the whole of a graphic: for one of words, over all
+/// its words, so that a text of several fonts reads Mixed; for any other,
+/// its value. `None` where the property does not apply.
+pub fn read_over(name: &str, graphic: &Graphic) -> Option<Reading> {
+    if OF_WORDS.contains(&name)
+        && let Some(rtf) = shape(graphic).and_then(|shape| shape.text.rtf.as_deref())
+    {
+        let rich = read_attributed(rtf).attributed;
+        if !rich.text.is_empty() {
+            return read_words(name, &rich, 0..rich.text.len(), graphic);
+        }
+    }
+    find(name)?.read(graphic).map(Reading::One)
+}
+
+/// Gives a shape a text with all its styles, and fits a box of words that
+/// stand alone to it. A text that the one-style form can hold whole (one
+/// font, size and color, one alignment, nothing else) is written in that
+/// form, as OmniGraffle has long been given; any other with every style.
+/// Returns whether the box changed.
+pub(crate) fn rewrite(graphic: &mut Graphic, rich: &AttributedText) -> bool {
+    if shape(graphic).is_none() {
+        return false;
+    }
+    // Where every character agrees on a font or a size, the shape has it
+    // as its own too, as OmniGraffle keeps it: its words all made red, a
+    // shape's text is red.
+    let all =
+        |value: &dyn Fn(&diagrand_text::attributed::CharacterAttributes) -> Option<String>| {
+            let mut values = rich.runs.iter().map(|run| value(&run.attributes));
+            let first = values.next().flatten()?;
+            values
+                .all(|other| other.as_deref() == Some(first.as_str()))
+                .then_some(first)
+        };
+    if let Some(font) = all(&|attributes| attributes.font.clone()) {
+        graphic.font.font = Some(font);
+    }
+    if let Some(size) = all(&|attributes| attributes.size.map(|size| size.to_string()))
+        .and_then(|size| size.parse().ok())
+    {
+        graphic.font.size = Some(size);
+    }
+    if let Some(color) = all(&|attributes| {
+        attributes
+            .color
+            .map(|color| hex(color.to_srgb().map(f64::from)))
+    }) && graphic.font.color.as_ref().map(Color::hex) != Some(color.clone())
+    {
+        let rgba = rich.runs[0]
+            .attributes
+            .color
+            .map_or([0.0, 0.0, 0.0, 1.0], |color| color.to_srgb().map(f64::from));
+        let mut model = Color::srgb(rgba[0], rgba[1], rgba[2]);
+        model.alpha = rgba[3];
+        graphic.font.color = Some(model);
+    }
     let Some(shape) = shape_mut(graphic) else {
         return false;
     };
-    let Some(rtf) = shape.text.rtf.as_deref() else {
-        return false;
-    };
-    if !several {
-        // One style: as it was always done.
-        return retext_shape(shape, |_, style| {
-            let mut rich = AttributedText::uniform(
-                "x",
-                diagrand_text::attributed::CharacterAttributes {
-                    font: Some(style.font.clone()),
-                    size: Some(style.size),
-                    color: Some(srgb(style.color)),
-                    ..Default::default()
-                },
-                diagrand_text::attributed::ParagraphAttributes {
-                    alignment: style.alignment,
-                    ..Default::default()
-                },
-            );
-            edit(&mut rich);
-            let run = &rich.runs[0].attributes;
-            style.font = run.font.clone().unwrap_or(style.font.clone());
-            style.size = run.size.unwrap_or(style.size);
-            style.color = run
-                .color
-                .map_or(style.color, |color| color.to_srgb().map(f64::from));
-            style.alignment = rich.paragraphs[0].attributes.alignment;
-        });
-    }
-    let mut rich = read_attributed(rtf).attributed;
     let (was, was_style) = text_of(shape);
-    edit(&mut rich);
-    merge_runs(&mut rich);
-    shape.text.rtf = Some(write_attributed(&rich));
-    if let Some(paragraph) = rich.paragraphs.first() {
-        shape.text.alignment = match paragraph.attributes.alignment {
+    shape.text.rtf = if rich.text.is_empty() {
+        None
+    } else if let Some(style) = plain_style(rich, &was_style) {
+        Some(write_plain(&rich.text, &style))
+    } else {
+        Some(write_attributed(rich))
+    };
+    // So with the alignment: the shape's is its paragraphs', where they all
+    // agree, and is left as it was where they do not.
+    let first = rich
+        .paragraphs
+        .first()
+        .map(|paragraph| paragraph.attributes.alignment);
+    let agree = rich
+        .paragraphs
+        .iter()
+        .all(|paragraph| Some(paragraph.attributes.alignment) == first);
+    if let Some(alignment) = first.filter(|_| agree) {
+        shape.text.alignment = match alignment {
             ParagraphAlignment::Left => Alignment::Left,
             ParagraphAlignment::Right => Alignment::Right,
             ParagraphAlignment::Justified => Alignment::Justified,
@@ -266,8 +502,121 @@ fn restyle(graphic: &mut Graphic, edit: impl FnOnce(&mut AttributedText)) -> boo
         };
     }
     let style = text_of(shape).1;
-    let measures_differently = (was_style.size, &was_style.font) != (style.size, &style.font);
-    fit_words(shape, &was, style.size, measures_differently)
+    let measures_differently =
+        (&was, was_style.size, &was_style.font) != (&rich.text, style.size, &style.font);
+    fit_words(shape, &rich.text, style.size, measures_differently)
+}
+
+/// The one style a text has, if the one-style form can hold it whole: one
+/// run with a font, a size and a color and nothing more, and paragraphs all
+/// aligned alike and set no other way. What a run does not state is taken
+/// from `fallback`, as it always was.
+fn plain_style(rich: &AttributedText, fallback: &PlainStyle) -> Option<PlainStyle> {
+    use diagrand_text::attributed::{CharacterAttributes, ParagraphAttributes};
+    let [run] = rich.runs.as_slice() else {
+        return None;
+    };
+    let character = &run.attributes;
+    let only = CharacterAttributes {
+        font: character.font.clone(),
+        size: character.size,
+        color: character.color,
+        ..Default::default()
+    };
+    let first = rich.paragraphs.first()?.attributes;
+    let alike = rich
+        .paragraphs
+        .iter()
+        .all(|paragraph| paragraph.attributes == first);
+    let plain = ParagraphAttributes {
+        alignment: first.alignment,
+        ..Default::default()
+    };
+    if *character != only
+        || !alike
+        || first != plain
+        || first.alignment == ParagraphAlignment::Natural
+    {
+        return None;
+    }
+    Some(PlainStyle {
+        font: character
+            .font
+            .clone()
+            .unwrap_or_else(|| fallback.font.clone()),
+        size: character.size.unwrap_or(fallback.size),
+        color: character
+            .color
+            .map_or(fallback.color, |color| color.to_srgb().map(f64::from)),
+        alignment: first.alignment,
+    })
+}
+
+/// Gives a shape on a canvas a text with all its styles, as one change:
+/// the words a window's editor hands back, say. What follows is settled.
+pub(crate) fn set_rich(
+    canvas: &mut Canvas,
+    index: usize,
+    id: i64,
+    rich: &AttributedText,
+) -> Result<(Vec<Effect>, Vec<Effect>), CommandError> {
+    let graphic = arrange::editable(canvas, index, id)?;
+    let Some(shape) = shape(graphic) else {
+        return Err(CommandError::DoesNotApply {
+            canvas: index,
+            graphic: id,
+            property: "text",
+            applies: "shapes",
+        });
+    };
+    let before = (shape.text.rtf.clone(), text_of(shape).0);
+    let mut reshaped = false;
+    canvas.modify(id, |graphic| reshaped = rewrite(graphic, rich));
+    let Some(shape) = canvas.find(id).and_then(Graphic::as_shape) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    if shape.text.rtf == before.0 {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let label = shape.label_of.is_some();
+    let after = text_of(shape).0;
+    // Words that are the same words differ in how they are set: that is
+    // said by how many styles they have.
+    let done = if after == before.1 {
+        let styles = |rtf: Option<&str>| {
+            let rich = rtf
+                .map(|rtf| read_attributed(rtf).attributed)
+                .unwrap_or_default();
+            let mut kinds: Vec<&diagrand_text::attributed::CharacterAttributes> = Vec::new();
+            for run in &rich.runs {
+                if !kinds.contains(&&run.attributes) {
+                    kinds.push(&run.attributes);
+                }
+            }
+            kinds.len().to_string()
+        };
+        vec![Effect {
+            graphic: id,
+            property: "text styles",
+            before: styles(before.0.as_deref()),
+            after: styles(shape.text.rtf.as_deref()),
+        }]
+    } else {
+        vec![Effect {
+            graphic: id,
+            property: "text",
+            before: before.1,
+            after,
+        }]
+    };
+    let followed = if label {
+        arrange::place_label(canvas, id).into_iter().collect()
+    } else if reshaped {
+        arrange::settle(canvas, &BTreeSet::from([id]))
+    } else {
+        Vec::new()
+    };
+    Ok((done, followed))
 }
 
 /// A color of the text in sRGB, from red, green, blue and alpha.
@@ -791,7 +1140,7 @@ pub static PROPERTIES: &[Property] = &[
         "shapes",
         "The font of the text, by its PostScript name, such as Helvetica-Bold. \
          All the text takes it.",
-        |graphic| shape(graphic).map(|shape| text_of(shape).1.font),
+        |graphic| shape(graphic).map(|shape| words_style(graphic, shape).font),
         |graphic, value| {
             let font = as_text(value).to_owned();
             restyle(graphic, |rich| {
@@ -809,7 +1158,7 @@ pub static PROPERTIES: &[Property] = &[
         },
         "shapes",
         "The size of the text, in points. All the text takes it.",
-        |graphic| shape(graphic).map(|shape| number(text_of(shape).1.size)),
+        |graphic| shape(graphic).map(|shape| number(words_style(graphic, shape).size)),
         |graphic, value| {
             let size = as_number(value);
             restyle(graphic, |rich| {
@@ -824,7 +1173,7 @@ pub static PROPERTIES: &[Property] = &[
         Kind::Color,
         "shapes",
         "The color of the text. All the text takes it.",
-        |graphic| shape(graphic).map(|shape| hex(text_of(shape).1.color)),
+        |graphic| shape(graphic).map(|shape| hex(words_style(graphic, shape).color)),
         |graphic, value| {
             let Value::Color(rgba) = value else {
                 return false;
@@ -844,7 +1193,7 @@ pub static PROPERTIES: &[Property] = &[
         "Where lines of text sit between the left and right. All the text takes it.",
         |graphic| {
             shape(graphic).map(|shape| {
-                match text_of(shape).1.alignment {
+                match words_style(graphic, shape).alignment {
                     ParagraphAlignment::Left => "left",
                     ParagraphAlignment::Right => "right",
                     ParagraphAlignment::Justified => "justify",
@@ -1271,11 +1620,26 @@ pub(crate) fn apply(
                         applies: property.applies,
                     });
                 }
+                // A property of words is compared over all the words: a
+                // text whose first paragraph is already right but whose
+                // second is left is changed by being made right, though
+                // its first reads the same before and after.
+                let now = |graphic: &Graphic| {
+                    if OF_WORDS.contains(&property.name) {
+                        match read_over(property.name, graphic) {
+                            Some(Reading::One(value)) => Some(value),
+                            Some(Reading::Mixed) => Some("mixed".to_owned()),
+                            None => get(graphic),
+                        }
+                    } else {
+                        get(graphic)
+                    }
+                };
                 for target in targets {
-                    let before = canvas.find(target).and_then(get).unwrap_or_default();
+                    let before = canvas.find(target).and_then(now).unwrap_or_default();
                     let mut reshaped = false;
                     canvas.modify(target, |graphic| reshaped = set(graphic, value));
-                    let after = canvas.find(target).and_then(get).unwrap_or_default();
+                    let after = canvas.find(target).and_then(now).unwrap_or_default();
                     if before == after {
                         continue;
                     }

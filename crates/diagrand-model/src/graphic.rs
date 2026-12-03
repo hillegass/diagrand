@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use diagrand_format::plist_io::{Dictionary, Value};
 
+use crate::Color;
 use crate::geometry::{self, BezPath, Point, Rect};
 use crate::issue::{Issue, IssueKind};
 use crate::raw::{self, Fields, Node, Source, Written};
@@ -629,6 +630,8 @@ pub struct FontInfo {
     pub font: Option<String>,
     /// The size in points. `None` for the default, 16.
     pub size: Option<f64>,
+    /// The color of the text. `None` for the default, black.
+    pub color: Option<Color>,
     source: Source,
 }
 
@@ -643,7 +646,10 @@ impl Node for FontInfo {
         Self {
             font: raw::string(dict, "Font"),
             size: raw::number(dict, "Size"),
-            source: Source::read(dict, |_, _| false),
+            color: Color::read_key(dict, "Color"),
+            source: Source::read(dict, |key, value| {
+                key == "Color" && Color::understands(value)
+            }),
         }
     }
 
@@ -674,12 +680,13 @@ impl FontInfo {
     }
 
     fn write(&self) -> Option<Written> {
-        raw::merge(
+        let mut written = raw::merge(
             &self.source,
             |dict| Self::parse(dict).canonical(),
             self.canonical(),
-        )
-        .unless_empty(&self.source)
+        );
+        written.child("Color", self.color.as_ref().and_then(Color::write));
+        written.unless_empty(&self.source)
     }
 }
 

@@ -911,6 +911,7 @@ dependencies = [
  "diagrand-geom",
  "diagrand-model",
  "diagrand-render",
+ "diagrand-text",
  "diagrand-ui-kit",
  "kurbo",
  "masonry_testing",

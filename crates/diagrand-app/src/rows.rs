@@ -357,6 +357,18 @@ pub(crate) fn typed_field(
     now: String,
     width: f64,
 ) -> impl WidgetView<App> + use<> {
+    typed_field_saying(win, name, now, width, "")
+}
+
+/// A field as [`typed_field`], which when it is empty shows `placeholder`
+/// in grey: "Mixed" where what it is about has no one value.
+pub(crate) fn typed_field_saying(
+    win: &Win,
+    name: &'static str,
+    now: String,
+    width: f64,
+    placeholder: &'static str,
+) -> impl WidgetView<App> + use<> {
     let id = win.id;
     let shown = match &win.keys {
         Keys::Field(Field {
@@ -381,8 +393,13 @@ pub(crate) fn typed_field(
         }
     };
     focus_watch(
-        sized_box(text_input(shown, typed).text_size(TEXT).on_enter(entered))
-            .fixed_width(Length::const_px(width)),
+        sized_box(
+            text_input(shown, typed)
+                .text_size(TEXT)
+                .placeholder(placeholder)
+                .on_enter(entered),
+        )
+        .fixed_width(Length::const_px(width)),
         focus,
     )
 }

@@ -24,4 +24,4 @@ pub use image::{Bitmap, DocumentImages, ImageError, Images, MAX_IMAGE_PIXELS, No
 pub use pdf::{PdfError, to_pdf, to_pdf_pages};
 pub use raster::{MAX_PIXELS, MAX_SIDE, Picture, RasterError, paint, to_png};
 pub use svg::to_svg;
-pub use text::{NoText, ShapeText, TextPainter};
+pub use text::{NoText, ShapeText, TextPainter, layout_items};
