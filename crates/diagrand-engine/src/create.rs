@@ -225,21 +225,11 @@ pub(crate) fn draw_line(
     let mut points = Vec::new();
     let mut joins = Vec::new();
     for end in [tail, head] {
-        match end {
-            EndPlace::Free(point) => {
-                if !(point.x.is_finite() && point.y.is_finite()) {
-                    return Err(CommandError::BadValue("a place must be two numbers".into()));
-                }
-                points.push(point);
-                joins.push(None);
-            }
-            EndPlace::On(id) => {
-                points.push(arrange::joint(canvas, index, id)?);
-                joins.push(Some(Connection::to(id)));
-            }
-        }
+        let (join, point, _) = arrange::end_at(canvas, index, end)?;
+        points.push(point);
+        joins.push(join);
     }
-    if let (EndPlace::On(from), EndPlace::On(to)) = (tail, head)
+    if let (Some(from), Some(to)) = (tail.target(), head.target())
         && from == to
     {
         return Err(CommandError::BadValue(format!(
@@ -278,14 +268,23 @@ pub(crate) fn draw_line(
 pub(crate) fn connect(
     canvas: &mut Canvas,
     index: usize,
-    tail: i64,
-    head: i64,
+    (tail, tail_magnet): (i64, Option<i64>),
+    (head, head_magnet): (i64, Option<i64>),
     label: Option<&str>,
 ) -> Result<(Vec<i64>, Vec<Effect>), CommandError> {
-    let centers = vec![
-        arrange::joint(canvas, index, tail)?,
-        arrange::joint(canvas, index, head)?,
-    ];
+    let end = |target: i64, magnet: Option<i64>| {
+        arrange::end_at(
+            canvas,
+            index,
+            match magnet {
+                Some(magnet) => EndPlace::Magnet(target, magnet),
+                None => EndPlace::On(target),
+            },
+        )
+    };
+    let (tail_join, tail_at, _) = end(tail, tail_magnet)?;
+    let (head_join, head_at, _) = end(head, head_magnet)?;
+    let centers = vec![tail_at, head_at];
     if tail == head {
         return Err(CommandError::BadValue(format!(
             "a line cannot join graphic #{tail} to itself"
@@ -298,8 +297,8 @@ pub(crate) fn connect(
         id,
         GraphicKind::Line(Line {
             points: centers.clone(),
-            tail: Some(Connection::to(tail)),
-            head: Some(Connection::to(head)),
+            tail: tail_join,
+            head: head_join,
             ..Line::default()
         }),
     );

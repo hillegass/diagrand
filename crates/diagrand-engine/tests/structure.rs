@@ -328,6 +328,8 @@ fn grouping_and_ungrouping_refuse_what_makes_no_sense() {
             tail: 1,
             head: 12,
             label: None,
+            tail_magnet: None,
+            head_magnet: None,
         })
         .unwrap();
     refused(&mut session, &ungroup(&[12]), "attached to the group #12");

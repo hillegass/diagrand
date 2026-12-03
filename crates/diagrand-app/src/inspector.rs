@@ -5,7 +5,7 @@ use super::*;
 
 /// The titles of the inspector's parts, every one that folds: those of
 /// the Object tab in their order, then those of the Canvas tab.
-pub(crate) const PARTS: [&str; 13] = [
+pub(crate) const PARTS: [&str; 14] = [
     "Fill",
     "Stroke",
     "Shadow",
@@ -15,6 +15,7 @@ pub(crate) const PARTS: [&str; 13] = [
     "Font",
     "Text Position",
     "Geometry",
+    "Connections",
     "Canvas Size",
     "Background",
     "Grid",
@@ -270,7 +271,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                         .brand
                         .fonts
                         .iter()
-                        .map(|font| font.family.clone())
+                        .map(|font| font.chosen(&mut crate::choices::is_installed).0.to_owned())
                         .collect();
                     let (choices, names, chosen) =
                         crate::choices::fonts(read("font").as_deref(), &brand, &used);
@@ -351,6 +352,84 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         geometry,
     ));
 
+    // How lines connect to what is selected: its magnets, as one of
+    // OmniGraffle's sets or points of its own (the owner's wish, 3
+    // December 2026: a page of the inspector of their own).
+    let connections = (win.tab == Tab::Properties && !template && has("magnets")).then(|| {
+        let now = win.reading("magnets", canvas);
+        let presets = diagrand_engine::magnets::PRESETS;
+        let titles = [
+            "None",
+            "Top and Bottom",
+            "Sides",
+            "Compass",
+            "Corners",
+            "Compass and Corners",
+            "1 per Side",
+            "2 per Side",
+            "3 per Side",
+            "4 per Side",
+            "5 per Side",
+            "6 per Side",
+            "7 per Side",
+            "8 per Side",
+            "9 per Side",
+            "10 per Side",
+        ];
+        let one = match &now {
+            Some(properties::Reading::One(value)) => Some(value.clone()),
+            _ => None,
+        };
+        let chosen = one
+            .as_deref()
+            .and_then(|value| presets.iter().position(|preset| *preset == value));
+        let none = match (&now, chosen) {
+            (Some(properties::Reading::Mixed), _) => "Mixed",
+            _ => "Custom",
+        };
+        let options = presets
+            .iter()
+            .zip(titles)
+            .map(|(preset, title)| {
+                (
+                    title.to_owned(),
+                    Command::Set("magnets", Setting::To(preset)),
+                )
+            })
+            .collect();
+        let count = canvas
+            .find(selected.first().map_or(0, |graphic| graphic.id))
+            .filter(|_| selected.len() == 1)
+            .map(|graphic| match graphic.magnets.len() {
+                0 => "No magnets; lines meet the outline.".to_owned(),
+                1 => "1 magnet.".to_owned(),
+                many => format!("{many} magnets."),
+            });
+        folding(
+            win,
+            "Connections",
+            (
+                named(
+                    "Magnets",
+                    sized_box(pick(id, options, chosen).none(none).label("magnets"))
+                        .fixed_width(Length::const_px(SHORT_CHOICE + 30.0)),
+                ),
+                count.map(|said| row(label(said).color(colors::DIM))),
+                row(sized_box(
+                    label(
+                        "Lines go to the magnet nearest. The Magnet tool (m) adds and \
+                             moves them one at a time.",
+                    )
+                    .color(colors::DIM)
+                    .line_break_mode(xilem::masonry::properties::LineBreaking::WordWrap),
+                )
+                .fixed_width(Length::const_px(ROOM))),
+            ),
+        )
+    });
+    let nothing = (win.tab == Tab::Properties && connections.is_none())
+        .then(|| row(label("Nothing selected has properties shown here.").color(colors::DIM)));
+
     // The canvas showing: its size, its grid, and how it is laid out.
     let about_canvas = (win.tab == Tab::Canvas).then(|| {
         let canvas = &open.shown().canvases[open.canvas];
@@ -419,7 +498,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                 row(label(match now {
                     Some(rgb) => format!(
                         "{} (#{:02X}{:02X}{:02X})",
-                        diagrand_engine::palette::color_name(rgb),
+                        diagrand_engine::colors::color_name(rgb),
                         rgb[0],
                         rgb[1],
                         rgb[2]
@@ -511,22 +590,23 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     };
     let tabs = row((
         tab(&icons::OBJECT, "Object", Tab::Object),
+        tab(&icons::PROPERTIES, "Properties", Tab::Properties),
         tab(&icons::CANVAS, "Canvas", Tab::Canvas),
     ));
     // The tab's name, and on the Object tab what is selected, on one
     // line (the owner's wish, 3 December 2026).
     let title = match win.tab {
         Tab::Object => row((heading("Object"), Some(label(what).color(colors::DIM)))),
+        Tab::Properties => row((
+            heading("Properties"),
+            Some(label(what.clone()).color(colors::DIM)),
+        )),
         // The brand the document was made in, as it says (the owner's
         // decision, 3 December 2026).
         Tab::Canvas => row((
             heading("Canvas"),
             open.loaded.document.brand().map(|brand| {
-                let shown: String = brand
-                    .chars()
-                    .filter(|c| !c.is_control() && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
-                    .take(40)
-                    .collect();
+                let shown = diagrand_engine::shown::fit_to_show(brand, 40);
                 label(format!("made in {shown}")).color(colors::DIM)
             }),
         )),
@@ -540,7 +620,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             .styles
             .iter()
             .enumerate()
-            .filter(|(index, _)| !win.brand_style_commands(*index).is_empty())
+            .filter(|(index, _)| win.brand_style_applies(*index))
             .map(|(index, style)| (style.name.clone(), Command::ApplyBrandStyle(index)))
             .collect()
     } else {
@@ -555,7 +635,15 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         .fixed_width(Length::const_px(ROOM)))
     });
     panel(
-        (tabs, title, brand_style, object, about_canvas),
+        (
+            tabs,
+            title,
+            brand_style,
+            object,
+            connections,
+            nothing,
+            about_canvas,
+        ),
         INSPECTOR_WIDTH,
     )
 }
@@ -630,7 +718,7 @@ pub(crate) fn color_row(
             xilem::Color::from_rgba8(red, green, blue, alpha),
             format!(
                 "{} (#{red:02X}{green:02X}{blue:02X})",
-                diagrand_engine::palette::color_name([red, green, blue])
+                diagrand_engine::colors::color_name([red, green, blue])
             ),
             None,
         ),
@@ -750,20 +838,7 @@ fn turn_row(win: &Win, canvas: &diagrand_model::Canvas) -> impl WidgetView<App> 
 const TURN_FIELD: f64 = (NUMBER - 26.0) * 0.55;
 const TURN_SLIDER: f64 = BESIDE_NAME - TURN_FIELD - rows::GAP;
 
-/// The color a canvas's background shows, as red, green and blue: its
-/// background's fill, white where it has none or states no color, and
-/// `None` where its fill is not drawn. (The oldest documents state a
-/// canvas's color alone, and are read here as white.)
+/// The color a canvas's background shows (the engine's `background_of`).
 pub(crate) fn background_of(canvas: &diagrand_model::Canvas) -> Option<[u8; 3]> {
-    match &canvas.background {
-        Some(graphic) if !graphic.style.fill.draws => None,
-        Some(graphic) => {
-            let hex = properties::find("fill.color")?.read(graphic);
-            Some(
-                hex.and_then(|hex| rgba(&hex))
-                    .map_or([255, 255, 255], |[r, g, b, _]| [r, g, b]),
-            )
-        }
-        None => Some([255, 255, 255]),
-    }
+    diagrand_engine::brand::background_of(canvas)
 }

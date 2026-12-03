@@ -134,6 +134,8 @@ impl Maker {
             tail,
             head,
             label: label.map(str::to_owned),
+            tail_magnet: None,
+            head_magnet: None,
         })[0]
     }
 

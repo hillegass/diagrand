@@ -58,11 +58,14 @@ hex = "#E1D5E7"
 
 [[font]]
 name = "Body"
-family = "Helvetica Neue"
+# Helvetica Neue where it is (the Mac's, and OmniGraffle's), and else the
+# first of these the machine has: Liberation Sans is drawn to Helvetica's
+# widths.
+family = ["Helvetica Neue", "Helvetica", "Liberation Sans", "Fira Sans", "Noto Sans", "DejaVu Sans"]
 
 [[font]]
 name = "Headings"
-family = "Georgia"
+family = ["Georgia", "Noto Serif", "Liberation Serif", "DejaVu Serif"]
 
 [[style]]
 name = "Shape"

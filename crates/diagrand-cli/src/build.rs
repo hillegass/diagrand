@@ -372,7 +372,15 @@ fn make(
             .get("label")
             .map(|written| dot::label(written, ""))
             .filter(|label| !label.trim().is_empty());
-        edit::step_connect(edit, tail, head, label.as_deref(), &[], &settings)?;
+        edit::step_connect(
+            edit,
+            tail,
+            head,
+            label.as_deref(),
+            &[],
+            &settings,
+            (None, None),
+        )?;
         lines += 1;
     }
 

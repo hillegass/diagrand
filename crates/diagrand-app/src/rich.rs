@@ -147,10 +147,14 @@ impl Rich {
         if range.is_empty() {
             return;
         }
+        let had = self.text.style_at(range.start);
         self.text.replace(range.clone(), "", None);
         self.anchor = range.start;
         self.focus = range.start;
-        self.typing = None;
+        // With every character gone, what is typed next is set as they
+        // were, and not in the default: a Dark shape's words typed again
+        // had come out black (3 December 2026).
+        self.typing = self.text.text.is_empty().then_some(had);
     }
 
     /// The boundary between characters after an offset, or before it.
@@ -883,6 +887,39 @@ mod tests {
         rich.move_to(0, false);
         rich.delete(false);
         assert_eq!(rich.text.text, "eep i");
+    }
+
+    #[test]
+    fn words_deleted_to_nothing_and_typed_again_keep_their_style() {
+        // White bold words, as a Dark shape's are.
+        let white = CharacterAttributes {
+            color: Some(diagrand_text::attributed::Color {
+                red: 1.0,
+                green: 1.0,
+                blue: 1.0,
+                alpha: 1.0,
+                space: diagrand_text::attributed::ColorSpace::Srgb,
+            }),
+            font: Some("HelveticaNeue-Bold".to_owned()),
+            ..CharacterAttributes::default()
+        };
+        let mut rich = Rich::new(AttributedText::uniform(
+            "Go",
+            white.clone(),
+            diagrand_text::attributed::ParagraphAttributes::default(),
+        ));
+        rich.move_to(2, false);
+        rich.delete(false);
+        rich.delete(false);
+        assert!(rich.text.text.is_empty());
+        rich.insert("Stop");
+        assert_eq!(rich.text.style_at(0).color, white.color);
+        assert_eq!(rich.text.style_at(0).font, white.font);
+        // Selected whole and deleted, the same.
+        rich.select_all();
+        rich.delete(false);
+        rich.insert("X");
+        assert_eq!(rich.text.style_at(0).color, white.color);
     }
 
     #[test]

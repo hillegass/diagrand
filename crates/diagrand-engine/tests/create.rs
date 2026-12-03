@@ -87,6 +87,8 @@ fn a_connection_is_attached_aimed_and_labelled() {
             tail: 3,
             head: 12,
             label: Some("then".into()),
+            tail_magnet: None,
+            head_magnet: None,
         })
         .unwrap();
     assert_eq!(said(&report), [(14, "created"), (15, "created")]);
@@ -175,6 +177,8 @@ fn what_cannot_be_made_is_refused() {
         tail,
         head,
         label: None,
+        tail_magnet: None,
+        head_magnet: None,
     };
     // To itself, to a line, to a label, to nothing.
     for (tail, head) in [(3, 3), (3, 5), (9, 3)] {
@@ -325,6 +329,8 @@ fn deleting_a_shape_takes_the_lines_attached_to_it() {
             tail: 1,
             head: 3,
             label: None,
+            tail_magnet: None,
+            head_magnet: None,
         })
         .unwrap();
     let first = made.changes[0].graphic.unwrap();
@@ -635,4 +641,322 @@ fn a_label_is_put_on_a_line_where_it_was_typed() {
             })
             .is_err()
     );
+}
+
+/// A line's end may be put on a particular magnet, by its place among the
+/// magnets counting from 1, as the file counts: by `Connect`, `DrawLine`
+/// and `SetLineEnd`. A magnet the graphic has not is refused, saying which
+/// it has.
+#[test]
+fn a_line_end_goes_on_a_particular_magnet() {
+    use diagrand_engine::session::EndPlace;
+    let (document, _) = open("features/flow.graffle");
+    let mut session = Session::new(document);
+    let magnets = graphic(&session, 4).unwrap().magnets.len();
+    assert!(magnets >= 2, "#4 has magnets");
+    let head_of = |session: &Session, id: i64| {
+        graphic(session, id)
+            .and_then(Graphic::as_line)
+            .and_then(|line| line.head.as_ref())
+            .map(|head| (head.target, head.magnet))
+    };
+    let report = session
+        .apply(&Command::Connect {
+            canvas: 0,
+            tail: 1,
+            head: 4,
+            label: None,
+            tail_magnet: None,
+            head_magnet: Some(2),
+        })
+        .unwrap();
+    let line = report.changes[0].graphic.unwrap();
+    assert_eq!(head_of(&session, line), Some((4, Some(2))));
+    // Settled, its stored end is where it is aimed: that magnet.
+    let canvas = &session.document().canvases[0];
+    let shape = canvas.find(4).unwrap();
+    let magnet = diagrand_geom::magnet_place(shape, shape.magnets[1], canvas).unwrap();
+    let points = &graphic(&session, line).unwrap().as_line().unwrap().points;
+    let end = *points.last().unwrap();
+    assert!((end - magnet).hypot() < 0.01, "{end:?} at {magnet:?}");
+
+    // Moved to another magnet, and the report says which.
+    let report = session
+        .apply(&Command::SetLineEnd {
+            canvas: 0,
+            line,
+            head: true,
+            to: EndPlace::Magnet(4, 1),
+        })
+        .unwrap();
+    assert_eq!(head_of(&session, line), Some((4, Some(1))));
+    let said: Vec<&str> = report
+        .changes
+        .iter()
+        .filter_map(|change| change.after.as_deref())
+        .collect();
+    assert!(said.contains(&"#4 magnet 1"), "{said:?}");
+    // Put on the shape as a whole, where it is already, it keeps its magnet.
+    session
+        .apply(&Command::SetLineEnd {
+            canvas: 0,
+            line,
+            head: true,
+            to: EndPlace::On(4),
+        })
+        .unwrap();
+    assert_eq!(head_of(&session, line), Some((4, Some(1))));
+
+    // Drawn by hand onto a magnet.
+    let report = session
+        .apply(&Command::DrawLine {
+            canvas: 0,
+            tail: EndPlace::Free(diagrand_model::Point::new(600.0, 500.0)),
+            via: Vec::new(),
+            head: EndPlace::Magnet(4, 2),
+        })
+        .unwrap();
+    let drawn = report.changes[0].graphic.unwrap();
+    assert_eq!(head_of(&session, drawn), Some((4, Some(2))));
+
+    // A magnet it has not is refused.
+    let refused = session
+        .apply(&Command::SetLineEnd {
+            canvas: 0,
+            line,
+            head: true,
+            to: EndPlace::Magnet(4, 99),
+        })
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains(&format!("has magnets 1 to {magnets}")),
+        "{refused}"
+    );
+    let refused = session
+        .apply(&Command::SetLineEnd {
+            canvas: 0,
+            line,
+            head: true,
+            to: EndPlace::Magnet(2, 1),
+        })
+        .unwrap_err();
+    assert!(refused.to_string().contains("has no magnets"), "{refused}");
+}
+
+/// Magnets are added to a shape where it is pressed, moved, and taken
+/// away, the lines on them following; and a stand-alone magnet is a point
+/// on the canvas that lines attach to.
+#[test]
+fn magnets_are_added_moved_and_taken_away() {
+    use diagrand_engine::session::EndPlace;
+    use diagrand_model::Point;
+    let (document, _) = open("features/flow.graffle");
+    let mut session = Session::new(document);
+    // #3, at (60,330) 160×60, has none: one at its right edge's middle.
+    assert!(graphic(&session, 3).unwrap().magnets.is_empty());
+    session
+        .apply(&Command::AddMagnet {
+            canvas: 0,
+            graphic: Some(3),
+            at: Point::new(220.0, 360.0),
+        })
+        .unwrap();
+    assert_eq!(
+        graphic(&session, 3).unwrap().magnets,
+        [Point::new(1.0, 0.0)]
+    );
+    // A line put on it is aimed there; the magnet moved to the foot, the
+    // line follows.
+    let report = session
+        .apply(&Command::DrawLine {
+            canvas: 0,
+            tail: EndPlace::Free(Point::new(400.0, 500.0)),
+            via: Vec::new(),
+            head: EndPlace::Magnet(3, 1),
+        })
+        .unwrap();
+    let line = report.changes[0].graphic.unwrap();
+    let head = |session: &Session| {
+        let line = graphic(session, line).unwrap().as_line().unwrap();
+        (
+            *line.points.last().unwrap(),
+            line.head.clone().unwrap().magnet,
+        )
+    };
+    let near = |(at, magnet): (Point, Option<i64>), want: Point| {
+        assert!((at - want).hypot() < 0.05, "{at:?} near {want:?}");
+        magnet
+    };
+    assert_eq!(near(head(&session), Point::new(220.0, 360.0)), Some(1));
+    session
+        .apply(&Command::MoveMagnet {
+            canvas: 0,
+            graphic: 3,
+            magnet: 1,
+            to: Point::new(140.0, 390.0),
+        })
+        .unwrap();
+    assert_eq!(
+        graphic(&session, 3).unwrap().magnets,
+        [Point::new(0.0, 1.0)]
+    );
+    assert_eq!(near(head(&session), Point::new(140.0, 390.0)), Some(1));
+    // Taken away, the line is on the shape as a whole.
+    session
+        .apply(&Command::DeleteMagnet {
+            canvas: 0,
+            graphic: 3,
+            magnet: 1,
+        })
+        .unwrap();
+    assert!(graphic(&session, 3).unwrap().magnets.is_empty());
+    assert_eq!(head(&session).1, None);
+    // The magnets after one taken away keep their lines.
+    let line_on = |session: &mut Session, magnet| {
+        let report = session
+            .apply(&Command::DrawLine {
+                canvas: 0,
+                tail: EndPlace::Free(Point::new(700.0, 500.0)),
+                via: Vec::new(),
+                head: EndPlace::Magnet(4, magnet),
+            })
+            .unwrap();
+        report.changes[0].graphic.unwrap()
+    };
+    let on_third = line_on(&mut session, 3);
+    session
+        .apply(&Command::DeleteMagnet {
+            canvas: 0,
+            graphic: 4,
+            magnet: 1,
+        })
+        .unwrap();
+    let magnet_of = |session: &Session, id| {
+        graphic(session, id)
+            .unwrap()
+            .as_line()
+            .unwrap()
+            .head
+            .clone()
+            .unwrap()
+            .magnet
+    };
+    assert_eq!(magnet_of(&session, on_third), Some(2));
+
+    // A stand-alone magnet: a point lines attach to.
+    let report = session
+        .apply(&Command::AddMagnet {
+            canvas: 0,
+            graphic: None,
+            at: Point::new(600.0, 100.0),
+        })
+        .unwrap();
+    let alone = report.changes[0].graphic.unwrap();
+    let made = graphic(&session, alone).unwrap();
+    assert!(diagrand_engine::magnets::is_stand_alone(made));
+    assert_eq!(made.bounds(), Some(Rect::new(599.5, 99.5, 1.0, 1.0)));
+    let report = session
+        .apply(&Command::DrawLine {
+            canvas: 0,
+            tail: EndPlace::On(1),
+            via: Vec::new(),
+            head: EndPlace::Magnet(alone, 1),
+        })
+        .unwrap();
+    let to_it = report.changes[0].graphic.unwrap();
+    let end = *graphic(&session, to_it)
+        .unwrap()
+        .as_line()
+        .unwrap()
+        .points
+        .last()
+        .unwrap();
+    assert!((end - Point::new(600.0, 100.0)).hypot() < 0.01, "{end:?}");
+    // What has no magnets, or is not there, is said.
+    assert!(
+        session
+            .apply(&Command::MoveMagnet {
+                canvas: 0,
+                graphic: 1,
+                magnet: 1,
+                to: Point::new(0.0, 0.0),
+            })
+            .unwrap_err()
+            .to_string()
+            .contains("has no magnets")
+    );
+    assert!(
+        session
+            .apply(&Command::AddMagnet {
+                canvas: 0,
+                graphic: Some(5),
+                at: Point::new(0.0, 0.0),
+            })
+            .unwrap_err()
+            .to_string()
+            .contains("cannot have magnets")
+    );
+}
+
+/// The `magnets` property: OmniGraffle's sets by name, or points; a line
+/// on a magnet that is gone is on the shape as a whole.
+#[test]
+fn magnets_are_set_by_name_or_as_points() {
+    use diagrand_engine::properties::find;
+    use diagrand_model::Point;
+    let (document, _) = open("features/flow.graffle");
+    let mut session = Session::new(document);
+    let property = find("magnets").unwrap();
+    let read = |session: &Session, id| property.read(graphic(session, id).unwrap());
+    // #4 has the four middles, as most of OmniGraffle's shapes do.
+    assert_eq!(read(&session, 4).as_deref(), Some("compass"));
+    assert_eq!(read(&session, 3).as_deref(), Some("none"));
+    assert_eq!(
+        property.read(graphic(&session, 5).unwrap()),
+        None,
+        "a line has none"
+    );
+    let set = |session: &mut Session, id, text: &str| {
+        session.apply(&Command::Set {
+            canvas: 0,
+            graphics: vec![id],
+            property: "magnets".into(),
+            value: property.parse(text).unwrap(),
+        })
+    };
+    set(&mut session, 3, "3-per-side").unwrap();
+    assert_eq!(graphic(&session, 3).unwrap().magnets.len(), 12);
+    assert_eq!(read(&session, 3).as_deref(), Some("3-per-side"));
+    // As OmniGraffle wrote them for a diagram of the owner's: the second,
+    // the middle of the top, a third again as far out as the frame.
+    assert_eq!(
+        graphic(&session, 3).unwrap().magnets[1],
+        Point::new(0.0, -4.0 / 3.0)
+    );
+    set(&mut session, 3, "0.5,-1; -0.5,1").unwrap();
+    assert_eq!(read(&session, 3).as_deref(), Some("0.5,-1; -0.5,1"));
+    // #7 is on magnet 4 of #4: with two magnets left, it is let go of it.
+    let magnet_of_7 = |session: &Session| {
+        graphic(session, 7)
+            .unwrap()
+            .as_line()
+            .unwrap()
+            .head
+            .as_ref()
+            .unwrap()
+            .magnet
+    };
+    assert_eq!(magnet_of_7(&session), Some(4));
+    set(&mut session, 4, "top-bottom").unwrap();
+    assert_eq!(magnet_of_7(&session), None);
+    // What is not a set nor points is refused, saying what is taken.
+    let refused = property.parse("lots").unwrap_err();
+    assert!(
+        refused.contains("compass") && refused.contains("x,y"),
+        "{refused}"
+    );
+    assert!(property.parse("3,0").is_err(), "beyond -2 to 2");
+    assert!(property.parse("11-per-side").is_err());
 }

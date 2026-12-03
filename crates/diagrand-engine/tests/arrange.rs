@@ -1030,3 +1030,46 @@ fn a_canvas_is_given_its_ruler_guides_in_one_step() {
             .is_err()
     );
 }
+
+#[test]
+fn a_turned_shape_moved_keeps_its_size() {
+    let mut session = session("features/flow.graffle");
+    // #3, 160 by 60, turned 30 degrees: moved, and moved with another, it
+    // is as large as it was (it had grown at each move, 3 December 2026).
+    session
+        .apply(&Command::Set {
+            canvas: 0,
+            graphics: vec![3],
+            property: "rotation".to_owned(),
+            value: diagrand_engine::properties::Value::Number(30.0),
+        })
+        .unwrap();
+    for graphics in [vec![3], vec![1, 3]] {
+        session
+            .apply(&Command::Move {
+                canvas: 0,
+                graphics,
+                by: diagrand_model::Vec2::new(17.0, -9.0),
+            })
+            .unwrap();
+        let moved = bounds(&session, 3);
+        assert!(
+            (moved.width - 160.0).abs() < 1e-9 && (moved.height - 60.0).abs() < 1e-9,
+            "{moved:?}"
+        );
+    }
+    // Stretched to twice its width with nothing else, a shape turned 30
+    // degrees grows by as much of its own sides as lie across.
+    session
+        .apply(&Command::Stretch {
+            canvas: 0,
+            graphics: vec![1, 3],
+            from: Rect::new(0.0, 0.0, 400.0, 500.0),
+            to: Rect::new(0.0, 0.0, 800.0, 500.0),
+        })
+        .unwrap();
+    let stretched = bounds(&session, 3);
+    let (sine, cosine) = 30f64.to_radians().sin_cos();
+    let wide = 160.0 * ((2.0 * cosine).powi(2) + sine.powi(2)).sqrt();
+    assert!((stretched.width - wide).abs() < 1e-9, "{stretched:?}");
+}

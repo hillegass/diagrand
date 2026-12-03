@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use diagrand_engine::brand::Brand;
-use diagrand_engine::palette::LARGEST_FILE;
 
 /// What a window needs to know of the brands, to show them.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -43,7 +42,9 @@ pub(crate) struct Brands {
     /// changed it if they have, and then the user's own by name.
     all: Vec<Brand>,
     current: usize,
-    shown: Arc<Shown>,
+    /// What a window shows of each brand, by its place among them: for a
+    /// window whose document was made in that brand.
+    shown: Vec<Arc<Shown>>,
 }
 
 /// The name of the file, in the folder, that says which brand is in use.
@@ -64,25 +65,19 @@ fn file_name(brand: &str) -> String {
     format!("{}.toml", if safe.is_empty() { "brand" } else { safe })
 }
 
-/// Reads a brand from a file, refusing one too large to be one.
+/// Reads a brand from a file, saying why not in words that name the file.
 fn read(path: &Path) -> Result<Brand, String> {
+    use diagrand_engine::brand::ReadError;
     let name = path.file_name().map_or_else(
         || "the file".to_owned(),
         |name| name.to_string_lossy().into_owned(),
     );
-    let size = std::fs::metadata(path)
-        .map_err(|error| format!("{name} could not be read: {error}"))?
-        .len();
-    if size > LARGEST_FILE {
-        return Err(format!("{name} is too large to be a brand"));
-    }
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| format!("{name} could not be read: {error}"))?;
-    let called = path
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    Brand::parse(&text, &called).map_err(|why| format!("{name} was not loaded: {why}"))
+    Brand::read_file(path).map_err(|error| match error {
+        ReadError::Missing => format!("{name} could not be read: it is not there"),
+        ReadError::TooLarge => format!("{name} is too large to be a brand"),
+        ReadError::Unreadable(error) => format!("{name} could not be read: {error}"),
+        ReadError::NotABrand(why) => format!("{name} was not loaded: {why}"),
+    })
 }
 
 /// Writes a file whole or not at all.
@@ -101,20 +96,9 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
     std::fs::rename(&beside, path).map_err(wrong)
 }
 
-/// The folder a person's brands are kept in, on this kind of machine:
-/// among the program's own files in their home folder.
+/// The folder a person's brands are kept in, on this kind of machine.
 pub(crate) fn user_folder() -> Option<PathBuf> {
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
-    let folder = if cfg!(target_os = "macos") {
-        home()?.join("Library/Application Support/Diagrand")
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|folder| folder.is_absolute())
-            .or_else(|| Some(home()?.join(".config")))?
-            .join("diagrand")
-    };
-    Some(folder.join("brands"))
+    diagrand_engine::brand::user_folder()
 }
 
 impl Brands {
@@ -125,7 +109,7 @@ impl Brands {
             folder: None,
             all: Brand::standard(),
             current: 0,
-            shown: Arc::default(),
+            shown: Vec::new(),
         };
         brands.show();
         brands
@@ -167,7 +151,17 @@ impl Brands {
     /// What a window shows of them. The same `Arc` until something
     /// changes.
     pub(crate) fn shown(&self) -> Arc<Shown> {
-        self.shown.clone()
+        self.shown[self.current].clone()
+    }
+
+    /// What a window shows of them whose document was made in a brand,
+    /// by its name (the owner's rule, 3 December 2026: the tools follow the
+    /// document): that brand, if the program has it, and otherwise the one
+    /// in use.
+    pub(crate) fn shown_for(&self, made_in: Option<&str>) -> Arc<Shown> {
+        made_in
+            .and_then(|name| self.all.iter().position(|brand| brand.name == name))
+            .map_or_else(|| self.shown(), |at| self.shown[at].clone())
     }
 
     /// The folder the user's brands are kept in, if they are kept.
@@ -192,22 +186,29 @@ impl Brands {
     }
 
     fn show(&mut self) {
-        let current = self.current();
-        self.shown = Arc::new(Shown {
-            names: self.all.iter().map(|brand| brand.name.clone()).collect(),
-            current: self.current,
-            colors: current
-                .colors
-                .iter()
-                .map(|swatch| {
-                    let [red, green, blue] = swatch.rgb;
-                    [red, green, blue, 255]
+        let names: Vec<String> = self.all.iter().map(|brand| brand.name.clone()).collect();
+        self.shown = self
+            .all
+            .iter()
+            .enumerate()
+            .map(|(at, brand)| {
+                Arc::new(Shown {
+                    names: names.clone(),
+                    current: at,
+                    colors: brand
+                        .colors
+                        .iter()
+                        .map(|swatch| {
+                            let [red, green, blue] = swatch.rgb;
+                            [red, green, blue, 255]
+                        })
+                        .collect(),
+                    brand: Arc::new(brand.clone()),
+                    restorable: Self::standard_of(&brand.name)
+                        .is_some_and(|standard| standard != *brand),
                 })
-                .collect(),
-            brand: Arc::new(current.clone()),
-            restorable: Self::standard_of(&current.name)
-                .is_some_and(|standard| standard != *current),
-        });
+            })
+            .collect();
     }
 
     /// Puts a brand among the others: in place of one of its name, or
@@ -233,10 +234,19 @@ impl Brands {
     /// Keeps the brand in use in its file, and that it is the one in
     /// use. Without a folder there is nothing to do.
     fn keep(&self) -> Result<(), String> {
+        self.keep_brand(self.current)?;
+        match &self.folder {
+            Some(folder) => write(&folder.join(CURRENT), &self.current().name),
+            None => Ok(()),
+        }
+    }
+
+    /// Keeps a brand in its file, by its place among them.
+    fn keep_brand(&self, index: usize) -> Result<(), String> {
         let Some(folder) = &self.folder else {
             return Ok(());
         };
-        let current = self.current();
+        let current = &self.all[index];
         let file = folder.join(file_name(&current.name));
         // One that came with the program and is as it came needs no file,
         // and must not have a stale one.
@@ -245,7 +255,7 @@ impl Brands {
         } else {
             write(&file, &current.write())?;
         }
-        write(&folder.join(CURRENT), &current.name)
+        Ok(())
     }
 
     /// Takes another brand into use.
@@ -263,8 +273,16 @@ impl Brands {
 
     /// Adds a color to the brand in use, or takes it out if it is
     /// there. Returns whether it is there now.
+    #[cfg(test)]
     pub(crate) fn toggle(&mut self, rgb: [u8; 3]) -> Result<bool, String> {
-        let brand = &mut self.all[self.current];
+        self.toggle_in(self.current, rgb)
+    }
+
+    /// The same, in a brand by its place among them.
+    pub(crate) fn toggle_in(&mut self, index: usize, rgb: [u8; 3]) -> Result<bool, String> {
+        let Some(brand) = self.all.get_mut(index) else {
+            return Ok(false);
+        };
         let there = if brand.has(rgb) {
             // A brand with no colors is no use for picking them.
             if brand.colors.len() == 1 {
@@ -278,7 +296,7 @@ impl Brands {
             return Err("the brand has as many colors as it may".into());
         };
         self.show();
-        self.keep()?;
+        self.keep_brand(index)?;
         Ok(there)
     }
 

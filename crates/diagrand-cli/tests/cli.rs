@@ -3347,6 +3347,172 @@ fn objects_are_selected_by_what_they_are() {
 }
 
 #[test]
+fn what_is_added_can_be_given_a_style_of_a_brand() {
+    let directory = scratch("brand-style");
+    let path = directory.join("styled.graffle");
+    let path = path.to_str().unwrap();
+    listing(&["new", path]);
+    // Dark's style for shapes: its fill, its thin white border.
+    listing(&[
+        "add", path, "shape", "--style", "Shape", "--brand", "dark", "--at", "10,10", "--name", "a",
+    ]);
+    let show = |object: &str| listing(&["show", path, object]);
+    let a = show("@a");
+    assert!(a.contains("fill.color      #333333"), "{a}");
+    assert!(a.contains("stroke.color    #FFFFFF"), "{a}");
+    // An outline given wins over the style's, and a setting given wins
+    // over both.
+    listing(&[
+        "add",
+        path,
+        "shape",
+        "Diamond",
+        "--style",
+        "shape",
+        "--brand",
+        "Dark",
+        "--right-of",
+        "@a",
+        "--name",
+        "b",
+        "fill.color=#FF0000",
+    ]);
+    let b = show("@b");
+    assert!(b.contains("shape           \"Diamond\""), "{b}");
+    assert!(b.contains("fill.color      #FF0000"), "{b}");
+    assert!(b.contains("stroke.color    #FFFFFF"), "{b}");
+    // A style for lines is given to the line and not to its label.
+    listing(&[
+        "connect", path, "@a", "@b", "--style", "Line", "--brand", "Dark", "--label", "go",
+    ]);
+    let line = show("line");
+    assert!(line.contains("stroke.color    #FFF2A8"), "{line}");
+    assert!(line.contains("stroke.width    2"), "{line}");
+    // With no brand named, Light's, the document having none of its own.
+    listing(&[
+        "add", path, "shape", "--style", "Shape", "--below", "@a", "--name", "c",
+    ]);
+    assert!(show("@c").contains("stroke.color    #666666"));
+    // A style the brand has not is said to be none, and what it has listed.
+    let outcome = run(&["add", path, "shape", "--style", "Nope"]);
+    assert_eq!(outcome.status, 1);
+    assert!(
+        outcome
+            .errors
+            .contains("\"Light\" has no style called \"Nope\""),
+        "{}",
+        outcome.errors
+    );
+    assert!(
+        outcome.errors.contains("\"Shape\", \"Line\", \"Text\""),
+        "{}",
+        outcome.errors
+    );
+}
+
+#[test]
+fn a_brand_is_made_from_a_document() {
+    let toml = listing(&["brands", "--from", &document("features/flow.graffle")]);
+    assert!(toml.contains("name = \"flow\"\n"), "{toml}");
+    assert!(toml.contains("background = \"#FFFFFF\"\n"), "{toml}");
+    assert!(
+        toml.contains("name = \"Shape 1\"\nfor = \"shapes\"\n"),
+        "{toml}"
+    );
+    assert!(
+        toml.contains("name = \"Line 1\"\nfor = \"lines\"\n"),
+        "{toml}"
+    );
+    // Saved, it is a brand like any other, whose every style `set` takes.
+    let directory = scratch("brand-from");
+    let file = directory.join("flow.toml");
+    fs::write(&file, &toml).unwrap();
+    let shown = listing(&["brands", file.to_str().unwrap()]);
+    assert!(shown.starts_with("brand \"flow\" — "), "{shown}");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    for line in shown.lines().filter(|line| line.starts_with("  style ")) {
+        let objects = if line.contains(" for lines: ") {
+            "line"
+        } else {
+            "@start"
+        };
+        let mut command = vec!["set", path, objects];
+        command.extend(line.split(": ").nth(1).unwrap().split(' '));
+        listing(&command);
+    }
+    // Its canvas may be chosen; one that is not there is said to be none.
+    assert_eq!(run(&["brands", "--from", path, "--canvas", "9"]).status, 1);
+}
+
+#[test]
+fn connect_puts_an_end_on_a_particular_magnet() {
+    let directory = scratch("magnets");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    // #4 has four magnets, which show lists with where they are.
+    assert!(listing(&["show", path, "#4"]).contains("magnets         1 (380,250)"));
+    let said = listing(&["connect", path, "@start", "#4", "--to-magnet", "4"]);
+    assert!(said.contains("#1 → #4 magnet 4"), "{said}");
+    // One it has not, or on what has none, is refused, saying why.
+    for (flag, object, error) in [
+        (
+            "--to-magnet",
+            "#4",
+            "graphic #4 has magnets 1 to 4; there is no magnet 9",
+        ),
+        ("--from-magnet", "#4", "graphic #1 has no magnets"),
+    ] {
+        let magnet = if flag == "--to-magnet" { "9" } else { "1" };
+        let outcome = run(&["connect", path, "@start", object, flag, magnet]);
+        assert_eq!(outcome.status, 1);
+        assert!(outcome.errors.contains(error), "{}", outcome.errors);
+        assert!(
+            outcome
+                .errors
+                .contains("diagrand show OBJECT lists its magnets")
+        );
+    }
+}
+
+#[test]
+fn magnets_are_added_to_objects_and_stand_alone() {
+    let directory = scratch("add-magnet");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    // A stand-alone magnet, named, described as what it is, and not taken
+    // by check for something invisible.
+    let said = listing(&["add", path, "magnet", "--at", "600,400", "--name", "dock"]);
+    assert!(said.contains("added 1 stand-alone magnet"), "{said}");
+    assert!(said.contains("@dock  magnet  (600,400)"), "{said}");
+    assert!(!said.contains("invisible"), "{said}");
+    let said = listing(&["connect", path, "@start", "@dock"]);
+    assert!(said.contains("#1 → #14"), "{said}");
+    // A magnet given to a shape where it is said.
+    let said = listing(&["add", path, "magnet", "--on", "@save", "--at", "220,360"]);
+    assert!(said.contains("gave #3 a magnet"), "{said}");
+    let shown = listing(&["show", path, "@save"]);
+    assert!(shown.contains("magnets         1 (219.99,360)"), "{shown}");
+    // Without a place, or with a name for a magnet of an object, it says so.
+    for (command, error) in [
+        (
+            vec!["add", path, "magnet"],
+            "say where the magnet goes, with --at",
+        ),
+        (
+            vec![
+                "add", path, "magnet", "--on", "@save", "--at", "1,1", "--name", "x",
+            ],
+            "a magnet given to an object has no name of its own",
+        ),
+    ] {
+        let outcome = run(&command);
+        assert_eq!(outcome.status, 1);
+        assert!(outcome.errors.contains(error), "{}", outcome.errors);
+    }
+}
+
+#[test]
 fn info_says_which_brand_a_document_was_made_in() {
     let directory = scratch("brand-info");
     let copy = copy_of("features/flow.graffle", &directory);
@@ -3375,7 +3541,7 @@ fn the_tool_says_what_brands_there_are() {
         "{all}"
     );
     assert!(
-        all.contains("  Dark    #FFFFFF #CCCCCC #666666 #333333 #000000 #9B2C2C "),
+        all.contains("  Dark    #FFFFFF #E6E6E6 #666666 #000000 #F5F0E1 #E03131 "),
         "{all}"
     );
     // One of them, each color with its name, in capitals or not.
@@ -3387,11 +3553,11 @@ fn the_tool_says_what_brands_there_are() {
     assert!(light.contains("  #F5F0E1  \"Beige\"\n"), "{light}");
     assert!(light.contains("  #DAE8FC  \"Blue\"\n"), "{light}");
     assert!(
-        light.contains("  font \"Body\": \"Helvetica Neue\"\n"),
+        light.contains("  font \"Body\": \"Helvetica Neue\""),
         "{light}"
     );
     assert!(
-        light.contains("  font \"Headings\": \"Georgia\"\n"),
+        light.contains("  font \"Headings\": \"Georgia\""),
         "{light}"
     );
     assert!(light.contains("  style \"Shape\" for shapes: "), "{light}");
@@ -3441,18 +3607,27 @@ fn the_tool_says_what_brands_there_are() {
     fs::write(
         &file,
         "name = \"Acme\"\n[[color]]\nname = \"Navy\"\nhex = \"#1F4E79\"\n\
-         [[font]]\nname = \"Body\"\nfamily = \"Helvetica Neue\"\nsize = 14\n\
+         [[font]]\nname = \"Body\"\nfamily = [\"No Such Sans\", \"Helvetica Neue\"]\nsize = 14\n\
          [[style]]\nname = \"Process\"\nshape = \"RoundRect\"\n\"fill.color\" = \"#DAE8FC\"\n\
          \"stroke.width\" = 2\ntext = \"a\u{202e}b\"\n",
     )
     .unwrap();
     let acme = listing(&["brands", file.to_str().unwrap()]);
+    // A family this machine lacks is said to be: one there is none of
+    // anywhere, and Helvetica Neue wherever it is not installed.
+    let helvetica = if acme.contains("\"Helvetica Neue\" (not installed)") {
+        " (not installed)"
+    } else {
+        ""
+    };
     assert_eq!(
         acme,
-        "brand \"Acme\" — 1 color, 1 font, 1 style\n\
+        format!(
+            "brand \"Acme\" — 1 color, 1 font, 1 style\n\
          \x20 #1F4E79  \"Navy\"\n\
-         \x20 font \"Body\": \"Helvetica Neue\" 14\n\
-         \x20 style \"Process\": shape=RoundRect fill.color=#DAE8FC stroke.width=2 text=\"a\\u{202e}b\"\n"
+         \x20 font \"Body\": \"No Such Sans\" (not installed), \"Helvetica Neue\"{helvetica} 14\n\
+         \x20 style \"Process\": shape=RoundRect fill.color=#DAE8FC stroke.width=2 text=\"a\\u{{202e}}b\"\n"
+        )
     );
     assert_eq!(acme.chars().find(|c| is_unsafe(*c)), None);
 

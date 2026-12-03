@@ -219,10 +219,26 @@ enum Command {
         /// A point for the line to pass through, as X,Y; more than once for several.
         #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
         via: Vec<String>,
+        /// Start at this magnet of FROM, counting from 1 (diagrand show lists an
+        /// object's magnets). Without it the line starts at the magnet nearest, or at
+        /// the outline.
+        #[arg(long, value_name = "N")]
+        from_magnet: Option<i64>,
+        /// End at this magnet of TO, counting from 1.
+        #[arg(long, value_name = "N")]
+        to_magnet: Option<i64>,
         /// Draw the line as another is drawn: its stroke, arrowheads, kind of line and
         /// shadow. Settings given as name=value are made after, and win.
         #[arg(long, value_name = "OBJECT")]
         like: Option<String>,
+        /// Draw the line in a style of a brand, by its name (diagrand brands NAME lists
+        /// them). Settings given as name=value are made after, and win.
+        #[arg(long, value_name = "STYLE")]
+        style: Option<String>,
+        /// The brand --style is of: one that comes with diagrand, one of yours, or a
+        /// file. If not given, the brand the document was made in, or else Light.
+        #[arg(long, value_name = "BRAND", requires = "style")]
+        brand: Option<String>,
         #[command(flatten)]
         write: WriteOptions,
     },
@@ -452,16 +468,27 @@ enum Command {
     /// A brand is how an organization's diagrams look: a few colors chosen to go together,
     /// its fonts, and named styles, each a set of properties as `set` takes them. Keeping to
     /// one makes a diagram look of a piece. Light is white canvases, pale colors, dark gray
-    /// borders and lines and black words; Dark is black canvases, deep colors, dark gray
-    /// shapes with thin white borders, white lines and white words. A file is TOML (.toml),
+    /// borders and lines and black words; Dark is black canvases, strong colors, dark gray
+    /// shapes with thin white borders and bold white words, and light yellow lines. A file is TOML (.toml),
     /// which is what the window keeps a brand in; a GIMP palette (.gpl) is read as a brand
     /// of colors alone.
     ///
     /// Example: diagrand brands Light
     Brands {
-        /// One of the brands that come with diagrand, or a .toml or .gpl file.
+        /// One of the brands that come with diagrand, one of yours by its name, or a .toml
+        /// or .gpl file.
         #[arg(value_name = "NAME or FILE")]
         which: Option<String>,
+        /// Make a brand from a document instead, and print it as TOML: its background,
+        /// the colors and fonts it uses, and a style for each way its shapes, words and
+        /// lines are drawn, named "Shape 1", "Line 1" and so on, to prune and rename. Save
+        /// it in ~/.config/diagrand/brands to have the window offer it.
+        #[arg(long, value_name = "DOCUMENT", conflicts_with = "which")]
+        from: Option<PathBuf>,
+        /// With --from, the canvas whose background and styles are taken (the first if
+        /// not given).
+        #[arg(long, value_name = "CANVAS", requires = "from")]
+        canvas: Option<String>,
     },
     /// List the names of the arrowheads.
     Arrows,
@@ -878,8 +905,9 @@ struct DepthArgs {
 #[derive(clap::Args)]
 struct AddArgs {
     file: PathBuf,
-    /// What to add: a shape, text that stands alone, a line attached to nothing, or a label
-    /// on a line that is there (--on).
+    /// What to add: a shape, text that stands alone, a line attached to nothing, a label
+    /// on a line that is there (--on), or a magnet: given to an object (--on) at a place
+    /// (--at), or with no --on a stand-alone magnet there, a point lines attach to.
     #[arg(value_enum)]
     kind: AddKind,
     /// For a shape, its outline, such as Rectangle or Diamond (Rectangle if not given).
@@ -897,6 +925,15 @@ struct AddArgs {
     /// name=value are made after, and win.
     #[arg(long, value_name = "OBJECT")]
     like: Option<String>,
+    /// Draw it in a style of a brand, by its name (diagrand brands NAME lists them). An
+    /// outline given wins over the style's; settings given as name=value are made after,
+    /// and win.
+    #[arg(long, value_name = "STYLE")]
+    style: Option<String>,
+    /// The brand --style is of: one that comes with diagrand, one of yours, or a file. If
+    /// not given, the brand the document was made in, or else Light.
+    #[arg(long, value_name = "BRAND", requires = "style")]
+    brand: Option<String>,
     /// Where its top left corner goes, as X,Y.
     #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
     at: Option<String>,
@@ -948,6 +985,7 @@ enum AddKind {
     Text,
     Line,
     Label,
+    Magnet,
 }
 
 /// What every command that changes a document accepts.
@@ -1043,6 +1081,12 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
                 .hint(example.to_owned())
             };
             edit::make_like(edit, add.like.as_deref())?;
+            edit::make_styled(
+                edit,
+                add.style.as_deref(),
+                add.brand.as_deref(),
+                !names.is_empty(),
+            )?;
             let done = match (add.kind, names.as_slice()) {
                 (AddKind::Shape, [] | [_]) => edit::step_add_shape(
                     edit,
@@ -1090,6 +1134,17 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
                     add.name.as_deref(),
                     &settings,
                 ),
+                (AddKind::Magnet, []) => edit::step_add_magnet(
+                    edit,
+                    add.on.as_deref(),
+                    add.at.as_deref(),
+                    add.name.as_deref(),
+                ),
+                (AddKind::Magnet, [extra, ..]) => Err(one_too_many(
+                    extra,
+                    "a magnet is given by its place",
+                    "diagrand add FILE magnet --at 600,100 --name dock",
+                )),
                 (AddKind::Label, [extra, ..]) => Err(one_too_many(
                     extra,
                     "the words go in --text",
@@ -1097,6 +1152,7 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
                 )),
             };
             edit::make_like(edit, None)?;
+            edit::make_styled(edit, None, None, false)?;
             done
         }
         Command::Connect {
@@ -1106,11 +1162,25 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             label,
             via,
             like,
+            style,
+            brand,
+            from_magnet,
+            to_magnet,
             ..
         } => {
             edit::make_like(edit, like.as_deref())?;
-            let done = edit::step_connect(edit, from, to, label.as_deref(), via, settings);
+            edit::make_styled(edit, style.as_deref(), brand.as_deref(), false)?;
+            let done = edit::step_connect(
+                edit,
+                from,
+                to,
+                label.as_deref(),
+                via,
+                settings,
+                (*from_magnet, *to_magnet),
+            );
             edit::make_like(edit, None)?;
+            edit::make_styled(edit, None, None, false)?;
             done
         }
         Command::Bend(told) => edit::step_bend(edit, &told.line, &told.via, told.straight),
@@ -1449,7 +1519,15 @@ pub fn run(
         Command::Properties { name } => discover::run_properties(name.as_deref(), &mut listing),
         Command::Shapes => discover::run_shapes(&mut listing),
         Command::Selectors => select::list(&mut listing),
-        Command::Brands { which } => discover::run_brands(which.as_deref(), &mut listing),
+        Command::Brands {
+            which,
+            from: Some(document),
+            canvas,
+        } => {
+            let _ = which;
+            discover::run_brand_from(document, canvas.as_deref(), &mut listing)
+        }
+        Command::Brands { which, .. } => discover::run_brands(which.as_deref(), &mut listing),
         Command::Arrows => discover::run_arrows(&mut listing),
     };
 

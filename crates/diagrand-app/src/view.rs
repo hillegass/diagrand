@@ -16,17 +16,34 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         } else {
             status
         };
-        // The brand the new document is made in, Light to begin with.
-        let brand =
-            sized_box(flex_row((label("Brand"), brand_choice(win))).gap(Length::const_px(8.0)))
-                .fixed_width(Length::const_px(210.0));
-        return Either::A(flex_col((
-            label(news),
-            brand,
-            button("New Empty Document", Command::New),
-            button("New Example Document", Command::NewExample),
-            button("Open…", Command::Open),
-        )));
+        // The three buttons are as wide as one another (the owner's wish,
+        // 3 December 2026).
+        let wide = |title: &str, command: Command| {
+            sized_box(button(title, command)).fixed_width(Length::const_px(START_BUTTON))
+        };
+        // A new empty document and the brand it is made in, Light to begin
+        // with, in a box of their own so that they are seen to go
+        // together, the button first, to say what the box is for.
+        let new = sized_box(
+            flex_col((
+                wide("New Empty Document", Command::New),
+                flex_row((label("Brand"), brand_choice(win))).gap(Length::const_px(8.0)),
+            ))
+            .gap(Length::const_px(8.0)),
+        )
+        .fixed_width(Length::const_px(START_BUTTON + 22.0))
+        .padding(Length::const_px(10.0))
+        .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+        .corner_radius(Length::const_px(6.0));
+        return Either::A(
+            flex_col((
+                label(news),
+                new,
+                wide("New Example Document", Command::NewExample),
+                wide("Open…", Command::Open),
+            ))
+            .gap(Length::const_px(10.0)),
+        );
     };
 
     // Along the top: the panels' switches at the two ends, and between
@@ -70,6 +87,7 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         Mode::Shape => (&icons::SHAPE, "Shape"),
         Mode::Line => (&icons::LINE, "Line"),
         Mode::Text => (&icons::TEXT, "Text"),
+        Mode::Magnet => (&icons::MAGNET, "Magnet"),
     };
     let says = match (win.tool, win.tool_kept) {
         (Mode::Select, _) => format!("{name} tool"),
@@ -108,6 +126,12 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
             ),
             tool(&icons::LINE, "Line", Mode::Line, Command::DrawLine),
             tool(&icons::TEXT, "Text", Mode::Text, Command::WriteText),
+            tool(
+                &icons::MAGNET,
+                "Magnet",
+                Mode::Magnet,
+                Command::PlaceMagnets,
+            ),
         ))
         .gap(Length::const_px(2.0)),
         xilem::view::FlexSpacer::Fixed(Length::const_px(18.0)),
@@ -165,6 +189,7 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
                 },
             )
             .rulers(rulers)
+            .magnets(win.magnets)
             .page(open.canvas)
             .refit_until(win.settling)
             .mode(win.tool)
@@ -473,7 +498,7 @@ fn context_menu(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> 
                 .styles
                 .iter()
                 .enumerate()
-                .filter(|(index, _)| !win.brand_style_commands(*index).is_empty())
+                .filter(|(index, _)| win.brand_style_applies(*index))
                 .map(|(index, _)| Some(Command::ApplyBrandStyle(index)))
                 .fold(Vec::new(), |mut rows, row| {
                     if rows.is_empty() {
@@ -611,6 +636,9 @@ pub(crate) fn question_sheet(id: WindowId, name: &str) -> impl WidgetView<App> +
     .corner_radius(Length::const_px(10.0));
     on_veil(whole)
 }
+
+/// How wide each of the buttons of the empty window is.
+const START_BUTTON: f64 = 210.0;
 
 /// The pop-up a new document's brand is chosen from.
 fn brand_choice(win: &Win) -> impl WidgetView<App> + use<> {

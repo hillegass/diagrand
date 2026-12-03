@@ -4,7 +4,6 @@
 use std::fmt::Write as _;
 
 use diagrand_engine::brand::Brand;
-use diagrand_engine::palette::LARGEST_FILE;
 use diagrand_engine::properties::{self, PROPERTIES};
 use diagrand_geom::{arrowhead_names, builtin_names};
 
@@ -83,6 +82,47 @@ pub(crate) fn run_arrows(out: &mut String) -> Result<(), Failure> {
     Ok(())
 }
 
+/// A brand named, as the tool finds it: one that comes with it, by name in
+/// any capitals; one of the user's, by the name of its file in the folder
+/// the window keeps them in; or a file anywhere.
+pub(crate) fn load_brand(which: &str) -> Result<Brand, Failure> {
+    use crate::text::quote;
+    use diagrand_engine::brand::ReadError;
+    let hint = "the brands that come with diagrand are Light and Dark; any other is one of \
+                yours, by its name, or a file, such as acme.toml (or a GIMP palette, acme.gpl, \
+                read as colors alone)";
+    Brand::find(which).map_err(|error| {
+        let which = quote(which);
+        Failure::new(match error {
+            ReadError::Missing => {
+                format!("{which} is not a brand that comes with diagrand, nor a file")
+            }
+            ReadError::TooLarge => format!("{which} is too large to be a brand"),
+            ReadError::Unreadable(error) => format!("{which} could not be read: {error}"),
+            ReadError::NotABrand(why) => format!("{which} is not a brand: {why}"),
+        })
+        .hint(hint)
+    })
+}
+
+/// `brands --from`: a brand made from a document, everything in it taken
+/// to be on the brand, as TOML for a person to prune and name.
+pub(crate) fn run_brand_from(
+    file: &std::path::Path,
+    canvas: Option<&str>,
+    out: &mut String,
+) -> Result<(), Failure> {
+    let (_, loaded) = crate::open_document(file)?;
+    let index = crate::choose_canvas(&loaded.document, canvas)?;
+    let name = file
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Brand".to_owned());
+    let brand = Brand::from_document(&loaded.document, index, &name);
+    out.push_str(&brand.write());
+    Ok(())
+}
+
 /// `brands`: the brands that come with the tool, or what is in one of
 /// them, or in one in a file: its colors, its fonts and its named styles.
 pub(crate) fn run_brands(which: Option<&str>, out: &mut String) -> Result<(), Failure> {
@@ -109,42 +149,7 @@ pub(crate) fn run_brands(which: Option<&str>, out: &mut String) -> Result<(), Fa
         )?;
         return Ok(());
     };
-    let brand = match standard
-        .into_iter()
-        .find(|brand| brand.name.eq_ignore_ascii_case(which))
-    {
-        Some(brand) => brand,
-        None => {
-            // Not one of ours: a file, then.
-            let path = std::path::Path::new(which);
-            let hint = "the brands that come with diagrand are Light and Dark; any other is a \
-                        file, such as acme.toml (or a GIMP palette, acme.gpl, read as colors alone)";
-            let size = std::fs::metadata(path)
-                .map_err(|_| {
-                    Failure::new(format!(
-                        "{} is not a brand that comes with diagrand, nor a file",
-                        quote(which)
-                    ))
-                    .hint(hint)
-                })?
-                .len();
-            if size > LARGEST_FILE {
-                return Err(
-                    Failure::new(format!("{} is too large to be a brand", quote(which))).hint(hint),
-                );
-            }
-            let text = std::fs::read_to_string(path).map_err(|error| {
-                Failure::new(format!("{} could not be read: {error}", quote(which))).hint(hint)
-            })?;
-            let called = path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            Brand::parse(&text, &called).map_err(|why| {
-                Failure::new(format!("{} is not a brand: {why}", quote(which))).hint(hint)
-            })?
-        }
-    };
+    let brand = load_brand(which)?;
     let mut parts = vec![count(brand.colors.len(), "color", "colors")];
     if !brand.fonts.is_empty() {
         parts.push(count(brand.fonts.len(), "font", "fonts"));
@@ -175,13 +180,26 @@ pub(crate) fn run_brands(which: Option<&str>, out: &mut String) -> Result<(), Fa
             quote(text)
         }
     };
+    // Each family a font may be set in, in turn, and which this machine
+    // lacks, whose words it would draw in another (3 December 2026).
+    let mut fonts = (!brand.fonts.is_empty()).then(diagrand_text::layout::Fonts::system);
     for font in &brand.fonts {
         let size = font.size.map(|size| format!(" {size}")).unwrap_or_default();
+        let families: Vec<String> = font
+            .families()
+            .map(|family| {
+                let lacks = fonts
+                    .as_mut()
+                    .is_some_and(|fonts| !fonts.has_family(family));
+                let mark = if lacks { " (not installed)" } else { "" };
+                format!("{}{mark}", quote(family))
+            })
+            .collect();
         writeln!(
             out,
             "  font {}: {}{size}",
             quote(&font.name),
-            quote(&font.family)
+            families.join(", ")
         )?;
     }
     for style in &brand.styles {

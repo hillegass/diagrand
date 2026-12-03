@@ -52,6 +52,8 @@ pub enum Kind {
     ShapeName,
     /// The name of an arrowhead, or `none`.
     ArrowName,
+    /// Magnets: a preset's name or a list of points ([`crate::magnets`]).
+    Magnets,
 }
 
 /// Which graphics a property is set on, when the object named is a group.
@@ -667,14 +669,27 @@ fn fit_words(shape: &mut Shape, text: &str, size: f64, measures_differently: boo
 /// Rewrites the text of a shape in one style, after `edit` has changed the
 /// text or the style.
 fn retext(graphic: &mut Graphic, edit: impl FnOnce(&mut String, &mut PlainStyle)) -> bool {
+    // A shape with no words gives the words it is given its own style: a
+    // brand's white bold, a tool's red (found on 3 December 2026, when
+    // words set on a Dark shape came out black).
+    let own = shape(graphic).map(|shape| words_style(graphic, shape));
     let Some(shape) = shape_mut(graphic) else {
         return false;
     };
-    retext_shape(shape, edit)
+    retext_shape(shape, own, edit)
 }
 
-fn retext_shape(shape: &mut Shape, edit: impl FnOnce(&mut String, &mut PlainStyle)) -> bool {
+fn retext_shape(
+    shape: &mut Shape,
+    own: Option<PlainStyle>,
+    edit: impl FnOnce(&mut String, &mut PlainStyle),
+) -> bool {
     let (mut text, mut style) = text_of(shape);
+    if text.is_empty()
+        && let Some(own) = own
+    {
+        style = own;
+    }
     let was = (text.clone(), style.size, style.font.clone());
     edit(&mut text, &mut style);
     let measures_differently = was != (text.clone(), style.size, style.font.clone());
@@ -1317,6 +1332,29 @@ pub static PROPERTIES: &[Property] = &[
             true
         },
     ),
+    Property {
+        name: "magnets",
+        kind: Kind::Magnets,
+        applies: "shapes, groups and tables",
+        help: "Where lines attach: a set of OmniGraffle's (compass, corners, 3-per-side and \
+               so on), or points in a square from -1 to 1 across the object. A line with no \
+               magnet named goes to the nearest.",
+        reach: Reach::Whole,
+        access: Access::Field {
+            get: |graphic| {
+                crate::magnets::has_magnets(graphic)
+                    .then(|| crate::magnets::describe(&graphic.magnets))
+            },
+            set: |graphic, value| {
+                if let Value::Text(text) = value
+                    && let Some(points) = crate::magnets::parse(text)
+                {
+                    graphic.magnets = points;
+                }
+                true
+            },
+        },
+    },
 ];
 
 fn arrow_name(arrow: Option<&str>) -> String {
@@ -1403,6 +1441,10 @@ impl Kind {
             Self::Choice(choices) => format!("one of: {}", choices.join(", ")),
             Self::ShapeName => "the name of a shape, such as Rectangle or Diamond".to_owned(),
             Self::ArrowName => "the name of an arrowhead, such as FilledArrow, or none".to_owned(),
+            Self::Magnets => format!(
+                "one of: {}; or points as x,y;x,y in a square from -1 to 1 across the object",
+                crate::magnets::PRESETS.join(", ")
+            ),
         }
     }
 }
@@ -1453,6 +1495,9 @@ impl Property {
                     Ok(Value::Choice(name.to_owned()))
                 }
             }
+            Kind::Magnets => crate::magnets::parse(text)
+                .map(|points| Value::Text(crate::magnets::describe(&points)))
+                .ok_or_else(wrong),
             Kind::ArrowName => {
                 let name = text.trim();
                 if name.eq_ignore_ascii_case("none") {
@@ -1480,6 +1525,7 @@ impl Property {
                 number.is_finite() && (*least..=*most).contains(number)
             }
             (Kind::Color, Value::Color(rgba)) => rgba.iter().all(|part| part.is_finite()),
+            (Kind::Magnets, Value::Text(text)) => crate::magnets::parse(text).is_some(),
             (Kind::Choice(choices), Value::Choice(choice)) => choices.contains(&choice.as_str()),
             (Kind::ArrowName, Value::Choice(name)) => {
                 name == "none" || arrowhead_names().contains(&name.as_str())
@@ -1661,6 +1707,11 @@ pub(crate) fn apply(
                 }
             }
         }
+    }
+    // A line on a magnet a graphic no longer has is on the graphic as a
+    // whole.
+    if property.name == "magnets" {
+        crate::magnets::let_go_of_missing(canvas, &changed);
     }
     let mut followed = arrange::settle(canvas, &changed);
     for label in labels {

@@ -86,6 +86,7 @@ use crate::tool::{Gesture, Mode};
 use crate::view::view;
 use crate::view::windows;
 use crate::work::{Drawn, Exporting, Format, Loaded, Preview, Purpose, Reply, Request, THUMBNAIL};
+use diagrand_engine::brand::Brand;
 
 /// The name of the program, as its menus and windows give it.
 const NAME: &str = "Diagrand";
@@ -170,6 +171,8 @@ enum Command {
     /// Show or hide the grids of canvases that have one.
     Grid,
     Rulers,
+    /// Shows or hides every magnet on the canvas.
+    Magnets,
     Sidebar,
     /// Move the view over the picture by so many steps across and down.
     Pan(f64, f64),
@@ -200,6 +203,9 @@ enum Command {
     DrawLine,
     /// Take the tool that types words.
     WriteText,
+    /// Take the tool that adds, moves and takes away magnets, and places
+    /// stand-alone ones.
+    PlaceMagnets,
     /// Take what is selected off the canvas, to be pasted.
     Cut,
     /// Take a copy of what is selected, to be pasted.
@@ -298,6 +304,9 @@ enum Command {
     /// Does something on the sheet a new document is made from, or with
     /// the empty window's choice of brand.
     NewDoc(NewDo),
+    /// Makes a brand of the document in the window, everything in it on
+    /// the brand, and takes it into use.
+    MakeBrand,
 }
 
 /// Words being typed on the canvas, as the editor last said them.
@@ -335,6 +344,46 @@ struct StylesPanel {
 
 /// The most styles the panel offers.
 const MOST_STYLES: usize = 16;
+
+/// A sheet over a window, while it is up all there is to do there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sheet {
+    /// The export sheet.
+    Export,
+    /// The question before a window with changes not saved closes.
+    Question,
+    /// The choice of a new document's brand.
+    NewDocument,
+}
+
+impl Sheet {
+    /// Whether a command is the sheet's own, and so may be done while it is
+    /// up.
+    fn takes(self, command: &Command) -> bool {
+        match self {
+            Self::Export => matches!(command, Command::Exporting(_)),
+            Self::Question => matches!(command, Command::Answer(_)),
+            Self::NewDocument => matches!(command, Command::NewDoc(_)),
+        }
+    }
+
+    /// What Escape does: puts it away, doing nothing.
+    fn escape(self) -> Command {
+        match self {
+            Self::Export => Command::Exporting(ExportDo::Cancel),
+            Self::Question => Command::Answer(Answer::Cancel),
+            Self::NewDocument => Command::NewDoc(NewDo::Cancel),
+        }
+    }
+
+    /// What Return does, where its button says so.
+    fn enter(self) -> Option<Command> {
+        match self {
+            Self::NewDocument => Some(Command::NewDoc(NewDo::Create)),
+            Self::Export | Self::Question => None,
+        }
+    }
+}
 
 /// What can be done in choosing the brand of a new document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,6 +456,8 @@ enum Tab {
     Object,
     /// The canvas showing: its size, its grid, how it is laid out.
     Canvas,
+    /// More of what is selected: how lines connect to it (its magnets).
+    Properties,
 }
 
 /// What can be done with the brands, which are the program's and not a
@@ -634,6 +685,9 @@ struct Win {
     message: Option<String>,
     grid: bool,
     rulers: bool,
+    /// Whether every magnet on the canvas is shown (View ▸ Magnets). They
+    /// show while a line's end is dragged near them whether or not.
+    magnets: bool,
     sidebar: bool,
     /// Whether the panel that says how what is selected is drawn shows.
     inspector: bool,

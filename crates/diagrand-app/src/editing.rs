@@ -94,21 +94,22 @@ impl Win {
         let Some(style) = self.brand.brand.styles.get(index) else {
             return Vec::new();
         };
+        let style = templates::branded(&self.brand.brand, style);
         let document = open.session.document();
-        let canvas = &document.canvases[open.canvas];
-        let ids: Vec<i64> = self
-            .chosen()
-            .into_iter()
-            .filter(|&id| {
-                style.for_.is_empty()
-                    || canvas.find(id).is_some_and(|graphic| {
-                        matches!(graphic.kind, GraphicKind::Group(_) | GraphicKind::Table(_))
-                            || templates::kind_made(graphic)
-                                .is_some_and(|kind| style.for_.contains(&kind))
-                    })
-            })
-            .collect();
-        style.commands(open.canvas, canvas, &ids)
+        style.given_to(open.canvas, &document.canvases[open.canvas], &self.chosen())
+    }
+
+    /// Whether a style of the brand would give anything to what is
+    /// selected: what the menus and the inspector ask each time they are
+    /// built, so it is answered without making the commands or looking at
+    /// the machine's fonts (a drag had grown slow on 3 December 2026, nine
+    /// times a drawing making them).
+    pub(crate) fn brand_style_applies(&self, index: usize) -> bool {
+        let (Some(open), Some(style)) = (&self.open, self.brand.brand.styles.get(index)) else {
+            return false;
+        };
+        let canvas = &open.session.document().canvases[open.canvas];
+        style.applies_to(canvas, &self.chosen())
     }
 
     /// Gives what is selected a style of the brand in use, in one step

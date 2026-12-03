@@ -8,7 +8,7 @@
 //! wider after it was drawn leaves the tool as it was.
 
 use super::*;
-use diagrand_engine::brand::{Brand, StyleFor};
+use diagrand_engine::brand::{Brand, BrandStyle, StyleFor};
 use diagrand_engine::styles::{DRAWN, shows};
 
 /// One template to a drawing tool.
@@ -72,9 +72,14 @@ impl Templates {
             let Some(template) = made.of_mut(tool) else {
                 continue;
             };
-            let Some(style) = brand.first_for(kind, template) else {
-                continue;
+            // Words are set in the brand's font unless its style says
+            // otherwise; with no style, still in its font.
+            let plain = BrandStyle {
+                name: String::new(),
+                for_: vec![kind],
+                settings: Vec::new(),
             };
+            let style = branded(brand, brand.first_for(kind, template).unwrap_or(&plain));
             *template = style.on(template);
             if tool == Mode::Shape
                 && let Some(shape) = template.as_shape()
@@ -93,6 +98,7 @@ impl Templates {
             Mode::Shape => Some(StyleFor::Shapes),
             Mode::Line => Some(StyleFor::Lines),
             Mode::Text => Some(StyleFor::Text),
+            Mode::Magnet => None,
         }
     }
 
@@ -109,7 +115,7 @@ impl Templates {
             .iter()
             .enumerate()
             .filter(|(_, style)| style.is_for(kind, &plain))
-            .map(|(at, style)| (at, style.on(&plain)))
+            .map(|(at, style)| (at, branded(brand, style).on(&plain)))
             .collect()
     }
 
@@ -133,7 +139,7 @@ impl Templates {
     /// The template of a tool, if it draws.
     pub(crate) fn of(&self, tool: Mode) -> Option<&Arc<Graphic>> {
         match tool {
-            Mode::Select => None,
+            Mode::Select | Mode::Magnet => None,
             Mode::Shape => Some(&self.shape),
             Mode::Line => Some(&self.line),
             Mode::Text => Some(&self.text),
@@ -142,7 +148,7 @@ impl Templates {
 
     fn of_mut(&mut self, tool: Mode) -> Option<&mut Arc<Graphic>> {
         match tool {
-            Mode::Select => None,
+            Mode::Select | Mode::Magnet => None,
             Mode::Shape => Some(&mut self.shape),
             Mode::Line => Some(&mut self.line),
             Mode::Text => Some(&mut self.text),
@@ -283,7 +289,7 @@ impl Templates {
                         Some([red, green, blue, _]) => format!(
                             "{}: {}",
                             said_as(name),
-                            diagrand_engine::palette::color_name([red, green, blue])
+                            diagrand_engine::colors::color_name([red, green, blue])
                         ),
                         None => format!("{}: {}", said_as(name), value),
                     }
@@ -314,30 +320,32 @@ impl Templates {
     }
 }
 
-/// What a brand's style would be for that is such a graphic.
-pub(crate) fn kind_made(graphic: &Graphic) -> Option<StyleFor> {
-    made_by(graphic).and_then(Templates::kind_of)
+/// A brand's style as it is given: with the brand's font for words where
+/// it names none ([`Brand::with_words_font`]), by the name this machine
+/// sets that family by.
+pub(crate) fn branded(brand: &Brand, style: &BrandStyle) -> BrandStyle {
+    let installed = &mut crate::choices::is_installed;
+    let mut style = brand.with_words_font(style, installed);
+    if let Some(font) = brand.words_font() {
+        let (family, _) = font.chosen(installed);
+        for (name, value) in &mut style.settings {
+            if name == "font" && *value == family.replace(' ', "") {
+                *value = crate::choices::set_name(family).to_owned();
+            }
+        }
+    }
+    style
 }
 
 /// Which tool makes such a graphic: a line the line tool, words with no
 /// box the text tool, any other shape the shape tool. A label, a group or
-/// a table no tool makes.
+/// a table no tool makes. (What a brand's style is for, as a tool.)
 fn made_by(graphic: &Graphic) -> Option<Mode> {
-    match &graphic.kind {
-        GraphicKind::Line(_) => Some(Mode::Line),
-        GraphicKind::Shape(shape) if shape.label_of.is_some() => None,
-        GraphicKind::Shape(shape) => Some(
-            if shape.text_fit == diagrand_model::TextFit::ResizeBoth
-                && !graphic.style.fill.draws
-                && !graphic.style.stroke.draws
-            {
-                Mode::Text
-            } else {
-                Mode::Shape
-            },
-        ),
-        _ => None,
-    }
+    Some(match StyleFor::of(graphic)? {
+        StyleFor::Shapes => Mode::Shape,
+        StyleFor::Lines => Mode::Line,
+        StyleFor::Text => Mode::Text,
+    })
 }
 
 /// How a property is said in a style's description.
@@ -362,15 +370,5 @@ fn said_as(name: &str) -> &str {
 /// showing, no control characters and none that turn the direction of the
 /// text round them.
 fn tidy(words: &str) -> String {
-    const LONGEST: usize = 80;
-    let shown: String = words
-        .chars()
-        .filter(|c| {
-            !c.is_control() && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-        })
-        .collect();
-    match shown.char_indices().nth(LONGEST) {
-        Some((at, _)) => format!("{}…", &shown[..at]),
-        None => shown,
-    }
+    diagrand_engine::shown::fit_to_show(words, 80)
 }

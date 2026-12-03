@@ -43,6 +43,8 @@ fn connect(session: &mut Session, tail: i64, head: i64, label: Option<&str>) -> 
             tail,
             head,
             label: label.map(str::to_owned),
+            tail_magnet: None,
+            head_magnet: None,
         })
         .unwrap();
     let made: Vec<i64> = report

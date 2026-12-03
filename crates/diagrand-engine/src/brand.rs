@@ -18,7 +18,7 @@
 //!
 //! [[font]]
 //! name = "Body"
-//! family = "Helvetica Neue"
+//! family = ["Helvetica Neue", "Inter"]
 //! size = 14
 //!
 //! [[style]]
@@ -43,15 +43,45 @@ use std::sync::Arc;
 
 use diagrand_model::{Canvas, Graphic};
 
-use crate::palette::{LARGEST_FILE, MOST_COLORS, Palette, Swatch};
 use crate::properties;
 use crate::session::Command;
+
+/// The most colors taken from a file. More are passed over.
+pub const MOST_COLORS: usize = 256;
+
+/// The most characters kept of a name, a palette's or a color's.
+const MOST_NAME: usize = 64;
+
+/// The largest file read as a palette, in bytes.
+pub const LARGEST_FILE: u64 = 256 * 1024;
+
+/// One color of a palette.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Swatch {
+    /// What the color is called, if anything: `Light gray`.
+    pub name: String,
+    /// Red, green and blue in sRGB.
+    pub rgb: [u8; 3],
+}
+
+impl Swatch {
+    /// The color as `set` takes it: `#RRGGBB`.
+    pub fn hex(&self) -> String {
+        let [red, green, blue] = self.rgb;
+        format!("#{red:02X}{green:02X}{blue:02X}")
+    }
+}
 
 /// A font of a brand: what it is for, and the family and size.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BrandFont {
     pub name: String,
+    /// The family it is set in where the machine has it.
     pub family: String,
+    /// Families to use, in turn, where the machine has not the first: a
+    /// brand file gives them all as a list, `family = ["Helvetica Neue",
+    /// "Inter"]` (the owner's wish, 3 December 2026).
+    pub fallbacks: Vec<String>,
     pub size: Option<f64>,
 }
 
@@ -74,10 +104,57 @@ impl StyleFor {
         }
     }
 
+    /// What a graphic is, as a style would be for it: a line a line,
+    /// words with no box (no fill, no stroke, and a box that fits them)
+    /// text, any other shape a shape. A label, a group or a table is none
+    /// of them.
+    pub fn of(graphic: &Graphic) -> Option<Self> {
+        match &graphic.kind {
+            diagrand_model::GraphicKind::Line(_) => Some(Self::Lines),
+            diagrand_model::GraphicKind::Shape(shape) if shape.label_of.is_some() => None,
+            diagrand_model::GraphicKind::Shape(shape) => Some(
+                if shape.text_fit == diagrand_model::TextFit::ResizeBoth
+                    && !graphic.style.fill.draws
+                    && !graphic.style.stroke.draws
+                {
+                    Self::Text
+                } else {
+                    Self::Shapes
+                },
+            ),
+            _ => None,
+        }
+    }
+
     fn from_word(word: &str) -> Option<Self> {
         [Self::Shapes, Self::Lines, Self::Text]
             .into_iter()
             .find(|kind| kind.word().eq_ignore_ascii_case(word.trim()))
+    }
+}
+
+impl BrandFont {
+    /// The name a document gives the font by, where nothing better is
+    /// known: its family with no spaces, as a PostScript name is written
+    /// ("Helvetica Neue" as `HelveticaNeue`).
+    pub fn postscript(&self) -> String {
+        self.family.replace(' ', "")
+    }
+
+    /// Its families, the first and then its fallbacks.
+    pub fn families(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.family.as_str()).chain(self.fallbacks.iter().map(String::as_str))
+    }
+
+    /// The family it is set in on a machine: the first of its families
+    /// the machine has (`installed`), or with none of them the first,
+    /// which the machine draws in a font of its own. Says which, and
+    /// whether the machine has it.
+    pub fn chosen(&self, installed: &mut dyn FnMut(&str) -> bool) -> (&str, bool) {
+        match self.families().find(|family| installed(family)) {
+            Some(family) => (family, true),
+            None => (&self.family, false),
+        }
     }
 }
 
@@ -203,6 +280,58 @@ impl BrandStyle {
         commands
     }
 
+    /// The commands that give this style to those of some graphics on a
+    /// canvas that it is for: a shape, a line or words with no box where it
+    /// says it is for that, or where it says nothing; and a group or a
+    /// table, by whatever in it the style applies to. A label is never
+    /// given it. Empty if it would give nothing to any of them. This is
+    /// what the window does to what is selected and the command line to
+    /// what it has just made.
+    pub fn given_to(&self, index: usize, canvas: &Canvas, ids: &[i64]) -> Vec<Command> {
+        let for_it: Vec<i64> = ids
+            .iter()
+            .copied()
+            .filter(|&id| {
+                canvas.find(id).is_some_and(|graphic| {
+                    matches!(
+                        graphic.kind,
+                        diagrand_model::GraphicKind::Group(_)
+                            | diagrand_model::GraphicKind::Table(_)
+                    ) || StyleFor::of(graphic)
+                        .is_some_and(|kind| self.for_.is_empty() || self.for_.contains(&kind))
+                })
+            })
+            .collect();
+        self.commands(index, canvas, &for_it)
+    }
+
+    /// Whether [`given_to`](Self::given_to) would give anything to those
+    /// graphics, worked out without making the commands: cheap enough to
+    /// ask each time the window's menus and inspector are built.
+    pub fn applies_to(&self, canvas: &Canvas, ids: &[i64]) -> bool {
+        let values = self.values();
+        if values.is_empty() {
+            return false;
+        }
+        ids.iter().filter_map(|id| canvas.find(*id)).any(|graphic| {
+            let for_it = matches!(
+                graphic.kind,
+                diagrand_model::GraphicKind::Group(_) | diagrand_model::GraphicKind::Table(_)
+            ) || StyleFor::of(graphic)
+                .is_some_and(|kind| self.for_.is_empty() || self.for_.contains(&kind));
+            if !for_it {
+                return false;
+            }
+            let mut takes = false;
+            graphic.walk(0, &mut |inner: &Graphic, _| {
+                takes |= values
+                    .iter()
+                    .any(|(property, _)| property.read(inner).is_some());
+            });
+            takes
+        })
+    }
+
     /// The style given to a graphic, made anew.
     pub fn on(&self, graphic: &Graphic) -> Arc<Graphic> {
         let mut made = graphic.clone();
@@ -241,22 +370,11 @@ impl Brand {
         Self::parse(include_str!("brands/light.toml"), "Light").expect("Light is a brand")
     }
 
-    /// Black canvases; deep colors; the same fonts; rectangles filled in
-    /// dark gray with thin white borders; white lines two points wide;
-    /// white words; no shadows.
+    /// Black canvases; the Bold palette's strong colors; the same fonts;
+    /// rectangles filled in dark gray with thin white borders and bold white
+    /// words; light yellow lines two points wide; no shadows.
     pub fn dark() -> Self {
         Self::parse(include_str!("brands/dark.toml"), "Dark").expect("Dark is a brand")
-    }
-
-    /// A brand of a palette's colors, and nothing else.
-    pub fn from_palette(palette: Palette) -> Self {
-        Self {
-            name: palette.name,
-            background: None,
-            colors: palette.colors,
-            fonts: Vec::new(),
-            styles: Vec::new(),
-        }
     }
 
     /// The first style for what a tool makes, `graphic` being one such as
@@ -273,12 +391,46 @@ impl Brand {
             })
     }
 
-    /// Its colors as a palette, which is what colors are picked from.
-    pub fn palette(&self) -> Palette {
-        Palette {
-            name: self.name.clone(),
-            colors: self.colors.clone(),
+    /// The font words are set in unless a style says otherwise (the owner's
+    /// design, 3 December 2026): the first of its fonts.
+    pub fn words_font(&self) -> Option<&BrandFont> {
+        self.fonts.first()
+    }
+
+    /// A style with the brand's font for words added where it says none,
+    /// so that what is made in it is set in the brand's font. A style for
+    /// lines alone is left as it is.
+    /// `installed` says whether the machine has a family: the font is the
+    /// first of its families that it has.
+    pub fn with_words_font(
+        &self,
+        style: &BrandStyle,
+        installed: &mut dyn FnMut(&str) -> bool,
+    ) -> BrandStyle {
+        let mut style = style.clone();
+        let Some(font) = self.words_font() else {
+            return style;
+        };
+        if style.for_ == [StyleFor::Lines] {
+            return style;
         }
+        let says = |settings: &[(String, String)], name: &str| {
+            settings.iter().any(|(said, _)| said == name)
+        };
+        if !says(&style.settings, "font") {
+            let (family, _) = font.chosen(installed);
+            style
+                .settings
+                .push(("font".to_owned(), family.replace(' ', "")));
+            if let Some(size) = font.size
+                && !says(&style.settings, "font.size")
+            {
+                style
+                    .settings
+                    .push(("font.size".to_owned(), size.to_string()));
+            }
+        }
+        style
     }
 
     /// Whether a color is among its colors.
@@ -289,10 +441,14 @@ impl Brand {
     /// Adds a color, named for what it looks like. Returns whether it was
     /// added: not if it is there, or there are as many as there may be.
     pub fn add(&mut self, rgb: [u8; 3]) -> bool {
-        let mut palette = self.palette();
-        let added = palette.add(rgb);
-        self.colors = palette.colors;
-        added
+        if self.has(rgb) || self.colors.len() >= MOST_COLORS {
+            return false;
+        }
+        self.colors.push(Swatch {
+            name: String::new(),
+            rgb,
+        });
+        true
     }
 
     /// Takes a color out. Returns whether it was there.
@@ -310,7 +466,7 @@ impl Brand {
             return Err("it is too large to be a brand".into());
         }
         if text.trim_start().starts_with("GIMP Palette") {
-            return Palette::parse(text, called).map(Self::from_palette);
+            return parse_gimp(text, called);
         }
         let table: toml::Table = text
             .parse()
@@ -355,13 +511,26 @@ impl Brand {
         let fonts = tables("font")
             .into_iter()
             .filter_map(|font| {
+                // One family, or a list of them to use in turn.
+                let families: Vec<String> = match font.get("family") {
+                    Some(toml::Value::String(family)) => vec![tidy(family)],
+                    Some(toml::Value::Array(families)) => families
+                        .iter()
+                        .filter_map(toml::Value::as_str)
+                        .map(tidy)
+                        .filter(|family| !family.is_empty())
+                        .take(8)
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 Some(BrandFont {
                     name: font
                         .get("name")
                         .and_then(toml::Value::as_str)
                         .map(tidy)
                         .unwrap_or_default(),
-                    family: font.get("family").and_then(toml::Value::as_str).map(tidy)?,
+                    family: families.first()?.clone(),
+                    fallbacks: families.get(1..).unwrap_or_default().to_vec(),
                     size: font
                         .get("size")
                         .and_then(|size| size.as_float().or(size.as_integer().map(|n| n as f64)))
@@ -457,7 +626,12 @@ impl Brand {
         for font in &self.fonts {
             out.push_str("\n[[font]]\n");
             out.push_str(&format!("name = {}\n", quoted(&font.name)));
-            out.push_str(&format!("family = {}\n", quoted(&font.family)));
+            if font.fallbacks.is_empty() {
+                out.push_str(&format!("family = {}\n", quoted(&font.family)));
+            } else {
+                let all: Vec<String> = font.families().map(quoted).collect();
+                out.push_str(&format!("family = [{}]\n", all.join(", ")));
+            }
             if let Some(size) = font.size {
                 out.push_str(&format!("size = {size}\n"));
             }
@@ -481,9 +655,299 @@ impl Brand {
     }
 }
 
+/// The most colors, and styles, a brand made from a document is given.
+const MOST_COLORS_MADE: usize = 24;
+const MOST_STYLES_MADE: usize = 32;
+
+impl Brand {
+    /// A brand made from a document (the owner's design, 3 December 2026):
+    /// everything in it is taken to be on the brand. Its background is that
+    /// of the canvas given; its colors those the document's graphics are
+    /// drawn in, the most used first; its fonts the families its words are
+    /// set in; and its styles each different way the canvas's shapes, words
+    /// and lines are drawn ([`crate::styles::styles`]), the most used first,
+    /// named for what they are for and numbered ("Shape 1", "Line 2"), for a
+    /// person to prune and name in the file.
+    pub fn from_document(document: &diagrand_model::Document, canvas: usize, name: &str) -> Self {
+        let read = |graphic: &Graphic, name: &str| {
+            properties::find(name).and_then(|property| property.read(graphic))
+        };
+        let mut colors: Vec<([u8; 3], usize)> = Vec::new();
+        let mut fonts: Vec<String> = Vec::new();
+        for on in &document.canvases {
+            on.walk(|graphic, _| {
+                for property in ["fill.color", "fill.color2", "stroke.color", "text.color"] {
+                    if !crate::styles::shows(graphic, property) {
+                        continue;
+                    }
+                    if let Some(rgb) = read(graphic, property).as_deref().and_then(hex) {
+                        match colors.iter_mut().find(|(had, _)| *had == rgb) {
+                            Some((_, times)) => *times += 1,
+                            None => colors.push((rgb, 1)),
+                        }
+                    }
+                }
+                if crate::styles::shows(graphic, "font")
+                    && let Some(font) = read(graphic, "font")
+                {
+                    let family = font.split('-').next().unwrap_or(&font).to_owned();
+                    if !family.is_empty() && !fonts.contains(&family) {
+                        fonts.push(family);
+                    }
+                }
+            });
+        }
+        // The most used first; as often used, in the order met.
+        colors.sort_by_key(|(_, times)| std::cmp::Reverse(*times));
+        let colors = colors
+            .into_iter()
+            .take(MOST_COLORS_MADE)
+            .map(|(rgb, _)| Swatch {
+                name: crate::colors::color_name(rgb).to_owned(),
+                rgb,
+            })
+            .collect();
+        let fonts = fonts
+            .into_iter()
+            .take(MOST_FONTS)
+            .enumerate()
+            .map(|(at, family)| BrandFont {
+                fallbacks: Vec::new(),
+                name: format!("Font {}", at + 1),
+                family: tidy(&family),
+                size: None,
+            })
+            .collect();
+        let mut styles = Vec::new();
+        let mut counted = [0usize; 3];
+        if let Some(on) = document.canvases.get(canvas) {
+            for sort in crate::styles::styles(on) {
+                for style in sort.styles {
+                    let graphics: Vec<&Graphic> = style
+                        .graphics
+                        .iter()
+                        .filter_map(|id| on.find(*id))
+                        .collect();
+                    let Some(kind) = graphics.first().and_then(|graphic| StyleFor::of(graphic))
+                    else {
+                        continue;
+                    };
+                    let mut settings: Vec<(String, String)> = Vec::new();
+                    // The outline, where everything drawn this way has the
+                    // same; words with no box have none worth keeping.
+                    if kind == StyleFor::Shapes {
+                        let outlines: Vec<String> = graphics
+                            .iter()
+                            .filter_map(|graphic| {
+                                graphic.as_shape().map(|shape| shape.shape.clone())
+                            })
+                            .collect();
+                        if let Some(first) = outlines.first()
+                            && outlines.iter().all(|outline| outline == first)
+                        {
+                            settings.push(("shape".to_owned(), first.clone()));
+                        }
+                    }
+                    settings.extend(
+                        style
+                            .values
+                            .into_iter()
+                            .map(|(name, value)| (name.to_owned(), value)),
+                    );
+                    let (word, slot) = match kind {
+                        StyleFor::Shapes => ("Shape", 0),
+                        StyleFor::Lines => ("Line", 1),
+                        StyleFor::Text => ("Text", 2),
+                    };
+                    counted[slot] += 1;
+                    styles.push(BrandStyle {
+                        name: format!("{word} {}", counted[slot]),
+                        for_: vec![kind],
+                        settings,
+                    });
+                }
+            }
+        }
+        styles.truncate(MOST_STYLES_MADE);
+        Self {
+            name: tidy(name),
+            background: document
+                .canvases
+                .get(canvas)
+                .and_then(|on| background_of(on)),
+            colors,
+            fonts,
+            styles,
+        }
+    }
+}
+
+/// The color a canvas's background shows, as red, green and blue: its
+/// background's fill, white where it has none or states no color, and
+/// `None` where its fill is not drawn. (The oldest documents state a
+/// canvas's color alone, and are read here as white.)
+pub fn background_of(canvas: &Canvas) -> Option<[u8; 3]> {
+    match &canvas.background {
+        Some(graphic) if !graphic.style.fill.draws => None,
+        Some(graphic) => Some(
+            properties::find("fill.color")
+                .and_then(|property| property.read(graphic))
+                .as_deref()
+                .and_then(hex)
+                .unwrap_or([255, 255, 255]),
+        ),
+        None => Some([255, 255, 255]),
+    }
+}
+
+/// Why a brand could not be read from a file.
+#[derive(Debug)]
+pub enum ReadError {
+    /// There is no such file, nor a brand of that name.
+    Missing,
+    /// It is larger than a brand could be.
+    TooLarge,
+    /// It is there and could not be read.
+    Unreadable(std::io::Error),
+    /// It was read and is not a brand, for the reason given.
+    NotABrand(String),
+}
+
+impl Brand {
+    /// Reads a brand from a file: TOML, or a GIMP palette, named for the
+    /// file if it says no name. One larger than a brand could be is not
+    /// read at all.
+    pub fn read_file(path: &std::path::Path) -> Result<Self, ReadError> {
+        let size = std::fs::metadata(path)
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => ReadError::Missing,
+                _ => ReadError::Unreadable(error),
+            })?
+            .len();
+        if size > LARGEST_FILE {
+            return Err(ReadError::TooLarge);
+        }
+        let text = std::fs::read_to_string(path).map_err(ReadError::Unreadable)?;
+        let called = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Self::parse(&text, &called).map_err(ReadError::NotABrand)
+    }
+
+    /// A brand by name, as a person names one: one that comes with the
+    /// program, by its name in any capitals; one of theirs, by the name of
+    /// its file in [`user_folder`]; or a file anywhere.
+    pub fn find(which: &str) -> Result<Self, ReadError> {
+        if let Some(brand) = Self::standard()
+            .into_iter()
+            .find(|brand| brand.name.eq_ignore_ascii_case(which))
+        {
+            return Ok(brand);
+        }
+        let theirs = user_folder()
+            .filter(|_| !which.contains(['/', '\\']) && !which.starts_with('.'))
+            .and_then(|folder| {
+                ["toml", "gpl"]
+                    .iter()
+                    .map(|kind| folder.join(format!("{which}.{kind}")))
+                    .find(|path| path.is_file())
+            });
+        Self::read_file(&theirs.unwrap_or_else(|| std::path::PathBuf::from(which)))
+    }
+}
+
+/// The folder a person's brands are kept in, on this kind of machine:
+/// among the program's own files in their home folder
+/// (`~/.config/diagrand/brands` on Linux, or under `XDG_CONFIG_HOME`;
+/// `~/Library/Application Support/Diagrand/brands` on a Mac). The window
+/// keeps them there, and the command line looks there for a brand named.
+pub fn user_folder() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    let folder = if cfg!(target_os = "macos") {
+        home()?.join("Library/Application Support/Diagrand")
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|folder| folder.is_absolute())
+            .or_else(|| Some(home()?.join(".config")))?
+            .join("diagrand")
+    };
+    Some(folder.join("brands"))
+}
+
+/// Reads a GIMP palette as a brand of colors alone, which is what a palette
+/// was before brands took its place. `called` is its name if the file gives none:
+/// the name of the file, usually.
+///
+/// What is wanted of the file is little, since such files are written
+/// by many programs and by hand: the first line says what it is, and
+/// each line that begins with three numbers from 0 to 255 is a color,
+/// with whatever follows them as its name. Everything else is passed
+/// over. A color given twice is kept once.
+fn parse_gimp(text: &str, called: &str) -> Result<Brand, String> {
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default();
+    if !first
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .eq_ignore_ascii_case("GIMP Palette")
+    {
+        return Err("it is not a GIMP palette: the first line of one says \"GIMP Palette\"".into());
+    }
+    let mut palette = Brand {
+        name: tidy(called),
+        ..Brand::default()
+    };
+    for line in lines {
+        let line = line.trim();
+        if let Some(name) = line.strip_prefix("Name:") {
+            let name = tidy(name);
+            if !name.is_empty() {
+                palette.name = name;
+            }
+            continue;
+        }
+        let mut words = line.split_whitespace();
+        let mut part = || words.next().and_then(|word| word.parse::<u8>().ok());
+        let (Some(red), Some(green), Some(blue)) = (part(), part(), part()) else {
+            continue;
+        };
+        let rgb = [red, green, blue];
+        if palette.has(rgb) || palette.colors.len() >= MOST_COLORS {
+            continue;
+        }
+        // What is left of the line, with its spaces as they were.
+        let name = words.collect::<Vec<_>>().join(" ");
+        palette.colors.push(Swatch {
+            // GIMP writes this for a color with no name.
+            name: if name == "Untitled" {
+                String::new()
+            } else {
+                tidy(&name)
+            },
+            rgb,
+        });
+    }
+    if palette.name.is_empty() {
+        palette.name = "Brand".into();
+    }
+    if palette.colors.is_empty() {
+        return Err("there are no colors in it".into());
+    }
+    Ok(palette)
+}
+
 /// A color written `#RRGGBB`.
 fn hex(text: &str) -> Option<[u8; 3]> {
     let digits = text.trim().strip_prefix('#')?;
+    // A color with some of it showing is taken whole.
+    let digits = if digits.len() == 8 {
+        &digits[..6]
+    } else {
+        digits
+    };
     if digits.len() != 6 || !digits.is_ascii() {
         return None;
     }
@@ -494,7 +958,7 @@ fn hex(text: &str) -> Option<[u8; 3]> {
 /// A name fit to show: no control characters, nothing that turns the
 /// direction of the text, and not too long.
 fn tidy(name: &str) -> String {
-    crate::palette::tidy_name(name)
+    crate::shown::fit_to_show(name, MOST_NAME)
 }
 
 #[cfg(test)]
@@ -628,6 +1092,179 @@ shadow = false
     }
 
     #[test]
+    fn a_brand_is_made_from_a_document_for_a_person_to_prune() {
+        let document = example();
+        let brand = Brand::from_document(&document, 0, "Example");
+        assert_eq!(brand.name, "Example");
+        assert_eq!(brand.background, Some([255, 255, 255]));
+        assert!(!brand.colors.is_empty() && brand.colors.len() <= 24);
+        assert!(!brand.fonts.is_empty());
+        assert!(!brand.styles.is_empty());
+        for style in &brand.styles {
+            // Each named for what it is for and numbered, and every setting
+            // one `set` takes.
+            let word = match style.for_.as_slice() {
+                [StyleFor::Shapes] => "Shape ",
+                [StyleFor::Lines] => "Line ",
+                [StyleFor::Text] => "Text ",
+                other => panic!("{other:?}"),
+            };
+            assert!(style.name.starts_with(word), "{}", style.name);
+            assert_eq!(style.values().len(), style.settings.len(), "{style:?}");
+        }
+        assert!(brand.styles.iter().any(|style| style.name == "Shape 1"));
+        // Written, it reads back as the same brand.
+        assert_eq!(Brand::parse(&brand.write(), "x").unwrap(), brand);
+        // A style made so, given back to what it came from, changes little:
+        // its first shape is already drawn that way.
+        let first = &brand.styles[0];
+        let canvas = &document.canvases[0];
+        let mut found = None;
+        canvas.walk(|graphic, _| {
+            if found.is_none() && StyleFor::of(graphic) == Some(first.for_[0]) && {
+                let mut again = graphic.clone();
+                !first.give(&mut again)
+            } {
+                found = Some(graphic.id);
+            }
+        });
+        assert!(found.is_some(), "something is drawn as {first:?}");
+    }
+
+    #[test]
+    fn words_are_set_in_the_brands_first_font_unless_a_style_says() {
+        let brand = Brand::parse(
+            "[[font]]\nname = \"Body\"\nfamily = \"Fira Sans\"\nsize = 13\n\
+             [[font]]\nname = \"Headings\"\nfamily = \"Georgia\"\n\
+             [[style]]\nname = \"Box\"\nfor = \"shapes\"\n\"fill.color\" = \"#FFFFFF\"\n\
+             [[style]]\nname = \"Title\"\nfor = \"text\"\nfont = \"Georgia\"\n\
+             [[style]]\nname = \"Arrow\"\nfor = \"lines\"\n\"stroke.width\" = 2\n",
+            "x",
+        )
+        .unwrap();
+        assert_eq!(brand.words_font().unwrap().postscript(), "FiraSans");
+        let has = |style: &BrandStyle, name: &str, value: &str| {
+            style
+                .settings
+                .contains(&(name.to_owned(), value.to_owned()))
+        };
+        let boxed = brand.with_words_font(&brand.styles[0], &mut |_| true);
+        assert!(has(&boxed, "font", "FiraSans") && has(&boxed, "font.size", "13"));
+        // A style that names a font keeps it, and its size is its own.
+        let title = brand.with_words_font(&brand.styles[1], &mut |_| true);
+        assert!(has(&title, "font", "Georgia"));
+        assert!(!title.settings.iter().any(|(name, _)| name == "font.size"));
+        // Lines have no words.
+        assert_eq!(
+            brand.with_words_font(&brand.styles[2], &mut |_| true),
+            brand.styles[2]
+        );
+        // A brand with no fonts changes nothing.
+        let light = Brand::light();
+        let bare = Brand {
+            fonts: Vec::new(),
+            ..light.clone()
+        };
+        assert_eq!(
+            bare.with_words_font(&light.styles[0], &mut |_| true),
+            light.styles[0]
+        );
+    }
+
+    #[test]
+    fn a_palette_from_elsewhere_is_read_for_what_it_has() {
+        // As GIMP and Inkscape write them, with what we do not use.
+        let text = "GIMP Palette\r\nName: Acme Brand\r\nColumns: 4\r\n# The corporate colors\r\n\
+                    \x20 0  82 155\tAcme blue\r\n255 184  28 Acme gold\r\n\r\n\
+                    0 82 155 Blue again\r\n300 0 0 not a color\r\n12 34\r\n\
+                    128 128 128\r\n90 90 90 Untitled\r\n";
+        let palette = parse_gimp(text, "acme").unwrap();
+        assert_eq!(palette.name, "Acme Brand");
+        let colors: Vec<(String, &str)> = palette
+            .colors
+            .iter()
+            .map(|swatch| (swatch.hex(), swatch.name.as_str()))
+            .collect();
+        assert_eq!(
+            colors,
+            [
+                ("#00529B".to_owned(), "Acme blue"),
+                ("#FFB81C".to_owned(), "Acme gold"),
+                ("#808080".to_owned(), ""),
+                ("#5A5A5A".to_owned(), ""),
+            ]
+        );
+        // With no name of its own, it is called what it was said to be.
+        let unnamed = parse_gimp("GIMP Palette\n1 2 3\n", "from-a-file").unwrap();
+        assert_eq!(unnamed.name, "from-a-file");
+    }
+
+    #[test]
+    fn what_is_not_a_gimp_palette_is_refused_and_too_much_is_cut() {
+        assert!(parse_gimp("", "x").is_err());
+        assert!(parse_gimp("<html>", "x").is_err());
+        assert!(
+            parse_gimp("GIMP Palette\nName: Empty\n#\n", "x")
+                .unwrap_err()
+                .contains("no colors")
+        );
+        // More colors than are taken, and names with what is not for
+        // showing.
+        let mut text = String::from("GIMP Palette\nName: A\u{1b}[31mB\u{7}\u{202e}\n");
+        for index in 0..1000_u32 {
+            text.push_str(&format!(
+                "{} {} {} c\u{0}{}\n",
+                index % 256,
+                index / 256,
+                7,
+                "n".repeat(500)
+            ));
+        }
+        let palette = parse_gimp(&text, "x").unwrap();
+        assert_eq!(palette.colors.len(), MOST_COLORS);
+        assert_eq!(palette.name, "A[31mB");
+        assert!(palette.colors.iter().all(|c| c.name.chars().count() <= 64));
+        assert!(
+            palette
+                .colors
+                .iter()
+                .all(|c| !c.name.chars().any(char::is_control))
+        );
+    }
+
+    #[test]
+    fn a_font_may_name_families_to_use_in_turn() {
+        let brand = Brand::parse(
+            "[[font]]\nname = \"Body\"\nfamily = [\"Nope Sans\", \"Fira Sans\", \"Arial\"]\n\
+             [[style]]\nname = \"Box\"\nfor = \"shapes\"\n\"fill.color\" = \"#FFFFFF\"\n",
+            "x",
+        )
+        .unwrap();
+        let font = &brand.fonts[0];
+        assert_eq!(font.family, "Nope Sans");
+        assert_eq!(font.fallbacks, ["Fira Sans", "Arial"]);
+        // The first the machine has.
+        let mut has = |family: &str| family != "Nope Sans";
+        assert_eq!(font.chosen(&mut has), ("Fira Sans", true));
+        let styled = brand.with_words_font(&brand.styles[0], &mut has);
+        assert!(
+            styled
+                .settings
+                .contains(&("font".to_owned(), "FiraSans".to_owned()))
+        );
+        // With none of them, the first, which the machine draws in another.
+        assert_eq!(font.chosen(&mut |_| false), ("Nope Sans", false));
+        // Written and read again, the list is kept.
+        let again = Brand::parse(&brand.write(), "x").unwrap();
+        assert_eq!(again, brand);
+        assert!(
+            brand
+                .write()
+                .contains("family = [\"Nope Sans\", \"Fira Sans\", \"Arial\"]")
+        );
+    }
+
+    #[test]
     fn a_palette_is_a_brand_of_colors_alone() {
         let gimp = "GIMP Palette\nName: Warm\n#\n255 0 0 Red\n";
         let brand = Brand::parse(gimp, "warm").unwrap();
@@ -648,7 +1285,7 @@ shadow = false
         assert_eq!(light.background, Some([255, 255, 255]));
         assert_eq!(dark.background, Some([0, 0, 0]));
         for brand in [&light, &dark] {
-            assert_eq!(brand.colors.len(), 11, "{}", brand.name);
+            assert!((11..=13).contains(&brand.colors.len()), "{}", brand.name);
             let families: Vec<&str> = brand
                 .fonts
                 .iter()
@@ -690,8 +1327,15 @@ shadow = false
         assert!(has(&dark, "Shape", ("stroke.width", "1")));
         assert!(has(&dark, "Shape", ("stroke.color", "#FFFFFF")));
         assert!(has(&dark, "Shape", ("text.color", "#FFFFFF")));
-        assert!(has(&dark, "Line", ("stroke.color", "#FFFFFF")));
+        assert!(
+            has(&dark, "Line", ("stroke.color", "#FFF2A8")),
+            "light yellow"
+        );
         assert!(has(&dark, "Text", ("text.color", "#FFFFFF")));
+        // Words bold, so that they show on dark gray and on black.
+        for name in ["Shape", "Text"] {
+            assert!(has(&dark, name, ("font", "HelveticaNeue-Bold")));
+        }
         for name in ["Shape", "Line"] {
             assert!(has(&dark, name, ("shadow", "no")));
         }

@@ -54,6 +54,9 @@ pub(crate) struct Edit<'a> {
     /// What anything made is made like (`--like`), for as long as one
     /// command takes.
     like: Option<std::sync::Arc<Graphic>>,
+    /// The brand's style what is made is given (`--style`), for as long as
+    /// one command takes.
+    style: Option<diagrand_engine::brand::BrandStyle>,
     /// Where the canvas being edited was in the document as it was opened,
     /// which need not be where it is now, since a canvas before it may
     /// have been deleted. None once that canvas itself is deleted: what is
@@ -75,6 +78,7 @@ impl<'a> Edit<'a> {
             report: ChangeReport::default(),
             on_bad_value: "give plain numbers, in points",
             like: None,
+            style: None,
             was: Some(canvas),
         })
     }
@@ -130,7 +134,28 @@ impl<'a> Edit<'a> {
             };
             Failure::new(error.to_string()).hint(hint)
         })?;
+        let made: Vec<i64> = report
+            .changes
+            .iter()
+            .filter(|change| change.property == "created")
+            .filter_map(|change| change.graphic)
+            .collect();
         self.report.changes.extend(report.changes);
+        // What was made is given the brand's style, where the style is for
+        // it: a style for lines is not given the label `connect` makes
+        // (`BrandStyle::given_to`).
+        if let Some(style) = self.style.clone()
+            && !made.is_empty()
+        {
+            let canvas = self.canvas();
+            for command in style.given_to(self.canvas, canvas, &made) {
+                let report = self
+                    .session
+                    .apply(&command)
+                    .map_err(|error| Failure::new(error.to_string()).hint(advice(&error)))?;
+                self.report.changes.extend(report.changes);
+            }
+        }
         Ok(())
     }
 
@@ -335,6 +360,57 @@ fn advice(error: &diagrand_engine::session::CommandError) -> String {
 /// separated by commas. Returns their IDs in the order given, each once.
 /// Has what the next command makes be made like an object (`--like`), or
 /// like nothing in particular.
+/// Has what the next command makes be given a style of a brand
+/// (`--style`, `--brand`), or none. The brand is the one named, or else
+/// the one the document says it was made in, or else Light. Where the
+/// command names an outline (`keep_outline`), the style's is not given.
+pub(crate) fn make_styled(
+    edit: &mut Edit<'_>,
+    style: Option<&str>,
+    brand: Option<&str>,
+    keep_outline: bool,
+) -> Result<(), Failure> {
+    edit.style = None;
+    let Some(style) = style else {
+        return Ok(());
+    };
+    let named = brand
+        .map(str::to_owned)
+        .or_else(|| edit.session.document().brand().map(str::to_owned))
+        .unwrap_or_else(|| "Light".to_owned());
+    let brand = crate::discover::load_brand(&named)?;
+    let Some(found) = brand
+        .styles
+        .iter()
+        .find(|known| known.name.eq_ignore_ascii_case(style))
+    else {
+        let names: Vec<String> = brand
+            .styles
+            .iter()
+            .map(|known| crate::text::quote(&known.name))
+            .collect();
+        return Err(Failure::new(format!(
+            "{} has no style called {}",
+            crate::text::quote(&brand.name),
+            crate::text::quote(style)
+        ))
+        .hint(if names.is_empty() {
+            "it has no styles; diagrand brands NAME lists what a brand has".to_owned()
+        } else {
+            format!("its styles are {}", names.join(", "))
+        }));
+    };
+    // Words are set in the brand's font where the style names none: the
+    // first of its families this machine has.
+    let mut fonts = diagrand_text::layout::Fonts::system();
+    let mut found = brand.with_words_font(found, &mut |family| fonts.has_family(family));
+    if keep_outline {
+        found.settings.retain(|(name, _)| name != "shape");
+    }
+    edit.style = Some(found);
+    Ok(())
+}
+
 pub(crate) fn make_like(edit: &mut Edit<'_>, like: Option<&str>) -> Result<(), Failure> {
     edit.like = None;
     let Some(like) = like else {
@@ -967,6 +1043,57 @@ pub(crate) fn step_add_label(
     Ok(format!("added 1 label to #{line}"))
 }
 
+/// `add magnet`: a magnet given to an object at a place on the canvas, or
+/// with no object a stand-alone magnet there.
+pub(crate) fn step_add_magnet(
+    edit: &mut Edit<'_>,
+    on: Option<&str>,
+    at: Option<&str>,
+    name: Option<&str>,
+) -> Result<String, Failure> {
+    let example = "diagrand add FILE magnet --at 600,100, or --on @check --at 200,220";
+    let Some(at) = at else {
+        return Err(Failure::new("say where the magnet goes, with --at").hint(example));
+    };
+    let (x, y) = pair(at, "a place")?;
+    let graphic = match on {
+        None => None,
+        Some(on) => match resolve(edit.canvas(), &[on.to_owned()])?.as_slice() {
+            [id] => Some(*id),
+            _ => {
+                return Err(
+                    Failure::new(format!("{} names more than one object", quote(on))).hint(example),
+                );
+            }
+        },
+    };
+    if graphic.is_some() && name.is_some() {
+        return Err(
+            Failure::new("a magnet given to an object has no name of its own")
+                .hint("--name names a stand-alone magnet: leave out --on"),
+        );
+    }
+    name_is_free(edit, name)?;
+    edit.on_bad_value = "a magnet is given to a shape, a group or a table";
+    let before = edit.report.changes.len();
+    edit.apply(&Command::AddMagnet {
+        canvas: edit.canvas,
+        graphic,
+        at: Point::new(x, y),
+    })?;
+    match graphic {
+        Some(id) => Ok(format!("gave #{id} a magnet")),
+        None => {
+            let made = created(&edit.report, before);
+            if let Some(name) = name {
+                apply_settings(edit, &made, &[format!("name={name}")])?;
+            }
+            only_what_was_made(&mut edit.report, &made);
+            Ok("added 1 stand-alone magnet".to_owned())
+        }
+    }
+}
+
 /// `add line`: a line through points, attached to nothing.
 pub(crate) fn step_add_line(
     edit: &mut Edit<'_>,
@@ -1314,6 +1441,7 @@ pub(crate) fn step_connect(
     label: Option<&str>,
     via: &[String],
     settings: &[String],
+    (tail_magnet, head_magnet): (Option<i64>, Option<i64>),
 ) -> Result<String, Failure> {
     let via = places(via)?;
     let one = |object: &str, edit: &Edit<'_>| -> Result<i64, Failure> {
@@ -1329,10 +1457,16 @@ pub(crate) fn step_connect(
     let (tail, head) = (one(from, edit)?, one(to, edit)?);
     edit.on_bad_value = "a line joins two different shapes, groups or tables";
     let before = edit.report.changes.len();
+    if tail_magnet.is_some() || head_magnet.is_some() {
+        edit.on_bad_value = "give a magnet the object has, counting from 1; diagrand show OBJECT \
+                             lists its magnets";
+    }
     edit.apply(&Command::Connect {
         canvas: edit.canvas,
         tail,
         head,
+        tail_magnet,
+        head_magnet,
         label: label.map(str::to_owned),
     })?;
     let made = created(&edit.report, before);

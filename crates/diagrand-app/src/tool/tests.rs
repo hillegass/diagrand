@@ -1070,3 +1070,115 @@ fn a_shape_moved_near_a_ruler_guide_is_lined_up_with_it() {
     let guides = tool.overlay(canvas).guides;
     assert!(guides.iter().any(|guide| guide.p0.x == 103.0), "{guides:?}");
 }
+
+#[test]
+fn an_end_of_a_line_goes_onto_the_magnet_near_it() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    // #4, at (300,190) 160×60, has four magnets, met where lines meet
+    // them: 1 at the foot (380,250), 2 at the top (380,190), 3 at the
+    // right (460,220), 4 at the left (300,220).
+    let mut tool = Tool::default();
+    tool.down(canvas, Point::new(140.0, 150.0), 4.0, false, 1);
+    tool.up();
+    // The head of #5 dragged to within reach of the left magnet: it would
+    // go on that magnet, the magnets of #4 are shown and that one marked.
+    tool.down(canvas, Point::new(140.0, 180.0), 4.0, false, 1);
+    tool.drag(Point::new(303.0, 222.0), false);
+    tool.follow(canvas);
+    let overlay = tool.overlay(canvas);
+    assert_eq!(overlay.magnets.len(), 4, "{overlay:?}");
+    assert!(
+        overlay
+            .magnet
+            .is_some_and(|at| at.distance(Point::new(300.0, 220.0)) < 0.5),
+        "{overlay:?}"
+    );
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::SetEnd {
+            line: 5,
+            head: true,
+            to: EndPlace::Magnet(4, 4)
+        })
+    );
+    // Over the middle of #4, far from any magnet, it goes on the shape.
+    tool.down(canvas, Point::new(140.0, 180.0), 4.0, false, 1);
+    tool.drag(Point::new(380.0, 222.0), false);
+    tool.follow(canvas);
+    assert!(tool.overlay(canvas).magnet.is_none());
+    assert!(matches!(
+        tool.up(),
+        Some(Gesture::SetEnd {
+            to: EndPlace::On(_),
+            ..
+        })
+    ));
+
+    // The line tool, dragged from nothing to the right magnet.
+    tool.set_mode(Mode::Line);
+    tool.down(canvas, Point::new(600.0, 300.0), 4.0, false, 1);
+    tool.drag(Point::new(462.0, 218.0), false);
+    tool.follow(canvas);
+    assert!(tool.overlay(canvas).magnet.is_some());
+    assert!(matches!(
+        tool.up(),
+        Some(Gesture::AddLine {
+            head: EndPlace::Magnet(4, 3),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn the_magnet_tool_adds_moves_and_takes_away_magnets() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    tool.set_mode(Mode::Magnet);
+    // Every magnet on the canvas shows while it is in hand: #4 has four.
+    assert_eq!(tool.overlay(canvas).magnets.len(), 4);
+    // A click on #3 gives it a magnet there.
+    tool.down(canvas, Point::new(200.0, 340.0), 4.0, false, 1);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::AddMagnet {
+            on: Some(3),
+            at: Point::new(200.0, 340.0)
+        })
+    );
+    // A click on nothing places a stand-alone magnet, on a whole point.
+    tool.down(canvas, Point::new(600.4, 500.2), 4.0, false, 1);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::AddMagnet {
+            on: None,
+            at: Point::new(600.0, 500.0)
+        })
+    );
+    // A magnet of #4, the left one at (300,220), dragged: it moves, and
+    // shows where it is going.
+    tool.down(canvas, Point::new(301.0, 221.0), 4.0, false, 1);
+    tool.drag(Point::new(311.0, 241.0), false);
+    assert_eq!(tool.overlay(canvas).magnet, Some(Point::new(310.0, 240.0)));
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::MoveMagnet {
+            graphic: 4,
+            magnet: 4,
+            to: Point::new(310.0, 240.0)
+        })
+    );
+    // Clicked, it does nothing; clicked with Option (Alt), it goes.
+    tool.down(canvas, Point::new(301.0, 221.0), 4.0, false, 1);
+    assert_eq!(tool.up(), None);
+    tool.down(canvas, Point::new(301.0, 221.0), 4.0, false, 1);
+    tool.copying(true);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::DeleteMagnet {
+            graphic: 4,
+            magnet: 4
+        })
+    );
+}

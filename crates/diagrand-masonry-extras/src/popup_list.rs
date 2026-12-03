@@ -240,6 +240,16 @@ impl PopupButton {
         this.ctx.request_accessibility_update();
     }
 
+    /// Says something else with no choice in force.
+    pub fn set_none(this: &mut WidgetMut<'_, Self>, none: String) {
+        if this.widget.none != none {
+            this.widget.none = none;
+            this.widget.stale = true;
+            this.ctx.request_layout();
+            this.ctx.request_render();
+        }
+    }
+
     /// The same, in other colors.
     pub fn with_colors(mut self, colors: MenuColors) -> Self {
         self.colors = colors;

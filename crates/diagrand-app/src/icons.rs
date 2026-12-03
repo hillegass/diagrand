@@ -93,6 +93,30 @@ glyph!(
 );
 
 glyph!(
+    /// More of what is selected: a list, each line with a dot before it.
+    PROPERTIES,
+    Glyph::new(24.0)
+        .fill(&ring(5.5, 7.0, 1.5))
+        .fill(&ring(5.5, 12.0, 1.5))
+        .fill(&ring(5.5, 17.0, 1.5))
+        .stroke("M10 7h10")
+        .stroke("M10 12h10")
+        .stroke("M10 17h10")
+);
+
+glyph!(
+    /// Magnets: a horseshoe magnet, its two poles marked.
+    MAGNET,
+    Glyph::new(24.0)
+        .weight(2.0)
+        .stroke("M6 4v8a6 6 0 0 0 12 0V4")
+        .stroke("M4 4h4")
+        .stroke("M16 4h4")
+        .stroke("M4 8h4")
+        .stroke("M16 8h4")
+);
+
+glyph!(
     /// To the front: two boxes, the one in front solid.
     FRONT,
     Glyph::new(24.0)
@@ -273,6 +297,8 @@ pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
         ("shape", SHAPE.clone()),
         ("line", LINE.clone()),
         ("text", TEXT.clone()),
+        ("magnet", MAGNET.clone()),
+        ("properties", PROPERTIES.clone()),
         ("front", FRONT.clone()),
         ("back", BACK.clone()),
         ("group", GROUP.clone()),

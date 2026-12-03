@@ -113,8 +113,16 @@ impl Map {
             }
         };
         let (sine, cosine) = (exact(sine), exact(cosine));
-        let across = cosine * self.scale.x + sine * self.scale.y;
-        let down = sine * self.scale.x + cosine * self.scale.y;
+        // Each of its own sides is as long as it is once stretched: its
+        // width runs along (cos, sin), its height along (-sin, cos). With
+        // nothing stretched, nothing changes, at any turn (adding the
+        // shares had made a turned shape larger at each move, 3 December
+        // 2026).
+        let stretched = |along: f64, up: f64| {
+            ((along * self.scale.x).powi(2) + (up * self.scale.y).powi(2)).sqrt()
+        };
+        let across = stretched(cosine, sine);
+        let down = stretched(sine, cosine);
         let (width, height) = (bounds.width * across, bounds.height * down);
         let middle = self.point(bounds.center());
         Rect::new(
@@ -367,6 +375,64 @@ pub enum EndPlace {
     Free(Point),
     /// On a graphic, by its ID: attached to it, and aimed at its middle.
     On(i64),
+    /// On one of a graphic's magnets, by the graphic's ID and the magnet's
+    /// place among its magnets, counting from 1 as the file does.
+    Magnet(i64, i64),
+}
+
+/// What an end put somewhere is attached to, if anything, where it is put
+/// for now (the line is aimed again when the canvas is settled), and how a
+/// report says it.
+pub(crate) fn end_at(
+    canvas: &Canvas,
+    index: usize,
+    place: EndPlace,
+) -> Result<(Option<Connection>, Point, String), CommandError> {
+    match place {
+        EndPlace::Free(point) => {
+            if !(point.x.is_finite() && point.y.is_finite()) {
+                return Err(CommandError::BadValue("a place must be two numbers".into()));
+            }
+            Ok((None, point, point_text(point)))
+        }
+        EndPlace::On(target) => Ok((
+            Some(Connection::to(target)),
+            joint(canvas, index, target)?,
+            format!("#{target}"),
+        )),
+        EndPlace::Magnet(target, magnet) => {
+            let middle = joint(canvas, index, target)?;
+            let count = canvas
+                .find(target)
+                .map_or(0, |graphic| graphic.magnets.len());
+            if magnet < 1 || magnet as usize > count {
+                return Err(CommandError::BadValue(if count == 0 {
+                    format!("graphic #{target} has no magnets")
+                } else {
+                    format!(
+                        "graphic #{target} has magnets 1 to {count}; there is no magnet {magnet}"
+                    )
+                }));
+            }
+            let mut connection = Connection::to(target);
+            connection.magnet = Some(magnet);
+            Ok((
+                Some(connection),
+                middle,
+                format!("#{target} magnet {magnet}"),
+            ))
+        }
+    }
+}
+
+impl EndPlace {
+    /// The graphic it is on, if any.
+    pub fn target(self) -> Option<i64> {
+        match self {
+            Self::Free(_) => None,
+            Self::On(target) | Self::Magnet(target, _) => Some(target),
+        }
+    }
 }
 
 /// The middle of a graphic that a line can be attached to: a shape that is
@@ -416,32 +482,28 @@ pub(crate) fn set_line_end(
     };
     let at = if head { line.points.len() - 1 } else { 0 };
     let before = match this {
-        Some(connection) => format!("#{}", connection.target),
+        Some(connection) => match connection.magnet {
+            Some(magnet) => format!("#{} magnet {magnet}", connection.target),
+            None => format!("#{}", connection.target),
+        },
         None => point_text(line.points[at]),
     };
-    let (attached, place, after) = match to {
-        EndPlace::Free(point) => {
-            if !(point.x.is_finite() && point.y.is_finite()) {
-                return Err(CommandError::BadValue("a place must be two numbers".into()));
-            }
-            (None, point, point_text(point))
-        }
-        EndPlace::On(target) => {
-            let middle = joint(canvas, index, target)?;
-            if other.as_ref().is_some_and(|far| far.target == target) {
-                return Err(CommandError::BadValue(format!(
-                    "a line cannot join graphic #{target} to itself"
-                )));
-            }
-            // Attached there already, it stays as it is, magnet and all.
-            let kept = this.clone().filter(|now| now.target == target);
-            (
-                Some(kept.unwrap_or_else(|| Connection::to(target))),
-                middle,
-                format!("#{target}"),
-            )
-        }
-    };
+    if let Some(target) = to.target()
+        && other.as_ref().is_some_and(|far| far.target == target)
+    {
+        return Err(CommandError::BadValue(format!(
+            "a line cannot join graphic #{target} to itself"
+        )));
+    }
+    let (mut attached, place, mut after) = end_at(canvas, index, to)?;
+    // Put on what it is attached to already, it stays as it is, magnet and
+    // all.
+    if let EndPlace::On(target) = to
+        && let Some(now) = this.clone().filter(|now| now.target == target)
+    {
+        after.clone_from(&before);
+        attached = Some(now);
+    }
     let mut effects = Vec::new();
     let mut changed = BTreeSet::new();
     if before == after {

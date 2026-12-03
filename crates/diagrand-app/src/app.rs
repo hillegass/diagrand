@@ -86,20 +86,12 @@ impl App {
     /// Does in a window what a menu, a key or a button asked. A window that
     /// has gone is asked nothing.
     pub(crate) fn run(&mut self, id: WindowId, command: Command) {
-        // A window with its export sheet up does nothing else until the
-        // sheet is put away; ending the program is still the program's.
-        let sheet_up = self.win(id).is_some_and(|win| win.exporting.is_some());
-        if sheet_up && !matches!(command, Command::Exporting(_) | Command::Quit) {
-            return;
-        }
-        // Nor does one asking whether to save, until it is answered.
-        let asking = self.win(id).is_some_and(|win| win.asking());
-        if asking && !matches!(command, Command::Answer(_) | Command::Quit) {
-            return;
-        }
-        // Nor one choosing the brand of a new document.
-        let choosing = self.win(id).is_some_and(|win| win.new_sheet);
-        if choosing && !matches!(command, Command::NewDoc(_) | Command::Quit) {
+        // A window with a sheet up does nothing else until the sheet is
+        // put away; ending the program is still the program's.
+        if let Some(sheet) = self.win(id).and_then(|win| win.sheet())
+            && !sheet.takes(&command)
+            && command != Command::Quit
+        {
             return;
         }
         match command {
@@ -179,10 +171,14 @@ impl App {
                 }
             }
             Command::Brand(what) => self.brand(id, what),
+            Command::MakeBrand => self.make_brand(id),
             _ => {
                 if let Some(win) = self.win(id) {
                     win.run(command);
                 }
+                // An undone change of brand, say, changes the window's
+                // tools.
+                self.settle();
             }
         }
     }
@@ -207,7 +203,22 @@ impl App {
     /// window what came of it if it is worth saying.
     fn brand(&mut self, id: WindowId, what: BrandDo) {
         let came = match what {
-            BrandDo::Choose(index) => self.brands.choose(index).map(|()| None),
+            // The brand chosen is the one in use for documents that name
+            // none, and the document's own where it names one: either way
+            // the window draws in it.
+            BrandDo::Choose(index) => {
+                let chose = self.brands.choose(index);
+                let name = self.brands.get(index).map(|brand| brand.name.clone());
+                if let (Some(win), Some(name)) = (self.win(id), name)
+                    && win
+                        .open
+                        .as_ref()
+                        .is_some_and(|open| open.loaded.document.brand().is_some())
+                {
+                    win.change(&Change::SetBrand { brand: Some(name) });
+                }
+                chose.map(|()| None)
+            }
             BrandDo::Restore => self.brands.restore().map(|()| None),
             BrandDo::Keep(name) => {
                 // The color being chosen in the panel, if it is open.
@@ -217,7 +228,11 @@ impl App {
                 else {
                     return;
                 };
-                self.brands.toggle([red, green, blue]).map(|_| None)
+                // To the brand the window draws in.
+                let index = self.win(id).map_or(0, |win| win.brand.current);
+                self.brands
+                    .toggle_in(index, [red, green, blue])
+                    .map(|_| None)
             }
             // The file is asked for away from the window, and the answer
             // comes back to `heard`.
@@ -266,6 +281,45 @@ impl App {
 
     /// Tells a window what came of something done with the brands:
     /// what went wrong, or a few words on what was done, or nothing.
+    /// Makes a brand of the document in a window (the owner's design,
+    /// 3 December 2026): its background is the canvas showing's, its colors
+    /// and fonts what the document uses, and its styles each way the
+    /// canvas's shapes, words and lines are drawn. It is named for the
+    /// document, kept in the user's folder, and taken into use; its file is
+    /// there to prune and name its styles in.
+    fn make_brand(&mut self, id: WindowId) {
+        let Some(win) = self.win(id) else {
+            return;
+        };
+        let Some(open) = &win.open else {
+            return;
+        };
+        let stem = open
+            .loaded
+            .name
+            .rsplit_once('.')
+            .map_or(open.loaded.name.as_str(), |(stem, _)| stem)
+            .to_owned();
+        // Not in place of one that comes with the program.
+        let name = if Brand::standard()
+            .iter()
+            .any(|standard| standard.name.eq_ignore_ascii_case(&stem))
+        {
+            format!("{stem} (from document)")
+        } else {
+            stem
+        };
+        let brand = Brand::from_document(open.session.document(), open.canvas, &name);
+        let came = self.brands.install(brand).map(|()| {
+            let kept = match self.brands.folder() {
+                Some(folder) => format!(", kept in {}", folder.display()),
+                None => String::new(),
+            };
+            Some(format!("brand: {name}, made from this document{kept}"))
+        });
+        self.said(id, came);
+    }
+
     fn said(&mut self, id: WindowId, came: Result<Option<String>, String>) {
         let message = match came {
             Ok(said) => said,
@@ -373,9 +427,15 @@ impl App {
     /// Gives each document that was read for a window which already had one
     /// a window of its own, looked at the way the window it came from is.
     pub(crate) fn settle(&mut self) {
-        // Every window offers the brands as they now are.
-        let brand = self.brands.shown();
+        // Every window offers the brands as they now are, and draws in the
+        // brand its document was made in, or else in the one in use (the
+        // owner's rule, 3 December 2026: the tools follow the document).
         for win in &mut self.windows {
+            let made_in = win
+                .open
+                .as_ref()
+                .and_then(|open| open.loaded.document.brand().map(str::to_owned));
+            let brand = self.brands.shown_for(made_in.as_deref());
             if !Arc::ptr_eq(&win.brand, &brand) {
                 // Another brand, or other styles in it, and the drawing tools
                 // begin again in its styles; a color added changes nothing

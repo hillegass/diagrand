@@ -179,14 +179,20 @@ fn text_is_replaced_in_the_style_it_had() {
     assert_eq!(read(&session, 3, "text.color").as_deref(), Some("#336699"));
     assert_eq!(read(&session, 3, "text.align").as_deref(), Some("right"));
 
-    // No text is no text at all, and text can be given to a shape that had
-    // none: it gets OmniGraffle's own defaults.
+    // No text is no text at all, and the shape keeps the style its words
+    // had as its own: text given to it again begins in that style (as a
+    // brand's white bold does in a shape a tool drew).
     set(&mut session, &[3], "text", "");
     assert_eq!(graphic(&session, 3).as_shape().unwrap().text.rtf, None);
     assert_eq!(read(&session, 3, "text").as_deref(), Some(""));
     set(&mut session, &[3], "text", "Again");
-    assert_eq!(read(&session, 3, "font").as_deref(), Some("HelveticaNeue"));
-    assert_eq!(read(&session, 3, "font.size").as_deref(), Some("16"));
+    assert_eq!(read(&session, 3, "font").as_deref(), Some("Georgia"));
+    assert_eq!(read(&session, 3, "font.size").as_deref(), Some("20"));
+    assert_eq!(read(&session, 3, "text.color").as_deref(), Some("#336699"));
+    // A shape that never had words begins them in OmniGraffle's defaults.
+    set(&mut session, &[2], "text", "");
+    set(&mut session, &[2], "text", "Fresh");
+    assert_eq!(read(&session, 2, "font").as_deref(), Some("HelveticaNeue"));
 }
 
 #[test]
@@ -551,5 +557,29 @@ fn a_property_of_words_set_to_what_the_first_already_has_reaches_the_rest() {
     assert_eq!(
         read_over("text.color", graphic(&session, 1)),
         Some(Reading::Mixed)
+    );
+}
+
+#[test]
+fn a_shape_whose_words_are_all_taken_away_keeps_their_style() {
+    use diagrand_text::attributed::AttributedText;
+    let mut session = session();
+    // White bold words, as a Dark shape's are.
+    set(&mut session, &[3], "text.color", "#FFFFFF");
+    set(&mut session, &[3], "font", "HelveticaNeue-Bold");
+    // Typed away to nothing in the window, and the typing ended.
+    session
+        .apply(&Command::SetRichText {
+            canvas: 0,
+            graphic: 3,
+            text: AttributedText::plain(""),
+        })
+        .unwrap();
+    assert_eq!(read(&session, 3, "text").as_deref(), Some(""));
+    // The shape keeps their style as its own, which words begin in again.
+    assert_eq!(read(&session, 3, "text.color").as_deref(), Some("#FFFFFF"));
+    assert_eq!(
+        read(&session, 3, "font").as_deref(),
+        Some("HelveticaNeue-Bold")
     );
 }

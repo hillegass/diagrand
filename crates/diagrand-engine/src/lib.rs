@@ -15,7 +15,8 @@
 //!   can do.
 //! - [`hit`] finds what is at a point of a canvas.
 //! - [`layout`] works out where shapes go from the lines between them.
-//! - [`palette`] is a named set of colors to draw with, and the file one is kept in.
+//! - [`colors`] gives any color an everyday name.
+//! - [`shown`] makes words from a file fit to show.
 //! - [`properties`] is the table of what can be set by name, and how.
 //! - [`relations`] says where a graphic is among the others.
 //! - [`save`] turns an edited document back into a file.
@@ -27,6 +28,7 @@
 mod arrange;
 pub mod brand;
 pub mod check;
+pub mod colors;
 mod create;
 pub mod diff;
 pub mod dot;
@@ -35,10 +37,11 @@ pub mod graph;
 pub mod hit;
 mod layers;
 pub mod layout;
-pub mod palette;
+pub mod magnets;
 pub mod properties;
 pub mod relations;
 pub mod save;
 pub mod session;
+pub mod shown;
 mod structure;
 pub mod styles;

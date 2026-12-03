@@ -159,12 +159,36 @@ fn family_key(name: &str) -> String {
     family.replace(' ', "").to_lowercase()
 }
 
-/// The installed family a font's name is of, if there is one.
+/// The name a font of a family is set by: the PostScript name of the
+/// plainest face this machine has of it, or for a family it lacks, its
+/// name with no spaces, as a PostScript name is written.
+pub(crate) fn set_name(family: &str) -> &'static str {
+    match installed_family(family) {
+        Some((_, postscript)) => postscript,
+        None => crate::rich::font_name(&family.replace(' ', "")),
+    }
+}
+
+/// Whether this machine has a family of fonts by this name.
+pub(crate) fn is_installed(family: &str) -> bool {
+    installed_family(family).is_some()
+}
+
+/// The installed family a font's name is of, if there is one: found by
+/// its key in an index made once, since the window asks several times
+/// each time it is built (a drag had grown slow, 3 December 2026).
 fn installed_family(name: &str) -> Option<&'static (String, &'static str)> {
-    let key = family_key(name);
-    installed()
-        .iter()
-        .find(|(family, postscript)| family_key(family) == key || family_key(postscript) == key)
+    static INDEX: OnceLock<std::collections::HashMap<String, usize>> = OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        let mut index = std::collections::HashMap::new();
+        for (at, (family, postscript)) in installed().iter().enumerate() {
+            // The first family a key names wins, as the search in order did.
+            index.entry(family_key(family)).or_insert(at);
+            index.entry(family_key(postscript)).or_insert(at);
+        }
+        index
+    });
+    index.get(&family_key(name)).map(|at| &installed()[*at])
 }
 
 /// The family a font is of, as a person would call it: the installed
@@ -207,7 +231,8 @@ pub(crate) fn used_on(canvas: &diagrand_model::Canvas) -> Vec<String> {
 }
 
 /// The fonts offered for words that are set in `now` (or in several,
-/// `None`): first the families of the brand in use, in its order (the
+/// `None`): first the families of the brand in use, each the first of its
+/// font's families this machine has, in its order (the
 /// owner's design, 3 December 2026), then below a line those `used` on the
 /// canvas that the brand has not, each family once and in alphabetical
 /// order, then below a line every family this machine has (the owner's
@@ -225,12 +250,11 @@ pub(crate) fn fonts(
     // PostScript name is written.
     let mut branded: Vec<(String, &'static str)> = Vec::new();
     for family in brand {
+        // One this machine lacks says so (the owner's wish, 3 December
+        // 2026): its words would be drawn in another.
         let entry = match installed_family(family) {
             Some((family, postscript)) => (family.clone(), *postscript),
-            None => (
-                family.clone(),
-                crate::rich::font_name(&family.replace(' ', "")),
-            ),
+            None => (format!("{family} (not installed)"), set_name(family)),
         };
         if !branded
             .iter()
@@ -309,6 +333,9 @@ mod tests {
         );
         assert_eq!(names[4], "");
         assert_eq!(choices.len(), names.len());
+        // A family this machine lacks says so.
+        let (choices, _, _) = super::fonts(None, &["No Such Sans".to_owned()], &[]);
+        assert_eq!(choices[0].label(), Some("No Such Sans (not installed)"));
         // With no brand fonts, no line for them.
         let (_, names, _) = super::fonts(None, &[], &used);
         assert_ne!(names[0], "");

@@ -26,6 +26,7 @@ use diagrand_geom::{Frame, route};
 use diagrand_model::{BezPath, Canvas, Graphic, GraphicKind, Point, Rect, Vec2};
 
 mod line;
+mod magnet;
 mod select;
 mod shape;
 #[cfg(test)]
@@ -67,6 +68,17 @@ pub enum Gesture {
     SlideLabel { label: i64, position: f64 },
     /// A shape was drawn: a box dragged out with the shape tool.
     AddShape { bounds: Rect },
+    /// The Magnet tool clicked: on a graphic, which is to have a magnet
+    /// there, or on nothing, where a stand-alone magnet is to be.
+    AddMagnet { on: Option<i64>, at: Point },
+    /// A magnet of a graphic, counting from 1, was dragged to a place.
+    MoveMagnet {
+        graphic: i64,
+        magnet: i64,
+        to: Point,
+    },
+    /// A magnet of a graphic was clicked with Option held, to be taken away.
+    DeleteMagnet { graphic: i64, magnet: i64 },
     /// A canvas's ruler guides, as a guide was dragged out of a ruler,
     /// moved, or dragged back into one: the x of each that runs up and
     /// down, and the y of each that runs across.
@@ -132,6 +144,9 @@ pub enum Mode {
     /// Typing: into the shape that is pointed at, or where there is
     /// nothing, new words that stand alone.
     Text,
+    /// Adding, moving and taking away magnets, and placing stand-alone
+    /// ones.
+    Magnet,
 }
 
 /// What came of the pointer going down.
@@ -194,6 +209,10 @@ pub struct Overlay {
     /// The box of what an end of a line being dragged would be attached
     /// to if it were let go now.
     pub target: Option<Rect>,
+    /// The magnets of that, where lines meet them, shown while the end is
+    /// dragged near; and the one the end would be put on, if any.
+    pub magnets: Vec<Point>,
+    pub magnet: Option<Point>,
 }
 
 /// The pointer while it is held down, as every tool sees it.
@@ -244,6 +263,8 @@ enum Press {
     Shape,
     /// Drawing a new line.
     Line(line::Press),
+    /// Adding or moving a magnet.
+    Magnet(magnet::Press),
 }
 
 /// The tool in hand, and what is selected.
@@ -301,6 +322,99 @@ fn settled(value: f64, grid: Option<f64>) -> f64 {
 
 /// What a line could be attached to at a place, if anything: the
 /// frontmost shape, group or table there, leaving out `but`.
+/// What an end of a line let go at a point would be put on: the nearest
+/// magnet within reach (`reach`, in points) of something it may be attached
+/// to on a visible layer, a magnet beyond a shape's outline met where lines
+/// meet it; or else what is under the point; or nothing. `but` is what it
+/// may not be put on.
+fn end_at(canvas: &Canvas, point: Point, but: &[i64], reach: f64) -> Option<EndPlace> {
+    match magnet_near(canvas, point, but, reach) {
+        Some((id, magnet, _)) => Some(EndPlace::Magnet(id, magnet)),
+        None => joint_at(canvas, point, but).map(EndPlace::On),
+    }
+}
+
+/// The magnet nearest a point, within reach, of something on a visible
+/// layer that lines may be attached to, other than `but`: its graphic, its
+/// place among the graphic's magnets counting from 1, and where it is.
+fn magnet_near(
+    canvas: &Canvas,
+    point: Point,
+    but: &[i64],
+    reach: f64,
+) -> Option<(i64, i64, Point)> {
+    let mut nearest: Option<(f64, i64, i64, Point)> = None;
+    for layer in canvas.layers.iter().filter(|layer| layer.visible) {
+        for top in &layer.graphics {
+            top.walk(0, &mut |graphic: &Graphic, _| {
+                if but.contains(&graphic.id) || !joinable(graphic) {
+                    return;
+                }
+                for (at, magnet) in graphic.magnets.iter().enumerate() {
+                    let Some(place) = diagrand_geom::magnet_place(graphic, *magnet, canvas) else {
+                        continue;
+                    };
+                    let distance = (place - point).hypot();
+                    if distance <= reach && nearest.is_none_or(|(best, ..)| distance < best) {
+                        nearest = Some((distance, graphic.id, at as i64 + 1, place));
+                    }
+                }
+            });
+        }
+    }
+    nearest.map(|(_, id, magnet, place)| (id, magnet, place))
+}
+
+/// Where every magnet on a canvas's visible layers is, as lines meet it.
+pub fn magnets_on(canvas: &Canvas) -> Vec<Point> {
+    let mut places = Vec::new();
+    for layer in canvas.layers.iter().filter(|layer| layer.visible) {
+        for top in &layer.graphics {
+            top.walk(0, &mut |graphic: &Graphic, _| {
+                places.extend(
+                    graphic
+                        .magnets
+                        .iter()
+                        .filter_map(|magnet| diagrand_geom::magnet_place(graphic, *magnet, canvas)),
+                );
+            });
+        }
+    }
+    places
+}
+
+/// How near a magnet a line's end must be let go to be put on it: a little
+/// more than a press must miss by to count.
+fn magnet_reach(pointer: &Pointer) -> f64 {
+    pointer.slack * 2.0
+}
+
+/// Where the magnets of a graphic are, as lines meet them.
+fn magnets_of(canvas: &Canvas, id: i64) -> Vec<Point> {
+    canvas.find(id).map_or_else(Vec::new, |graphic| {
+        graphic
+            .magnets
+            .iter()
+            .filter_map(|magnet| diagrand_geom::magnet_place(graphic, *magnet, canvas))
+            .collect()
+    })
+}
+
+/// What a line's end on something shows over the canvas: the box of what
+/// it would be attached to, its magnets, and the magnet it would be on.
+fn show_end(overlay: &mut Overlay, canvas: &Canvas, over: Option<EndPlace>) {
+    let Some(target) = over.and_then(EndPlace::target) else {
+        return;
+    };
+    overlay.target = extent_of(canvas, target);
+    overlay.magnets = magnets_of(canvas, target);
+    if let Some(EndPlace::Magnet(_, magnet)) = over {
+        overlay.magnet = usize::try_from(magnet - 1)
+            .ok()
+            .and_then(|at| overlay.magnets.get(at).copied());
+    }
+}
+
 fn joint_at(canvas: &Canvas, point: Point, but: &[i64]) -> Option<i64> {
     hits(canvas, point, 0.0, false)
         .into_iter()
@@ -419,6 +533,10 @@ impl Tool {
                 self.press = Press::Idle;
                 text::down(pointer, &mut self.selection, canvas, point, reach)
             }
+            Mode::Magnet => {
+                self.press = Press::Magnet(magnet::down(pointer, canvas, point));
+                Down::Held { selected: None }
+            }
         }
     }
 
@@ -453,7 +571,7 @@ impl Tool {
                 press.follow(&self.pointer, canvas);
                 None
             }
-            Press::Idle | Press::Shape => None,
+            Press::Idle | Press::Shape | Press::Magnet(_) => None,
         }
     }
 
@@ -468,6 +586,7 @@ impl Tool {
             Press::Shape => pointer.dragged().and(shape::trying(pointer)),
             Press::Line(press) if press.clicking() => press.trying(pointer),
             Press::Line(press) => pointer.dragged().and(press.trying(pointer)),
+            Press::Magnet(press) => magnet::trying(press, pointer),
         }
     }
 
@@ -502,6 +621,11 @@ impl Tool {
             press.go_on();
             return None;
         }
+        if let Press::Magnet(press) = &self.press {
+            let done = magnet::up(press, &self.pointer);
+            self.press = Press::Idle;
+            return done;
+        }
         let change = self.trying();
         let press = std::mem::replace(&mut self.press, Press::Idle);
         if change.is_some() {
@@ -533,7 +657,14 @@ impl Tool {
         };
         let mut overlay = select::overlay(selecting, &self.pointer, &self.selection, canvas);
         if let Press::Line(press) = &self.press {
-            overlay.target = press.over().and_then(|target| extent_of(canvas, target));
+            show_end(&mut overlay, canvas, press.over());
+        }
+        if self.mode == Mode::Magnet {
+            let press = match &self.press {
+                Press::Magnet(press) => Some(press),
+                _ => None,
+            };
+            magnet::overlay(&mut overlay, press, &self.pointer, canvas);
         }
         overlay
     }

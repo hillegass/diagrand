@@ -50,8 +50,8 @@ impl<State, F> PopupView<State, F> {
     }
 
     /// What it says with no choice in force, in place of "Mixed": for a
-    /// list that does something rather than shows something. Given when
-    /// it is built, and not changed after.
+    /// list that does something rather than shows something, or one whose
+    /// value may be none of its choices.
     pub fn none(mut self, none: impl Into<String>) -> Self {
         self.none = Some(none.into());
         self
@@ -97,6 +97,12 @@ where
         }
         if prev.label != self.label {
             PopupButton::set_label(&mut element, self.label.clone());
+        }
+        if prev.none != self.none {
+            PopupButton::set_none(
+                &mut element,
+                self.none.clone().unwrap_or_else(|| "Mixed".to_owned()),
+            );
         }
     }
 

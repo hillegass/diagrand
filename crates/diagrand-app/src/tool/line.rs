@@ -14,7 +14,7 @@ use super::*;
 pub(super) struct Press {
     from: EndPlace,
     via: Vec<Point>,
-    over: Option<i64>,
+    over: Option<EndPlace>,
     /// Whether it is drawn a point at a time: the pointer was let go
     /// without dragging, and the line goes on to wherever it is now.
     clicking: bool,
@@ -34,10 +34,8 @@ pub(super) enum Click {
 /// The pointer goes down with the line tool in hand: on a shape, which the
 /// line then starts from, or at a place.
 pub(super) fn down(pointer: &Pointer, canvas: &Canvas, point: Point) -> Press {
-    let from = match joint_at(canvas, point, &[]) {
-        Some(target) => EndPlace::On(target),
-        None => EndPlace::Free(pointer.snapped(point)),
-    };
+    let from = end_at(canvas, point, &[], magnet_reach(pointer))
+        .unwrap_or_else(|| EndPlace::Free(pointer.snapped(point)));
     Press {
         from,
         via: Vec::new(),
@@ -61,26 +59,24 @@ impl Press {
     /// What it starts on, which it may not end on: a line does not join a
     /// thing to itself.
     fn but(&self) -> Vec<i64> {
-        match self.from {
-            EndPlace::On(target) => vec![target],
-            EndPlace::Free(_) => Vec::new(),
-        }
+        self.from.target().into_iter().collect()
     }
 
     /// Finds what the pointer is over that the line could end on.
     pub(super) fn follow(&mut self, pointer: &Pointer, canvas: &Canvas) {
         let but = self.but();
         let moved = self.clicking || pointer.dragged().is_some();
-        self.over = moved.then(|| joint_at(canvas, pointer.to, &but)).flatten();
+        self.over = moved
+            .then(|| end_at(canvas, pointer.to, &but, magnet_reach(pointer)))
+            .flatten();
     }
 
     /// What the press would come to if it ended now, with the pointer
     /// where it is.
     pub(super) fn trying(&self, pointer: &Pointer) -> Option<Gesture> {
-        let head = match self.over {
-            Some(target) => EndPlace::On(target),
-            None => EndPlace::Free(pointer.snapped(pointer.to)),
-        };
+        let head = self
+            .over
+            .unwrap_or_else(|| EndPlace::Free(pointer.snapped(pointer.to)));
         self.ending(head)
     }
 
@@ -108,10 +104,11 @@ impl Press {
         clicks: u8,
     ) -> Click {
         let but = self.but();
-        if let Some(target) = joint_at(canvas, point, &but) {
-            // On a shape: the line ends there, attached to it. The first
-            // press of a double click has done that already.
-            return match self.ending(EndPlace::On(target)) {
+        if let Some(on) = end_at(canvas, point, &but, magnet_reach(pointer)) {
+            // On a shape, or one of its magnets: the line ends there,
+            // attached to it. The first press of a double click has done
+            // that already.
+            return match self.ending(on) {
                 Some(line) => Click::Done(line),
                 None => Click::GivenUp,
             };
@@ -144,7 +141,7 @@ impl Press {
     }
 
     /// What the line would end on.
-    pub(super) fn over(&self) -> Option<i64> {
+    pub(super) fn over(&self) -> Option<EndPlace> {
         self.over
     }
 }

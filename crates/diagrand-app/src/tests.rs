@@ -656,10 +656,12 @@ fn a_tool_is_kept_by_a_double_click_or_a_click_with_shift() {
     draw(&mut bench, 560.0);
     assert_eq!(bench.front().tool, Mode::Shape, "kept after two uses");
 
-    // Another tool chosen, the first is let go; that one is for one use.
+    // Another tool chosen, the first is let go, and what it made is
+    // selected; that one is for one use.
     click(&mut bench, front, "Line", 1, none);
     assert_eq!(bench.front().tool, Mode::Line);
     assert!(!bench.front().tool_kept);
+    assert_eq!(bench.front().open.as_ref().unwrap().selection.len(), 2);
 
     // A click with Shift keeps it too; Select puts it down.
     click(&mut bench, front, "Text", 1, Modifiers::SHIFT);
@@ -672,11 +674,19 @@ fn a_tool_is_kept_by_a_double_click_or_a_click_with_shift() {
     // Put down by Select, a kept tool leaves all it made selected, so
     // that it can be changed at once; what was deleted meanwhile is not.
     click(&mut bench, front, "Shape", 2, none);
-    let mut made = Vec::new();
+    let before = bench.front().open.as_ref().unwrap().selection.clone();
     for x in [300.0, 360.0, 420.0] {
         draw(&mut bench, x);
-        made.extend(bench.front().open.as_ref().unwrap().selection.clone());
+        // While it is kept, nothing it makes is selected, as in
+        // OmniGraffle: the inspector stays the tool's.
+        assert_eq!(bench.front().open.as_ref().unwrap().selection, before);
     }
+    let made = bench.front().kept_made.1.clone();
+    assert_eq!(made.len(), 3);
+    let last = made[2];
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![last])));
     bench.run(Command::Delete);
     bench.work();
     click(&mut bench, front, "Select", 1, none);
@@ -789,14 +799,19 @@ fn a_style_on_the_canvas_is_taken_from_the_panel_under_the_well() {
     bench.run(Command::Styles);
     assert!(bench.front().styles.is_none());
 
-    // The text tool's say the font family, first, whatever else they say
-    // (on a machine without Helvetica Neue, its name written as words).
+    // The text tool's say the font family, first, whatever else they say:
+    // the brand's, the first of its families this machine has.
     bench.run(Command::WriteText);
     bench.run(Command::Styles);
     let panel = bench.front().styles.as_ref().expect("open");
+    let light = diagrand_engine::brand::Brand::light();
+    let family = light.fonts[0]
+        .chosen(&mut crate::choices::is_installed)
+        .0
+        .to_owned();
     assert!(
-        panel.current.starts_with("Text, Helvetica Neue"),
-        "{}",
+        panel.current.starts_with(&format!("Text, {family}")),
+        "{} in {family}",
         panel.current
     );
     assert!(
@@ -1366,7 +1381,13 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     assert_eq!(shown(&mut bench, "font", Some("fonts-open.png")), None);
     // All of it in one font, it is that one.
     bench.run(Command::Set("font", Setting::To("HelveticaNeue")));
-    let brand = ["Helvetica Neue".to_owned(), "Georgia".to_owned()];
+    // The brand's families as the window offers them: the first of each
+    // font's that this machine has.
+    let brand: Vec<String> = diagrand_engine::brand::Brand::light()
+        .fonts
+        .iter()
+        .map(|font| font.chosen(&mut crate::choices::is_installed).0.to_owned())
+        .collect();
     let (_, names, _) = crate::choices::fonts(Some("HelveticaNeue"), &brand, &[]);
     let at = shown(&mut bench, "font", None).expect("a font in force");
     assert!(names[at] == "HelveticaNeue", "{:?}", names);
@@ -2190,7 +2211,7 @@ fn words_typed_on_the_canvas_become_the_shapes_text() {
     assert_eq!(text_of(&bench, 1).as_deref(), Some("Start"));
     assert_eq!(
         plain_keys(&bench),
-        ["Delete", "Select", "Rectangle", "Line", "Text"]
+        ["Delete", "Select", "Rectangle", "Line", "Text", "Magnet"]
     );
     let set = |text: &str| Gesture::SetText {
         graphic: 1,
@@ -2223,7 +2244,7 @@ fn words_typed_on_the_canvas_become_the_shapes_text() {
     bench.front_mut().pressed(Report::Typing(false));
     bench.work();
     assert_eq!(text_of(&bench, 1).as_deref(), Some("Go"));
-    assert_eq!(plain_keys(&bench).len(), 5);
+    assert_eq!(plain_keys(&bench).len(), 6);
     bench.run(Command::Undo);
     assert_eq!(text_of(&bench, 1).as_deref(), Some("Start"));
     // Ended with nothing changed, the words show again.
@@ -2660,6 +2681,226 @@ fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
 }
 
 #[test]
+fn the_tools_set_words_in_the_brands_first_font() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "brand-font");
+    let brand = diagrand_engine::brand::Brand::parse(
+        "name = \"Serif\"\n[[font]]\nname = \"Body\"\nfamily = \"Georgia\"\nsize = 14\n",
+        "x",
+    )
+    .unwrap();
+    bench.app.brands.install(brand).unwrap();
+    bench.app.settle();
+    let read = |graphic: &Graphic, name: &str| properties::find(name).unwrap().read(graphic);
+    for tool in [Mode::Shape, Mode::Text] {
+        let template = bench.front().templates.of(tool).unwrap();
+        let font = read(template, "font").unwrap();
+        assert_eq!(
+            crate::choices::family_of(&font).replace(' ', ""),
+            "Georgia",
+            "{tool:?}"
+        );
+        assert_eq!(
+            read(template, "font.size").as_deref(),
+            Some("14"),
+            "{tool:?}"
+        );
+    }
+    // What the shape tool draws is set so, and words typed in it after.
+    bench.run(Command::DrawShape("Rectangle"));
+    bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(500.0, 500.0, 80.0, 40.0),
+    }));
+    bench.work();
+    let made = bench.front().open.as_ref().unwrap().selection[0];
+    assert_eq!(read_property(&bench, made, "font.size"), "14");
+}
+
+#[test]
+fn magnets_are_shown_and_a_line_is_put_on_one() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "magnets");
+    let pink = |picture: &Painted| {
+        picture
+            .pixels
+            .iter()
+            .filter(|[red, green, blue, _]| *red > 200 && *green < 150 && (100..200).contains(blue))
+            .count()
+    };
+    assert!(!bench.front().magnets);
+    let hidden = painted(&mut bench, "magnets-hidden");
+    assert!(enabled(&bench, Command::Magnets));
+    bench.run(Command::Magnets);
+    assert!(bench.front().magnets);
+    let shown = painted(&mut bench, "magnets-shown");
+    assert!(
+        pink(&shown) > pink(&hidden) + 20,
+        "{} pink pixels, {} before",
+        pink(&shown),
+        pink(&hidden)
+    );
+    // A line's end let go on a magnet is put on it, in one step.
+    bench.front_mut().pressed(Report::Done(Gesture::SetEnd {
+        line: 5,
+        head: true,
+        to: EndPlace::Magnet(4, 4),
+    }));
+    let open = bench.front().open.as_ref().unwrap();
+    let head = open.loaded.document.canvases[0]
+        .find(5)
+        .and_then(Graphic::as_line)
+        .and_then(|line| line.head.clone())
+        .unwrap();
+    assert_eq!((head.target, head.magnet), (4, Some(4)));
+    bench.run(Command::Undo);
+    let open = bench.front().open.as_ref().unwrap();
+    let head = open.loaded.document.canvases[0]
+        .find(5)
+        .and_then(Graphic::as_line)
+        .and_then(|line| line.head.clone())
+        .unwrap();
+    assert_eq!(head.target, 2);
+}
+
+#[test]
+fn the_magnet_tool_gives_magnets_and_places_stand_alone_ones() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "magnet-tool");
+    assert!(enabled(&bench, Command::PlaceMagnets));
+    bench.run(Command::PlaceMagnets);
+    assert_eq!(bench.front().tool, Mode::Magnet);
+    painted(&mut bench, "magnet-tool");
+    // A magnet given to #3: nothing new to select, and the tool is put
+    // down, as every tool is after one use.
+    bench.front_mut().pressed(Report::Done(Gesture::AddMagnet {
+        on: Some(3),
+        at: diagrand_model::Point::new(220.0, 360.0),
+    }));
+    let canvas = |bench: &Bench| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .clone()
+    };
+    assert_eq!(canvas(&bench).find(3).unwrap().magnets.len(), 1);
+    assert_eq!(bench.front().tool, Mode::Select);
+    // A stand-alone magnet is made and selected.
+    bench.run(Command::PlaceMagnets);
+    bench.front_mut().pressed(Report::Done(Gesture::AddMagnet {
+        on: None,
+        at: diagrand_model::Point::new(600.0, 500.0),
+    }));
+    let selected = bench.front().open.as_ref().unwrap().selection.clone();
+    assert_eq!(selected.len(), 1);
+    assert!(diagrand_engine::magnets::is_stand_alone(
+        canvas(&bench).find(selected[0]).unwrap()
+    ));
+    // Each was one step.
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    assert!(canvas(&bench).find(3).unwrap().magnets.is_empty());
+}
+
+#[test]
+fn magnets_are_set_on_the_properties_tab() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "properties-tab");
+    let front = bench.app.front;
+    let chosen = |bench: &mut Bench| {
+        let found = Arc::new(std::sync::Mutex::new(None));
+        let into = found.clone();
+        driven(
+            bench,
+            front,
+            vec![Box::new(move |harness| {
+                *into.lock().unwrap() = Some(pop_up(harness, "magnets").0);
+            })],
+        );
+        let found = *found.lock().unwrap();
+        found.expect("the pop-up is there")
+    };
+    // The diamond, #2, has no magnets: None, the first of the sets.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![2])));
+    bench.run(Command::Inspect(Tab::Properties));
+    assert_eq!(chosen(&mut bench), Some(0));
+    bench.run(Command::Set("magnets", Setting::To("compass")));
+    assert_eq!(read_property(&bench, 2, "magnets"), "compass");
+    assert_eq!(chosen(&mut bench), Some(3), "Compass, the fourth");
+    painted(&mut bench, "properties-tab");
+    // Choosing something else keeps the tab: it is about what is chosen.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    assert_eq!(bench.front().tab, Tab::Properties);
+    assert_eq!(chosen(&mut bench), Some(0), "None");
+    // Points of its own are none of the sets: Custom, with none chosen.
+    bench.run(Command::Set("magnets", Setting::To("0.5,-1; -0.5,1")));
+    assert_eq!(chosen(&mut bench), None);
+    bench.run(Command::Undo);
+    assert_eq!(read_property(&bench, 3, "magnets"), "none");
+}
+
+#[test]
+fn a_brand_is_made_from_the_document_in_a_window() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "make-brand");
+    let stem = {
+        let name = &bench.front().open.as_ref().unwrap().loaded.name;
+        name.rsplit_once('.')
+            .map_or(name.clone(), |(stem, _)| stem.to_owned())
+    };
+    assert!(enabled(&bench, Command::MakeBrand));
+    bench.run(Command::MakeBrand);
+    let shown = bench.front().brand.clone();
+    assert_eq!(shown.names.len(), 3, "{:?}", shown.names);
+    assert_eq!(shown.names[shown.current], stem);
+    // Its colors are the document's, its styles the canvas's, and it is in
+    // use: the shape tool begins in its first style for shapes.
+    assert!(
+        shown.colors.contains(&[0xD5, 0xE8, 0xD4, 0xFF]),
+        "the start's green"
+    );
+    assert!(
+        shown
+            .brand
+            .styles
+            .iter()
+            .any(|style| style.name == "Shape 1")
+    );
+    assert!(
+        bench
+            .front()
+            .message
+            .as_deref()
+            .is_some_and(|said| said.starts_with("brand: ")),
+        "{:?}",
+        bench.front().message
+    );
+    let first = shown
+        .brand
+        .styles
+        .iter()
+        .find(|style| {
+            style
+                .for_
+                .contains(&diagrand_engine::brand::StyleFor::Shapes)
+        })
+        .unwrap();
+    let template = bench.front().templates.of(Mode::Shape).unwrap();
+    let mut again = Graphic::clone(template);
+    assert!(!first.give(&mut again), "the tool draws in {first:?}");
+    // Nothing of the document changed.
+    assert!(!bench.front().open.as_ref().unwrap().edited());
+}
+
+#[test]
 fn the_empty_window_makes_a_new_document_in_the_brand_chosen_there() {
     let mut bench = Bench::new();
     assert_eq!(bench.front().new_brand, 0, "Light to begin with");
@@ -2673,7 +2914,21 @@ fn the_empty_window_makes_a_new_document_in_the_brand_chosen_there() {
         inspector::background_of(&open.loaded.document.canvases[0]),
         Some([0, 0, 0])
     );
-    assert_eq!(bench.front().brand.current, 0, "Light is still in use");
+    // Its window draws in Dark; for documents that name no brand, Light
+    // is still the one in use.
+    assert_eq!(bench.front().brand.current, 1, "the window draws in Dark");
+    assert_eq!(bench.app.brands.shown().current, 0, "Light is still in use");
+    // So the first rectangle drawn there is Dark's, with nothing more done
+    // (the owner's case, 3 December 2026).
+    bench.run(Command::DrawShape("Rectangle"));
+    bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(100.0, 100.0, 160.0, 80.0),
+    }));
+    bench.work();
+    let made = bench.front().open.as_ref().unwrap().selection[0];
+    assert_eq!(read_property(&bench, made, "fill.color"), "#333333");
+    assert_eq!(read_property(&bench, made, "stroke.color"), "#FFFFFF");
+    assert_eq!(read_property(&bench, made, "shadow"), "no");
     // It says which brand it was made in, in its UserInfo, and so does
     // the file it is saved to.
     let document = &bench.front().open.as_ref().unwrap().loaded.document;
@@ -2716,10 +2971,12 @@ fn the_dark_brand_gives_black_canvases_and_light_lines() {
     assert_eq!(read(shape, "stroke.color").as_deref(), Some("#FFFFFF"));
     assert_eq!(read(shape, "stroke.width").as_deref(), Some("1"));
     assert_eq!(read(shape, "text.color").as_deref(), Some("#FFFFFF"));
+    assert!(read(shape, "font").is_some_and(|font| font.contains("Bold")));
     let line = front.templates.of(Mode::Line).unwrap();
-    assert_eq!(read(line, "stroke.color").as_deref(), Some("#FFFFFF"));
+    assert_eq!(read(line, "stroke.color").as_deref(), Some("#FFF2A8"));
     let text = front.templates.of(Mode::Text).unwrap();
     assert_eq!(read(text, "text.color").as_deref(), Some("#FFFFFF"));
+    assert!(read(text, "font").is_some_and(|font| font.contains("Bold")));
 
     // The canvas already there keeps its white until asked.
     assert!(canvas(&bench, 0).background.is_none());
@@ -2800,6 +3057,23 @@ fn the_dark_brand_gives_black_canvases_and_light_lines() {
     bench.work();
     let made = bench.front().open.as_ref().unwrap().selection[0];
     assert_eq!(read_property(&bench, made, "fill.color"), "#333333");
+    // Words in it, another beside it, and a line between: what Dark looks
+    // like.
+    bench.run(Command::Set("text", Setting::To("Start")));
+    bench.run(Command::DrawShape("Rectangle"));
+    bench.front_mut().pressed(Report::Done(Gesture::AddShape {
+        bounds: diagrand_model::Rect::new(400.0, 260.0, 160.0, 80.0),
+    }));
+    bench.work();
+    let other = bench.front().open.as_ref().unwrap().selection[0];
+    bench.run(Command::Set("text", Setting::To("Finish")));
+    bench.run(Command::DrawLine);
+    bench.front_mut().pressed(Report::Done(Gesture::AddLine {
+        tail: EndPlace::On(made),
+        via: Vec::new(),
+        head: EndPlace::On(other),
+    }));
+    bench.work();
     painted(&mut bench, "dark-brand");
 }
 
@@ -2821,7 +3095,9 @@ fn colors_are_picked_from_a_brand_that_can_be_changed_loaded_and_saved() {
     assert_eq!(soft.len(), 11);
     assert_eq!(soft[5], [0xF8, 0xCE, 0xCC, 0xFF]);
 
-    // Another is chosen, in every window at once.
+    // Another is chosen: the brand in use, which the window of a document
+    // that names none follows, and the brand of the document in front,
+    // which names one (made in Light), changed to it, a change to undo.
     bench.run(Command::New);
     bench.run(Command::NewDoc(NewDo::Create));
     bench.work();
@@ -2829,9 +3105,28 @@ fn colors_are_picked_from_a_brand_that_can_be_changed_loaded_and_saved() {
     bench.run(Command::Brand(BrandDo::Choose(1)));
     for win in &bench.app.windows {
         assert_eq!(win.brand.current, 1);
-        assert_eq!(win.brand.colors[5], [0x9B, 0x2C, 0x2C, 255], "Dark's red");
+        assert_eq!(
+            win.brand.colors[5],
+            [0xE0, 0x31, 0x31, 255],
+            "Dark's red, Bold's"
+        );
     }
     let new = bench.app.front;
+    let made_in = |bench: &Bench| {
+        let open = bench
+            .app
+            .windows
+            .iter()
+            .find(|win| win.id == new)?
+            .open
+            .as_ref()?;
+        open.loaded.document.brand().map(str::to_owned)
+    };
+    assert_eq!(made_in(&bench).as_deref(), Some("Dark"));
+    bench.run(Command::Undo);
+    assert_eq!(made_in(&bench).as_deref(), Some("Light"));
+    let window = bench.app.windows.iter().find(|win| win.id == new).unwrap();
+    assert_eq!(window.brand.current, 0, "its tools follow it back to Light");
     bench.app.close(new);
     bench.work();
     assert_eq!(bench.app.windows.len(), 1);
@@ -2840,14 +3135,14 @@ fn colors_are_picked_from_a_brand_that_can_be_changed_loaded_and_saved() {
     // The color a shape has is added to the brand, and taken out by
     // the same command. With nothing selected there is no color to add.
     bench.run(Command::Brand(BrandDo::Keep("fill.color")));
-    assert_eq!(colors(&bench).len(), 11);
+    assert_eq!(colors(&bench).len(), 13);
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![2])));
     bench.run(Command::Brand(BrandDo::Keep("fill.color")));
-    assert_eq!(colors(&bench).len(), 12);
+    assert_eq!(colors(&bench).len(), 14);
     assert_eq!(
-        colors(&bench)[11],
+        colors(&bench)[13],
         [0xFF, 0xF2, 0xCC, 0xFF],
         "the diamond's"
     );
@@ -2858,12 +3153,12 @@ fn colors_are_picked_from_a_brand_that_can_be_changed_loaded_and_saved() {
     assert!(!besides.contains(&[0xFF, 0xF2, 0xCC, 0xFF]), "{besides:?}");
     assert!(besides.contains(&[0xD5, 0xE8, 0xD4, 0xFF]), "{besides:?}");
     bench.run(Command::Brand(BrandDo::Keep("fill.color")));
-    assert_eq!(colors(&bench).len(), 11);
+    assert_eq!(colors(&bench).len(), 13);
     assert!(!bench.front().brand.restorable);
     // A brand that came with the program is put back as it came.
     bench.run(Command::Brand(BrandDo::Keep("fill.color")));
     bench.run(Command::Brand(BrandDo::Restore));
-    assert_eq!(colors(&bench).len(), 11);
+    assert_eq!(colors(&bench).len(), 13);
     // None of that touched the document.
     assert!(!bench.front().open.as_ref().unwrap().edited());
 

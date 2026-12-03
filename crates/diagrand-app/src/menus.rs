@@ -143,6 +143,11 @@ impl Win {
                 .checked(self.tool == Mode::Text)
                 .enabled(has_document)
                 .into(),
+            Entry::new(Command::PlaceMagnets, "Magnet")
+                .shortcut(Shortcut::plain(KeyName::Character('m')))
+                .checked(self.tool == Mode::Magnet)
+                .enabled(has_document)
+                .into(),
         ]);
         let mut menus = vec![
             Menu::new(
@@ -166,6 +171,10 @@ impl Win {
                     // (The owner's wish, 3 December 2026: the sidebar has
                     // no button for it now.)
                     Entry::new(Command::AddCanvas, "Add New Canvas")
+                        .enabled(has_document)
+                        .into(),
+                    Item::Separator,
+                    Entry::new(Command::MakeBrand, "Make Brand from Document")
                         .enabled(has_document)
                         .into(),
                     Item::Separator,
@@ -231,6 +240,10 @@ impl Win {
                     Entry::new(Command::Rulers, "Rulers")
                         .shortcut(Shortcut::primary('r'))
                         .checked(self.rulers)
+                        .into(),
+                    Entry::new(Command::Magnets, "Magnets")
+                        .checked(self.magnets)
+                        .enabled(has_document)
                         .into(),
                     Entry::new(Command::Sidebar, "Sidebar")
                         .shortcut(Shortcut::primary('1'))
@@ -330,10 +343,9 @@ impl Win {
                 }
             }
         }
-        // While a sheet is up (the export sheet, or the question before a
-        // window closes) nothing else in the window is done, and the
+        // While a sheet is up nothing else in the window is done, and the
         // menus say so: every entry is greyed.
-        if self.exporting.is_some() || self.asking() || self.new_sheet {
+        if self.sheet().is_some() {
             for entry in menus.iter_mut().flat_map(|menu| &mut menu.items) {
                 if let Item::Entry(entry) = entry {
                     entry.enabled = false;
@@ -365,31 +377,21 @@ impl Win {
                 enabled: true,
             });
         }
-        // Escape puts a sheet away: the export sheet, exporting nothing;
-        // the question before a window closes, as Cancel.
-        let sheet = if self.exporting.is_some() {
-            Some(Command::Exporting(ExportDo::Cancel))
-        } else if self.asking() {
-            Some(Command::Answer(Answer::Cancel))
-        } else if self.new_sheet {
-            Some(Command::NewDoc(NewDo::Cancel))
-        } else {
-            None
-        };
-        if let Some(command) = sheet {
-            keys.push(Binding {
-                shortcut: Shortcut::plain(KeyName::Escape),
-                command,
-                enabled: true,
-            });
-        }
-        // Return makes the new document.
-        if self.new_sheet {
-            keys.push(Binding {
-                shortcut: Shortcut::plain(KeyName::Enter),
-                command: Command::NewDoc(NewDo::Create),
-                enabled: true,
-            });
+        // Escape puts a sheet away, and Return does what it is for where it
+        // says so.
+        if let Some(sheet) = self.sheet() {
+            for (key, command) in [
+                (KeyName::Escape, Some(sheet.escape())),
+                (KeyName::Enter, sheet.enter()),
+            ] {
+                if let Some(command) = command {
+                    keys.push(Binding {
+                        shortcut: Shortcut::plain(key),
+                        command,
+                        enabled: true,
+                    });
+                }
+            }
         }
         // While a color is chosen in its panel, Escape puts the color back
         // and closes it, and Return and Tab keep the color and close it.
@@ -458,7 +460,7 @@ impl Win {
                     Command::ApplyBrandStyle(index),
                     format!("Style: {}", style.name),
                 )
-                .enabled(!typing && !self.brand_style_commands(index).is_empty())
+                .enabled(!typing && self.brand_style_applies(index))
                 .into()
             }))
             .collect()

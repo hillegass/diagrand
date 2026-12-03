@@ -349,7 +349,7 @@ pub(crate) fn squares(
                     // and exactly, as it would be typed.
                     let says = format!(
                         "{} (#{red:02X}{green:02X}{blue:02X})",
-                        diagrand_engine::palette::color_name([red, green, blue])
+                        diagrand_engine::colors::color_name([red, green, blue])
                     );
                     tooltip(
                         sized_box(

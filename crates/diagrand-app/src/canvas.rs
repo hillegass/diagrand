@@ -351,6 +351,8 @@ pub struct DiagramWidget {
     drag: Option<(Point, Point)>,
     /// What the rulers measure in, if they are showing.
     rulers: Option<RulerScale>,
+    /// Whether every magnet on the canvas is shown (View ▸ Magnets).
+    magnets: bool,
     /// The numbers on the rulers, set and kept from one painting to the
     /// next.
     numbers: HashMap<String, Layout<BrushIndex>>,
@@ -391,6 +393,7 @@ impl DiagramWidget {
             refit_until: None,
             drag: None,
             rulers: None,
+            magnets: false,
             numbers: HashMap::new(),
             canvas: None,
             tool: Tool::default(),
@@ -619,6 +622,15 @@ impl DiagramWidget {
         this.ctx
             .submit_action::<CanvasAction>(CanvasAction::Zoom(zoom));
         this.ctx.request_render();
+    }
+
+    /// Shows every magnet on the canvas, or only those of what a line's
+    /// end is dragged near.
+    pub fn set_magnets(this: &mut WidgetMut<'_, Self>, shown: bool) {
+        if this.widget.magnets != shown {
+            this.widget.magnets = shown;
+            this.ctx.request_render();
+        }
     }
 
     /// Shows rulers, or takes them away. The view stays as it is.
@@ -1233,6 +1245,10 @@ impl Widget for DiagramWidget {
                     let command = cfg!(target_os = "macos") && state.modifiers.meta();
                     let extend = state.modifiers.shift() || command;
                     let down = self.tool.down(&canvas, point, reach, extend, state.count);
+                    // Option (Alt) held as it goes down counts as well as
+                    // while it is dragged: the Magnet tool takes a magnet
+                    // away by such a click.
+                    self.tool.copying(state.modifiers.alt());
                     let (selected, asked, written) = match down {
                         Down::Held { selected } => (selected, None, None),
                         Down::Asked { gesture, selected } => (selected, Some(gesture), None),
@@ -1608,6 +1624,24 @@ impl Widget for DiagramWidget {
                 let on_screen = view.transform_rect_bbox(Rect::from(*target));
                 painter.stroke(on_screen, &Stroke::new(3.0), accent).draw();
             }
+            // Magnets, where lines attach: every one on the canvas when
+            // they are shown, and those of what an end being dragged is
+            // near; the one it would be put on, filled.
+            let mut shown = overlay.magnets.clone();
+            if self.magnets {
+                shown.extend(crate::tool::magnets_on(canvas));
+            }
+            for at in &shown {
+                let circle = kurbo::Circle::new(view * *at, MAGNET_RADIUS);
+                painter.fill(circle, colors::MAGNET.with_alpha(0.25)).draw();
+                painter
+                    .stroke(circle, &Stroke::new(1.0), colors::MAGNET)
+                    .draw();
+            }
+            if let Some(at) = overlay.magnet {
+                let circle = kurbo::Circle::new(view * at, MAGNET_RADIUS);
+                painter.fill(circle, colors::MAGNET).draw();
+            }
             // The box being dragged out to choose by.
             if let Some(band) = &overlay.band {
                 let on_screen = view.transform_rect_bbox(Rect::from(*band));
@@ -1639,6 +1673,9 @@ impl Widget for DiagramWidget {
     }
 }
 
+/// How large a magnet is drawn, in pixels from its middle.
+const MAGNET_RADIUS: f64 = 4.0;
+
 /// A view of a picture. `command` is carried out when its number changes,
 /// and `on_zoom` hears of every change of magnification.
 pub fn diagram<State, Action, F>(
@@ -1653,6 +1690,7 @@ where
         list,
         command,
         rulers: None,
+        magnets: false,
         page: 0,
         editing: None,
         mode: Mode::Select,
@@ -1672,6 +1710,7 @@ pub struct Diagram<State, Action, F> {
     list: Arc<DisplayList>,
     command: (u64, ViewCommand),
     rulers: Option<RulerScale>,
+    magnets: bool,
     /// Which picture this is of several: a picture of another page is
     /// fitted to the widget, and another picture of the same one is not.
     page: usize,
@@ -1693,6 +1732,12 @@ impl<State, Action, F> Diagram<State, Action, F> {
     /// Shows rulers along the top and the left, measuring in a unit.
     pub fn rulers(mut self, rulers: Option<RulerScale>) -> Self {
         self.rulers = rulers;
+        self
+    }
+
+    /// Shows every magnet on the canvas.
+    pub fn magnets(mut self, shown: bool) -> Self {
+        self.magnets = shown;
         self
     }
 
@@ -1759,6 +1804,7 @@ where
                     widget = widget.with_editing(canvas.clone(), selection.clone());
                 }
                 widget.new_words = self.new_words.clone();
+                widget.magnets = self.magnets;
                 ctx.create_pod(widget)
             }),
             (),
@@ -1775,6 +1821,9 @@ where
     ) {
         if prev.rulers != self.rulers {
             DiagramWidget::set_rulers(&mut element, self.rulers);
+        }
+        if prev.magnets != self.magnets {
+            DiagramWidget::set_magnets(&mut element, self.magnets);
         }
         if prev.mode != self.mode {
             DiagramWidget::set_mode(&mut element, self.mode);

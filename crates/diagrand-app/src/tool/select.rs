@@ -136,7 +136,7 @@ pub(super) enum Press {
     Ending {
         line: i64,
         head: bool,
-        over: Option<i64>,
+        over: Option<EndPlace>,
     },
     /// Dragging a box out from a place where there was nothing, to choose
     /// whatever it touches. `had` is what was selected before and is kept:
@@ -478,7 +478,7 @@ pub(super) fn follow(
         let but = [Some(*line), far].into_iter().flatten().collect::<Vec<_>>();
         *over = pointer
             .dragged()
-            .and_then(|_| joint_at(canvas, pointer.to, &but));
+            .and_then(|_| end_at(canvas, pointer.to, &but, magnet_reach(pointer)));
         return None;
     }
     let Press::Banding { had } = &*press else {
@@ -566,10 +566,7 @@ pub(super) fn trying(press: &Press, pointer: &Pointer, by: Vec2) -> Option<Gestu
         Press::Ending { line, head, over } => Some(Gesture::SetEnd {
             line: *line,
             head: *head,
-            to: match over {
-                Some(target) => EndPlace::On(*target),
-                None => EndPlace::Free(pointer.snapped(pointer.to)),
-            },
+            to: over.unwrap_or_else(|| EndPlace::Free(pointer.snapped(pointer.to))),
         }),
     }
 }
@@ -629,11 +626,8 @@ pub(super) fn overlay(
             _ => Vec::new(),
         };
     }
-    if let Some(Press::Ending {
-        over: Some(target), ..
-    }) = press
-    {
-        overlay.target = extent_of(canvas, *target);
+    if let Some(Press::Ending { over, .. }) = press {
+        show_end(&mut overlay, canvas, *over);
     }
     overlay
 }

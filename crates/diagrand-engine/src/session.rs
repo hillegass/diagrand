@@ -80,6 +80,32 @@ pub enum Command {
     /// Changes something about a canvas itself: how it is sized, how
     /// large it is, its grid.
     SetCanvas { canvas: usize, to: CanvasSetting },
+    /// Says which brand the document was made in, in its `UserInfo`, or
+    /// says nothing of one. Its tools in the window follow it.
+    SetBrand { brand: Option<String> },
+    /// Gives a graphic a magnet at a place on the canvas, or with no
+    /// graphic makes a stand-alone magnet there ([`crate::magnets`]), which
+    /// the report names as created.
+    AddMagnet {
+        canvas: usize,
+        graphic: Option<i64>,
+        at: Point,
+    },
+    /// Moves a magnet of a graphic, counting from 1, to a place on the
+    /// canvas; the lines on it follow.
+    MoveMagnet {
+        canvas: usize,
+        graphic: i64,
+        magnet: i64,
+        to: Point,
+    },
+    /// Takes a magnet of a graphic away, counting from 1: a line on it is
+    /// on the graphic as a whole from then on.
+    DeleteMagnet {
+        canvas: usize,
+        graphic: i64,
+        magnet: i64,
+    },
     /// Gives a canvas its ruler guides in place of those it had: the x of
     /// each that runs up and down, and the y of each that runs across.
     SetGuides {
@@ -316,6 +342,10 @@ pub enum Command {
         /// The ID of the graphic it points to.
         head: i64,
         label: Option<String>,
+        /// The magnets of those graphics it is on, counting from 1, if any:
+        /// otherwise each end goes to the magnet nearest, or the outline.
+        tail_magnet: Option<i64>,
+        head_magnet: Option<i64>,
     },
     /// Takes graphics away, and with them the lines attached to them and
     /// the labels of every line that goes: a line joined to nothing it was
@@ -885,10 +915,18 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             tail,
             head,
             label,
+            tail_magnet,
+            head_magnet,
         } => {
             canvas_at(document, *canvas)?;
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
-            let (made, followed) = create::connect(on, *canvas, *tail, *head, label.as_deref())?;
+            let (made, followed) = create::connect(
+                on,
+                *canvas,
+                (*tail, *tail_magnet),
+                (*head, *head_magnet),
+                label.as_deref(),
+            )?;
             note(&mut report, *canvas, &made, "created");
             record(&mut report, *canvas, Vec::new(), followed);
         }
@@ -908,6 +946,52 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             canvas_at(document, *canvas)?;
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
             said(&mut report, *canvas, layers::set_canvas(on, to)?);
+        }
+        Command::SetBrand { brand } => {
+            let before = document.brand().map(str::to_owned);
+            if before != *brand {
+                document.set_brand(brand.as_deref());
+                said(&mut report, 0, vec![("brand", before, brand.clone())]);
+            }
+        }
+        Command::AddMagnet {
+            canvas,
+            graphic,
+            at,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            match graphic {
+                Some(id) => {
+                    let (done, followed) = crate::magnets::add(on, *canvas, *id, *at)?;
+                    record(&mut report, *canvas, done, followed);
+                }
+                None => {
+                    let id = crate::magnets::stand_alone(on, *canvas, *at)?;
+                    note(&mut report, *canvas, &[id], "created");
+                }
+            }
+        }
+        Command::MoveMagnet {
+            canvas,
+            graphic,
+            magnet,
+            to,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (done, followed) = crate::magnets::move_to(on, *canvas, *graphic, *magnet, *to)?;
+            record(&mut report, *canvas, done, followed);
+        }
+        Command::DeleteMagnet {
+            canvas,
+            graphic,
+            magnet,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (done, followed) = crate::magnets::delete(on, *canvas, *graphic, *magnet)?;
+            record(&mut report, *canvas, done, followed);
         }
         Command::SetGuides {
             canvas,

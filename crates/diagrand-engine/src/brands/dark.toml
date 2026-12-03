@@ -1,7 +1,8 @@
-# Dark, a brand that comes with Diagrand: black canvases; deep colors;
+# Dark, a brand that comes with Diagrand: black canvases; strong colors
+# (the Bold palette's, with the charcoal and light yellow it draws in);
 # the same fonts as Light; rectangles filled in dark gray with thin white
-# borders and corners a little rounded; white lines two points wide;
-# white words; no shadows.
+# borders and corners a little rounded, their words white and bold, so
+# that they show; lines two points wide in light yellow; no shadows.
 # A style's settings are properties as `diagrand set` takes them
 # (`diagrand properties` lists them); a name with a dot in it is quoted.
 # What a style is `for` ("shapes", "lines" or "text") is the drawing tool
@@ -16,51 +17,62 @@ hex = "#FFFFFF"
 
 [[color]]
 name = "Light gray"
-hex = "#CCCCCC"
-
-[[color]]
-name = "Gray"
-hex = "#666666"
+hex = "#E6E6E6"
 
 [[color]]
 name = "Dark gray"
-hex = "#333333"
+hex = "#666666"
 
 [[color]]
 name = "Black"
 hex = "#000000"
 
 [[color]]
+name = "Beige"
+hex = "#F5F0E1"
+
+[[color]]
 name = "Red"
-hex = "#9B2C2C"
+hex = "#E03131"
 
 [[color]]
 name = "Orange"
-hex = "#A0521A"
+hex = "#F08C00"
 
 [[color]]
 name = "Yellow"
-hex = "#8C7A1C"
+hex = "#FFD43B"
 
 [[color]]
 name = "Green"
-hex = "#2F6B3A"
+hex = "#2F9E44"
 
 [[color]]
 name = "Blue"
-hex = "#245A8C"
+hex = "#1971C2"
 
 [[color]]
 name = "Purple"
-hex = "#5E3D82"
+hex = "#7048E8"
+
+[[color]]
+name = "Charcoal"
+hex = "#333333"
+
+[[color]]
+name = "Light yellow"
+hex = "#FFF2A8"
 
 [[font]]
 name = "Body"
-family = "Helvetica Neue"
+# Helvetica Neue where it is (the Mac's, and OmniGraffle's), and else the
+# first of these the machine has: Liberation Sans is drawn to Helvetica's
+# widths.
+family = ["Helvetica Neue", "Helvetica", "Liberation Sans", "Fira Sans", "Noto Sans", "DejaVu Sans"]
 
 [[font]]
 name = "Headings"
-family = "Georgia"
+family = ["Georgia", "Noto Serif", "Liberation Serif", "DejaVu Serif"]
 
 [[style]]
 name = "Shape"
@@ -72,16 +84,18 @@ fill = "solid"
 "stroke.width" = 1
 "stroke.color" = "#FFFFFF"
 "text.color" = "#FFFFFF"
+font = "HelveticaNeue-Bold"
 shadow = false
 
 [[style]]
 name = "Line"
 for = "lines"
 "stroke.width" = 2
-"stroke.color" = "#FFFFFF"
+"stroke.color" = "#FFF2A8"
 shadow = false
 
 [[style]]
 name = "Text"
 for = "text"
 "text.color" = "#FFFFFF"
+font = "HelveticaNeue-Bold"

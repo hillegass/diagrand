@@ -50,6 +50,8 @@ pub mod colors {
     /// The ruler guides across a canvas: a hue of their own, so that they
     /// are not taken for what is selected.
     pub const GUIDE: Color = Color::from_rgb8(0xD9, 0x3E, 0xC4);
+    /// Magnets, where lines attach: pink, as OmniGraffle shows them.
+    pub const MAGNET: Color = Color::from_rgb8(0xF0, 0x5A, 0x8C);
 }
 
 /// The table of defaults for the light look, to give a window in place of

@@ -1695,6 +1695,10 @@ fn invisible(scene: &Scene<'_>, all: &mut Vec<Finding>) {
         let Some(shape) = graphic.as_shape() else {
             continue;
         };
+        // A stand-alone magnet is meant to be seen only as a magnet.
+        if crate::magnets::is_stand_alone(graphic) {
+            continue;
+        }
         let style = &graphic.style;
         let stroked = style.stroke.draws && style.stroke.width > 0.0;
         if !style.fill.draws && !stroked && shape.text.rtf.is_none() && shape.image.is_none() {

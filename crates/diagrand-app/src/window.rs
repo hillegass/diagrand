@@ -25,6 +25,7 @@ impl Win {
             message: None,
             grid: true,
             rulers: true,
+            magnets: false,
             // Closed to begin with: canvases and layers would puzzle
             // someone new to the program (the owner's wish, 3 December
             // 2026). View ▸ Sidebar opens it.
@@ -255,6 +256,26 @@ impl Win {
     pub(crate) fn command_for(canvas: usize, shape: &str, gesture: Gesture) -> Option<Change> {
         Some(match gesture {
             Gesture::Select(_) => return None,
+            Gesture::AddMagnet { on, at } => Change::AddMagnet {
+                canvas,
+                graphic: on,
+                at,
+            },
+            Gesture::MoveMagnet {
+                graphic,
+                magnet,
+                to,
+            } => Change::MoveMagnet {
+                canvas,
+                graphic,
+                magnet,
+                to,
+            },
+            Gesture::DeleteMagnet { graphic, magnet } => Change::DeleteMagnet {
+                canvas,
+                graphic,
+                magnet,
+            },
             Gesture::AddShape { bounds } => Change::AddShape {
                 canvas,
                 shape: shape.to_owned(),
@@ -384,8 +405,10 @@ impl Win {
         let canvas = open.canvas;
         match report {
             Report::Done(Gesture::Select(graphics)) => {
-                // Something chosen is what the inspector is then about.
-                if !graphics.is_empty() {
+                // Something chosen is what the inspector is then about: on
+                // the Canvas tab it turns to Object, and the Properties tab,
+                // which is about what is chosen too, stays.
+                if !graphics.is_empty() && self.tab == Tab::Canvas {
                     self.tab = Tab::Object;
                 }
                 open.selection = graphics;
@@ -400,6 +423,7 @@ impl Win {
                         | Gesture::AddLine { .. }
                         | Gesture::AddText { .. }
                         | Gesture::AddLabel { .. }
+                        | Gesture::AddMagnet { .. }
                         | Gesture::Copy { .. }
                 );
                 // Words typed with the text tool: it is put down after.
@@ -420,7 +444,12 @@ impl Win {
                         if self.tool_kept && self.kept_made.0 == canvas {
                             self.kept_made.1.extend(&made);
                         }
-                        if let Some(open) = &mut self.open {
+                        // A magnet given to a shape makes nothing to select;
+                        // nor, until it is put down, does a kept tool.
+                        if let Some(open) = &mut self.open
+                            && !made.is_empty()
+                            && !self.tool_kept
+                        {
                             open.selection = made;
                         }
                         self.put_down_tool();
@@ -601,6 +630,25 @@ impl Win {
 
     /// Takes up a tool, for one use.
     pub(crate) fn take_tool(&mut self, tool: Mode) {
+        // A kept tool selects nothing it makes until it is put down, as in
+        // OmniGraffle (the owner found the inspector giving a fill to the
+        // tool's style and not to the shape just drawn, 3 December 2026);
+        // put down for any other tool, it selects all it made.
+        let (on, made) = std::mem::take(&mut self.kept_made);
+        if self.tool_kept
+            && tool != self.tool
+            && let Some(open) = &mut self.open
+            && open.canvas == on
+        {
+            let there = &open.loaded.document.canvases[on];
+            let made: Vec<i64> = made
+                .into_iter()
+                .filter(|id| there.find(*id).is_some())
+                .collect();
+            if !made.is_empty() {
+                open.selection = made;
+            }
+        }
         self.tool = tool;
         self.tool_kept = false;
         // A line being drawn a point at a time is given up, and with it
@@ -641,6 +689,21 @@ impl Win {
         self.leaving == Some(Leaving::Asked)
     }
 
+    /// The sheet up in the window, if one is: the export sheet, the
+    /// question before it closes, or the choice of a new document's brand.
+    /// While one is up, nothing else in the window is done.
+    pub(crate) fn sheet(&self) -> Option<Sheet> {
+        if self.exporting.is_some() {
+            Some(Sheet::Export)
+        } else if self.asking() {
+            Some(Sheet::Question)
+        } else if self.new_sheet {
+            Some(Sheet::NewDocument)
+        } else {
+            None
+        }
+    }
+
     /// Where Light is among the brands, which a new document is made in
     /// unless another is chosen: the first, if none is called so.
     pub(crate) fn light(&self) -> usize {
@@ -653,16 +716,10 @@ impl Win {
 
     /// Does what a menu, a key or a button asked.
     pub(crate) fn run(&mut self, command: Command) {
-        // While the export sheet is up, it is all there is to do.
-        if self.exporting.is_some() && !matches!(command, Command::Exporting(_)) {
-            return;
-        }
-        // While it asks whether to save, it waits for the answer.
-        if self.asking() && !matches!(command, Command::Answer(_)) {
-            return;
-        }
-        // While a new document's brand is chosen, that is all.
-        if self.new_sheet && !matches!(command, Command::NewDoc(_)) {
+        // While a sheet is up, it is all there is to do.
+        if let Some(sheet) = self.sheet()
+            && !sheet.takes(&command)
+        {
             return;
         }
         // Anything else done closes the menu of the second button, and a
@@ -715,30 +772,14 @@ impl Win {
             | Command::Close
             | Command::Answer(_) => {}
             // A tool chosen is for one use, unless it is then kept.
-            // Putting down a kept tool selects all it made while kept.
-            Command::Select => {
-                let (on, made) = std::mem::take(&mut self.kept_made);
-                if self.tool_kept
-                    && let Some(open) = &mut self.open
-                    && open.canvas == on
-                {
-                    let there = &open.loaded.document.canvases[on];
-                    let made: Vec<i64> = made
-                        .into_iter()
-                        .filter(|id| there.find(*id).is_some())
-                        .collect();
-                    if !made.is_empty() {
-                        open.selection = made;
-                    }
-                }
-                self.take_tool(Mode::Select);
-            }
+            Command::Select => self.take_tool(Mode::Select),
             Command::DrawShape(shape) => {
                 self.take_tool(Mode::Shape);
                 self.shape = shape;
             }
             Command::DrawLine => self.take_tool(Mode::Line),
             Command::WriteText => self.take_tool(Mode::Text),
+            Command::PlaceMagnets => self.take_tool(Mode::Magnet),
             Command::Styles => {
                 if self.styles.take().is_none() {
                     self.show_styles();
@@ -943,6 +984,7 @@ impl Win {
                 self.want_drawing();
             }
             Command::Rulers => self.rulers = !self.rulers,
+            Command::Magnets => self.magnets = !self.magnets,
             Command::Sidebar => self.sidebar = !self.sidebar,
             Command::Inspector => self.inspector = !self.inspector,
             Command::Inspect(tab) => self.tab = tab,
@@ -1031,7 +1073,7 @@ impl Win {
                 }
             }
             // The program's affair: it may need another window.
-            Command::New | Command::NewExample | Command::NewDoc(_) => {}
+            Command::New | Command::NewExample | Command::NewDoc(_) | Command::MakeBrand => {}
             Command::Undo | Command::Redo => {
                 let stepped = self.open.as_mut().is_some_and(|open| {
                     if command == Command::Undo {

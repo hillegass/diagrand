@@ -152,7 +152,7 @@ style; and the command line has `--like OBJECT` on `add` and `connect`. The
 panel hangs from the well as a layer of the window's own, as the export
 sheet is, with no veil: its canvas styles are the window's own listing of
 what the tool makes (`Templates::on_canvas`), each with a picture the
-worker draws; colors are said by an everyday name (`palette::color_name`). A shape tool's template keeps its words' font only for shapes
+worker draws; colors are said by an everyday name (`colors::color_name`). A shape tool's template keeps its words' font only for shapes
 made with words, since the style is not given to words that are not there. Not yet known: with a drawing
 tool in hand and something selected, which the inspector shows; and
 whether a tool's style is kept with the document or only while the
