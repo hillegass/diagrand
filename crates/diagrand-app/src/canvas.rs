@@ -1407,10 +1407,11 @@ impl Widget for DiagramWidget {
                     .stroke(view * line.clone(), &Stroke::new(LINE_GLOW), highlight)
                     .draw();
             }
+            let turn = overlay.handles_turn;
             let handles = overlay
                 .handles
                 .iter()
-                .flat_map(|place| Handle::ALL.map(|handle| handle.place(place)));
+                .flat_map(|place| Handle::ALL.map(|handle| turn * handle.place(place)));
             for at in handles.chain(overlay.points.iter().copied()) {
                 // Small squares, a blue edge and nothing inside.
                 let square = Rect::from_center_size(view * at, (HANDLE, HANDLE));

@@ -916,3 +916,59 @@ fn a_drag_with_the_copying_key_held_copies() {
     tool.copying(true);
     assert_eq!(tool.up(), Some(copied));
 }
+
+#[test]
+fn a_turned_shape_has_its_handles_where_its_corners_are() {
+    // #3, 160 by 60 at (60,330), turned a quarter clockwise about its
+    // middle (140,360): its top left corner is now at (170,280), its right
+    // side's middle at (140,440) and its left side's at (140,280).
+    let mut session = Session::new(flow());
+    session
+        .apply(&Command::Set {
+            canvas: 0,
+            graphics: vec![3],
+            property: "rotation".to_owned(),
+            value: diagrand_engine::properties::Value::Number(90.0),
+        })
+        .unwrap();
+    let document = session.document().clone();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    tool.down(canvas, Point::new(140.0, 360.0), 4.0, false, 1);
+    tool.up();
+    assert_eq!(tool.selection(), [3]);
+    let overlay = tool.overlay(canvas);
+    let bounds = overlay.handles.expect("it has handles");
+    let corner = overlay.handles_turn * Handle::ALL[0].place(&bounds);
+    assert!(
+        corner.distance(Point::new(170.0, 280.0)) < 1e-9,
+        "{corner:?}"
+    );
+
+    // Pressed there, that corner is what is held: a drag resizes.
+    tool.down(canvas, Point::new(171.0, 281.0), 4.0, false, 1);
+    tool.drag(Point::new(171.0, 261.0), false);
+    assert!(
+        matches!(tool.trying(), Some(Gesture::Resize { graphic: 3, .. })),
+        "{:?}",
+        tool.trying()
+    );
+    tool.cancel();
+
+    // The right side's handle, dragged 20 down the page, which is along
+    // the shape's own width: it is 20 wider, and its left side stays.
+    tool.down(canvas, Point::new(140.0, 440.0), 4.0, false, 1);
+    tool.drag(Point::new(140.0, 460.0), false);
+    let Some(Gesture::Resize { graphic: 3, bounds }) = tool.up() else {
+        panic!("not resized");
+    };
+    assert_eq!((bounds.width, bounds.height), (180.0, 60.0));
+    let turned = Frame {
+        bounds,
+        rotation: 90.0,
+        flipped_horizontally: false,
+        flipped_vertically: false,
+    };
+    let left = turned.to_canvas() * Handle::at_side(-1, 0).place(&bounds);
+    assert!(left.distance(Point::new(140.0, 280.0)) < 1e-9, "{left:?}");
+}

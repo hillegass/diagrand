@@ -93,6 +93,38 @@ impl Map {
         )
     }
 
+    /// The bounds of a shape turned so many degrees, carried by the map:
+    /// its middle goes where the map takes it, and its own width and
+    /// height are scaled by how much of each lies across and how much up
+    /// and down, as it is turned. That is exact for a quarter turn or a
+    /// half, where a shape turned on its side stretched across grows in
+    /// its own height; between, a turned rectangle stretched one way would
+    /// be no rectangle, and this is the nearest one.
+    fn turned_rect(&self, bounds: &Rect, turn: f64) -> Rect {
+        let (sine, cosine) = turn.to_radians().sin_cos();
+        // A quarter turn's cosine is not quite nought in floating point:
+        // what little is left is taken for none, so that a shape on its
+        // side keeps whole numbers.
+        let exact = |value: f64| {
+            if value.abs() < 1e-12 {
+                0.0
+            } else {
+                value.abs()
+            }
+        };
+        let (sine, cosine) = (exact(sine), exact(cosine));
+        let across = cosine * self.scale.x + sine * self.scale.y;
+        let down = sine * self.scale.x + cosine * self.scale.y;
+        let (width, height) = (bounds.width * across, bounds.height * down);
+        let middle = self.point(bounds.center());
+        Rect::new(
+            middle.x - width / 2.0,
+            middle.y - height / 2.0,
+            width,
+            height,
+        )
+    }
+
     /// A handle of a Bezier line is an offset, so it is scaled and not
     /// moved.
     fn offset(&self, offset: Point) -> Point {
@@ -113,9 +145,14 @@ impl Map {
 /// Applies a map to a graphic and everything in it, noting each graphic
 /// whose geometry changed.
 fn apply(graphic: &mut Graphic, map: &Map, changed: &mut BTreeSet<i64>) {
+    let turn = graphic.rotation;
     match &mut graphic.kind {
         GraphicKind::Shape(shape) => {
-            let mapped = map.rect(&shape.bounds);
+            let mapped = if turn.rem_euclid(360.0) == 0.0 {
+                map.rect(&shape.bounds)
+            } else {
+                map.turned_rect(&shape.bounds, turn)
+            };
             if mapped != shape.bounds {
                 shape.bounds = mapped;
                 changed.insert(graphic.id);

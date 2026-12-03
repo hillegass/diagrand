@@ -32,6 +32,18 @@ impl Handle {
         Self { across, down }
     }
 
+    /// The handle that moves these edges: -1, 0 or 1 across and down.
+    #[cfg(test)]
+    pub(super) const fn at_side(across: i8, down: i8) -> Self {
+        Self::at(across, down)
+    }
+
+    /// The handle across the box from this one, which stays where it is
+    /// while this one is dragged.
+    fn opposite(self) -> Self {
+        Self::at(-self.across, -self.down)
+    }
+
     /// Where the handle is on a box.
     pub fn place(self, of: &Rect) -> Point {
         Point::new(
@@ -105,11 +117,12 @@ pub(super) enum Press {
     },
     /// Dragging a handle: of the one graphic selected, or of the box that
     /// holds all that is selected, which are then stretched together.
-    /// `bounds` is that box as it was when the pointer went down.
+    /// `frame` is that box as it was when the pointer went down, and, for
+    /// one graphic, how it is turned and mirrored.
     Resizing {
         graphics: Vec<i64>,
         handle: Handle,
-        bounds: Rect,
+        frame: Frame,
     },
     /// Dragging a point of the one line selected that is not an end.
     Pointing { line: i64, point: usize, was: Point },
@@ -130,9 +143,12 @@ pub(super) enum Press {
 // Whether a graphic has a size of its own to change: a shape that is not a
 /// label, a group or a table, standing upright.
 fn sizable(graphic: &Graphic) -> bool {
+    // A turned shape is resized in its own frame (`trying`). A turned
+    // group or table is not yet: what is in it is placed in its turned
+    // frame, and would have to be carried with it.
     let upright = graphic.rotation == 0.0;
     match &graphic.kind {
-        GraphicKind::Shape(shape) => shape.label_of.is_none() && upright,
+        GraphicKind::Shape(shape) => shape.label_of.is_none(),
         GraphicKind::Group(_) | GraphicKind::Table(_) => upright,
         _ => false,
     }
@@ -228,14 +244,15 @@ fn only<'a>(selection: &[i64], canvas: &'a Canvas) -> Option<&'a Graphic> {
     canvas.find(*only)
 }
 
-/// What can be resized by handles, and the box the handles are on: the one
-/// graphic selected, with its own box, if it has a size to change; or all
-/// that is selected, with the box that holds them all, which stretches
-/// them together. A label is left out: it goes where its line goes.
-fn resizable(selection: &[i64], canvas: &Canvas) -> Option<(Vec<i64>, Rect)> {
+/// What can be resized by handles, and the frame the handles are on: the
+/// one graphic selected, with its own box turned and mirrored as it is, if
+/// it has a size to change; or all that is selected, with the upright box
+/// that holds them all, which stretches them together. A label is left
+/// out: it goes where its line goes.
+pub(super) fn resizable(selection: &[i64], canvas: &Canvas) -> Option<(Vec<i64>, Frame)> {
     if let Some(graphic) = only(selection, canvas) {
-        let bounds = Some(graphic).filter(|graphic| sizable(graphic))?.bounds()?;
-        return Some((vec![graphic.id], bounds));
+        let frame = Frame::of(Some(graphic).filter(|graphic| sizable(graphic))?)?;
+        return Some((vec![graphic.id], frame));
     }
     let mut graphics = Vec::new();
     let mut around: Option<Rect> = None;
@@ -268,7 +285,7 @@ fn resizable(selection: &[i64], canvas: &Canvas) -> Option<(Vec<i64>, Rect)> {
     }
     // A box with no width or no height cannot be stretched that way.
     let around = around.filter(|around| around.width > 0.0 && around.height > 0.0)?;
-    (graphics.len() >= 2).then_some((graphics, around))
+    (graphics.len() >= 2).then_some((graphics, Frame::upright(around)))
 }
 
 /// The pointer goes down with the selection tool in hand. Returns what the
@@ -312,10 +329,12 @@ pub(super) fn down(
             return (Some(press), Down::Held { selected: None });
         }
     }
-    if let Some((graphics, bounds)) = resizable(selection, canvas) {
+    if let Some((graphics, frame)) = resizable(selection, canvas) {
+        // Where each handle is on the canvas, the shape turned as it is.
+        let turn = frame.to_canvas();
         let nearest = Handle::ALL
             .into_iter()
-            .map(|handle| (handle.place(&bounds).distance(point), handle))
+            .map(|handle| ((turn * handle.place(&frame.bounds)).distance(point), handle))
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((distance, handle)) = nearest
             && distance <= reach
@@ -323,7 +342,7 @@ pub(super) fn down(
             let press = Press::Resizing {
                 graphics,
                 handle,
-                bounds,
+                frame,
             };
             return (Some(press), Down::Held { selected: None });
         }
@@ -521,24 +540,51 @@ pub(super) fn trying(press: &Press, pointer: &Pointer, by: Vec2) -> Option<Gestu
         Press::Resizing {
             graphics,
             handle,
-            bounds,
+            frame,
         } => {
+            let bounds = &frame.bounds;
+            // A turned shape is resized in its own frame: the drag as the
+            // shape sees it, upright.
+            let turn = frame.to_canvas();
+            let upright = frame.is_upright();
+            let by = if upright {
+                by
+            } else {
+                let back = turn.inverse();
+                back * (pointer.from + by) - back * pointer.from
+            };
             let pulled = handle.pulled(bounds, by, pointer.constrain);
             // To whole points, as a move is; or, where things snap to
             // the grid, the edges that are dragged go to its lines. A
-            // shape kept in proportion cannot have both, and is.
-            let grid = pointer.grid.filter(|_| !pointer.constrain);
+            // shape kept in proportion cannot have both, and is; nor can
+            // a turned one, whose edges do not lie along the grid.
+            let grid = pointer.grid.filter(|_| !pointer.constrain && upright);
             let edge = |value: f64, dragged: bool| settled(value, grid.filter(|_| dragged));
             let left = edge(pulled.x, handle.across < 0);
             let top = edge(pulled.y, handle.down < 0);
             let right = edge(pulled.max_x(), handle.across > 0);
             let bottom = edge(pulled.max_y(), handle.down > 0);
-            let pulled = Rect::new(
+            let mut pulled = Rect::new(
                 left.min(right - 1.0),
                 top.min(bottom - 1.0),
                 (right - left).max(1.0),
                 (bottom - top).max(1.0),
             );
+            // A turned shape turns about its middle, which moves as it is
+            // resized: it is put where the handle across from the one
+            // dragged stays where it was on the canvas.
+            if !upright {
+                let stays = handle.opposite();
+                let was = turn * stays.place(bounds);
+                let now = Frame {
+                    bounds: pulled,
+                    ..*frame
+                }
+                .to_canvas()
+                    * stays.place(&pulled);
+                pulled.x += was.x - now.x;
+                pulled.y += was.y - now.y;
+            }
             // One graphic is given the box; several are stretched as
             // the box that holds them is.
             (pulled != *bounds).then(|| match graphics.as_slice() {
@@ -618,8 +664,9 @@ pub(super) fn overlay(
     }
     // While it is being moved, a shape has no handles to catch at.
     let moving = matches!(press, Some(Press::Moving { .. })) && pointer.dragged().is_some();
-    if !moving && let Some((_, bounds)) = resizable(selection, canvas) {
-        overlay.handles = Some(bounds);
+    if !moving && let Some((_, frame)) = resizable(selection, canvas) {
+        overlay.handles = Some(frame.bounds);
+        overlay.handles_turn = frame.to_canvas();
     }
     overlay.band = press.and_then(|press| band(press, pointer));
     if let Some(Press::Ending {

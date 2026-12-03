@@ -4569,3 +4569,29 @@ fn pop_up_choices(harness: &mut Shown, showing: &str) -> Vec<String> {
     });
     found
 }
+
+#[test]
+fn a_turned_shape_is_resized_in_its_own_frame() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "turned-handles");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    bench.run(Command::Turn(90.0));
+    bench.work();
+    painted(&mut bench, "turned-handles");
+    // Given a new size by a handle, it keeps its turn.
+    let was = where_is(&bench, 3);
+    let wider = diagrand_model::Rect {
+        width: was.width + 20.0,
+        x: was.x - 10.0,
+        ..was
+    };
+    bench.front_mut().pressed(Report::Done(Gesture::Resize {
+        graphic: 3,
+        bounds: wider,
+    }));
+    bench.work();
+    assert_eq!(where_is(&bench, 3), wider);
+    assert_eq!(read_property(&bench, 3, "rotation"), "90");
+}

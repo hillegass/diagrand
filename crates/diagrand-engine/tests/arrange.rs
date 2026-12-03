@@ -970,3 +970,35 @@ fn spacing_evenly_down_leaves_out_the_lines_and_keeps_the_ends_and_the_sizes() {
             .is_err()
     );
 }
+
+#[test]
+fn a_turned_shape_stretched_with_others_grows_the_way_it_now_lies() {
+    let mut session = session("features/flow.graffle");
+    // #3, 160 by 60 at (60,330), on its side: its own height lies across.
+    session
+        .apply(&Command::Set {
+            canvas: 0,
+            graphics: vec![3],
+            property: "rotation".to_owned(),
+            value: diagrand_engine::properties::Value::Number(90.0),
+        })
+        .unwrap();
+    // With the circle #1, stretched twice as wide about the left of a box.
+    let from = Rect::new(0.0, 0.0, 400.0, 500.0);
+    let to = Rect::new(0.0, 0.0, 800.0, 500.0);
+    session
+        .apply(&Command::Stretch {
+            canvas: 0,
+            graphics: vec![1, 3],
+            from,
+            to,
+        })
+        .unwrap();
+    let turned = bounds(&session, 3);
+    assert_eq!((turned.width, turned.height), (160.0, 120.0));
+    // Its middle went where the stretch took it.
+    let middle = turned.center();
+    assert_eq!((middle.x, middle.y), (280.0, 360.0));
+    // The upright circle is stretched as it always was.
+    assert_eq!(bounds(&session, 1).width, 160.0);
+}

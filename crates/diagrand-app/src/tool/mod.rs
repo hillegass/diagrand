@@ -171,6 +171,9 @@ pub struct Overlay {
     /// graphic selected, if it can be resized, or the box that holds all
     /// that is selected. The box itself is not drawn.
     pub handles: Option<Rect>,
+    /// How that box is turned and mirrored onto the canvas: a turned
+    /// shape's handles are at its corners as they now are.
+    pub handles_turn: kurbo::Affine,
     /// Each selected line, as it runs: it is drawn over itself to show
     /// that it is chosen.
     pub lines: Vec<BezPath>,
