@@ -20,6 +20,7 @@ where
     F: Fn(&mut State, usize) -> Action + Send + Sync + 'static,
 {
     PopupView {
+        label: None,
         choices,
         chosen,
         colors: MenuColors::LIGHT,
@@ -30,6 +31,7 @@ where
 
 #[must_use = "View values do nothing unless provided to Xilem."]
 pub struct PopupView<State, F> {
+    label: Option<String>,
     choices: Vec<Choice>,
     chosen: Option<usize>,
     colors: MenuColors,
@@ -38,6 +40,13 @@ pub struct PopupView<State, F> {
 }
 
 impl<State, F> PopupView<State, F> {
+    /// What it chooses, in a word: told to whoever cannot see it, and
+    /// how a test finds it.
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
     /// The same, in other colors.
     pub fn colors(mut self, colors: MenuColors) -> Self {
         self.colors = colors;
@@ -56,7 +65,9 @@ where
     type ViewState = ();
 
     fn build(&self, ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
-        let button = PopupButton::new(self.choices.clone(), self.chosen).with_colors(self.colors);
+        let button = PopupButton::new(self.choices.clone(), self.chosen)
+            .with_colors(self.colors)
+            .with_label(self.label.clone());
         (ctx.with_action_widget(|ctx| ctx.create_pod(button)), ())
     }
 
@@ -70,6 +81,9 @@ where
     ) {
         if prev.choices != self.choices || prev.chosen != self.chosen {
             PopupButton::set(&mut element, self.choices.clone(), self.chosen);
+        }
+        if prev.label != self.label {
+            PopupButton::set_label(&mut element, self.label.clone());
         }
     }
 

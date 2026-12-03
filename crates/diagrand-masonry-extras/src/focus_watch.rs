@@ -28,13 +28,32 @@ pub struct FocusWithin(pub bool);
 /// It draws nothing and takes exactly the room of what it holds.
 pub struct FocusWatch {
     child: WidgetPod<dyn Widget>,
+    /// What it holds is about, in a word: told to whoever cannot see it,
+    /// and how a test finds it.
+    label: Option<String>,
 }
 
 impl FocusWatch {
     pub fn new(child: NewWidget<impl Widget + ?Sized>) -> Self {
         Self {
             child: child.erased().to_pod(),
+            label: None,
         }
+    }
+
+    pub fn with_label(mut self, label: Option<String>) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// What it holds is about, if it was said.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    pub fn set_label(this: &mut WidgetMut<'_, Self>, label: Option<String>) {
+        this.widget.label = label;
+        this.ctx.request_accessibility_update();
     }
 
     pub fn child_mut<'t>(this: &'t mut WidgetMut<'_, Self>) -> WidgetMut<'t, dyn Widget> {
@@ -88,8 +107,11 @@ impl Widget for FocusWatch {
         &mut self,
         _ctx: &mut AccessCtx<'_>,
         _props: &PropertiesRef<'_>,
-        _node: &mut Node,
+        node: &mut Node,
     ) {
+        if let Some(label) = &self.label {
+            node.set_label(label.clone());
+        }
     }
 
     fn children_ids(&self) -> ChildrenIds {

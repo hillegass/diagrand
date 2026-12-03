@@ -72,7 +72,7 @@ use crate::rich::Format as TextFormat;
 use crate::rows::SQUARES_ACROSS;
 use crate::rows::{
     choice, command_button, group, named, panel, pick, row, sharing, squares, stepped_field,
-    typed_field,
+    table_row, typed_field,
 };
 use crate::rows::{
     edge_across, edge_down, folding, folding_with, heading, icon_button, icon_toggle, label,
@@ -155,6 +155,9 @@ enum Command {
     /// Start a new document, in a window of its own unless this one is
     /// empty.
     New,
+    /// Start the example document, untitled, as `New` starts an empty one
+    /// (the owner's wish, 3 December 2026).
+    NewExample,
     Open,
     /// Save the document somewhere else, under another name.
     SaveAs,

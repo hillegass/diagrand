@@ -912,7 +912,7 @@ impl Win {
                 }
             }
             // The program's affair: it may need another window.
-            Command::New => {}
+            Command::New | Command::NewExample => {}
             Command::Undo | Command::Redo => {
                 let stepped = self.open.as_mut().is_some_and(|open| {
                     if command == Command::Undo {

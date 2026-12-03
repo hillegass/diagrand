@@ -178,6 +178,9 @@ fn tops(choices: &[Choice]) -> (Vec<f64>, f64) {
 
 /// The button of a pop-up list.
 pub struct PopupButton {
+    /// What it chooses, in a word: told to whoever cannot see it, and how
+    /// a test finds it.
+    label: Option<String>,
     choices: Vec<Choice>,
     /// The choice in force; none where what the button is about has more
     /// than one.
@@ -204,6 +207,7 @@ pub struct PopupButton {
 impl PopupButton {
     pub fn new(choices: Vec<Choice>, chosen: Option<usize>) -> Self {
         Self {
+            label: None,
             chosen: chosen.filter(|index| *index < choices.len()),
             choices,
             none: "Mixed".to_owned(),
@@ -218,6 +222,21 @@ impl PopupButton {
             typed: String::new(),
             list: None,
         }
+    }
+
+    pub fn with_label(mut self, label: Option<String>) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// What it chooses, if it was said.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    pub fn set_label(this: &mut WidgetMut<'_, Self>, label: Option<String>) {
+        this.widget.label = label;
+        this.ctx.request_accessibility_update();
     }
 
     /// The same, in other colors.
@@ -546,6 +565,9 @@ impl Widget for PopupButton {
             None => self.none.clone(),
         };
         node.set_value(shown);
+        if let Some(label) = &self.label {
+            node.set_label(label.clone());
+        }
         if self.open {
             node.set_expanded(true);
         } else {

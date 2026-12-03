@@ -1137,13 +1137,8 @@ fn the_inspector_reads_mixed_and_sets_the_words_typed_or_all_of_them() {
         Some(Reading::One("12".into()))
     );
     painted(&mut bench, "inspector-mixed");
-    for title in ["Fill", "Stroke", "Shadow", "Shape"] {
-        bench.run(Command::Fold(title));
-    }
+    open_only(&mut bench, &["Font", "Text Position"]);
     painted(&mut bench, "inspector-mixed-words");
-    for title in ["Fill", "Stroke", "Shadow", "Shape"] {
-        bench.run(Command::Fold(title));
-    }
     // Left chosen for the shape: every line is left, and it reads so.
     bench.run(Command::Set("text.align", Setting::To("left")));
     assert_eq!(
@@ -1262,43 +1257,32 @@ fn words_are_styled_before_the_shape_they_go_in_is_drawn() {
 
 #[test]
 fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
-    use diagrand_ui_kit::PopupButton;
-    // What each pop-up list in the window shows as chosen, top to bottom;
-    // and, with `open`, a picture of the one at that place opened.
-    fn shown(bench: &mut Bench, open: Option<(&'static str, usize)>) -> Vec<Option<usize>> {
+    // What the pop-up list for `name` shows as chosen; and, with `open`,
+    // a picture of it opened, under the name given.
+    fn shown(bench: &mut Bench, name: &'static str, open: Option<&'static str>) -> Option<usize> {
         let front = bench.app.front;
-        let found = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let found = Arc::new(std::sync::Mutex::new(None));
         let into = found.clone();
         let mut steps: Vec<Step> = vec![Box::new(move |harness| {
-            harness.inspect_widgets(|widget| {
-                if let Some(button) = widget.downcast::<PopupButton>() {
-                    let place = widget.ctx().bounding_box();
-                    into.lock()
-                        .unwrap()
-                        .push((place.y0, button.inner().chosen(), place.center()));
-                }
-            });
+            *into.lock().unwrap() = Some(pop_up(harness, name));
         })];
-        if let Some((name, which)) = open {
+        if let Some(picture) = open {
             let found = found.clone();
             steps.push(Box::new(move |harness| {
-                let mut all = found.lock().unwrap().clone();
-                all.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let at = all[which].2;
+                let (_, at) = found.lock().unwrap().expect("found above");
                 harness.mouse_move(at);
                 harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
                 harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
                 if let Ok(directory) = std::env::var("DIAGRAND_APP_DUMP") {
                     let _ = harness
                         .render()
-                        .save(std::path::Path::new(&directory).join(name));
+                        .save(std::path::Path::new(&directory).join(picture));
                 }
             }));
         }
         driven(bench, front, steps);
-        let mut all = found.lock().unwrap().clone();
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
-        all.into_iter().map(|(_, chosen, _)| chosen).collect()
+        let (chosen, _) = found.lock().unwrap().expect("found above");
+        chosen
     }
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "pop-up-lists");
@@ -1306,15 +1290,14 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![6])));
-    // (Shadow begins folded; the kind of stroke shows beside its title
-    // with the part folded, and comes first.)
-    bench.run(Command::Fold("Stroke"));
+    open_only(&mut bench, &["Line"]);
     let (_, names) = crate::choices::arrowheads(false);
     let filled = names.iter().position(|name| *name == "FilledArrow");
-    // The kind of stroke, the kind of line, then its head and its tail.
-    let chosen = shown(&mut bench, Some(("arrowheads-open.png", 2)));
-    assert_eq!(chosen.len(), 4, "{chosen:?}");
-    assert_eq!(chosen[2..], [filled, Some(0)]);
+    assert_eq!(
+        shown(&mut bench, "head", Some("arrowheads-open.png")),
+        filled
+    );
+    assert_eq!(shown(&mut bench, "tail", None), Some(0));
 
     // #1 is a circle, and the outlines are offered with a picture of each.
     let mut bench = Bench::new();
@@ -1322,14 +1305,13 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1])));
-    for title in ["Fill", "Stroke", "Font", "Text Position"] {
-        bench.run(Command::Fold(title));
-    }
+    open_only(&mut bench, &["Shape"]);
     let (_, names) = crate::choices::outlines();
     let circle = names.iter().position(|name| *name == "Circle");
-    // After the kinds of fill and stroke, beside their folded titles.
-    let chosen = shown(&mut bench, Some(("outlines-open.png", 2)));
-    assert_eq!(chosen[2..], [circle]);
+    assert_eq!(
+        shown(&mut bench, "shape", Some("outlines-open.png")),
+        circle
+    );
 
     // The styled words: in two fonts, so Mixed, which no row is.
     let mut bench = Bench::new();
@@ -1337,16 +1319,12 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1])));
-    for title in ["Fill", "Stroke", "Shape", "Text Position"] {
-        bench.run(Command::Fold(title));
-    }
-    assert_eq!(shown(&mut bench, Some(("fonts-open.png", 2)))[2..], [None]);
+    open_only(&mut bench, &["Font"]);
+    assert_eq!(shown(&mut bench, "font", Some("fonts-open.png")), None);
     // All of it in one font, it is that one.
     bench.run(Command::Set("font", Setting::To("HelveticaNeue")));
     let (_, names, _) = crate::choices::fonts(Some("HelveticaNeue"), &[]);
-    let chosen = shown(&mut bench, None);
-    assert_eq!(chosen.len(), 3);
-    let at = chosen[2].expect("a font in force");
+    let at = shown(&mut bench, "font", None).expect("a font in force");
     assert!(names[at] == "HelveticaNeue", "{:?}", names);
 }
 
@@ -2603,18 +2581,10 @@ fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
     assert_eq!(where_is(&bench, 1).x, 100.0);
     // Where a thing is comes last in the inspector, as in OmniGraffle:
     // with the parts before it folded away it is in view.
-    // (Shadow begins folded.)
-    for title in ["Fill", "Stroke", "Shape", "Font", "Text Position"] {
-        bench.run(Command::Fold(title));
-    }
+    open_only(&mut bench, &["Geometry"]);
     painted(&mut bench, "inspector-geometry");
-    // The field for X is near the top of the inspector, on the right of
-    // a window 900 pixels wide. Pressed, it has the keys, and the
-    // window knows it; a digit typed and Return pressed, the circle
-    // has another place.
-    // (The inspector's rows begin 8 pixels in from its edge, and the
-    // field for X just after its letter.)
-    let in_x = kurbo::Point::new(900.0 - INSPECTOR_WIDTH + 38.0, 437.0);
+    // The field for X, pressed, has the keys, and the window knows it; a
+    // digit typed and Return pressed, the circle has another place.
     let return_key = TextEvent::Keyboard(KeyboardEvent {
         state: KeyState::Down,
         key: Key::Named(NamedKey::Enter),
@@ -2624,11 +2594,7 @@ fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
         &mut bench,
         front,
         vec![
-            Box::new(move |harness| {
-                harness.mouse_move(in_x);
-                harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
-                harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
-            }),
+            press_field("x"),
             Box::new(|harness| harness.keyboard_type_chars("5")),
             Box::new(move |harness| {
                 harness.process_text_event(return_key);
@@ -3539,31 +3505,26 @@ fn an_icon_says_what_it_is_for_when_the_pointer_rests_on_it() {
             boxes.lock().unwrap().push(found);
         })
     };
-    // The tool for shapes is the second of the four in the toolbar, after
-    // the well that shows the one in hand; the glass with a plus is in the
-    // bar along the bottom, at the right.
-    let (shape, line, zoom_in) = (
-        kurbo::Point::new(149.0, 47.0),
-        kurbo::Point::new(179.0, 47.0),
-        kurbo::Point::new(742.0, 581.0),
-    );
+    // The tools for shapes and lines are in the toolbar; the glass with a
+    // plus is in the bar along the bottom, at the right. Each is found by
+    // its words.
     driven(
         &mut bench,
         front,
         vec![
-            Box::new(move |harness| harness.mouse_move(shape)),
+            point_at("Shape"),
             look("tooltip-not-yet"),
             Box::new(|harness| harness.advance_time(TOOLTIP_DELAY * 2)),
             look("tooltip-shape"),
             // Along to the next: its words are up at once.
-            Box::new(move |harness| harness.mouse_move(line)),
+            point_at("Line"),
             look("tooltip-line"),
             // Away, and they are gone.
             Box::new(|harness| harness.mouse_move(kurbo::Point::new(450.0, 300.0))),
             look("tooltip-gone"),
             // At the foot of the window they go over the control.
             Box::new(|harness| harness.advance_time(std::time::Duration::from_secs(3))),
-            Box::new(move |harness| harness.mouse_move(zoom_in)),
+            point_at("Zoom In"),
             Box::new(|harness| harness.advance_time(TOOLTIP_DELAY * 2)),
             look("tooltip-above"),
         ],
@@ -4187,4 +4148,104 @@ fn while_a_sheet_is_up_the_menus_are_greyed_and_escape_puts_it_away() {
     assert!(!bench.front().asking());
     assert_eq!(bench.app.windows.len(), 1);
     let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
+/// Folds every part of the inspector but those named, so that a test is
+/// about what it names wherever the parts begin folded or open.
+fn open_only(bench: &mut Bench, titles: &[&'static str]) {
+    bench.front_mut().folded = crate::inspector::PARTS
+        .iter()
+        .copied()
+        .filter(|title| !titles.contains(title))
+        .collect();
+}
+
+/// What the pop-up list named `name` shows as chosen, and where its
+/// middle is: found by its name, not by its place among the others.
+fn pop_up(harness: &mut Shown, name: &str) -> (Option<usize>, kurbo::Point) {
+    let mut found = None;
+    harness.inspect_widgets(|widget| {
+        if let Some(button) = widget.downcast::<diagrand_ui_kit::PopupButton>()
+            && button.inner().label() == Some(name)
+        {
+            found = Some((
+                button.inner().chosen(),
+                widget.ctx().bounding_box().center(),
+            ));
+        }
+    });
+    found.unwrap_or_else(|| panic!("no pop-up list for {name}"))
+}
+
+/// A step that presses the field for `name` and lets it go: found by its
+/// name, not by where it is.
+fn press_field(name: &'static str) -> Step {
+    Box::new(move |harness| {
+        let mut found = None;
+        harness.inspect_widgets(|widget| {
+            if let Some(watch) = widget.downcast::<diagrand_ui_kit::FocusWatch>()
+                && watch.inner().label() == Some(name)
+            {
+                found = Some(widget.ctx().bounding_box().center());
+            }
+        });
+        let at = found.unwrap_or_else(|| panic!("no field for {name}"));
+        harness.mouse_move(at);
+        harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+        harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+    })
+}
+
+/// A step that moves the pointer onto the control whose words, shown
+/// when the pointer rests on it, begin `words`: found by what it says,
+/// not by where it is.
+fn point_at(words: &'static str) -> Step {
+    Box::new(move |harness| {
+        let mut found = None;
+        harness.inspect_widgets(|widget| {
+            if let Some(tipped) = widget.downcast::<diagrand_ui_kit::Tooltipped>()
+                && tipped.inner().text().starts_with(words)
+            {
+                found = Some(widget.ctx().bounding_box().center());
+            }
+        });
+        let at = found.unwrap_or_else(|| panic!("no control says {words:?}"));
+        harness.mouse_move(at);
+    })
+}
+
+#[test]
+fn an_empty_window_offers_the_example_document() {
+    let mut bench = Bench::new();
+    let front = bench.app.front;
+    assert!(bench.front().open.is_none());
+    painted(&mut bench, "window-empty-offers");
+    // Its button pressed, by its words, as a person would.
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(|harness| {
+            let mut found = None;
+            harness.inspect_widgets(|widget| {
+                let label = widget.downcast::<xilem::masonry::widgets::Label>();
+                if label
+                    .is_some_and(|label| label.inner().text().as_ref() == "New Example Document")
+                {
+                    found = Some(widget.ctx().bounding_box().center());
+                }
+            });
+            let at = found.expect("the window offers the example");
+            harness.mouse_move(at);
+            harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+            harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+        })],
+    );
+    bench.work();
+    // The example, in this window, untitled, and no change yet.
+    let open = bench.front().open.as_ref().expect("a document is open");
+    assert_eq!(open.loaded.path, None);
+    assert_eq!(open.loaded.document.canvases.len(), 4);
+    assert_eq!(open.loaded.document.canvases[0].name, "Shapes and styles");
+    assert!(!open.edited());
+    assert_eq!(bench.app.windows.len(), 1);
 }

@@ -22,6 +22,7 @@ where
 {
     Watched {
         child,
+        label: None,
         on_focus,
         phantom: PhantomData,
     }
@@ -30,8 +31,18 @@ where
 #[must_use = "View values do nothing unless provided to Xilem."]
 pub struct Watched<State, Action, V, F> {
     child: V,
+    label: Option<String>,
     on_focus: F,
     phantom: PhantomData<fn() -> (State, Action)>,
+}
+
+impl<State, Action, V, F> Watched<State, Action, V, F> {
+    /// What it holds is about, in a word: told to whoever cannot see it,
+    /// and how a test finds it.
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
 }
 
 impl<State, Action, V, F> ViewMarker for Watched<State, Action, V, F> {}
@@ -48,7 +59,9 @@ where
 
     fn build(&self, ctx: &mut ViewCtx, state: &mut State) -> (Self::Element, Self::ViewState) {
         let (child, child_state) = ctx.with_id(CONTENT, |ctx| self.child.build(ctx, state));
-        let pod = ctx.with_action_widget(|ctx| ctx.create_pod(FocusWatch::new(child.new_widget)));
+        let pod = ctx.with_action_widget(|ctx| {
+            ctx.create_pod(FocusWatch::new(child.new_widget).with_label(self.label.clone()))
+        });
         (pod, child_state)
     }
 
@@ -60,6 +73,9 @@ where
         mut element: Mut<'_, Self::Element>,
         state: &mut State,
     ) {
+        if prev.label != self.label {
+            FocusWatch::set_label(&mut element, self.label.clone());
+        }
         ctx.with_id(CONTENT, |ctx| {
             self.child.rebuild(
                 &prev.child,

@@ -3,6 +3,23 @@
 
 use super::*;
 
+/// The titles of the inspector's parts, every one that folds: those of
+/// the Object tab in their order, then those of the Canvas tab.
+pub(crate) const PARTS: [&str; 12] = [
+    "Fill",
+    "Stroke",
+    "Shadow",
+    "Shape",
+    "Line",
+    "Label",
+    "Font",
+    "Text Position",
+    "Geometry",
+    "Canvas Size",
+    "Grid",
+    "Diagram Layout",
+];
+
 /// The panel that says how what is selected is drawn, and changes it: its
 /// fill, its stroke, its line, its words. Each thing in it runs
 /// [`Command::Set`], which is the engine's `set` by another road.
@@ -24,6 +41,11 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     let has = |name: &str| win.reading(name, canvas).is_some();
     let one_of = |name: &'static str, options: &[(&str, &'static str)]| {
         choice(id, name, read(name).as_deref(), options)
+    };
+    // The kind of something, chosen from a pop-up beside its part's title,
+    // there with the part folded too (the owner's wish, 3 December 2026).
+    let kind = |name: &'static str, options: &[(&str, &'static str)], width: f64| {
+        sized_box(one_of(name, options)).fixed_width(Length::const_px(width))
     };
     // A field for a number of what is selected, as wide as its room,
     // with a stepper beside it (the owner's design, 3 December 2026).
@@ -62,17 +84,10 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     // name a letter set at the right of its column, each field filling
     // its own (the owner's design, 3 December 2026).
     let pair = |first: (&'static str, &'static str), second: (&'static str, &'static str)| {
-        let letter = |text: &'static str| {
-            sized_box(label(text).text_alignment(xilem::TextAlign::End))
-                .fixed_width(Length::const_px(LETTER))
-        };
-        flex_row((
-            letter(first.0),
-            stepped(first.1, 1.0).flex(1.0),
-            letter(second.0),
-            stepped(second.1, 1.0).flex(1.0),
-        ))
-        .gap(Length::const_px(4.0))
+        table_row(
+            (first.0, stepped(first.1, 1.0)),
+            (second.0, stepped(second.1, 1.0)),
+        )
     };
     let what = match selected.as_slice() {
         [one] if template => match &one.kind {
@@ -99,9 +114,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     // only if what is selected has what it is about.
     let fill = has("fill").then(|| {
         let shades = matches!(read("fill").as_deref(), Some("linear" | "radial"));
-        // The kind of fill beside the part's title (the owner's wish,
-        // 3 December 2026), there with the part folded too.
-        let kind = sized_box(one_of(
+        let kind = kind(
             "fill",
             &[
                 ("None", "none"),
@@ -109,8 +122,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                 ("Linear", "linear"),
                 ("Radial", "radial"),
             ],
-        ))
-        .fixed_width(Length::const_px(SHORT_CHOICE));
+            SHORT_CHOICE,
+        );
         folding_with(
             win,
             "Fill",
@@ -130,8 +143,11 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     let stroke = has("stroke").then(|| {
         // A pop-up and not a checkbox: there will be more kinds of stroke
         // than a line and none (the owner, 3 December 2026).
-        let kind = sized_box(one_of("stroke", &[("None", "none"), ("Line", "single")]))
-            .fixed_width(Length::const_px(SHORT_CHOICE));
+        let kind = kind(
+            "stroke",
+            &[("None", "none"), ("Line", "single")],
+            SHORT_CHOICE,
+        );
         folding_with(
             win,
             "Stroke",
@@ -197,6 +213,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                             app.run(id, Command::Set("shape", Setting::To(name)));
                         }
                     })
+                    .label("shape")
                 })
                 .fixed_width(Length::const_px(OUTLINE_CHOICE))),
                 number("Corner", "stroke.corner", 2.0),
@@ -214,19 +231,18 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         popup_list(choices.clone(), chosen, move |app: &mut App, index| {
             app.run(id, Command::Set(name, Setting::To(names[index])));
         })
+        .label(name)
     };
     let line = has("line.type").then(|| {
-        // The kind of line beside the part's title, as the kinds of fill
-        // and stroke are (the owner's wish, 3 December 2026).
-        let kind = sized_box(one_of(
+        let kind = kind(
             "line.type",
             &[
                 ("Straight", "straight"),
                 ("Curved", "curved"),
                 ("Square", "orthogonal"),
             ],
-        ))
-        .fixed_width(Length::const_px(LINE_CHOICE));
+            LINE_CHOICE,
+        );
         folding_with(
             win,
             "Line",
@@ -255,6 +271,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
                             app.run(id, Command::Set("font", Setting::To(name)));
                         }
                     })
+                    .label("font")
                 })
                 .fixed_width(Length::const_px(FONT_CHOICE))),
                 number("Size", "font.size", 1.0),
@@ -356,17 +373,10 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         };
         // Its size as a row of a table, as Geometry's is.
         let size = canvas.size.filter(|_| canvas.sizing == fixed).map(|size| {
-            let letter = |text: &'static str| {
-                sized_box(label(text).text_alignment(xilem::TextAlign::End))
-                    .fixed_width(Length::const_px(LETTER))
-            };
-            flex_row((
-                letter("W"),
-                stepped("canvas.width", whole(size.width), 10.0).flex(1.0),
-                letter("H"),
-                stepped("canvas.height", whole(size.height), 10.0).flex(1.0),
-            ))
-            .gap(Length::const_px(4.0))
+            table_row(
+                ("W", stepped("canvas.width", whole(size.width), 10.0)),
+                ("H", stepped("canvas.height", whole(size.height), 10.0)),
+            )
         });
         let canvas_size = folding(
             win,
@@ -578,28 +588,9 @@ pub(crate) fn color_row(
     row((
         swatch,
         slider,
-        sized_box(label(percent)).fixed_width(Length::const_px(40.0)),
+        sized_box(label(percent)).fixed_width(Length::const_px(PERCENT)),
     ))
 }
-
-/// How big a color's swatch is, and how wide its slider.
-const WELL: (f64, f64) = (44.0, 22.0);
-const OPACITY_WIDTH: f64 = 80.0;
-
-/// How wide the pop-up list of outlines is: a fifth narrower than the
-/// room it had beside a name.
-const OUTLINE_CHOICE: f64 = 160.0;
-
-/// How wide the pop-up list of font families is: three tenths narrower
-/// than the part it once took the whole width of.
-const FONT_CHOICE: f64 = 170.0;
-
-/// How wide the pop-up list of kinds of line is, beside its part's title:
-/// fifteen hundredths narrower than the others there.
-const LINE_CHOICE: f64 = 85.0;
-
-/// How wide a pop-up list of short words is.
-const SHORT_CHOICE: f64 = 100.0;
 
 /// A pop-up list of one short word, beside its name: a third of the room
 /// there is, at the left.
@@ -610,11 +601,37 @@ where
     row(sized_box(choice).fixed_width(Length::const_px(NARROW_CHOICE)))
 }
 
-/// How wide a pop-up list of one short word is.
-const NARROW_CHOICE: f64 = 79.0;
+// The widths of what is in the inspector, all worked out from the room
+// its rows have, so that the panel is made wider or narrower by
+// `INSPECTOR_WIDTH` alone. Each is said by what it is a share of.
 
-/// How wide a number's field and stepper are together, beside its name.
-const NUMBER: f64 = 100.0;
+/// The room a row of the inspector has.
+const ROOM: f64 = rows::room(INSPECTOR_WIDTH);
 
-/// How wide the column of a letter that names a number is, in a table.
-const LETTER: f64 = 12.0;
+/// The room beside a name.
+const BESIDE_NAME: f64 = ROOM - rows::NAMED - rows::GAP;
+
+/// How big a color's swatch is; how wide the share beside it; and the
+/// slider for its opacity, what is left of the row between them.
+const WELL: (f64, f64) = (44.0, 22.0);
+const PERCENT: f64 = 40.0;
+const OPACITY_WIDTH: f64 = ROOM - WELL.0 - PERCENT - 2.0 * rows::GAP;
+
+/// The pop-up list of font families: all the room there is, since the
+/// names of fonts run long.
+const FONT_CHOICE: f64 = ROOM;
+
+/// The pop-up list of outlines.
+const OUTLINE_CHOICE: f64 = ROOM * 0.93;
+
+/// A pop-up list beside a part's title, of the kinds of fill and stroke;
+/// and that of the kinds of line, fifteen hundredths narrower (the
+/// owner's wish, 3 December 2026).
+const SHORT_CHOICE: f64 = ROOM * 0.58;
+const LINE_CHOICE: f64 = SHORT_CHOICE * 0.85;
+
+/// A pop-up list of one short word beside its name, as in Text Position.
+const NARROW_CHOICE: f64 = BESIDE_NAME * 0.7;
+
+/// A number's field and stepper together, beside its name.
+const NUMBER: f64 = BESIDE_NAME * 0.9;

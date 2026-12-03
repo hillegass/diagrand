@@ -107,14 +107,19 @@ impl App {
                 self.leave();
                 self.settle();
             }
-            Command::New => {
+            Command::New | Command::NewExample => {
+                let made = if command == Command::New {
+                    work::fresh()
+                } else {
+                    work::example()
+                };
                 // An empty window takes the new document; one with a
                 // document keeps it, and the new one gets its own.
                 if let Some(win) = self.win(id) {
                     if win.open.is_none() {
-                        win.show(work::fresh());
+                        win.show(made);
                     } else {
-                        win.arrivals.push(work::fresh());
+                        win.arrivals.push(made);
                     }
                 }
                 self.settle();

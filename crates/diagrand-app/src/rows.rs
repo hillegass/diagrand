@@ -15,7 +15,7 @@ use diagrand_ui_kit::Choice;
 
 /// The room between the things in a row, and between rows that belong
 /// together, in pixels.
-const GAP: f64 = 4.0;
+pub(crate) const GAP: f64 = 4.0;
 
 /// The room between one group of rows and the next.
 const BETWEEN: f64 = 12.0;
@@ -24,7 +24,7 @@ const BETWEEN: f64 = 12.0;
 const EDGE: f64 = 8.0;
 
 /// How wide the name at the start of a row is.
-const NAMED: f64 = 56.0;
+pub(crate) const NAMED: f64 = 56.0;
 
 /// How many squares of color go across a row.
 pub(crate) const SQUARES_ACROSS: usize = 11;
@@ -168,6 +168,11 @@ where
     Seq: FlexSequence<App, ()>,
     V: WidgetView<App>,
 {
+    // Every part is in the list of them, which tests fold by.
+    debug_assert!(
+        crate::inspector::PARTS.contains(&title),
+        "{title} is not in inspector::PARTS"
+    );
     let id = win.id;
     let folded = win.folded.contains(title);
     let mark: &std::sync::Arc<Glyph> = if folded {
@@ -211,6 +216,12 @@ pub(crate) fn edge_down() -> impl WidgetView<App> + use<> {
 
 /// A panel so many pixels wide: rows one under another, each as wide as
 /// the panel, scrolling up and down when there are too many to show.
+/// The room a row of a [`panel`] of a width has: the width less the
+/// column's margins and its padding, one of each at each side.
+pub(crate) const fn room(width: f64) -> f64 {
+    width - 4.0 * EDGE
+}
+
 pub(crate) fn panel<Seq>(rows: Seq, width: f64) -> impl WidgetView<App> + use<Seq>
 where
     Seq: FlexSequence<App, ()>,
@@ -297,7 +308,7 @@ pub(crate) fn choice(
         .iter()
         .map(|(title, value)| ((*title).to_owned(), Command::Set(name, Setting::To(value))))
         .collect();
-    pick(id, choices, chosen)
+    pick(id, choices, chosen).label(name)
 }
 
 /// One of several things, chosen from a pop-up list: each with the words
@@ -307,7 +318,7 @@ pub(crate) fn pick(
     id: WindowId,
     options: Vec<(String, Command)>,
     chosen: Option<usize>,
-) -> impl WidgetView<App> + use<> {
+) -> diagrand_ui_kit::PopupView<App, impl Fn(&mut App, usize) + Send + Sync + 'static> {
     let choices = options
         .iter()
         .map(|(title, _)| Choice::item(title.clone()))
@@ -451,4 +462,34 @@ fn field_of(
             .on_enter(entered),
         focus,
     )
+    // Known by its name, to a screen reader and to a test.
+    .label(name)
 }
+
+/// A row of a table of four columns: a letter set at the right of its
+/// column, then what it names filling its own, twice over. Geometry's X
+/// and Y, and W and H, are two such rows (the owner's design,
+/// 3 December 2026).
+pub(crate) fn table_row<A, B>(
+    first: (&'static str, A),
+    second: (&'static str, B),
+) -> impl WidgetView<App> + use<A, B>
+where
+    A: WidgetView<App>,
+    B: WidgetView<App>,
+{
+    let letter = |text: &'static str| {
+        sized_box(label(text).text_alignment(xilem::TextAlign::End))
+            .fixed_width(Length::const_px(LETTER))
+    };
+    flex_row((
+        letter(first.0),
+        first.1.flex(1.0),
+        letter(second.0),
+        second.1.flex(1.0),
+    ))
+    .gap(Length::const_px(GAP))
+}
+
+/// How wide the column of a letter that names a number is, in a table.
+const LETTER: f64 = 12.0;

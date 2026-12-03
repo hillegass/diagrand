@@ -526,6 +526,24 @@ pub fn fresh() -> Loaded {
     }
 }
 
+/// The example document, untitled, as the engine makes it: a document of
+/// four canvases that shows off what Diagrand can do. Like a new empty
+/// one it has no file, and nothing in it is a change until something is
+/// changed.
+pub fn example() -> Loaded {
+    let file = diagrand_engine::example::showcase();
+    let document = match Document::from_plist(&file.data) {
+        Ok(read) => read.document,
+        Err(_) => return fresh(),
+    };
+    Loaded {
+        name: UNTITLED.to_owned(),
+        path: None,
+        document: Arc::new(document),
+        file: Arc::new(file),
+    }
+}
+
 /// The name new documents give as their creator.
 const CREATOR: &str = "Diagrand";
 

@@ -9,6 +9,8 @@
 //! - [`check`] looks a canvas over for what a person would see as mistakes.
 //! - `create` makes shapes and connections, and takes graphics away.
 //! - [`diff`] says what differs between two documents.
+//! - [`example`] makes the example document, which shows off what Diagrand
+//!   can do.
 //! - [`hit`] finds what is at a point of a canvas.
 //! - [`layout`] works out where shapes go from the lines between them.
 //! - [`palette`] is a named set of colors to draw with, and the file one is kept in.
@@ -25,6 +27,7 @@ pub mod check;
 mod create;
 pub mod diff;
 pub mod dot;
+pub mod example;
 pub mod graph;
 pub mod hit;
 mod layers;

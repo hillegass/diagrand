@@ -18,7 +18,8 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         };
         return Either::A(flex_col((
             label(news),
-            button("New", Command::New),
+            button("New Empty Document", Command::New),
+            button("New Example Document", Command::NewExample),
             button("Open…", Command::Open),
         )));
     };
