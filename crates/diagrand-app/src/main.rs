@@ -96,7 +96,7 @@ const DOCUMENT_KINDS: [&str; 3] = ["graffle", "gstencil", "gtemplate"];
 const SIDEBAR_WIDTH: f64 = 220.0;
 
 /// How wide the inspector is, and each of its squares of color.
-const INSPECTOR_WIDTH: f64 = 240.0;
+const INSPECTOR_WIDTH: f64 = 204.0;
 const SWATCH: f64 = 20.0;
 
 /// The fewest and the most pixels to the inch a picture is exported at:

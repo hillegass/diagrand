@@ -143,9 +143,13 @@ impl Listing<'_> {
         }
         writeln!(self.out)?;
 
-        // Back to front: the last layer of the sidebar first.
+        // Back to front: the last layer of the sidebar first. The one new
+        // objects go on is said to be active.
+        let active = canvas
+            .active_layer
+            .min(canvas.layers.len().saturating_sub(1));
         for (position, layer) in canvas.layers.iter().enumerate().rev() {
-            self.layer(position, layer)?;
+            self.layer(position, layer, position == active)?;
         }
 
         if self.omitted > 0 {
@@ -158,7 +162,7 @@ impl Listing<'_> {
         self.graph(canvas)
     }
 
-    fn layer(&mut self, position: usize, layer: &Layer) -> std::fmt::Result {
+    fn layer(&mut self, position: usize, layer: &Layer, active: bool) -> std::fmt::Result {
         let mut states = vec![
             if layer.visible { "visible" } else { "hidden" },
             if layer.locked { "locked" } else { "unlocked" },
@@ -170,6 +174,9 @@ impl Listing<'_> {
         ];
         if layer.artboard {
             states.push("artboards");
+        }
+        if active {
+            states.push("active");
         }
         writeln!(
             self.out,

@@ -127,6 +127,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         )
     });
     let stroke = has("stroke").then(|| {
+        // A pop-up and not a checkbox: there will be more kinds of stroke
+        // than a line and none (the owner, 3 December 2026).
         let kind = sized_box(one_of("stroke", &[("None", "none"), ("Line", "single")]))
             .fixed_width(Length::const_px(SHORT_CHOICE));
         folding_with(
@@ -213,18 +215,22 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         })
     };
     let line = has("line.type").then(|| {
-        folding(
+        // The kind of line beside the part's title, as the kinds of fill
+        // and stroke are (the owner's wish, 3 December 2026).
+        let kind = sized_box(one_of(
+            "line.type",
+            &[
+                ("Straight", "straight"),
+                ("Curved", "curved"),
+                ("Square", "orthogonal"),
+            ],
+        ))
+        .fixed_width(Length::const_px(LINE_CHOICE));
+        folding_with(
             win,
             "Line",
+            Some(kind),
             (
-                short(one_of(
-                    "line.type",
-                    &[
-                        ("Straight", "straight"),
-                        ("Curved", "curved"),
-                        ("Square", "orthogonal"),
-                    ],
-                )),
                 named("Head", arrow("head", false)),
                 named("Tail", arrow("tail", true)),
             ),
@@ -341,9 +347,9 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         let size = canvas.size.filter(|_| canvas.sizing == fixed).map(|size| {
             row((
                 label("W"),
-                typed_field(win, "canvas.width", whole(size.width), 72.0),
+                typed_field(win, "canvas.width", whole(size.width), 60.0),
                 label("H"),
-                typed_field(win, "canvas.height", whole(size.height), 72.0),
+                typed_field(win, "canvas.height", whole(size.height), 60.0),
             ))
         });
         let canvas_size = folding(
@@ -571,17 +577,7 @@ pub(crate) fn color_row(
 
 /// How big a color's swatch is, and how wide its slider.
 const WELL: (f64, f64) = (44.0, 22.0);
-const OPACITY_WIDTH: f64 = 100.0;
-
-/// A pop-up list of a few short words, with nothing to say what it is
-/// about, which is plain from the part it is in (the owner's wish,
-/// 3 December 2026): no wider than its words need, at the left.
-fn short<V>(choice: V) -> impl WidgetView<App> + use<V>
-where
-    V: WidgetView<App>,
-{
-    row(sized_box(choice).fixed_width(Length::const_px(SHORT_CHOICE)))
-}
+const OPACITY_WIDTH: f64 = 80.0;
 
 /// How wide the pop-up list of outlines is: a fifth narrower than the
 /// room it had beside a name.
@@ -589,10 +585,14 @@ const OUTLINE_CHOICE: f64 = 160.0;
 
 /// How wide the pop-up list of font families is: three tenths narrower
 /// than the part it once took the whole width of.
-const FONT_CHOICE: f64 = 180.0;
+const FONT_CHOICE: f64 = 170.0;
+
+/// How wide the pop-up list of kinds of line is, beside its part's title:
+/// fifteen hundredths narrower than the others there.
+const LINE_CHOICE: f64 = 85.0;
 
 /// How wide a pop-up list of short words is.
-const SHORT_CHOICE: f64 = 120.0;
+const SHORT_CHOICE: f64 = 100.0;
 
 /// A pop-up list of one short word, beside its name: a third of the room
 /// there is, at the left.
@@ -604,7 +604,7 @@ where
 }
 
 /// How wide a pop-up list of one short word is.
-const NARROW_CHOICE: f64 = 66.0;
+const NARROW_CHOICE: f64 = 79.0;
 
 /// How wide a number's field and stepper are together, beside its name.
 const NUMBER: f64 = 100.0;

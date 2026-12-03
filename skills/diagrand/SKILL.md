@@ -143,7 +143,7 @@ diagrand canvas flow.graffle grid Details 10 snap show
 diagrand add flow.graffle shape --text "More about saving" --at 40,40 --canvas Details
 ```
 
-- A layer is named by its **number from the front (1 is the front one)**, as `describe` numbers it, or by its name. A new layer goes in front and becomes the active one: **new objects go on the active layer**, so `activate` another when you are done with it.
+- A layer is named by its **number from the front (1 is the front one)**, as `describe` numbers it, or by its name. A new layer goes in front and becomes the active one: **new objects go on the active layer**, which `describe` marks `active`, so `activate` another when you are done with it.
 - A hidden layer is not drawn or exported, but its objects are still there and still listed. A layer marked `no-print` is drawn unless `render` is given `--printing-only`, which leaves it out as an export from the window does. A locked layer's objects cannot be changed until it is unlocked.
 - A new canvas has the size and grid of the one being worked on (`--like CANVAS` for another's). `canvas FILE size CANVAS W H` gives it a page of that size, `fit` makes it as large as what is on it, `infinite` gives it no edges; `canvas FILE grid CANVAS` takes any of a spacing, `snap` or `no-snap`, `show` or `hide`. Every command works on the first canvas unless given `--canvas`; a script works on one canvas throughout.
 - Deleting a layer or a canvas deletes what is on it. The report lists what went.

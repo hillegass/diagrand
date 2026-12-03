@@ -2,7 +2,7 @@ untrusted-text.graffle — OmniGraffle document v17, flat, binary plist — 1 ca
 units: pt · origin top-left · y grows downward · listed back to front (a later line is drawn on top)
 
 canvas 1 "Canvas \u{1b}[5m1"  400×400 fixed
-  layer 1 "Layer\u{0}1"  visible · unlocked · prints
+  layer 1 "Layer\u{0}1"  visible · unlocked · prints · active
     #9  unknown "FutureGraphic"
     #7  image 12  (0,220) 64×64  fill #FFFFFF  stroke #000000 1
     #6  label on #4  (0,180) 40×14  "label"

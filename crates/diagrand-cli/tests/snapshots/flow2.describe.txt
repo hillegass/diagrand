@@ -14,12 +14,12 @@ canvas 1 "Flow"  800×600 fixed  grid 10 snap
     #5  line straight  #1 → #2  stroke #000000 1  arrow none→FilledArrow
     #10  label on #7  (231,221) 18×14  "no"
     #9  label on #6  (129,287.5) 22×14  "yes"
-  layer 1 "Notes"  visible · unlocked · prints
+  layer 1 "Notes"  visible · unlocked · prints · active
     #11 @note  shape Rectangle  (560,40) 180×40  fill none  stroke none  "Reviewed\nin November"
   graph: 5 nodes · 3 edges · 1 component · acyclic · roots #1 · leaves #3 #4
 
 canvas 2 "Legend"  400×300 flexible
-  layer 1 "Layer 1"  visible · locked · prints
+  layer 1 "Layer 1"  visible · locked · prints · active
     #5 @key  table  (40,40) 200×60  2 members
       #3  shape Rectangle  (40,40) 200×30  fill #EEEEEE  stroke #000000 1  "Legend"
       #4  shape Rectangle  (40,70) 200×30  fill #FFFFFF  stroke #000000 1  "Rectangle: a step"

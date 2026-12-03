@@ -2,7 +2,7 @@ flow.graffle — OmniGraffle document v16, flat, XML plist — 2 canvases, 3 lay
 units: pt · origin top-left · y grows downward · listed back to front (a later line is drawn on top)
 
 canvas 2 "Legend"  400×300 flexible
-  layer 1 "Layer 1"  visible · locked · prints
+  layer 1 "Layer 1"  visible · locked · prints · active
     #5 @key  table  (40,40) 200×60  2 members
       #3  shape Rectangle  (40,40) 200×30  fill #EEEEEE  stroke #000000 1  "Legend"
       #4  shape Rectangle  (40,70) 200×30  fill #FFFFFF  stroke #000000 1  "Rectangle: a step"

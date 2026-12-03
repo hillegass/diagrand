@@ -373,7 +373,7 @@ impl Task {
     /// - `edges N`: so many lines join shapes.
     /// - `count SELECTOR N`: the selector matches so many objects.
     /// - `layer "NAME"`, with any of `hidden`, `visible`, `locked`,
-    ///   `unlocked` after it: there is such a layer, so.
+    ///   `unlocked`, `active` after it: there is such a layer, so.
     /// - `untouched SELECTOR`: the objects the selector matches in the
     ///   starting document are still there and nothing about them that
     ///   `diff` has a name for has changed.
@@ -391,11 +391,17 @@ impl Task {
                 }],
             };
         }
-        // The document the task began from, made again, to compare with.
+        // The document the task began from, made again, to compare with,
+        // in a folder of its own each time: two scorings of one task at
+        // once, as two tests make, once wrote over each other's, and a
+        // failure that came of that hid a task that could not tell whether
+        // it was done.
+        static SCORINGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let scratch = std::env::temp_dir().join(format!(
-            "diagrand-evals-start-{}-{}",
+            "diagrand-evals-start-{}-{}-{}",
             self.name,
-            std::process::id()
+            std::process::id(),
+            SCORINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let began = self
             .start

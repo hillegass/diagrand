@@ -2608,7 +2608,9 @@ fn a_press_in_a_field_of_the_inspector_gives_it_the_keys() {
     // a window 900 pixels wide. Pressed, it has the keys, and the
     // window knows it; a digit typed and Return pressed, the circle
     // has another place.
-    let in_x = kurbo::Point::new(715.0, 437.0);
+    // (The inspector's rows begin 8 pixels in from its edge, and the
+    // field for X just after its letter.)
+    let in_x = kurbo::Point::new(900.0 - INSPECTOR_WIDTH + 38.0, 437.0);
     let return_key = TextEvent::Keyboard(KeyboardEvent {
         state: KeyState::Down,
         key: Key::Named(NamedKey::Enter),

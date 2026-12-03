@@ -265,7 +265,10 @@ where
     V: WidgetView<App>,
 {
     flex_row((
-        sized_box(label(name.to_owned())).fixed_width(Length::const_px(NAMED)),
+        // Set at the right of its column, against what it names (the
+        // owner's wish, 3 December 2026).
+        sized_box(label(name.to_owned()).text_alignment(xilem::TextAlign::End))
+            .fixed_width(Length::const_px(NAMED)),
         control.flex(1.0),
     ))
     .gap(Length::const_px(GAP))

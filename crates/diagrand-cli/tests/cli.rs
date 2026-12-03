@@ -2553,7 +2553,7 @@ fn layers_are_added_named_hidden_locked_reordered_and_deleted() {
     let described = listing(&["describe", path, "--canvas", "1"]);
     assert!(
         described.contains(
-            "  layer 1 \"Field notes\"  hidden · locked · prints\n\
+            "  layer 1 \"Field notes\"  hidden · locked · prints · active\n\
              \x20   #14 @memo  shape Rectangle  (20,20) 60×40"
         ),
         "{described}"
@@ -2867,7 +2867,7 @@ fn a_script_may_change_layers_and_canvases() {
     }
     let described = listing(&["describe", path]);
     for line in [
-        "  layer 3 \"Scrap\"  hidden · unlocked · prints\n",
+        "  layer 3 \"Scrap\"  hidden · unlocked · prints · active\n",
         "  layer 2 \"Flow\"  visible · unlocked · prints\n",
         "  layer 1 \"Annotations\"  visible · unlocked · prints\n",
         "canvas 2 \"Key\"",
