@@ -15,7 +15,8 @@
 //! widget that says how a press inside it ended, how many clicks and with
 //! which keys held ([`PressWatch`]), and a slider that says when it is let
 //! go as well as when it moves ([`Slider`]), and a panel hung beside a
-//! control and kept inside the window ([`Beside`]).
+//! control and kept inside the window ([`Beside`]), and a stepper beside a
+//! number ([`Stepper`]).
 
 mod beside;
 mod color_picker;
@@ -27,6 +28,7 @@ mod popup_list;
 mod press_watch;
 mod shortcuts;
 mod slider;
+mod stepper;
 mod tooltip;
 
 pub use beside::Beside;
@@ -39,4 +41,5 @@ pub use popup_list::{Choice, PopupButton, PopupChosen, PopupList};
 pub use press_watch::{PressWatch, Pressed};
 pub use shortcuts::{Chosen, RootEvent, ShortcutsWidget};
 pub use slider::{Slid, Slider, SliderColors};
+pub use stepper::{Stepped, Stepper, StepperColors};
 pub use tooltip::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};

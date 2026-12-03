@@ -19,6 +19,7 @@ mod popup_list;
 mod press_watch;
 mod shortcuts;
 mod slider;
+mod stepper;
 pub mod theme;
 mod tooltip;
 
@@ -32,6 +33,7 @@ pub use diagrand_masonry_extras::{
 };
 pub use diagrand_masonry_extras::{Choice, PopupButton, PopupChosen, PopupList};
 pub use diagrand_masonry_extras::{Slid, Slider, SliderColors};
+pub use diagrand_masonry_extras::{Stepped, Stepper, StepperColors};
 pub use diagrand_masonry_extras::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};
 pub use focus_watch::{Watched, focus_watch};
 pub use icon::{IconView, icon};
@@ -42,4 +44,5 @@ pub use popup_list::{PopupView, popup_list};
 pub use press_watch::{PressWatched, press_watch};
 pub use shortcuts::{Shortcuts, shortcuts};
 pub use slider::{SliderView, slider};
+pub use stepper::{StepperView, stepper};
 pub use tooltip::{Tipped, tooltip};

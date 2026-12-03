@@ -25,15 +25,16 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     let one_of = |name: &'static str, options: &[(&str, &'static str)]| {
         choice(id, name, read(name).as_deref(), options)
     };
-    // A field to type a value into, for a property of what is selected.
-    let field = |name: &'static str, width: f64| {
+    // A field for a number of what is selected, as wide as its room,
+    // with a stepper beside it (the owner's design, 3 December 2026).
+    let stepped = |name: &'static str, step: f64| {
         let mixed = matches!(win.reading(name, canvas), Some(properties::Reading::Mixed));
-        typed_field_saying(
+        stepped_field(
             win,
             name,
             read(name).unwrap_or_default(),
-            width,
             if mixed { "Mixed" } else { "" },
+            step,
         )
     };
     // A color: a swatch, which opens the panel a color is chosen in
@@ -47,28 +48,30 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         };
         color_row(id, name, now)
     };
-    // A number: a field to type it into, a button to make it less and one
-    // to make it more.
+    // A number with its name: a field and its stepper.
     let number = |title: &str, name: &'static str, step: f64| {
         has(name).then(|| {
             named(
                 title,
-                row((
-                    field(name, 64.0),
-                    command_button(id, "−", Command::Set(name, Setting::Step(-step))),
-                    command_button(id, "+", Command::Set(name, Setting::Step(step))),
-                )),
+                row(sized_box(stepped(name, step)).fixed_width(Length::const_px(NUMBER))),
             )
         })
     };
-    // Two numbers side by side, each with its name.
-    let pair = |first: (&str, &'static str), second: (&str, &'static str)| {
-        row((
-            label(first.0.to_owned()),
-            field(first.1, 72.0),
-            label(second.0.to_owned()),
-            field(second.1, 72.0),
+    // Two numbers side by side, as a row of a table of four columns: each
+    // name a letter set at the right of its column, each field filling
+    // its own (the owner's design, 3 December 2026).
+    let pair = |first: (&'static str, &'static str), second: (&'static str, &'static str)| {
+        let letter = |text: &'static str| {
+            sized_box(label(text).text_alignment(xilem::TextAlign::End))
+                .fixed_width(Length::const_px(LETTER))
+        };
+        flex_row((
+            letter(first.0),
+            stepped(first.1, 1.0).flex(1.0),
+            letter(second.0),
+            stepped(second.1, 1.0).flex(1.0),
         ))
+        .gap(Length::const_px(4.0))
     };
     let what = match selected.as_slice() {
         [one] if template => match &one.kind {
@@ -95,19 +98,23 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
     // only if what is selected has what it is about.
     let fill = has("fill").then(|| {
         let shades = matches!(read("fill").as_deref(), Some("linear" | "radial"));
-        folding(
+        // The kind of fill beside the part's title (the owner's wish,
+        // 3 December 2026), there with the part folded too.
+        let kind = sized_box(one_of(
+            "fill",
+            &[
+                ("None", "none"),
+                ("Solid", "solid"),
+                ("Linear", "linear"),
+                ("Radial", "radial"),
+            ],
+        ))
+        .fixed_width(Length::const_px(SHORT_CHOICE));
+        folding_with(
             win,
             "Fill",
+            Some(kind),
             (
-                short(one_of(
-                    "fill",
-                    &[
-                        ("None", "none"),
-                        ("Solid", "solid"),
-                        ("Linear", "linear"),
-                        ("Radial", "radial"),
-                    ],
-                )),
                 // A fill that shades goes from one color to a second, and
                 // each is chosen the same way: from the squares, by its
                 // hex, or with the picker.
@@ -120,11 +127,13 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         )
     });
     let stroke = has("stroke").then(|| {
-        folding(
+        let kind = sized_box(one_of("stroke", &[("None", "none"), ("Line", "single")]))
+            .fixed_width(Length::const_px(SHORT_CHOICE));
+        folding_with(
             win,
             "Stroke",
+            Some(kind),
             (
-                short(one_of("stroke", &[("None", "none"), ("Line", "single")])),
                 colors("stroke.color"),
                 number("Width", "stroke.width", 1.0),
                 number("Dash", "stroke.dash", 1.0),
@@ -596,3 +605,9 @@ where
 
 /// How wide a pop-up list of one short word is.
 const NARROW_CHOICE: f64 = 66.0;
+
+/// How wide a number's field and stepper are together, beside its name.
+const NUMBER: f64 = 100.0;
+
+/// How wide the column of a letter that names a number is, in a table.
+const LETTER: f64 = 12.0;

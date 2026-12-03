@@ -47,7 +47,7 @@ use diagrand_ui_kit::theme::{self, colors};
 use diagrand_ui_kit::{
     Binding, Entry, Glyph, Item, KeyName, Menu, MenuColors, Platform, Pressed, Shortcut,
     TooltipColors, beside, bindings, color_picker, focus_watch, icon, menu_bar, popup_list,
-    press_watch, shortcuts, slider, tooltip,
+    press_watch, shortcuts, slider, stepper, tooltip,
 };
 use kurbo::Vec2;
 use xilem::core::one_of::Either;
@@ -71,8 +71,8 @@ use crate::inspector::{colors_of, inspector};
 use crate::rich::Format as TextFormat;
 use crate::rows::SQUARES_ACROSS;
 use crate::rows::{
-    choice, command_button, group, named, panel, pick, row, sharing, squares, typed_field,
-    typed_field_saying,
+    choice, command_button, group, named, panel, pick, row, sharing, squares, stepped_field,
+    typed_field,
 };
 use crate::rows::{
     edge_across, edge_down, folding, folding_with, heading, icon_button, icon_toggle, label,

@@ -1306,15 +1306,15 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![6])));
-    for title in ["Stroke", "Shadow", "Palette"] {
-        bench.run(Command::Fold(title));
-    }
+    // (Shadow begins folded; the kind of stroke shows beside its title
+    // with the part folded, and comes first.)
+    bench.run(Command::Fold("Stroke"));
     let (_, names) = crate::choices::arrowheads(false);
     let filled = names.iter().position(|name| *name == "FilledArrow");
-    // The kind of line, then its head and its tail.
-    let chosen = shown(&mut bench, Some(("arrowheads-open.png", 1)));
-    assert_eq!(chosen.len(), 3, "{chosen:?}");
-    assert_eq!(chosen[1..], [filled, Some(0)]);
+    // The kind of stroke, the kind of line, then its head and its tail.
+    let chosen = shown(&mut bench, Some(("arrowheads-open.png", 2)));
+    assert_eq!(chosen.len(), 4, "{chosen:?}");
+    assert_eq!(chosen[2..], [filled, Some(0)]);
 
     // #1 is a circle, and the outlines are offered with a picture of each.
     let mut bench = Bench::new();
@@ -1322,19 +1322,14 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1])));
-    for title in [
-        "Fill",
-        "Stroke",
-        "Shadow",
-        "Font",
-        "Text Position",
-        "Palette",
-    ] {
+    for title in ["Fill", "Stroke", "Font", "Text Position"] {
         bench.run(Command::Fold(title));
     }
     let (_, names) = crate::choices::outlines();
     let circle = names.iter().position(|name| *name == "Circle");
-    assert_eq!(shown(&mut bench, Some(("outlines-open.png", 0))), [circle]);
+    // After the kinds of fill and stroke, beside their folded titles.
+    let chosen = shown(&mut bench, Some(("outlines-open.png", 2)));
+    assert_eq!(chosen[2..], [circle]);
 
     // The styled words: in two fonts, so Mixed, which no row is.
     let mut bench = Bench::new();
@@ -1342,23 +1337,16 @@ fn arrowheads_and_fonts_are_chosen_from_pop_up_lists() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1])));
-    for title in [
-        "Fill",
-        "Stroke",
-        "Shadow",
-        "Shape",
-        "Text Position",
-        "Palette",
-    ] {
+    for title in ["Fill", "Stroke", "Shape", "Text Position"] {
         bench.run(Command::Fold(title));
     }
-    assert_eq!(shown(&mut bench, Some(("fonts-open.png", 0))), [None]);
+    assert_eq!(shown(&mut bench, Some(("fonts-open.png", 2)))[2..], [None]);
     // All of it in one font, it is that one.
     bench.run(Command::Set("font", Setting::To("HelveticaNeue")));
     let (_, names, _) = crate::choices::fonts(Some("HelveticaNeue"), &[]);
     let chosen = shown(&mut bench, None);
-    assert_eq!(chosen.len(), 1);
-    let at = chosen[0].expect("a font in force");
+    assert_eq!(chosen.len(), 3);
+    let at = chosen[2].expect("a font in force");
     assert!(names[at] == "HelveticaNeue", "{:?}", names);
 }
 

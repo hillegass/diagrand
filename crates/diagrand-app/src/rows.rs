@@ -382,6 +382,38 @@ pub(crate) fn typed_field_saying(
     width: f64,
     placeholder: &'static str,
 ) -> impl WidgetView<App> + use<> {
+    sized_box(field_of(win, name, now, placeholder)).fixed_width(Length::const_px(width))
+}
+
+/// A field for a number, as wide as the room it is given, with a stepper
+/// beside it that makes the number `step` more or less (the owner's
+/// design, 3 December 2026).
+pub(crate) fn stepped_field(
+    win: &Win,
+    name: &'static str,
+    now: String,
+    placeholder: &'static str,
+    step: f64,
+) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    flex_row((
+        field_of(win, name, now, placeholder).flex(1.0),
+        stepper(move |app: &mut App, up: bool| {
+            let by = if up { step } else { -step };
+            app.run(id, Command::Set(name, Setting::Step(by)));
+        }),
+    ))
+    .gap(Length::const_px(2.0))
+}
+
+/// The field itself, of no set width, wrapped so that the window knows
+/// when it has the keys.
+fn field_of(
+    win: &Win,
+    name: &'static str,
+    now: String,
+    placeholder: &'static str,
+) -> impl WidgetView<App> + use<> {
     let id = win.id;
     let shown = match &win.keys {
         Keys::Field(Field {
@@ -406,13 +438,10 @@ pub(crate) fn typed_field_saying(
         }
     };
     focus_watch(
-        sized_box(
-            text_input(shown, typed)
-                .text_size(TEXT)
-                .placeholder(placeholder)
-                .on_enter(entered),
-        )
-        .fixed_width(Length::const_px(width)),
+        text_input(shown, typed)
+            .text_size(TEXT)
+            .placeholder(placeholder)
+            .on_enter(entered),
         focus,
     )
 }
