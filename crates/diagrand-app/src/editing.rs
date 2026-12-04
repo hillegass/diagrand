@@ -1340,11 +1340,6 @@ impl Win {
                     to: LayerSetting::Locked(locked),
                 },
             },
-            Command::MoveHere(layer) => Change::Relayer {
-                canvas,
-                graphics: self.chosen(),
-                layer,
-            },
             // The new canvas is like the one showing: its size, its grid.
             // And the brand's background, as one step.
             Command::AddCanvas => {
@@ -1365,6 +1360,11 @@ impl Win {
             }
             Command::DeleteCanvas => Change::DeleteCanvas { canvas },
             Command::DeleteCanvasAt(at) => Change::DeleteCanvas { canvas: at },
+            Command::MoveToLayer(layer) => Change::Relayer {
+                canvas,
+                graphics: self.chosen(),
+                layer,
+            },
             _ => return,
         };
         let Some(report) = self.carry_out(&change) else {

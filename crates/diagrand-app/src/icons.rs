@@ -271,15 +271,6 @@ glyph!(
         .stroke("M4 3.5l16 17")
 );
 
-glyph!(
-    /// Move what is selected onto a layer: an arrow into a tray.
-    MOVE_IN,
-    Glyph::new(24.0)
-        .stroke("M12 3v10")
-        .stroke("M8 9.5l4 4l4-4")
-        .stroke("M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4")
-);
-
 /// Every icon, by name: for the picture that shows them all.
 #[cfg(test)]
 pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
@@ -310,6 +301,5 @@ pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
         ("unlock", UNLOCK.clone()),
         ("print", PRINT.clone()),
         ("print off", PRINT_OFF.clone()),
-        ("move in", MOVE_IN.clone()),
     ]
 }

@@ -3821,8 +3821,13 @@ fn the_sidebar_manages_layers_and_canvases() {
     };
     assert_eq!(on(&bench, 0), [made]);
 
-    // What is selected is moved to another layer.
-    bench.run(Command::MoveHere(1));
+    // What is selected is moved to another layer, by the engine's command
+    // (the sidebar's button for it was taken away, 4 December 2026).
+    bench.front_mut().change(&Change::Relayer {
+        canvas: 0,
+        graphics: vec![made],
+        layer: 1,
+    });
     assert!(on(&bench, 0).is_empty() && on(&bench, 1).contains(&made));
     // Hidden, a layer's graphics cannot stay selected; locked, the
     // same; and each is one step to undo.
@@ -4834,6 +4839,9 @@ fn a_color_is_tried_in_its_panel_and_kept_in_one_step_when_it_closes() {
                     if let Some(label) = widget.downcast::<xilem::masonry::widgets::Label>() {
                         into.lock().unwrap().push(label.inner().text().to_string());
                     }
+                    if let Some(label) = widget.downcast::<diagrand_ui_kit::ElidedLabel>() {
+                        into.lock().unwrap().push(label.inner().text().to_owned());
+                    }
                 });
             })],
         );
@@ -5220,6 +5228,58 @@ fn a_layers_objects_are_listed_under_it_and_chosen_there() {
         vec![click_words("start", 1, Modifiers::SHIFT)],
     );
     assert_eq!(bench.front().chosen(), [2]);
+    // The second button on a row opens the canvas's own menu for what is
+    // selected, the object chosen first as the canvas would choose it
+    // (the owner's wish, 4 December 2026).
+    driven(
+        &mut bench,
+        front,
+        vec![press_words(
+            "start",
+            1,
+            Modifiers::empty(),
+            xilem::masonry::core::PointerButton::Secondary,
+        )],
+    );
+    assert_eq!(bench.front().chosen(), [1]);
+    let (at, _, about) = bench.front().context_menu.unwrap();
+    assert_eq!(about, ContextOf::Drawing);
+    assert!(at.x < SIDEBAR_WIDTH, "{at:?}");
+    painted(&mut bench, "sidebar-object-menu");
+    // The menu moves it to another layer, in one step (the owner's wish,
+    // 4 December 2026).
+    let layer_of = |bench: &Bench, id: i64| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .layers
+            .iter()
+            .position(|layer| layer.graphics.iter().any(|graphic| graphic.id == id))
+            .unwrap()
+    };
+    let other = (flow + 1) % 2;
+    bench.run(Command::MoveToLayer(other));
+    assert_eq!(layer_of(&bench, 1), other);
+    bench.run(Command::Undo);
+    assert_eq!(layer_of(&bench, 1), flow);
+    // What was chosen already stays so.
+    bench.run(Command::ContextMenu { inside: None });
+    bench.run(Command::Pick {
+        graphic: 2,
+        adding: true,
+    });
+    bench.run(Command::ObjectMenu {
+        graphic: 2,
+        at: kurbo::Point::new(50.0, 300.0),
+    });
+    assert_eq!(bench.front().chosen(), [1, 2]);
+    assert!(bench.front().context_menu.is_some());
+
     // Folded again, they are not listed.
     bench.run(Command::FoldLayer(flow));
     assert!(bench.front().unfolded_layers.is_empty());
@@ -5595,6 +5655,9 @@ fn the_menu_of_the_second_button_does_what_the_menus_do() {
                     if let Some(label) = widget.downcast::<xilem::masonry::widgets::Label>() {
                         into.lock().unwrap().push(label.inner().text().to_string());
                     }
+                    if let Some(label) = widget.downcast::<diagrand_ui_kit::ElidedLabel>() {
+                        into.lock().unwrap().push(label.inner().text().to_owned());
+                    }
                 });
             })],
         );
@@ -5640,8 +5703,8 @@ fn the_menu_of_the_second_button_does_what_the_menus_do() {
         vec![Box::new(|harness| {
             let mut found = None;
             harness.inspect_widgets(|widget| {
-                let label = widget.downcast::<xilem::masonry::widgets::Label>();
-                if label.is_some_and(|label| label.inner().text().as_ref() == "Delete") {
+                let label = widget.downcast::<diagrand_ui_kit::ElidedLabel>();
+                if label.is_some_and(|label| label.inner().text() == "Delete") {
                     found = Some(widget.ctx().bounding_box().center());
                 }
             });

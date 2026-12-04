@@ -556,6 +556,35 @@ fn context_menu(
         .into_iter()
         .map(|command| command.and_then(entry))
         .collect();
+    // What is selected can be moved to any other layer that shows and is
+    // not locked (the owner's wish, 4 December 2026: in place of a button
+    // on each layer's row).
+    if about == ContextOf::Drawing && !open.selection.is_empty() {
+        let on = &open.loaded.document.canvases[open.canvas];
+        let mut moves = on
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(_, layer)| layer.visible && !layer.locked)
+            .filter(|(_, layer)| {
+                // Not one that holds all of it already.
+                !open
+                    .selection
+                    .iter()
+                    .all(|id| layer.graphics.iter().any(|top| top.id == *id))
+            })
+            .map(|(index, layer)| {
+                Some(Entry::new(
+                    Command::MoveToLayer(index),
+                    format!("Move to Layer “{}”", menu_words(&layer.name)),
+                ))
+            })
+            .peekable();
+        if moves.peek().is_some() {
+            entries.push(None);
+            entries.extend(moves);
+        }
+    }
     // On a canvas's name in the sidebar: that canvas, which need not be the
     // one showing (the owner's wish, 4 December 2026).
     if let ContextOf::Canvas(canvas) = about {
@@ -580,8 +609,14 @@ fn context_menu(
                 let command = entry.command;
                 xilem::view::button(
                     flex_row((
-                        label(entry.label.clone()).color(words),
-                        xilem::view::FlexSpacer::Flex(1.0),
+                        // Words too long for the menu, a layer's name in
+                        // them, end in "…" at its edge.
+                        diagrand_ui_kit::elided_label(
+                            entry.label.to_string(),
+                            crate::rows::TEXT,
+                            words,
+                        )
+                        .flex(1.0),
                         label(key).color(colors::DIM),
                     ))
                     .gap(Length::const_px(16.0)),
@@ -1252,4 +1287,22 @@ pub(crate) fn windows(app: &mut App) -> std::vec::IntoIter<WindowView<App>> {
 /// menu bar `top` high.
 fn below(rect: kurbo::Rect, top: f64) -> kurbo::Rect {
     rect - kurbo::Vec2::new(0.0, top)
+}
+
+/// A name from a document, fit to be a menu's words: what cannot be shown
+/// made a space, and no longer than a menu has room for.
+fn menu_words(name: &str) -> String {
+    /// The most characters shown.
+    const MOST: usize = 40;
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.chars().count() > MOST {
+        let short: String = cleaned.chars().take(MOST).collect();
+        format!("{}…", short.trim_end())
+    } else {
+        cleaned.to_owned()
+    }
 }

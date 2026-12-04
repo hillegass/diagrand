@@ -1118,7 +1118,7 @@ impl Win {
             | Command::DeleteCanvas
             | Command::DeleteCanvasAt(_)
             | Command::Layer(..)
-            | Command::MoveHere(_) => self.layers(command),
+            | Command::MoveToLayer(_) => self.layers(command),
             // Dealt with above.
             Command::ContextMenu { .. } => {}
             Command::ColorPanel(what) => self.color_panel(what),
@@ -1149,6 +1149,16 @@ impl Win {
             // The canvas showing stays: the menu is beside the name pressed.
             Command::CanvasMenu { canvas, at } => {
                 self.context_menu = Some((at, false, ContextOf::Canvas(canvas)));
+            }
+            // As the second button on the canvas: what was chosen already
+            // stays so, and anything else is chosen in its place.
+            Command::ObjectMenu { graphic, at } => {
+                if !self.chosen().contains(&graphic) {
+                    self.pick(graphic, false);
+                }
+                if self.chosen().contains(&graphic) {
+                    self.context_menu = Some((at, false, ContextOf::Drawing));
+                }
             }
             Command::FoldLayer(layer) => {
                 if !self.unfolded_layers.remove(&layer) {

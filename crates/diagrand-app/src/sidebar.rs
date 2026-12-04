@@ -30,7 +30,6 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
         .active_layer
         .min(canvas.layers.len().saturating_sub(1));
     let chosen = win.chosen();
-    let something_selected = !chosen.is_empty();
     // A mark that is pressed to do something to a layer.
     let toggle = move |glyph: &Arc<Glyph>, says: &str, on: bool, command: Command| {
         icon_toggle(glyph, says, on, move |app: &mut App| app.run(id, command))
@@ -125,16 +124,6 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                 fold,
                 picture,
                 name.flex(1.0),
-                // What is selected can be moved to any layer but a
-                // locked one.
-                (something_selected && !layer.locked).then(|| {
-                    toggle(
-                        &icons::MOVE_IN,
-                        "Move Selection Here",
-                        true,
-                        Command::MoveHere(index),
-                    )
-                }),
                 toggle(
                     shows,
                     shows_says,
@@ -325,7 +314,17 @@ fn object_row(
     let chosen = win.chosen().contains(&graphic_id);
     let row = tree_row(None, object_title(graphic), chosen, false, |_: &mut App| {});
     let row = press_watch(row, move |app: &mut App, pressed: Pressed| {
-        if choosable && pressed.is_primary() {
+        // The same menu as on the canvas (the owner's wish, 4 December
+        // 2026).
+        if choosable && pressed.asks_for_menu() {
+            app.run(
+                id,
+                Command::ObjectMenu {
+                    graphic: graphic_id,
+                    at: pressed.at,
+                },
+            );
+        } else if choosable && pressed.is_primary() {
             let held = pressed.modifiers;
             let adding = held.shift() || held.ctrl() || held.meta();
             app.run(

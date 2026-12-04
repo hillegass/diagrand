@@ -278,6 +278,16 @@ enum Command {
     /// Delete a canvas by its place, which need not be the one showing:
     /// from the menu of its name.
     DeleteCanvasAt(usize),
+    /// Show the menu of what can be done to what is selected, an object's
+    /// row in the sidebar pressed with the second button: the object is
+    /// chosen as a press on the canvas chooses it, at a point of the window.
+    ObjectMenu {
+        graphic: i64,
+        at: kurbo::Point,
+    },
+    /// Move what is selected to a layer of the canvas showing, by its
+    /// place: from the menu of the second button.
+    MoveToLayer(usize),
     /// Show or hide the objects of a layer of the canvas showing under it
     /// in the sidebar.
     FoldLayer(usize),
@@ -288,8 +298,6 @@ enum Command {
         graphic: i64,
         adding: bool,
     },
-    /// Move what is selected to a layer.
-    MoveHere(usize),
     /// Show or hide the panel that says how what is selected is drawn.
     Inspector,
     /// Do something with the panel a color is chosen in.
