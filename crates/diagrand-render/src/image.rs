@@ -44,6 +44,19 @@ pub enum ImageError {
     Damaged,
 }
 
+impl std::fmt::Display for ImageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::UnknownFormat => "it is not a PNG, JPEG, TIFF or PDF file",
+            Self::TooLarge => "it is larger than Diagrand draws",
+            Self::UnsupportedPixels => {
+                "its pixels are of a kind Diagrand does not read, such as CMYK"
+            }
+            Self::Damaged => "it is damaged",
+        })
+    }
+}
+
 impl Bitmap {
     /// An image of pixels that are a point each.
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
@@ -230,6 +243,23 @@ const MAX_PDF_PIXELS: f64 = 16_000_000.0;
 const PDF_DPI: f64 = 144.0;
 
 /// Whether a file is a PDF. The mark may come a little after the start.
+/// What kind of picture a file is, by its first bytes, as the ending a file
+/// of its kind has (`png`, `jpg`, `tiff`, `pdf`): `None` for one that is
+/// none of those. That it says a kind does not mean it can be drawn.
+pub fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        Some("jpg")
+    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        Some("tiff")
+    } else if is_pdf(bytes) {
+        Some("pdf")
+    } else {
+        None
+    }
+}
+
 fn is_pdf(bytes: &[u8]) -> bool {
     let head = &bytes[..bytes.len().min(1024)];
     head.windows(5).any(|window| window == b"%PDF-")
@@ -374,6 +404,9 @@ impl Images for NoImages {
 /// for.
 pub struct DocumentImages<'a> {
     files: &'a BTreeMap<String, Vec<u8>>,
+    /// Images added to the document since it was read, which are not among
+    /// its files until it is written.
+    added: Option<&'a BTreeMap<String, Arc<Vec<u8>>>>,
     decoded: HashMap<i64, Option<Arc<Bitmap>>>,
 }
 
@@ -381,20 +414,42 @@ impl<'a> DocumentImages<'a> {
     pub fn new(files: &'a BTreeMap<String, Vec<u8>>) -> Self {
         Self {
             files,
+            added: None,
             decoded: HashMap::new(),
+        }
+    }
+
+    /// The files of a document as read, and the images added to it since
+    /// (`Document::added_images`), which come first.
+    pub fn with_added(
+        files: &'a BTreeMap<String, Vec<u8>>,
+        added: &'a BTreeMap<String, Arc<Vec<u8>>>,
+    ) -> Self {
+        Self {
+            added: Some(added),
+            ..Self::new(files)
         }
     }
 
     fn find(&self, id: i64) -> Option<&'a [u8]> {
         let stem = format!("image{id}");
-        self.files
-            .iter()
-            .find(|(name, _)| {
-                // The name may be given with the folders it sits in.
-                let file = name.rsplit('/').next().unwrap_or(name);
-                file.split_once('.').map_or(file, |(stem, _)| stem) == stem
-            })
-            .map(|(_, bytes)| bytes.as_slice())
+        let named = |name: &str| {
+            // The name may be given with the folders it sits in.
+            let file = name.rsplit('/').next().unwrap_or(name);
+            file.split_once('.').map_or(file, |(stem, _)| stem) == stem
+        };
+        let added = self.added.and_then(|added| {
+            added
+                .iter()
+                .find(|(name, _)| named(name))
+                .map(|(_, bytes)| bytes.as_slice())
+        });
+        added.or_else(|| {
+            self.files
+                .iter()
+                .find(|(name, _)| named(name))
+                .map(|(_, bytes)| bytes.as_slice())
+        })
     }
 }
 

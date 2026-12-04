@@ -123,6 +123,58 @@ linked images, and run in the desktop's sandbox where one is available.
 - Git dependencies (Xilem) are pinned to an exact revision that has been reviewed.
 - Decoders for complex formats are chosen for being pure Rust and widely used.
 - The Flatpak build grants file access through portals, not the whole home directory.
+- A young dependency that reads document content is pinned exactly and held to limits by tests of ours (RaTeX, for equations: `=0.1.16`, and `diagrand-math`'s tests of what a hostile document might hold).
+
+### A look for malware in the dependencies (4 December 2026)
+
+At the owner's request, the sources of every crate Diagrand depends on were
+looked over for anything that could be malware: code that would harm or spy
+on the machine that builds or runs it. **Nothing was found.** It was a look,
+not an audit, and what it did not cover is said below.
+
+**What was looked at.** The build's 564 crates (all platforms', as
+`cargo metadata` resolves them), from crates.io and two git repositories
+(Linebender's Xilem and forest-rs's `imaging`), 641 MB of source. Too much
+to read, so it was searched first, mechanically, for what malware does: in
+build scripts, starting programs, network connections, downloads, reading
+the home folder, SSH keys, cloud credentials or environment variables that
+hold secrets, writing outside the build's own folder, embedded bytes and
+base64; in all other code, sockets, starting processes, `~/.ssh`,
+credentials, wallets, keychains, `execve`, `LD_PRELOAD`, shells, and string
+literals of encoded data 400 characters or longer. That found 1,089 places in
+55 crates. A Claude agent on a small model (Haiku), told nothing of what to
+expect, then read **all 72 build scripts in full** (and an extra one its list
+had missed, `rustversion`'s at `build/build.rs`, and the files they pull in),
+and judged every place found against what its crate is for, opening the code
+where it did not fit. It also searched everything for browser logins,
+`.npmrc`, `git-credentials`, `/dev/tcp`, `ptrace`, webhooks, Telegram, Discord
+and pastebins.
+
+**What it found.** The build scripts ask `rustc` which features it has, run
+`pkg-config` or the C compiler, write inside `OUT_DIR` and nowhere else,
+generate bindings, and compile C sources that come with them (`libdeflate`,
+`wayland-backend`'s logging shim, `objc-sys`'s exception wrapper). None
+downloads anything, reads the home folder or keys, sends anything anywhere, or
+decodes something and runs it. The places found in other code all belong to
+their crates: `clap`'s own `Command` type for command lines; `tokio` and
+`async-process`, whose purpose is starting processes; `libc`, `nix` and
+`rustix`, which declare system calls; the window's theme crate asking the
+desktop for its settings (`dbus-send`, `gsettings`), `rfd` starting zenity
+for a file dialog, and `cc` and `jobserver` running the compiler; network
+code only in tests, or talking to X11 and D-Bus. The crates whose names the
+agent did not know (`parlance`, `polycool`, `anymore`, `zcheapstr`,
+`core_maths`, `libdeflater`) were each traced to the well-known crate that
+brings it in (Parley, Kurbo, Masonry, zbus, resvg, and Masonry's test harness
+through `oxipng`), so none is a lookalike that came in by itself.
+
+**What it did not cover.** Places found beyond the first 40 in a crate were
+searched again, not read (`clap_builder`, `tokio`, `libc`, `linux-raw-sys`,
+`rustix`, `nix`); `libdeflate`'s forty C files were searched for dangerous
+calls, not read; a few long generated files were read in part; binary files
+(Windows import libraries, test fonts) were not looked into; and no name was
+checked against crates.io. The look is of the versions in `Cargo.lock` that
+day, and says nothing of later ones: a new dependency, or a new version, is
+looked at again before it is taken.
 
 ## What exists today
 
@@ -138,6 +190,8 @@ linked images, and run in the desktop's sandbox where one is available.
 | All document text in CLI output quoted and escaped, including control characters and the characters that reorder text | Done, with tests on a hostile document |
 | Long text truncated with its length stated | Done |
 | A set of hostile documents in the repository | Started: `corpus/hostile/` |
+| Equations: RaTeX's own limits (expansions of macros, nesting, work of layout), and ours beside them (the length of the source, the size of what is set, a fault of RaTeX's taken as a refusal); nothing is read or followed (`diagrand-math`) | Done, with tests |
+| The dependencies looked over for malware (above) | Done once, 4 December 2026 |
 | Script actions flagged; `strip-actions`; linked images; limits on plist depth and object count; fuzzing; `cargo deny` | Not yet |
 | Everything else in this file | Planned with the feature it protects |
 

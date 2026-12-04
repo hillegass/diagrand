@@ -1,6 +1,6 @@
 //! Turning an edited document back into a file.
 
-use diagrand_format::graffle::GraffleFile;
+use diagrand_format::graffle::{Container, GraffleFile};
 use diagrand_format::plist_io::Value;
 use diagrand_model::Document;
 
@@ -27,6 +27,10 @@ const FLAT_PREVIEW: &str = "!Preview";
 pub fn file_for(original: &GraffleFile, document: &Document) -> GraffleFile {
     let mut data = document.to_plist();
     let mut resources = original.resources.clone();
+    // Images added since it was read join the files beside its plist.
+    for (name, bytes) in &document.added_images {
+        resources.insert(name.clone(), bytes.to_vec());
+    }
     if data != original.data {
         if let Some(root) = data.as_dictionary_mut() {
             root.remove(FLAT_PREVIEW);
@@ -35,10 +39,22 @@ pub fn file_for(original: &GraffleFile, document: &Document) -> GraffleFile {
             resources.remove(name);
         }
     }
+    // A flat file can carry no image: one that has been given one is
+    // written zipped, as OmniGraffle writes a document by default, and
+    // says so.
+    let mut form = original.form;
+    if form.container == Container::Flat && !resources.is_empty() {
+        form.container = Container::Zip;
+        if let Some(root) = data.as_dictionary_mut()
+            && root.contains_key("FileType")
+        {
+            root.insert("FileType".into(), "zipped".into());
+        }
+    }
     GraffleFile {
         data,
         resources,
-        form: original.form,
+        form,
     }
 }
 

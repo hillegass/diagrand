@@ -1,6 +1,6 @@
 //! The document: the root of `data.plist`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -57,6 +57,11 @@ pub struct Document {
     pub modified: Option<String>,
     /// The names of the image files the document holds, such as `image3.png`.
     pub images: Vec<String>,
+    /// Image files added since the document was read, by name, with their
+    /// bytes: they are carried here until the document is written, when
+    /// they join the files beside its property list. Not part of the
+    /// property list itself.
+    pub added_images: BTreeMap<String, Arc<Vec<u8>>>,
     /// `UserInfo`: what is said of the document beside its drawing, as a
     /// dictionary (OmniGraffle keeps Spotlight's description and subject
     /// there). Diagrand keeps the brand a document was made in there, under
@@ -110,6 +115,34 @@ impl Document {
             canvases: vec![Arc::new(Canvas::new(1, "Canvas 1"))],
             ..Self::parse_shallow(&Dictionary::new(), Source::New)
         }
+    }
+
+    /// Adds an image file to the document, `extension` saying what kind
+    /// (`png`, `jpg`, `tiff`, `pdf`), and returns the number a shape names
+    /// it by: one more than any image the document has, its file being
+    /// `image` and that number, as OmniGraffle names them. The same bytes
+    /// added again are given the number they have.
+    pub fn add_image(&mut self, extension: &str, bytes: Arc<Vec<u8>>) -> i64 {
+        let number = |name: &str| -> Option<i64> {
+            let stem = name.rsplit('/').next()?.split('.').next()?;
+            stem.strip_prefix("image")?.parse().ok()
+        };
+        if let Some((name, _)) = self.added_images.iter().find(|(_, held)| **held == bytes)
+            && let Some(id) = number(name)
+        {
+            return id;
+        }
+        let next = self
+            .images
+            .iter()
+            .filter_map(|name| number(name))
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let name = format!("image{next}.{extension}");
+        self.images.push(name.clone());
+        self.added_images.insert(name, bytes);
+        next
     }
 
     /// Reads a document from the root of its property list.
@@ -196,6 +229,7 @@ impl Document {
             created: raw::string(dict, "CreationDate"),
             modified: raw::string(dict, "ModificationDate"),
             images: strings("ImageList"),
+            added_images: BTreeMap::new(),
             user_info: raw::dictionary(dict, "UserInfo").cloned(),
             layout: Layout::Sheets,
             source,
@@ -439,6 +473,28 @@ impl Default for Document {
 
 #[cfg(test)]
 mod tests {
+    /// An image added is numbered after those the document has, its file
+    /// named as OmniGraffle names one, and listed; the same bytes again are
+    /// the same image.
+    #[test]
+    fn an_image_added_is_numbered_after_those_there_are() {
+        let mut document = super::Document::new();
+        document.images = vec!["image3.png".to_owned(), "image1.jpg".to_owned()];
+        let photo = std::sync::Arc::new(vec![1, 2, 3]);
+        assert_eq!(document.add_image("jpg", photo.clone()), 4);
+        assert_eq!(
+            document.images.last().map(String::as_str),
+            Some("image4.jpg")
+        );
+        assert!(document.added_images.contains_key("image4.jpg"));
+        assert_eq!(document.add_image("jpg", photo), 4, "the same bytes again");
+        assert_eq!(document.add_image("png", std::sync::Arc::new(vec![9])), 5);
+        assert_eq!(
+            super::Document::new().add_image("png", std::sync::Arc::new(vec![0])),
+            1
+        );
+    }
+
     use super::*;
 
     fn dict(entries: &[(&str, Value)]) -> Dictionary {

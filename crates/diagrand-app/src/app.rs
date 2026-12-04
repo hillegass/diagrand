@@ -149,6 +149,20 @@ impl App {
             }
             // What is cut or copied is the program's, for any window to
             // paste.
+            // While words are typed, the Edit menu's commands are theirs
+            // (on a Mac the keys come only as the menu's commands).
+            Command::Cut | Command::Copy | Command::Paste
+                if self.win(id).is_some_and(|win| win.words.is_some()) =>
+            {
+                let clip = match command {
+                    Command::Cut => WordsClip::Cut,
+                    Command::Copy => WordsClip::Copy,
+                    _ => WordsClip::Paste,
+                };
+                if let Some(win) = self.win(id) {
+                    win.ask(ViewCommand::Clip(clip));
+                }
+            }
             Command::Cut | Command::Copy => {
                 let Some(clip) = self.win(id).and_then(|win| win.copied()) else {
                     return;

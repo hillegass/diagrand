@@ -488,16 +488,18 @@ pub(super) fn follow(
         // Not the line itself, which is under the pointer too, and not
         // what its other end is on: a line does not join a thing to
         // itself.
-        let far = canvas
-            .find(*line)
-            .and_then(Graphic::as_line)
-            .and_then(|ends| {
-                let other = if *head { &ends.tail } else { &ends.head };
-                other.as_ref().map(|connection| connection.target)
-            });
+        let found = canvas.find(*line).and_then(Graphic::as_line);
+        let far = found.and_then(|ends| {
+            let other = if *head { &ends.tail } else { &ends.head };
+            other.as_ref().map(|connection| connection.target)
+        });
+        // A line whose ends may not be attached (OmniGraffle's "Allow
+        // connections to other objects", off) is let go where it is.
+        let connects = found.is_some_and(|line| line.ends_connect);
         let but = [Some(*line), far].into_iter().flatten().collect::<Vec<_>>();
         *over = pointer
             .dragged()
+            .filter(|_| connects)
             .and_then(|_| end_at(canvas, pointer.to, &but, magnet_reach(pointer)));
         return None;
     }

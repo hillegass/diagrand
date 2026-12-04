@@ -422,7 +422,7 @@ impl ShapeData {
 }
 
 /// A line: a path through points, whose ends may be attached to graphics.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     /// The tail first, the head last. Stored even for attached ends.
     pub points: Vec<Point>,
@@ -441,6 +441,28 @@ pub struct Line {
     pub tail: Option<Connection>,
     /// What the last point is attached to: the destination.
     pub head: Option<Connection>,
+    /// Whether its own ends may be attached to objects: OmniGraffle's
+    /// "Allow connections to other objects" (`AllowToConnect`, a real
+    /// boolean, written only when false).
+    pub ends_connect: bool,
+    /// Whether a shape dropped on it becomes its label: OmniGraffle's
+    /// "Allow shapes to become labels" (`AllowLabelDrop`, likewise).
+    pub takes_labels: bool,
+}
+
+impl Default for Line {
+    fn default() -> Self {
+        Self {
+            points: Vec::new(),
+            control_points: Vec::new(),
+            stored_path: None,
+            route: RouteState::default(),
+            tail: None,
+            head: None,
+            ends_connect: true,
+            takes_labels: true,
+        }
+    }
 }
 
 /// Where the route held with a line came from.
@@ -1010,6 +1032,8 @@ impl Graphic {
                 route: RouteState::AsRead,
                 tail: raw::dictionary(dict, "Tail").map(Connection::parse),
                 head: raw::dictionary(dict, "Head").map(Connection::parse),
+                ends_connect: raw::flag(dict, "AllowToConnect").unwrap_or(true),
+                takes_labels: raw::flag(dict, "AllowLabelDrop").unwrap_or(true),
             }),
             "Group" | "TableGroup" => {
                 let group = Group {
@@ -1121,6 +1145,38 @@ impl Graphic {
                 fields.yes_no_unless("Wrap", shape.wraps, true);
                 if let Some(image) = shape.image {
                     fields.integer("ImageID", image);
+                    // How it is fitted, as OmniGraffle writes each
+                    // (`corpus/probes/images2.graffle`): a manual size
+                    // always with its scale, which OmniGraffle needs to
+                    // read it back as manual.
+                    let scale = shape.image_scale;
+                    match shape.image_sizing {
+                        ImageSizing::Stretched => {
+                            fields.string("ManualSizeImage", "NO");
+                            fields.boolean("StretchImage", true);
+                        }
+                        ImageSizing::Tiled => {
+                            fields.string("TiledImage", "YES");
+                            fields.boolean("StretchImage", false);
+                        }
+                        ImageSizing::Manual => {
+                            fields.string("ManualSizeImage", "YES");
+                            fields.boolean("StretchImage", true);
+                        }
+                    }
+                    let scale = match (shape.image_sizing, scale) {
+                        (ImageSizing::Manual, None) => Some((1.0, 1.0)),
+                        (_, scale) => scale,
+                    };
+                    if let Some((across, down)) = scale {
+                        fields.real("Scale", across);
+                        if down != across {
+                            fields.real("ScaleY", down);
+                        }
+                    }
+                    if let Some(offset) = shape.image_offset {
+                        fields.pair("Offset", offset.x, offset.y);
+                    }
                 }
                 fields.real_unless("Opacity", shape.image_opacity, 1.0);
             }
@@ -1129,6 +1185,8 @@ impl Graphic {
                 if !line.control_points.is_empty() {
                     fields.points("ControlPoints", &line.control_points);
                 }
+                fields.boolean_unless("AllowToConnect", line.ends_connect, true);
+                fields.boolean_unless("AllowLabelDrop", line.takes_labels, true);
             }
             GraphicKind::Group(group) | GraphicKind::Table(group) => {
                 fields.yes_no_unless("GroupConnect", group.connects_as_one, false);
@@ -1289,6 +1347,95 @@ mod tests {
                 Value::Array(vec![Value::Dictionary(line()), Value::Dictionary(circle())]),
             ),
         ])
+    }
+
+    /// A picture's sizing, scale and place are written as OmniGraffle wrote
+    /// each (`corpus/probes/images2.graffle`), and read back the same.
+    #[test]
+    fn a_pictures_sizing_is_written_as_omnigraffle_writes_it() {
+        let mut with_image = circle();
+        with_image.insert("ImageID".to_owned(), 1.into());
+        let base = read(&with_image);
+        let written = |sizing, scale, offset| {
+            let mut graphic = base.clone();
+            if let GraphicKind::Shape(shape) = &mut graphic.kind {
+                shape.image_sizing = sizing;
+                shape.image_scale = scale;
+                shape.image_offset = offset;
+            }
+            let dict = graphic.write().dict;
+            let back = read(&dict);
+            let shape = back.as_shape().unwrap();
+            assert_eq!(
+                (shape.image_sizing, shape.image_scale, shape.image_offset),
+                (
+                    sizing,
+                    scale.or((sizing == ImageSizing::Manual).then_some((1.0, 1.0))),
+                    offset
+                )
+            );
+            dict
+        };
+        let get = |dict: &Dictionary, key: &str| dict.get(key).cloned();
+        let tiled = written(ImageSizing::Tiled, Some((0.5, 0.5)), None);
+        assert_eq!(get(&tiled, "TiledImage"), Some("YES".into()));
+        assert_eq!(get(&tiled, "StretchImage"), Some(Value::Boolean(false)));
+        assert_eq!(get(&tiled, "Scale"), Some(Value::Real(0.5)));
+        let manual = written(ImageSizing::Manual, None, Some(Point::new(10.0, 5.0)));
+        assert_eq!(get(&manual, "ManualSizeImage"), Some("YES".into()));
+        assert_eq!(
+            get(&manual, "Scale"),
+            Some(Value::Real(1.0)),
+            "always its scale"
+        );
+        assert_eq!(get(&manual, "Offset"), Some("{10, 5}".into()));
+        let stretched = written(ImageSizing::Manual, Some((2.0, 1.0)), None);
+        assert_eq!(get(&stretched, "ScaleY"), Some(Value::Real(1.0)));
+        // Stretched again from tiled: the keys of tiling go.
+        let mut was_tiled = read(&tiled);
+        if let GraphicKind::Shape(shape) = &mut was_tiled.kind {
+            shape.image_sizing = ImageSizing::Stretched;
+            shape.image_scale = None;
+        }
+        let back = was_tiled.write().dict;
+        assert_eq!(get(&back, "ManualSizeImage"), Some("NO".into()));
+        assert_eq!(get(&back, "StretchImage"), Some(Value::Boolean(true)));
+        assert!(get(&back, "TiledImage").is_none());
+        // A shape with no picture says nothing of one.
+        assert!(get(&read(&circle()).write().dict, "StretchImage").is_none());
+    }
+
+    /// A line says whether its own ends may attach to objects and whether a
+    /// shape dropped on it becomes its label, as real booleans written only
+    /// when false, as OmniGraffle writes them; and whether other lines may
+    /// attach to it, as any graphic does.
+    #[test]
+    fn a_line_says_what_may_connect_and_what_may_become_its_label() {
+        let mut closed = line();
+        closed.insert("AllowToConnect".to_owned(), false.into());
+        closed.insert("AllowLabelDrop".to_owned(), false.into());
+        closed.insert("AllowConnections".to_owned(), "NO".into());
+        let graphic = read(&closed);
+        let it = graphic.as_line().unwrap();
+        assert!(!it.ends_connect && !it.takes_labels && !graphic.allows_connections);
+        assert_eq!(graphic.write().dict, closed, "untouched, written as read");
+
+        let open = read(&line());
+        let it = open.as_line().unwrap();
+        assert!(it.ends_connect && it.takes_labels && open.allows_connections);
+        let mut changed = open.clone();
+        if let GraphicKind::Line(line) = &mut changed.kind {
+            line.ends_connect = false;
+            line.takes_labels = false;
+        }
+        changed.allows_connections = false;
+        let written = changed.write().dict;
+        assert_eq!(written.get("AllowToConnect"), Some(&Value::Boolean(false)));
+        assert_eq!(written.get("AllowLabelDrop"), Some(&Value::Boolean(false)));
+        assert_eq!(written.get("AllowConnections"), Some(&Value::from("NO")));
+        let back = read(&written);
+        let it = back.as_line().unwrap();
+        assert!(!it.ends_connect && !it.takes_labels && !back.allows_connections);
     }
 
     /// The mark that a shape's words are an equation is kept as a word in

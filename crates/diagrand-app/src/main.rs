@@ -68,6 +68,7 @@ use crate::canvas::{LINE, Report, ViewCommand, ZOOM_STEP, diagram};
 use crate::inspector::rgba;
 use crate::inspector::used_besides;
 use crate::inspector::{colors_of, inspector};
+use crate::rich::Clip as WordsClip;
 use crate::rich::Format as TextFormat;
 use crate::rows::SQUARES_ACROSS;
 use crate::rows::typed_field_saying;
@@ -257,6 +258,12 @@ enum Command {
     ColorPanel(PanelDo),
     /// Do something with the panel an equation is edited in.
     EquationPanel(EquationDo),
+    /// Make the lines selected run the other way, so that their arrowheads
+    /// point back (OmniGraffle's Reverse).
+    Reverse,
+    /// Fill the shapes selected with a picture, chosen in the system's
+    /// file dialog; or take theirs away.
+    Picture(PictureDo),
     /// A press on the menu of the second button (`inside`) or anywhere
     /// else, which closes it; or close it.
     ContextMenu {
@@ -511,6 +518,15 @@ enum PanelDo {
     /// A press on the panel (`inside`) or anywhere else, which keeps the
     /// color and closes it.
     Press { inside: bool },
+}
+
+/// What can be done about the pictures of the shapes selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PictureDo {
+    /// Choose one, in the system's file dialog, to fill them.
+    Choose,
+    /// Take theirs away.
+    Remove,
 }
 
 /// What can be done with the panel an equation is edited in (Plan/20,

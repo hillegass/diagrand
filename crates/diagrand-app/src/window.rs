@@ -1013,6 +1013,9 @@ impl Win {
                     });
                 }
             }
+            Command::SelectAll if self.words.is_some() => {
+                self.ask(ViewCommand::Clip(WordsClip::SelectAll));
+            }
             Command::SelectAll => {
                 if let Some(open) = &mut self.open {
                     // Front to back by layer, back to front within one:
@@ -1097,6 +1100,8 @@ impl Win {
             Command::ContextMenu { .. } => {}
             Command::ColorPanel(what) => self.color_panel(what),
             Command::EquationPanel(what) => self.equation_panel(what),
+            Command::Picture(what) => self.picture(what),
+            Command::Reverse => self.reverse(),
             // The points chosen of a line are each stepped from where it is.
             Command::StepTyped(name @ ("point.x" | "point.y"), by) => {
                 let by = if name == "point.x" {
@@ -1306,6 +1311,12 @@ impl Win {
             // a file for a brand, which the program hears of and not
             // the window (`App::heard`).
             Reply::Chosen(_, None) | Reply::Chosen(Purpose::LoadBrand | Purpose::SaveBrand, _) => {}
+            // A picture chosen: read away from the window, then given.
+            Reply::Chosen(Purpose::Picture, Some(path)) => {
+                self.send(Request::ReadPicture(path));
+            }
+            Reply::Picture(Ok(image)) => self.give_picture(Some(image)),
+            Reply::Picture(Err(message)) => self.message = Some(message),
             Reply::Chosen(Purpose::Open, Some(path)) => {
                 self.busy = Some("opening");
                 self.send(Request::Open(path));

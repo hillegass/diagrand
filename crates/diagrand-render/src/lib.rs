@@ -21,7 +21,9 @@ mod text;
 pub use build::{Options, build, build_with, canvas_area, dash_pattern};
 pub use color::Colors;
 pub use display::{Brush, DisplayList, Glyph, GlyphRun, Item, Omissions, Rgba, Stop};
-pub use image::{Bitmap, DocumentImages, ImageError, Images, MAX_IMAGE_PIXELS, NoImages};
+pub use image::{
+    Bitmap, DocumentImages, ImageError, Images, MAX_IMAGE_PIXELS, NoImages, picture_kind,
+};
 pub use pdf::{PdfError, to_pdf, to_pdf_pages};
 pub use raster::{MAX_PIXELS, MAX_SIDE, Picture, RasterError, paint, to_png};
 pub use svg::to_svg;

@@ -999,3 +999,318 @@ fn moving_a_shape_with_lines_on_its_magnet_moves_only_their_ends_on_it() {
         );
     }
 }
+
+/// What may be attached to what, as OmniGraffle's Connections inspector
+/// says (4 December 2026): a graphic that takes no lines refuses a new one,
+/// and a line whose ends may not be attached keeps them free; what is
+/// attached already stays.
+#[test]
+fn what_takes_no_lines_and_what_may_not_attach_are_refused() {
+    use diagrand_engine::properties::find;
+    use diagrand_engine::session::EndPlace;
+    let (document, _) = open("features/flow.graffle");
+    let mut session = Session::new(document);
+    let set = |session: &mut Session, id: i64, name: &str, value: bool| {
+        let property = find(name).unwrap();
+        session
+            .apply(&Command::Set {
+                canvas: 0,
+                graphics: vec![id],
+                property: name.to_owned(),
+                value: property.parse(if value { "yes" } else { "no" }).unwrap(),
+            })
+            .unwrap();
+    };
+    let connect = |session: &mut Session, tail: i64, head: i64| {
+        session.apply(&Command::Connect {
+            canvas: 0,
+            tail,
+            head,
+            label: None,
+            tail_magnet: None,
+            head_magnet: None,
+        })
+    };
+    // #1 and #2 are joined by #5. #1 says it takes no lines: #5 stays on
+    // it, and a new line to it is refused, saying how to allow it.
+    set(&mut session, 1, "connections", false);
+    assert_eq!(
+        graphic(&session, 5)
+            .unwrap()
+            .as_line()
+            .unwrap()
+            .tail
+            .as_ref()
+            .map(|c| c.target),
+        Some(1)
+    );
+    let refused = connect(&mut session, 3, 1).unwrap_err();
+    assert!(refused.to_string().contains("connections=yes"), "{refused}");
+    assert!(connect(&mut session, 3, 2).is_ok(), "#2 still takes lines");
+    set(&mut session, 1, "connections", true);
+    assert!(connect(&mut session, 3, 1).is_ok());
+
+    // #5's ends may not be attached: its head stays on #2, it may be let
+    // go at a place, and it may not be put on anything.
+    set(&mut session, 5, "line.connects", false);
+    let put = |session: &mut Session, to: EndPlace| {
+        session.apply(&Command::SetLineEnd {
+            canvas: 0,
+            line: 5,
+            head: true,
+            to,
+        })
+    };
+    let refused = put(&mut session, EndPlace::On(3)).unwrap_err();
+    assert!(
+        refused.to_string().contains("line.connects=yes"),
+        "{refused}"
+    );
+    assert!(
+        put(
+            &mut session,
+            EndPlace::Free(diagrand_model::Point::new(600.0, 500.0))
+        )
+        .is_ok()
+    );
+    assert!(put(&mut session, EndPlace::On(3)).is_err());
+    set(&mut session, 5, "line.connects", true);
+    assert!(put(&mut session, EndPlace::On(3)).is_ok());
+
+    // Whether a shape dropped on it becomes its label is kept and read.
+    set(&mut session, 5, "line.labels", false);
+    assert!(
+        !graphic(&session, 5)
+            .unwrap()
+            .as_line()
+            .unwrap()
+            .takes_labels
+    );
+}
+
+/// A picture given to a shape is added to the document, numbered after
+/// those it has, and written beside its plist; a flat file that gains one
+/// is written zipped. One undo takes it back. A line takes none, and a file
+/// of another kind is refused (4 December 2026).
+#[test]
+fn a_picture_given_to_a_shape_is_added_and_written_with_it() {
+    use diagrand_engine::session::NewImage;
+    use std::sync::Arc;
+    let (document, original) = open("features/flow.graffle");
+    let mut session = Session::new(document);
+    let picture = NewImage {
+        extension: "png".to_owned(),
+        bytes: Arc::new(vec![0x89, b'P', b'N', b'G']),
+    };
+    session
+        .apply(&Command::SetImage {
+            canvas: 0,
+            graphics: vec![3],
+            image: Some(picture.clone()),
+        })
+        .unwrap();
+    let document = session.document();
+    let number = graphic(&session, 3)
+        .unwrap()
+        .as_shape()
+        .unwrap()
+        .image
+        .unwrap();
+    let name = format!("image{number}.png");
+    assert!(document.images.contains(&name), "{:?}", document.images);
+
+    let file = file_for(&original, document);
+    assert_eq!(file.resources.get(&name), Some(&*picture.bytes));
+    assert_eq!(
+        file.form.container,
+        diagrand_format::graffle::Container::Zip,
+        "flow.graffle is flat; it is written zipped"
+    );
+    let back = Document::from_plist(&file.data).unwrap().document;
+    assert!(back.images.contains(&name));
+
+    // Taken away, and back by undo.
+    session
+        .apply(&Command::SetImage {
+            canvas: 0,
+            graphics: vec![3],
+            image: None,
+        })
+        .unwrap();
+    assert_eq!(
+        graphic(&session, 3).unwrap().as_shape().unwrap().image,
+        None
+    );
+    session.undo();
+    assert_eq!(
+        graphic(&session, 3).unwrap().as_shape().unwrap().image,
+        Some(number)
+    );
+
+    // A line takes no picture, and a text file is no picture.
+    let refused = session.apply(&Command::SetImage {
+        canvas: 0,
+        graphics: vec![5],
+        image: Some(picture.clone()),
+    });
+    assert!(
+        matches!(&refused, Err(CommandError::BadValue(said)) if said.contains("fills a shape")),
+        "{refused:?}"
+    );
+    let refused = session.apply(&Command::SetImage {
+        canvas: 0,
+        graphics: vec![3],
+        image: Some(NewImage {
+            extension: "txt".to_owned(),
+            bytes: Arc::new(vec![1]),
+        }),
+    });
+    assert!(
+        matches!(refused, Err(CommandError::BadValue(_))),
+        "{refused:?}"
+    );
+}
+
+/// A line reversed runs the other way: what its ends were on swapped, its
+/// arrowheads staying with its head and tail; its label stays where it was,
+/// measured from the other end. Reversed twice it is as it was; one undo
+/// takes a reversing back; a shape cannot be reversed (4 December 2026).
+#[test]
+fn a_line_reversed_runs_the_other_way_and_its_label_stays() {
+    let (document, _) = open("features/flow.graffle");
+    let mut session = Session::new(document);
+    let ends = |session: &Session| {
+        let line = graphic(session, 6).unwrap().as_line().unwrap().clone();
+        (
+            line.tail.map(|c| c.target),
+            line.head.map(|c| c.target),
+            line.points.clone(),
+        )
+    };
+    let label = |session: &Session| {
+        let shape = graphic(session, 9).unwrap().as_shape().unwrap();
+        let on = shape.label_of.clone().unwrap();
+        (on.position, on.offset, shape.bounds.center())
+    };
+    let (tail, head, points) = ends(&session);
+    let was = label(&session);
+    let arrow = graphic(&session, 6)
+        .unwrap()
+        .style
+        .stroke
+        .head_arrow
+        .clone();
+    let reverse = Command::ReverseLines {
+        canvas: 0,
+        lines: vec![6],
+    };
+    session.apply(&reverse).unwrap();
+    let (tail2, head2, _) = ends(&session);
+    assert_eq!((tail2, head2), (head, tail));
+    assert_eq!(points.len(), ends(&session).2.len());
+    assert_eq!(
+        graphic(&session, 6).unwrap().style.stroke.head_arrow,
+        arrow,
+        "the head keeps its arrow"
+    );
+    let now = label(&session);
+    assert!((now.0 - (1.0 - was.0)).abs() < 1e-9);
+    // Near where it was: a label's place is measured along what is left of
+    // its line once it is cut back for its arrowhead, which is now at the
+    // other end, so it moves by half that arrowhead's length.
+    assert!(
+        (now.2.x - was.2.x).abs() < 10.0 && (now.2.y - was.2.y).abs() < 10.0,
+        "{was:?} {now:?}"
+    );
+
+    session.apply(&reverse).unwrap();
+    assert_eq!(ends(&session).0, tail);
+    assert!((label(&session).0 - was.0).abs() < 1e-9);
+    session.undo();
+    assert_eq!(ends(&session).0, head);
+
+    let refused = session.apply(&Command::ReverseLines {
+        canvas: 0,
+        lines: vec![3],
+    });
+    assert!(
+        matches!(refused, Err(CommandError::BadValue(_))),
+        "{refused:?}"
+    );
+}
+
+/// A stroke may be double, as OmniGraffle's are: marked by the share of its
+/// width that is the gap, a half, on a line as on a shape; and single
+/// again without it (4 December 2026).
+#[test]
+fn a_stroke_is_made_double_and_single_again() {
+    use diagrand_engine::properties::find;
+    let (document, original) = open("features/flow.graffle");
+    let mut session = Session::new(document);
+    let set = |session: &mut Session, id: i64, value: &str| {
+        session
+            .apply(&Command::Set {
+                canvas: 0,
+                graphics: vec![id],
+                property: "stroke".to_owned(),
+                value: find("stroke").unwrap().parse(value).unwrap(),
+            })
+            .unwrap();
+    };
+    let read =
+        |session: &Session, id: i64| find("stroke").unwrap().read(graphic(session, id).unwrap());
+    for id in [5, 4] {
+        set(&mut session, id, "double");
+        assert_eq!(read(&session, id).as_deref(), Some("double"));
+        assert_eq!(
+            graphic(&session, id).unwrap().style.stroke.gap_ratio,
+            Some(0.5)
+        );
+    }
+    // Written as OmniGraffle writes it, and read back so.
+    let file = file_for(&original, session.document());
+    let back = Document::from_plist(&file.data).unwrap().document;
+    let line = back.canvases[0].find(5).unwrap();
+    assert_eq!(line.style.stroke.gap_ratio, Some(0.5));
+    set(&mut session, 5, "single");
+    assert_eq!(graphic(&session, 5).unwrap().style.stroke.gap_ratio, None);
+    assert_eq!(read(&session, 5).as_deref(), Some("single"));
+}
+
+/// How a shape's words fit it is set by name and read back, and written in
+/// OmniGraffle's keys (4 December 2026); words that stand alone set to fit
+/// take their size at once.
+#[test]
+fn how_words_fit_their_shape_is_set_and_written() {
+    use diagrand_engine::properties::find;
+    let (document, original) = open("features/flow.graffle");
+    let mut session = Session::new(document);
+    let set = |session: &mut Session, value: &str| {
+        session
+            .apply(&Command::Set {
+                canvas: 0,
+                graphics: vec![3],
+                property: "text.fit".to_owned(),
+                value: find("text.fit").unwrap().parse(value).unwrap(),
+            })
+            .unwrap();
+    };
+    let read = |session: &Session| find("text.fit").unwrap().read(graphic(session, 3).unwrap());
+    for value in ["clip", "grow", "follow", "overflow", "fit"] {
+        set(&mut session, value);
+        assert_eq!(read(&session).as_deref(), Some(value));
+        let file = file_for(&original, session.document());
+        let back = Document::from_plist(&file.data).unwrap().document;
+        let again = find("text.fit")
+            .unwrap()
+            .read(back.canvases[0].find(3).unwrap());
+        assert_eq!(again.as_deref(), Some(value), "written and read back");
+    }
+    // A label has no say: it is sized by its words, always.
+    assert!(
+        find("text.fit")
+            .unwrap()
+            .read(graphic(&session, 9).unwrap())
+            .is_none()
+    );
+}

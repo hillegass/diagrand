@@ -32,6 +32,36 @@ use xilem::masonry::peniko::Color;
 
 use crate::replay::{Extents, Images, replay};
 
+/// What the Edit menu does to the words being typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clip {
+    Cut,
+    Copy,
+    /// Pastes the words this program copied last: the menu cannot read
+    /// the system's clipboard, which comes only with the key.
+    Paste,
+    SelectAll,
+}
+
+/// Words copied, with their styles: kept so that words copied here and
+/// pasted here keep them. The system's clipboard has them plain; a paste
+/// whose words are these is given their styles back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Copied {
+    pub text: String,
+    /// Each stretch of one style, from the start of `text`, in bytes.
+    pub styles: Vec<(Range<usize>, CharacterAttributes)>,
+}
+
+thread_local! {
+    static COPIED: RefCell<Option<Copied>> = const { RefCell::new(None) };
+}
+
+/// The words copied last, here.
+pub fn copied() -> Option<Copied> {
+    COPIED.with(|copied| copied.borrow().clone())
+}
+
 /// What can be done to how words are set, from the Format menu.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Format {
@@ -121,6 +151,47 @@ impl Rich {
         self.anchor = 0;
         self.focus = self.text.text.len();
         self.typing = None;
+    }
+
+    /// What is selected, with its styles, or nothing if nothing is.
+    pub fn copy(&self) -> Option<Copied> {
+        let range = self.selection();
+        if range.is_empty() {
+            return None;
+        }
+        let styles = self
+            .text
+            .runs
+            .iter()
+            .filter(|run| run.range.start < range.end && run.range.end > range.start)
+            .map(|run| {
+                let start = run.range.start.max(range.start) - range.start;
+                let end = run.range.end.min(range.end) - range.start;
+                (start..end, run.attributes.clone())
+            })
+            .collect();
+        Some(Copied {
+            text: self.text.text[range].to_string(),
+            styles,
+        })
+    }
+
+    /// Pastes words over what is selected: in the styles they were copied
+    /// with, if they were copied here, and otherwise as typed words are
+    /// set. Line ends of every kind become the document's.
+    pub fn paste(&mut self, words: &str, copied: Option<&Copied>) {
+        let words = words.replace("\r\n", "\n").replace('\r', "\n");
+        if words.is_empty() {
+            return;
+        }
+        let start = self.selection().start;
+        self.insert(&words);
+        if let Some(copied) = copied.filter(|copied| copied.text == words) {
+            for (range, style) in &copied.styles {
+                let range = start + range.start..start + range.end;
+                self.text.restyle(range, |now| *now = style.clone());
+            }
+        }
     }
 
     /// Types words over what is selected.
@@ -515,6 +586,42 @@ impl RichEditor {
         this.ctx.request_layout();
     }
 
+    /// Cuts, copies, pastes or selects all, from the Edit menu.
+    pub fn clip(this: &mut WidgetMut<'_, Self>, clip: Clip) {
+        let rich = &mut this.widget.rich;
+        let before = rich.text.clone();
+        match clip {
+            Clip::Cut | Clip::Copy => {
+                if let Some(copied) = rich.copy() {
+                    this.ctx.set_clipboard(copied.text.clone());
+                    COPIED.with(|kept| *kept.borrow_mut() = Some(copied));
+                    if clip == Clip::Cut {
+                        rich.delete(false);
+                    }
+                }
+            }
+            Clip::Paste => {
+                if let Some(copied) = copied() {
+                    rich.paste(&copied.text.clone(), Some(&copied));
+                }
+            }
+            Clip::SelectAll => rich.select_all(),
+        }
+        if this.widget.rich.text != before {
+            this.widget.changed();
+            this.ctx
+                .submit_action::<EditorAction>(EditorAction::Changed(
+                    this.widget.rich.text.clone(),
+                    (this.widget.layout.width, this.widget.layout.height),
+                ));
+            this.ctx.request_layout();
+        }
+        let ctx = &mut this.ctx;
+        this.widget
+            .say_selection(|action| ctx.submit_action::<EditorAction>(action));
+        this.ctx.request_paint_only();
+    }
+
     fn relayout(&mut self) {
         self.layout = set(&self.rich.text, &self.options);
         self.picture = picture(self.layout.clone());
@@ -721,6 +828,20 @@ impl Widget for RichEditor {
                     Key::Character(c) if primary && c.eq_ignore_ascii_case("a") => {
                         rich.select_all();
                     }
+                    // Cut and copy are the words' while they are typed, not
+                    // the shape's. Paste comes as `ClipboardPaste`, below.
+                    Key::Character(c)
+                        if primary
+                            && (c.eq_ignore_ascii_case("c") || c.eq_ignore_ascii_case("x")) =>
+                    {
+                        if let Some(copied) = rich.copy() {
+                            ctx.set_clipboard(copied.text.clone());
+                            COPIED.with(|kept| *kept.borrow_mut() = Some(copied));
+                            if c.eq_ignore_ascii_case("x") {
+                                rich.delete(false);
+                            }
+                        }
+                    }
                     // Anything else with the command key held is a command,
                     // for the menus.
                     Key::Character(_) if primary || key.modifiers.ctrl() => return,
@@ -735,6 +856,12 @@ impl Widget for RichEditor {
             }
             TextEvent::Ime(Ime::Commit(words)) => {
                 self.rich.insert(words);
+                ctx.set_handled();
+            }
+            // What the system's clipboard held, read when the paste key was
+            // pressed.
+            TextEvent::ClipboardPaste(words) => {
+                self.rich.paste(words, copied().as_ref());
                 ctx.set_handled();
             }
             _ => return,
@@ -865,6 +992,44 @@ mod tests {
         let mut rich = Rich::new(AttributedText::plain(text));
         rich.move_to(0, false);
         rich
+    }
+
+    #[test]
+    fn words_copied_here_are_pasted_with_their_styles() {
+        let mut rich = at_start("a bold word");
+        rich.move_to(2, false);
+        rich.move_to(6, true);
+        rich.format(Format::Bold, 16.0);
+        // Nothing selected, nothing to copy.
+        rich.move_to(1, false);
+        assert_eq!(rich.copy(), None);
+        // "bold w": four bold letters and two plain.
+        rich.move_to(2, false);
+        rich.move_to(8, true);
+        let copied = rich.copy().unwrap();
+        assert_eq!(copied.text, "bold w");
+        assert_eq!(copied.styles.len(), 2, "{:?}", copied.styles);
+        assert_eq!(copied.styles[0].0, 0..4);
+        assert!(copied.styles[0].1.bold && !copied.styles[1].1.bold);
+
+        // Pasted at the start, the copy keeps its bold.
+        rich.move_to(0, false);
+        rich.paste("bold w", Some(&copied));
+        assert_eq!(rich.text.text, "bold wa bold word");
+        assert!(rich.text.all(0..4, |a| a.bold));
+        assert!(!rich.text.all(4..6, |a| a.bold));
+        assert_eq!(rich.focus, 6);
+        // Other words, from elsewhere, are set as typed words are, and
+        // their line ends are made the document's.
+        rich.move_to(rich.text.text.len(), false);
+        rich.paste(" one\r\ntwo\rthree", Some(&copied));
+        assert!(
+            rich.text.text.ends_with("word one\ntwo\nthree"),
+            "{:?}",
+            rich.text.text
+        );
+        assert!(!rich.text.all(17..rich.text.text.len(), |a| a.bold));
+        assert!(rich.text.is_consistent());
     }
 
     #[test]

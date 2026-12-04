@@ -411,6 +411,13 @@ impl Fields {
         }
     }
 
+    /// Writes a real boolean, but only when the value is not the default.
+    pub(crate) fn boolean_unless(&mut self, key: &str, value: bool, default: bool) {
+        if value != default {
+            self.boolean(key, value);
+        }
+    }
+
     /// Writes `"YES"` or `"NO"`, but only when the value is not the default.
     pub(crate) fn yes_no_unless(&mut self, key: &str, value: bool, default: bool) {
         if value != default {

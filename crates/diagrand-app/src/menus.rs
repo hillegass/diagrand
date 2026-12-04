@@ -23,6 +23,9 @@ impl Win {
         let can_undo = open.is_some_and(|open| open.session.can_undo());
         let can_redo = open.is_some_and(|open| open.session.can_redo());
         let selected = open.is_some_and(|open| !open.selection.is_empty());
+        // While words are typed, Cut and Copy are for what is selected in
+        // them.
+        let words_chosen = self.words.as_ref().map(|words| !words.selection.is_empty());
         let mut canvases: Vec<Item<Command>> = vec![
             Entry::new(Command::PreviousCanvas, "Previous Canvas")
                 .shortcut(Shortcut {
@@ -199,15 +202,22 @@ impl Win {
                     Item::Separator,
                     Entry::new(Command::Cut, "Cut")
                         .shortcut(Shortcut::primary('x'))
-                        .enabled(selected)
+                        .enabled(words_chosen.unwrap_or(selected))
                         .into(),
                     Entry::new(Command::Copy, "Copy")
                         .shortcut(Shortcut::primary('c'))
-                        .enabled(selected)
+                        .enabled(words_chosen.unwrap_or(selected))
                         .into(),
                     Entry::new(Command::Paste, "Paste")
                         .shortcut(Shortcut::primary('v'))
-                        .enabled(has_document && self.can_paste)
+                        .enabled(
+                            has_document
+                                && if self.words.is_some() {
+                                    crate::rich::copied().is_some()
+                                } else {
+                                    self.can_paste
+                                },
+                        )
                         .into(),
                     // With points of a line chosen, it deletes them.
                     Entry::new(

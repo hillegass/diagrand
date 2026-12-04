@@ -420,11 +420,62 @@ fn an_outer_stroke_stays_outside_and_a_double_one_has_a_gap() {
     assert_eq!(picture.pixel(17, 40), BLACK);
     assert_eq!(picture.pixel(22, 40), RED);
     assert_eq!(picture.pixel(10, 40), WHITE);
-    // A line, a white gap astride the outline, a line, and then the fill.
-    assert_eq!(picture.pixel(97, 40), BLACK);
-    assert_eq!(picture.pixel(100, 40), WHITE);
+    // A line, a gap astride the outline with nothing drawn in it (the
+    // canvas outside, the fill inside), a line, and then the fill.
+    assert_eq!(picture.pixel(96, 40), BLACK);
+    assert_eq!(picture.pixel(98, 40), WHITE);
+    assert_eq!(picture.pixel(101, 40), RED);
     assert_eq!(picture.pixel(103, 40), BLACK);
     assert_eq!(picture.pixel(108, 40), RED);
+}
+
+/// A double line is drawn as a double outline is: two lines with nothing
+/// between them, so that what is behind shows through, round its corners
+/// too (4 December 2026; until then the gap was painted white, which the
+/// owner found looked terrible on a dark canvas).
+#[test]
+fn a_double_line_has_an_empty_gap_down_its_middle() {
+    let mut behind = shape(1, "Rectangle", Rect::new(0.0, 0.0, 160.0, 80.0));
+    behind.style.fill.color = Some(Color::srgb(1.0, 0.0, 0.0));
+    behind.style.stroke.draws = false;
+    // Along, then down: a corner turning right.
+    let mut double = line(2, &[(20.0, 30.0), (80.0, 30.0), (80.0, 75.0)]);
+    double.style.stroke.gap_ratio = Some(0.5);
+    double.style.stroke.width = 8.0;
+    let drawn = canvas(Some((160.0, 80.0)), vec![("only", vec![behind, double])]);
+    let list = build(&drawn, &Options::default(), &mut NoText);
+    assert!(list.is_balanced() && list.omissions.is_empty());
+    let picture = paint(&list, 1.0).unwrap();
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    // Across it, half way along: a line, the gap, a line.
+    assert_eq!(picture.pixel(50, 26), BLACK);
+    assert_eq!(picture.pixel(50, 29), RED);
+    assert_eq!(picture.pixel(50, 30), RED);
+    assert_eq!(picture.pixel(50, 33), BLACK);
+    assert_eq!(picture.pixel(50, 20), RED);
+    // Down the other leg the same.
+    assert_eq!(picture.pixel(76, 60), BLACK);
+    assert_eq!(picture.pixel(80, 60), RED);
+    assert_eq!(picture.pixel(83, 60), BLACK);
+    // And at the corner, the gap is empty on both sides of the bend:
+    // nothing of the inside line crosses it.
+    for (x, y) in [(79, 29), (80, 30), (78, 30), (79, 31), (81, 29)] {
+        assert_eq!(picture.pixel(x, y), RED, "at {x},{y}");
+    }
+    // The outside line goes round the corner, and the inside one meets
+    // itself there.
+    assert_eq!(picture.pixel(70, 27), BLACK);
+    assert_eq!(picture.pixel(83, 40), BLACK);
+    assert_eq!(picture.pixel(77, 33), BLACK);
+
+    // A gap given a color in the document is painted in it.
+    let mut double = line(2, &[(20.0, 30.0), (80.0, 30.0), (80.0, 75.0)]);
+    double.style.stroke.gap_ratio = Some(0.5);
+    double.style.stroke.width = 8.0;
+    double.style.stroke.gap_color = Some(Color::srgb(0.0, 0.0, 1.0));
+    let colored = canvas(Some((160.0, 80.0)), vec![("only", vec![double])]);
+    let picture = paint(&build(&colored, &Options::default(), &mut NoText), 1.0).unwrap();
+    assert_eq!(picture.pixel(50, 30), [0, 0, 255, 255]);
 }
 
 /// Hands out one image, whatever number is asked for below 10.

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::rich::{EditorAction, Format, RichEditor};
+use crate::rich::{Clip, EditorAction, Format, RichEditor};
 use diagrand_engine::hit::label_place;
 use diagrand_geom::outline;
 use diagrand_model::{Canvas, RulerScale};
@@ -85,6 +85,8 @@ pub enum ViewCommand {
     PanBy(Vec2),
     /// Change how the words being typed are set, where they are selected.
     Format(Format),
+    /// Cut, copy, paste or select within the words being typed.
+    Clip(Clip),
 }
 
 /// What the canvas tells the window.
@@ -678,6 +680,13 @@ impl DiagramWidget {
             }
             return;
         }
+        if let ViewCommand::Clip(clip) = command {
+            if this.widget.typing.is_some() {
+                let mut editor = this.ctx.get_mut(&mut this.widget.editor);
+                RichEditor::clip(&mut editor, clip);
+            }
+            return;
+        }
         let widget = &mut *this.widget;
         match command {
             ViewCommand::Fit => widget.fit(),
@@ -694,7 +703,7 @@ impl DiagramWidget {
                     widget.origin += pixels / widget.zoom;
                 }
             }
-            ViewCommand::Format(_) => {}
+            ViewCommand::Format(_) | ViewCommand::Clip(_) => {}
         }
         let zoom = widget.zoom;
         this.ctx
@@ -2831,6 +2840,50 @@ mod tests {
             text.len() == "Save record".len() + 1 && text.contains('x'),
             "{text:?}"
         );
+    }
+
+    #[test]
+    fn words_being_typed_are_cut_copied_and_pasted() {
+        use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent, Modifiers, NamedKey};
+
+        let mut harness = editing(900, 900);
+        let (_, view) = view_of(&mut harness);
+        reports(&mut harness);
+        let key = |key: Key, modifiers: Modifiers| {
+            TextEvent::Keyboard(KeyboardEvent {
+                state: KeyState::Down,
+                key,
+                modifiers,
+                ..KeyboardEvent::default()
+            })
+        };
+        let primary = if cfg!(target_os = "macos") {
+            Modifiers::META
+        } else {
+            Modifiers::CONTROL
+        };
+        let with_primary = |letter: &str| key(Key::Character(letter.into()), primary);
+        // #3 says "Save record"; a double click selects all of it to type.
+        double_click(&mut harness, view * Point::new(140.0, 360.0));
+        assert!(typing(&mut harness));
+        reports(&mut harness);
+
+        harness.process_text_event(with_primary("c"));
+        assert_eq!(harness.clipboard_contents(), "Save record");
+        harness.process_text_event(with_primary("x"));
+        // The toolkit sends the paste key as what the clipboard held, here
+        // twice over.
+        harness.process_text_event(TextEvent::ClipboardPaste("Save record".into()));
+        harness.process_text_event(TextEvent::ClipboardPaste(" twice".into()));
+        assert!(typing(&mut harness), "the keys were the editor's");
+        harness.process_text_event(key(Key::Named(NamedKey::Escape), Modifiers::empty()));
+        let text = reports(&mut harness)
+            .into_iter()
+            .find_map(|report| match report {
+                Report::Done(Gesture::SetRich { text, .. }) => Some(text.text),
+                _ => None,
+            });
+        assert_eq!(text.as_deref(), Some("Save record twice"));
     }
 
     #[test]

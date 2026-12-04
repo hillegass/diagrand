@@ -5,7 +5,7 @@ use super::*;
 
 /// The titles of the inspector's parts, every one that folds: those of
 /// the Object tab in their order, then those of the Canvas tab.
-pub(crate) const PARTS: [&str; 17] = [
+pub(crate) const PARTS: [&str; 19] = [
     "Brand",
     "Document Data",
     "Point",
@@ -13,12 +13,14 @@ pub(crate) const PARTS: [&str; 17] = [
     "Stroke",
     "Shadow",
     "Shape",
+    "Image",
     "Line",
     "Label",
     "Font",
     "Text Position",
     "Geometry",
     "Connections",
+    "Object Data",
     "Canvas Size",
     "Background",
     "Grid",
@@ -83,6 +85,27 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 title,
                 row(sized_box(stepped(name, step)).fixed_width(Length::const_px(NUMBER))),
             )
+        })
+    };
+    // A tick for a property that is yes or no, with its words beside it,
+    // wrapped: ticked only where everything selected says yes, and
+    // ticking it says yes for all.
+    let tick = |words: &'static str, name: &'static str| {
+        has(name).then(|| {
+            let on = read(name).as_deref() == Some("yes");
+            row((
+                xilem::view::checkbox("", on, move |app: &mut App, on: bool| {
+                    let to = if on { "yes" } else { "no" };
+                    app.run(id, Command::Set(name, Setting::To(to)));
+                }),
+                // Wrapped within the room beside the tick: OmniGraffle's
+                // words are longer than the inspector is wide.
+                sized_box(
+                    label(words)
+                        .line_break_mode(xilem::masonry::properties::LineBreaking::WordWrap),
+                )
+                .fixed_width(Length::const_px(ROOM - 34.0)),
+            ))
         })
     };
     // Two numbers side by side, as a row of a table of four columns: each
@@ -163,7 +186,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
         // than a line and none (the owner, 3 December 2026).
         let kind = kind(
             "stroke",
-            &[("None", "none"), ("Line", "single")],
+            &[("None", "none"), ("Line", "single"), ("Double", "double")],
             SHORT_CHOICE,
         );
         folding_with(
@@ -174,6 +197,25 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 colors("stroke.color"),
                 number("Width", "stroke.width", 1.0),
                 number("Dash", "stroke.dash", 1.0),
+                // How its ends and its corners are drawn (4 December 2026).
+                has("stroke.cap").then(|| {
+                    named(
+                        "Cap",
+                        narrow(one_of(
+                            "stroke.cap",
+                            &[("Butt", "butt"), ("Round", "round"), ("Square", "square")],
+                        )),
+                    )
+                }),
+                has("stroke.join").then(|| {
+                    named(
+                        "Join",
+                        narrow(one_of(
+                            "stroke.join",
+                            &[("Miter", "miter"), ("Round", "round"), ("Bevel", "bevel")],
+                        )),
+                    )
+                }),
             ),
         )
     });
@@ -273,11 +315,17 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                     ARROW_NAME,
                     sized_box(arrow("head", false)).fixed_width(Length::const_px(ARROW_CHOICE)),
                 ),
+                // Each arrowhead's size under it, and a button to make the
+                // line run the other way, as OmniGraffle's Line inspector
+                // has them (4 December 2026).
+                number("Size", "head.scale", 0.1),
                 named_in(
                     "Tail",
                     ARROW_NAME,
                     sized_box(arrow("tail", true)).fixed_width(Length::const_px(ARROW_CHOICE)),
                 ),
+                number("Size", "tail.scale", 0.1),
+                row(command_button(id, "Reverse", Command::Reverse)),
             ),
         )
     });
@@ -310,6 +358,10 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 })
                 .fixed_width(Length::const_px(FONT_CHOICE))),
                 number("Size", "font.size", 1.0),
+                // The space between letters and between lines (4 December
+                // 2026).
+                number("Kerning", "font.kerning", 0.5),
+                number("Leading", "text.leading", 1.0),
                 colors("text.color"),
                 // Whether the words are an equation, LaTeX drawn as
                 // mathematics (Plan/20, section 6). Over things with and
@@ -367,6 +419,26 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                     "Wrap",
                     narrow(one_of("text.wrap", &[("Yes", "yes"), ("No", "no")])),
                 ),
+                // What happens when the words need more room than the shape
+                // has (4 December 2026).
+                has("text.fit").then(|| {
+                    named(
+                        "Fit",
+                        narrow(one_of(
+                            "text.fit",
+                            &[
+                                ("Overflow", "overflow"),
+                                ("Clip", "clip"),
+                                ("Grow", "grow"),
+                                ("Fit", "fit"),
+                                ("Follow", "follow"),
+                            ],
+                        )),
+                    )
+                }),
+                // The room kept clear round the words (4 December 2026).
+                number("Pad X", "text.padding.x", 1.0),
+                number("Pad Y", "text.padding.y", 1.0),
             ),
         )
     });
@@ -432,6 +504,10 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 pair(("X", "x"), ("Y", "y")),
                 has("width").then(|| pair(("W", "width"), ("H", "height"))),
                 has("rotation").then(|| named("Turn", turn_row(win, canvas))),
+                // Turned over, as OmniGraffle's Geometry has it (4 December
+                // 2026).
+                tick("Flip horizontally", "flip.horizontal"),
+                tick("Flip vertically", "flip.vertical"),
             ),
         )
     });
@@ -472,12 +548,49 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
         )
     });
     let geometry = geometry.filter(|_| points_at.is_none());
+    // A shape's picture: choosing one, or taking it away, and how it
+    // fills the shape (OmniGraffle's Image inspector; 4 December 2026).
+    let image = (has("shape") && !template).then(|| {
+        let pictured = has("image.sizing");
+        let tiled_or_natural = matches!(read("image.sizing").as_deref(), Some("tiled" | "natural"));
+        folding(
+            win,
+            "Image",
+            (
+                row((
+                    xilem::view::button(label("Choose…"), move |app: &mut App| {
+                        app.run(id, Command::Picture(PictureDo::Choose));
+                    }),
+                    xilem::view::button(label("Remove"), move |app: &mut App| {
+                        app.run(id, Command::Picture(PictureDo::Remove));
+                    })
+                    .disabled(!pictured),
+                )),
+                pictured.then(|| {
+                    named(
+                        "Fit",
+                        narrow(one_of(
+                            "image.sizing",
+                            &[
+                                ("Stretch", "stretched"),
+                                ("Tile", "tiled"),
+                                ("Natural", "natural"),
+                            ],
+                        )),
+                    )
+                }),
+                tiled_or_natural.then(|| number("Scale", "image.scale", 0.1)),
+                number("Opacity", "image.opacity", 0.1),
+            ),
+        )
+    });
     let object = (win.tab == Tab::Object).then_some((
         point_part,
         fill,
         stroke,
         shadow,
         shape,
+        image,
         line,
         label_place,
         font,
@@ -488,7 +601,20 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
     // How lines connect to what is selected: its magnets, as one of
     // OmniGraffle's sets or points of its own (the owner's wish, 3
     // December 2026: a page of the inspector of their own).
-    let connections = (win.tab == Tab::Properties && !template && has("magnets")).then(|| {
+    // And what may be attached to what, in OmniGraffle's words (the owner's
+    // request, 4 December 2026): for anything, whether lines may be
+    // attached to it; for a line, whether its own ends may be attached,
+    // and whether a shape dropped on it becomes its label. Over things
+    // that differ a tick is not ticked, and ticking it says yes for all.
+    let takes_lines = (win.tab == Tab::Properties && !template && has("connections"))
+        .then(|| tick("Allow connections from lines", "connections"));
+    let line_ticks = (win.tab == Tab::Properties && !template && has("line.connects")).then(|| {
+        (
+            tick("Allow connections to other objects", "line.connects"),
+            tick("Allow shapes to become labels", "line.labels"),
+        )
+    });
+    let magnets = (win.tab == Tab::Properties && !template && has("magnets")).then(|| {
         let now = win.reading("magnets", canvas);
         let presets = diagrand_engine::magnets::PRESETS;
         let titles = [
@@ -538,29 +664,52 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 1 => "1 magnet.".to_owned(),
                 many => format!("{many} magnets."),
             });
+        (
+            named(
+                "Magnets",
+                sized_box(pick(id, options, chosen).none(none).label("magnets"))
+                    .fixed_width(Length::const_px(SHORT_CHOICE + 30.0)),
+            ),
+            count.map(|said| {
+                row(sized_box(
+                    label(said)
+                        .color(colors::DIM)
+                        .line_break_mode(xilem::masonry::properties::LineBreaking::WordWrap),
+                )
+                .fixed_width(Length::const_px(ROOM)))
+            }),
+            row(sized_box(
+                label(
+                    "Lines go to the magnet nearest. The Magnet tool (m) adds and \
+                         moves them one at a time.",
+                )
+                .color(colors::DIM)
+                .line_break_mode(xilem::masonry::properties::LineBreaking::WordWrap),
+            )
+            .fixed_width(Length::const_px(ROOM))),
+        )
+    });
+    let connections = (magnets.is_some() || takes_lines.is_some() || line_ticks.is_some())
+        .then(|| folding(win, "Connections", (magnets, takes_lines, line_ticks)));
+    // An object's name, by which it is found as @name, and whether it is
+    // protected from change: OmniGraffle's Object Data (4 December 2026).
+    let object_data = (win.tab == Tab::Properties && !template && has("name")).then(|| {
+        let one = selected.len() == 1;
         folding(
             win,
-            "Connections",
+            "Object Data",
             (
-                named(
-                    "Magnets",
-                    sized_box(pick(id, options, chosen).none(none).label("magnets"))
-                        .fixed_width(Length::const_px(SHORT_CHOICE + 30.0)),
-                ),
-                count.map(|said| row(label(said).color(colors::DIM))),
-                row(sized_box(
-                    label(
-                        "Lines go to the magnet nearest. The Magnet tool (m) adds and \
-                             moves them one at a time.",
+                one.then(|| {
+                    named(
+                        "Name",
+                        typed_field(win, "name", read("name").unwrap_or_default(), NAME_FIELD),
                     )
-                    .color(colors::DIM)
-                    .line_break_mode(xilem::masonry::properties::LineBreaking::WordWrap),
-                )
-                .fixed_width(Length::const_px(ROOM))),
+                }),
+                tick("Locked", "locked"),
             ),
         )
     });
-    let nothing = (win.tab == Tab::Properties && connections.is_none())
+    let nothing = (win.tab == Tab::Properties && connections.is_none() && object_data.is_none())
         .then(|| row(label("Nothing selected has properties shown here.").color(colors::DIM)));
 
     // The canvas showing: its size, its grid, and how it is laid out.
@@ -857,6 +1006,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             brand_style,
             object,
             connections,
+            object_data,
             nothing,
             about_canvas,
             about_document,
@@ -1031,6 +1181,8 @@ const NARROW_CHOICE: f64 = BESIDE_NAME * 0.7;
 
 /// A number's field and stepper together, beside its name.
 const NUMBER: f64 = BESIDE_NAME * 0.9;
+/// An object's name, in the Properties tab: all the room beside its name.
+const NAME_FIELD: f64 = BESIDE_NAME;
 
 /// How a shape is turned: a field that says the turn from 0 to 360
 /// degrees, and a slider from -180 at the left to 180 at the right, 0 in

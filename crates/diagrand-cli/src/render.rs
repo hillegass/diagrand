@@ -86,7 +86,7 @@ pub(crate) fn run(request: &Request<'_>, out: &mut String) -> Result<(), Failure
         area: None,
     };
     let mut painter = ShapeText::with_system_fonts();
-    let mut images = DocumentImages::new(&file.resources);
+    let mut images = DocumentImages::with_added(&file.resources, &document.added_images);
     let list = build_with(canvas, &options, &mut painter, &mut images);
 
     let bytes = match format {

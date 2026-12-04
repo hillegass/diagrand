@@ -1734,6 +1734,79 @@ pub(crate) fn step_bend(
     })
 }
 
+/// `reverse`: lines made to run the other way.
+pub(crate) fn step_reverse(edit: &mut Edit<'_>, lines: &[String]) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), lines)?;
+    edit.on_bad_value = "diagrand describe FILE line lists the lines";
+    edit.apply(&Command::ReverseLines {
+        canvas: edit.canvas,
+        lines: ids.clone(),
+    })?;
+    Ok(format!("reversed {}", count(ids.len(), "line", "lines")))
+}
+
+/// `image`: shapes filled with a picture read from a file, or their
+/// pictures taken away.
+pub(crate) fn step_image(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    picture: Option<&std::path::Path>,
+    remove: bool,
+) -> Result<String, Failure> {
+    use diagrand_engine::session::NewImage;
+    /// The largest picture read: a photograph of a good many megapixels.
+    const MOST: u64 = 64 << 20;
+    let example = "diagrand image FILE @logo --picture logo.png, or --remove";
+    if remove == picture.is_some() {
+        return Err(Failure::new(if remove {
+            "--remove takes pictures away, and --picture gives one: choose one"
+        } else {
+            "say what picture, with --picture, or --remove"
+        })
+        .hint(example));
+    }
+    let image = match picture {
+        None => None,
+        Some(path) => {
+            let shown = crate::text::quote(&path.display().to_string());
+            let size = std::fs::metadata(path)
+                .map_err(|error| Failure::new(format!("cannot read {shown}: {error}")))?
+                .len();
+            if size > MOST {
+                return Err(Failure::new(format!(
+                    "{shown} is larger than a picture is let be ({} MB)",
+                    MOST >> 20
+                )));
+            }
+            let bytes = std::fs::read(path)
+                .map_err(|error| Failure::new(format!("cannot read {shown}: {error}")))?;
+            let kind = diagrand_render::picture_kind(&bytes).ok_or_else(|| {
+                Failure::new(format!("{shown} is not a picture"))
+                    .hint("a picture is a PNG, JPEG, TIFF or PDF file")
+            })?;
+            diagrand_render::Bitmap::decode(&bytes)
+                .map_err(|error| Failure::new(format!("{shown} cannot be drawn: {error}")))?;
+            Some(NewImage {
+                extension: kind.to_owned(),
+                bytes: std::sync::Arc::new(bytes),
+            })
+        }
+    };
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.on_bad_value = "diagrand describe FILE lists the shapes";
+    edit.apply(&Command::SetImage {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        image,
+    })?;
+    let shapes = count(ids.len(), "shape", "shapes");
+    Ok(if remove {
+        format!("took the pictures from {shapes}")
+    } else {
+        format!("filled {shapes} with a picture")
+    })
+}
+
 /// `delete`: objects, with the lines attached to them unless those are to
 /// be kept, and the labels of every line that goes.
 pub(crate) fn step_delete(

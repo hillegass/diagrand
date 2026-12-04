@@ -456,6 +456,12 @@ pub(crate) fn joint(canvas: &Canvas, index: usize, id: i64) -> Result<Point, Com
              tables"
         ))
     })?;
+    // OmniGraffle's "Allow connections from lines", turned off.
+    if !graphic.allows_connections {
+        return Err(CommandError::BadValue(format!(
+            "graphic #{id} takes no lines (connections=yes would let it)"
+        )));
+    }
     Ok(bounds.center())
 }
 
@@ -475,6 +481,13 @@ pub(crate) fn set_line_end(
             "graphic #{id} is not a line, and has no ends to move"
         )));
     };
+    // OmniGraffle's "Allow connections to other objects", turned off: an
+    // end may still be moved, but not put on anything.
+    if !line.ends_connect && to.target().is_some() {
+        return Err(CommandError::BadValue(format!(
+            "the ends of line #{id} are not to be attached (line.connects=yes would let them)"
+        )));
+    }
     let (this, other) = if head {
         (&line.head, &line.tail)
     } else {
@@ -809,6 +822,84 @@ pub(crate) fn set_line_via(
         after: said(via),
     }];
     Ok((effects, BTreeSet::from([id])))
+}
+
+/// Reverses lines (OmniGraffle's Reverse, which "swaps the line's source
+/// and destination"): each runs the other way, its points and handles in
+/// the other order and what its ends were on swapped, its arrowheads
+/// staying with its head and tail, so that it points back. Its labels stay
+/// where they are, measured from its other end and on its other side.
+pub(crate) fn reverse_lines(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    for id in ids {
+        if movable(canvas, index, *id)?.as_line().is_none() {
+            return Err(CommandError::BadValue(format!(
+                "graphic #{id} is not a line, and runs no way to be reversed"
+            )));
+        }
+    }
+    let said = |line: &diagrand_model::Line| {
+        let end = |connection: &Option<diagrand_model::Connection>, at: Option<&Point>| {
+            match connection {
+                Some(connection) => format!("#{}", connection.target),
+                None => at.map_or_else(|| "nowhere".to_owned(), |at| point_text(*at)),
+            }
+        };
+        format!(
+            "from {} to {}",
+            end(&line.tail, line.points.first()),
+            end(&line.head, line.points.last())
+        )
+    };
+    let mut effects = Vec::new();
+    let mut changed = BTreeSet::new();
+    for id in ids {
+        let mut before = String::new();
+        let mut after = String::new();
+        canvas.modify(*id, |graphic| {
+            if let GraphicKind::Line(line) = &mut graphic.kind {
+                before = said(line);
+                line.points.reverse();
+                // A segment's handles are offsets from its own two ends, so
+                // the whole list reversed is right for the line reversed.
+                line.control_points.reverse();
+                std::mem::swap(&mut line.tail, &mut line.head);
+                line.forget_route();
+                after = said(line);
+            }
+        });
+        let mut labels = Vec::new();
+        canvas.walk(|graphic, _| {
+            if graphic
+                .as_shape()
+                .and_then(|shape| shape.label_of.as_ref())
+                .is_some_and(|label| label.line == *id)
+            {
+                labels.push(graphic.id);
+            }
+        });
+        for label in labels {
+            canvas.modify(label, |graphic| {
+                if let GraphicKind::Shape(shape) = &mut graphic.kind
+                    && let Some(on) = &mut shape.label_of
+                {
+                    on.position = 1.0 - on.position;
+                    on.offset = -on.offset;
+                }
+            });
+        }
+        effects.push(Effect {
+            graphic: *id,
+            property: "direction",
+            before,
+            after,
+        });
+        changed.insert(*id);
+    }
+    Ok((effects, changed))
 }
 
 /// What of graphics is lined up.

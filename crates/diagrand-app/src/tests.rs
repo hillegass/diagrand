@@ -1536,6 +1536,47 @@ fn the_primary_key_and_c_and_v_copy_and_paste() {
 }
 
 #[test]
+fn while_words_are_typed_the_edit_menu_is_theirs() {
+    let mut bench = Bench::new();
+    let copy = bench.open_copy("features/flow.graffle", "copy-words");
+    bench.front_mut().open.as_mut().unwrap().selection = vec![3];
+    bench.front_mut().words = Some(Words {
+        on: Some(3),
+        text: diagrand_text::attributed::AttributedText::plain("Save record"),
+        selection: 0..4,
+        typing: None,
+    });
+    // Copy and Cut go to the words (the editor, which is not here), and
+    // the shape is neither copied nor cut.
+    let before = bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0]
+        .graphics()
+        .count();
+    bench.run(Command::Copy);
+    bench.run(Command::Cut);
+    bench.work();
+    assert!(bench.app.clipboard.is_none(), "the shape was copied");
+    let after = bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0]
+        .graphics()
+        .count();
+    assert_eq!(after, before, "the shape was cut");
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
+#[test]
 fn quitting_asks_about_each_document_with_changes() {
     // With nothing to lose the program ends at once.
     let mut bench = Bench::new();
@@ -5870,4 +5911,334 @@ fn ticking_equation_opens_its_panel() {
     bench.work();
     assert_eq!(read_property(&bench, 3, "equation"), "no");
     assert!(bench.front().equation_panel.is_none());
+}
+
+/// A line selected shows OmniGraffle's three connection ticks in the
+/// Properties tab, each saying yes or no as the line does, and a tick
+/// pressed sets its property (4 December 2026).
+#[test]
+fn a_line_shows_what_may_connect_in_the_properties_tab() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "line-connections");
+    let front = bench.app.front;
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![5])));
+    bench.run(Command::InspectorTab(Tab::Properties));
+    bench.run(Command::Set("line.labels", Setting::To("no")));
+    // Each tick by its words: where it is, and whether it is ticked.
+    let ticks = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let into = ticks.clone();
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(move |harness| {
+            let mut words = Vec::new();
+            harness.inspect_widgets(|widget| {
+                if let Some(label) = widget.downcast::<xilem::masonry::widgets::Label>() {
+                    let text = label.inner().text().to_string();
+                    if text.starts_with("Allow ") {
+                        words.push((text, widget.ctx().bounding_box().center().y));
+                    }
+                }
+            });
+            // (Masonry's checkbox does not say whether it is ticked: what
+            // it stands for is read from the line, below.)
+            let mut boxes = Vec::new();
+            harness.inspect_widgets(|widget| {
+                if widget
+                    .downcast::<xilem::masonry::widgets::Checkbox>()
+                    .is_some()
+                {
+                    boxes.push(widget.ctx().bounding_box().center());
+                }
+            });
+            let mut found = Vec::new();
+            for (text, y) in words {
+                let at = *boxes
+                    .iter()
+                    .find(|at| (at.y - y).abs() < 8.0)
+                    .expect("a tick beside the words");
+                found.push((text, at));
+            }
+            *into.lock().unwrap() = found;
+        })],
+    );
+    let found = ticks.lock().unwrap().clone();
+    let said: Vec<&str> = found.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(
+        said,
+        [
+            "Allow connections from lines",
+            "Allow connections to other objects",
+            "Allow shapes to become labels",
+        ]
+    );
+    let read = |bench: &Bench, name| read_property(bench, 5, name);
+    assert_eq!(
+        (
+            read(&bench, "connections"),
+            read(&bench, "line.connects"),
+            read(&bench, "line.labels")
+        ),
+        ("yes".to_owned(), "yes".to_owned(), "no".to_owned())
+    );
+    painted(&mut bench, "line-connections");
+
+    // Pressed, the second says no.
+    let at = found[1].1;
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(move |harness| {
+            harness.mouse_move((at.x, at.y));
+            harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+            harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+        })],
+    );
+    assert_eq!(read_property(&bench, 5, "line.connects"), "no");
+}
+
+/// The parts of OmniGraffle's inspector that were missing (4 December
+/// 2026): a stroke's cap and join, a shape turned over, the room kept round
+/// its words, and in the Properties tab its name and whether it is locked.
+#[test]
+fn the_inspector_sets_cap_join_flips_padding_name_and_lock() {
+    use xilem::masonry::core::TextEvent;
+    use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "inspector-more");
+    let front = bench.app.front;
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    let read = |bench: &Bench, name| read_property(bench, 3, name);
+
+    // The stroke's cap and join, from their pop-ups.
+    open_only(&mut bench, &["Stroke", "Text Position", "Geometry"]);
+    painted(&mut bench, "inspector-stroke-geometry");
+    let shown = |bench: &mut Bench, name: &'static str| {
+        let found = Arc::new(std::sync::Mutex::new(None));
+        let into = found.clone();
+        driven(
+            bench,
+            front,
+            vec![Box::new(move |harness| {
+                *into.lock().unwrap() = Some(pop_up(harness, name).0);
+            })],
+        );
+        let chosen = *found.lock().unwrap();
+        chosen.expect("found")
+    };
+    // Round, as OmniGraffle draws a stroke that says nothing.
+    assert_eq!(read(&bench, "stroke.cap"), "round");
+    assert_eq!(shown(&mut bench, "stroke.cap"), Some(1));
+    bench.run(Command::Set("stroke.cap", Setting::To("butt")));
+    assert_eq!(shown(&mut bench, "stroke.cap"), Some(0));
+    bench.run(Command::Set("stroke.cap", Setting::To("round")));
+    bench.run(Command::Set("stroke.join", Setting::To("bevel")));
+    assert_eq!(shown(&mut bench, "stroke.cap"), Some(1));
+    assert_eq!(shown(&mut bench, "stroke.join"), Some(2));
+    assert_eq!(
+        (read(&bench, "stroke.cap"), read(&bench, "stroke.join")),
+        ("round".to_owned(), "bevel".to_owned())
+    );
+
+    open_only(&mut bench, &["Text Position", "Geometry"]);
+    painted(&mut bench, "inspector-position-geometry");
+    open_only(&mut bench, &["Geometry"]);
+    painted(&mut bench, "inspector-geometry-flips");
+    // Turned over, and back: one step each.
+    bench.run(Command::Set("flip.horizontal", Setting::To("yes")));
+    assert_eq!(read(&bench, "flip.horizontal"), "yes");
+    bench.run(Command::Undo);
+    assert_eq!(read(&bench, "flip.horizontal"), "no");
+
+    // The room round its words.
+    bench.run(Command::Set("text.padding.x", Setting::To("12")));
+    assert_eq!(read(&bench, "text.padding.x"), "12");
+
+    // Its name, typed into its field in the Properties tab.
+    bench.run(Command::InspectorTab(Tab::Properties));
+    open_only(&mut bench, &["Connections", "Object Data"]);
+    painted(&mut bench, "inspector-object-data");
+    let return_key = TextEvent::Keyboard(KeyboardEvent {
+        state: KeyState::Down,
+        key: Key::Named(NamedKey::Enter),
+        ..KeyboardEvent::default()
+    });
+    driven(
+        &mut bench,
+        front,
+        vec![
+            press_field("name"),
+            Box::new(|harness| harness.keyboard_type_chars("d")),
+            Box::new(move |harness| {
+                harness.process_text_event(return_key);
+            }),
+        ],
+    );
+    let name = read(&bench, "name");
+    assert!(name.starts_with("save") && name.contains('d'), "{name}");
+
+    // Locked, and unlocked again from the same tick.
+    bench.run(Command::Set("locked", Setting::To("yes")));
+    assert_eq!(read(&bench, "locked"), "yes");
+    bench.run(Command::Set("locked", Setting::To("no")));
+    assert_eq!(read(&bench, "locked"), "no");
+}
+
+/// A picture chosen for the shape selected fills it, read away from the
+/// window; the Image part says how it fits, and Remove takes it away, each
+/// one step (4 December 2026). The dialog is answered as it would answer.
+#[test]
+fn a_picture_chosen_fills_the_shape_selected() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "picture");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    let has_picture = |bench: &Bench| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .find(3)
+            .and_then(diagrand_model::Graphic::as_shape)
+            .and_then(|shape| shape.image)
+            .is_some()
+    };
+    let earth = Path::new(env!("CARGO_MANIFEST_DIR")).join("../diagrand-engine/assets/earth.jpg");
+    bench.heard(Reply::Chosen(Purpose::Picture, Some(earth)));
+    bench.work();
+    assert!(has_picture(&bench));
+    assert_eq!(read_property(&bench, 3, "image.sizing"), "stretched");
+    bench.run(Command::Set("image.sizing", Setting::To("natural")));
+    bench.run(Command::Set("image.scale", Setting::To("0.3")));
+    bench.work();
+    open_only(&mut bench, &["Image"]);
+    painted(&mut bench, "inspector-image");
+
+    // Taken away, and back by undo.
+    bench.run(Command::Picture(PictureDo::Remove));
+    assert!(!has_picture(&bench));
+    bench.run(Command::Undo);
+    assert!(has_picture(&bench));
+
+    // A file that is no picture is said to be so, and changes nothing.
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    bench.heard(Reply::Chosen(Purpose::Picture, Some(manifest)));
+    bench.work();
+    let said = bench.front().status();
+    assert!(said.contains("not a PNG"), "{said}");
+}
+
+/// The Line part has each arrowhead's size under it and a Reverse button,
+/// as OmniGraffle's has (4 December 2026): pressed, the line runs the other
+/// way, in one step.
+#[test]
+fn a_line_is_reversed_and_its_arrowheads_sized_from_the_line_part() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "reverse");
+    let front = bench.app.front;
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![6])));
+    open_only(&mut bench, &["Line"]);
+    painted(&mut bench, "inspector-line");
+    let tail = |bench: &Bench| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .find(6)
+            .and_then(diagrand_model::Graphic::as_line)
+            .and_then(|line| line.tail.as_ref().map(|connection| connection.target))
+    };
+    assert_eq!(tail(&bench), Some(2));
+    // The button pressed by its words, as a person would.
+    let press_reverse: Step = Box::new(|harness| {
+        let mut found = None;
+        harness.inspect_widgets(|widget| {
+            if let Some(label) = widget.downcast::<xilem::masonry::widgets::Label>()
+                && label.inner().text().as_ref() == "Reverse"
+            {
+                found = Some(widget.ctx().bounding_box().center());
+            }
+        });
+        let at = found.expect("a button that says Reverse");
+        harness.mouse_move(at);
+        harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+        harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+    });
+    driven(&mut bench, front, vec![press_reverse]);
+    assert_eq!(tail(&bench), Some(3), "it runs from Save to Valid? now");
+    bench.run(Command::Undo);
+    assert_eq!(tail(&bench), Some(2));
+    bench.run(Command::Set("head.scale", Setting::To("2")));
+    assert_eq!(read_property(&bench, 6, "head.scale"), "2");
+}
+
+/// The Font part sets the space between letters and between lines, every
+/// other style of the words kept (4 December 2026).
+#[test]
+fn the_font_part_sets_the_space_between_letters_and_lines() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/styled.graffle", "spacing");
+    let id = bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0]
+        .graphics()
+        .find(|graphic| {
+            graphic
+                .as_shape()
+                .and_then(|shape| shape.text.rtf.as_deref())
+                .is_some_and(|rtf| {
+                    diagrand_text::rtf::read_attributed(rtf)
+                        .attributed
+                        .runs
+                        .len()
+                        > 1
+                })
+        })
+        .map(|graphic| graphic.id)
+        .expect("words of several styles");
+    let styles = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        let shape = open.loaded.document.canvases[0]
+            .find(id)
+            .unwrap()
+            .as_shape()
+            .unwrap()
+            .clone();
+        diagrand_text::rtf::read_attributed(shape.text.rtf.as_deref().unwrap())
+            .attributed
+            .runs
+            .len()
+    };
+    let before = styles(&bench);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![id])));
+    open_only(&mut bench, &["Font"]);
+    bench.run(Command::Set("font.kerning", Setting::To("2")));
+    bench.run(Command::Set("text.leading", Setting::To("6")));
+    bench.work();
+    painted(&mut bench, "inspector-font-spacing");
+    assert_eq!(read_property(&bench, id, "font.kerning"), "2");
+    assert_eq!(read_property(&bench, id, "text.leading"), "6");
+    assert_eq!(styles(&bench), before, "its other styles kept");
 }

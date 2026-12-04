@@ -51,6 +51,8 @@ These change nothing that OmniGraffle reads.
 | Deterministic layout | OmniGraffle's automatic layout runs in the application. | Layout by command, the same on every machine, so that a script can lay out a graph and get the same picture every time ([12-automatic-layout.md](12-automatic-layout.md)). | Free |
 | A semantic diff | There is none. | `diagrand diff A B`: what was added, removed, moved, restyled, reconnected ([14-cli-for-claude.md](14-cli-for-claude.md)). | Free |
 | Lines that cross | Crossings are drawn as they fall, with a hop if the line asks for one. | `check` reports them; layout could reduce them. | Free |
+| The gap of a double stroke | The gap is painted white unless the graphic gives a `GapColor`, so on a dark canvas, or over a shape, a double line is a white band with two edges. | Draw nothing in the gap, so the canvas's background or whatever is behind shows (the owner's word, 4 December 2026); paint a `GapColor` only where a document gives one. Opened in OmniGraffle, the gap is white again. Setting `GapColor` to the canvas's background when a line is made double would make OmniGraffle agree, until the background changed; not done. | Done |
+| Words cut off by clipping | Words that are set to clip are cut at the shape's edge, with nothing to say that more is hidden (as far as we know; not yet looked at in OmniGraffle). | Words that do not all fit end with "…" after the last whole character that leaves room for it, on the last line that fits (the owner's wish, 4 December 2026). Only the drawing changes: the document's words are untouched. `ellipsized` in `crates/diagrand-render/src/text.rs`. | Done |
 
 ## 3. Code that exists only to imitate
 

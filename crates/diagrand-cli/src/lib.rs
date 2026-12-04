@@ -259,6 +259,22 @@ enum Command {
     ///
     /// Example: diagrand bend FILE '#9' --via 300,190
     Bend(Box<BendArgs>),
+    /// Fill shapes with a picture, or take theirs away.
+    ///
+    /// The picture is a PNG, JPEG, TIFF or PDF file (a PDF's first page), added to the
+    /// document; a flat document that gains one is written zipped. How it fills each shape
+    /// is the shape's own: image.sizing (stretched, tiled, natural), image.scale and
+    /// image.opacity, set with set.
+    ///
+    /// Example: diagrand image FILE @logo --picture logo.png
+    Image(Box<ImageArgs>),
+    /// Reverse lines: each runs the other way, so that its arrowheads point back.
+    ///
+    /// What its ends are on is swapped, and its points run the other way; its arrowheads
+    /// stay with its head and tail. Its labels stay near where they are.
+    ///
+    /// Example: diagrand reverse FILE '#9'
+    Reverse(Box<ReverseArgs>),
     /// Lay a diagram out by its lines: what each line runs from above what it runs to.
     ///
     /// Shapes are put in ranks, in the order that crosses fewest lines, the whole keeping
@@ -786,6 +802,34 @@ struct BendArgs {
     write: WriteOptions,
 }
 
+/// What `reverse` is told.
+#[derive(clap::Args)]
+struct ReverseArgs {
+    file: PathBuf,
+    /// The lines: '#ID', @name or a selector. Quote # in a shell.
+    #[arg(required = true, value_name = "LINES")]
+    lines: Vec<String>,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// What `image` is told.
+#[derive(clap::Args)]
+struct ImageArgs {
+    file: PathBuf,
+    /// The shapes: '#ID', @name or a selector. Quote # in a shell.
+    #[arg(required = true, value_name = "OBJECTS")]
+    objects: Vec<String>,
+    /// The picture to fill them with: a PNG, JPEG, TIFF or PDF file.
+    #[arg(long, value_name = "PICTURE")]
+    picture: Option<PathBuf>,
+    /// Take their pictures away.
+    #[arg(long)]
+    remove: bool,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
 /// What `relayer` is told.
 #[derive(clap::Args)]
 struct RelayerArgs {
@@ -1032,6 +1076,8 @@ fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
         Command::Layer(told) => Some((&told.file, &told.write)),
         Command::Relayer(told) => Some((&told.file, &told.write)),
         Command::Bend(told) => Some((&told.file, &told.write)),
+        Command::Image(told) => Some((&told.file, &told.write)),
+        Command::Reverse(told) => Some((&told.file, &told.write)),
         Command::Style(told) => Some((&told.file, &told.write)),
         Command::Layout(told) => Some((&told.file, &told.write)),
         Command::Canvas(told) => Some((&told.file, &told.write)),
@@ -1184,6 +1230,10 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             done
         }
         Command::Bend(told) => edit::step_bend(edit, &told.line, &told.via, told.straight),
+        Command::Reverse(told) => edit::step_reverse(edit, &told.lines),
+        Command::Image(told) => {
+            edit::step_image(edit, &told.objects, told.picture.as_deref(), told.remove)
+        }
         Command::Style(told) => {
             edit::step_style(edit, &told.object, told.words.as_deref(), &told.styles)
         }
@@ -1472,6 +1522,8 @@ pub fn run(
         | Command::Layer(_)
         | Command::Relayer(_)
         | Command::Bend(_)
+        | Command::Image(_)
+        | Command::Reverse(_)
         | Command::Style(_)
         | Command::Layout(_)
         | Command::Canvas(_)) => match destination(editing) {

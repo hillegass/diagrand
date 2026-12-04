@@ -65,22 +65,22 @@ Adding a property to the model means adding a row; the inspector field, the
 | Inspector | Controls | Tier |
 |---|---|---|
 | **Fill** | Type (none, solid, linear, radial, double linear, double radial, stipple, marker, squiggle, plastic); colors and swap; gradient midpoint, angle, centre; swatches. Later: blend mode, backdrop effect. | 2; exotic types 4 |
-| **Stroke** | Type (none, single, double, freehand, plastic, inner, outer); color; thickness; dash pattern; join; cap | 2; exotic types 4 |
+| **Stroke** | Type (none, single, double, freehand, plastic, inner, outer); color; thickness; dash pattern; join; cap (*cap and join built, and double, on shapes and lines, 4 December 2026*) | 2; exotic types 4 |
 | **Shadow** | Mode (none, behind object, behind layer, inner); blur; color; offset | 2 |
 | **Shape** | Shape picker popover; corner radius. Later: combine, intersect, subtract, uncombine. | 2; combining 4 |
-| **Line** | Routing type; tail and head arrowheads with sizes; reverse; curve radius; line hops | 2; hops 3 |
-| **Image** | Set, remove, link or embed; opacity; natural, stretch or tile; offset and scale; image details. Later: mask. | 2; mask 4 |
-| **Font** | Family, typeface, size, color, kerning, leading | 2 |
-| **Text Position** | Vertical and horizontal alignment; fit mode; wrap to shape. Later: custom text area, text rotation. | 2; extras 4 |
-| **Geometry** | Position, size, rotation, flip; scaling behaviour; for labels, position along the line, offset and orientation | 2 |
+| **Line** | Routing type; tail and head arrowheads with sizes; reverse (*sizes and reverse built, 4 December 2026*); curve radius; line hops | 2; hops 3 |
+| **Image** | Set, remove (*built*), link or embed; opacity; natural, stretch or tile; scale (*built, 4 December 2026*); offset; image details. Later: mask. | 2; mask 4 |
+| **Font** | Family, typeface, size, color, kerning, leading (*kerning and leading built, 4 December 2026*) | 2 |
+| **Text Position** | Vertical and horizontal alignment; fit mode (*built, 4 December 2026*); wrap to shape; padding (*built, 4 December 2026*). Later: custom text area, text rotation. | 2; extras 4 |
+| **Geometry** | Position, size, rotation, flip (*built, 4 December 2026*); scaling behaviour; for labels, position along the line, offset and orientation | 2 |
 | **Alignment** | Align six ways to the first-selected object, the selection or the canvas; spread; set spacing; align to grid | 2 |
 
 ## Properties inspectors
 
 | Inspector | Controls | Tier |
 |---|---|---|
-| **Connections** | For lines: may lines attach to it, may it attach to objects, may shapes become labels, route from centres. For shapes: allow connections, magnet presets, group behaviour, layout rank. | 3 |
-| **Object Data** | Name, rich-text note, key-value table | 3 |
+| **Connections** | For lines: may lines attach to it, may it attach to objects, may shapes become labels (*built, 4 December 2026*), route from centres (*what it writes is not known*). For shapes: allow connections (*built*), magnet presets (*built*), group behaviour, layout rank. | 3 |
+| **Object Data** | Name (*built, with Locked, 4 December 2026*), rich-text note, key-value table | 3 |
 | **Action** | Open a URL or file, jump to a canvas or object, show or hide layers | 4 |
 
 ## Canvas inspectors

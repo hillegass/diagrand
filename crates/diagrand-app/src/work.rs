@@ -102,7 +102,8 @@ fn options(loaded: &Loaded) -> Options {
 }
 
 fn list(loaded: &Loaded, canvas: &Canvas, options: &Options, text: &mut ShapeText) -> DisplayList {
-    let mut images = DocumentImages::new(&loaded.file.resources);
+    let mut images =
+        DocumentImages::with_added(&loaded.file.resources, &loaded.document.added_images);
     build_with(canvas, options, text, &mut images)
 }
 
@@ -567,6 +568,35 @@ pub fn example() -> Loaded {
     }
 }
 
+/// The largest picture read: a photograph of a good many megapixels.
+const MOST_PICTURE: u64 = 64 << 20;
+
+/// Reads a picture from a file, and sees that it is one that can be drawn:
+/// a PNG, JPEG, TIFF or PDF, named by its kind and not its file's ending.
+pub fn read_picture(path: &Path) -> Result<diagrand_engine::session::NewImage, String> {
+    let shown = diagrand_engine::shown::fit_to_show(
+        &path
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+        60,
+    );
+    let size = std::fs::metadata(path)
+        .map_err(|error| format!("{shown} cannot be read: {error}"))?
+        .len();
+    if size > MOST_PICTURE {
+        return Err(format!("{shown} is larger than a picture is let be"));
+    }
+    let bytes = std::fs::read(path).map_err(|error| format!("{shown} cannot be read: {error}"))?;
+    let kind = diagrand_render::picture_kind(&bytes)
+        .ok_or_else(|| format!("{shown} is not a PNG, JPEG, TIFF or PDF file"))?;
+    diagrand_render::Bitmap::decode(&bytes)
+        .map_err(|error| format!("{shown} cannot be drawn: {error}"))?;
+    Ok(diagrand_engine::session::NewImage {
+        extension: kind.to_owned(),
+        bytes: Arc::new(bytes),
+    })
+}
+
 /// The name new documents give as their creator.
 const CREATOR: &str = "Diagrand";
 
@@ -598,6 +628,8 @@ pub enum Purpose {
     LoadBrand,
     /// Where to save the brand in use, under what name.
     SaveBrand,
+    /// A picture to fill the shapes selected.
+    Picture,
 }
 
 /// A file dialog that is open: it ends with the file chosen, or with none.
@@ -647,6 +679,8 @@ pub enum Request {
         graphics: Vec<Arc<diagrand_model::Graphic>>,
         serial: u64,
     },
+    /// Read a picture from a file, and see that it can be drawn.
+    ReadPicture(PathBuf),
 }
 
 /// What came of a request.
@@ -671,6 +705,9 @@ pub enum Reply {
         serial: u64,
         pictures: Vec<Option<ImageBrush>>,
     },
+    /// A picture read from a file, to fill the shapes selected; or what is
+    /// wrong with the file.
+    Picture(Result<diagrand_engine::session::NewImage, String>),
 }
 
 impl fmt::Debug for Reply {
@@ -691,6 +728,8 @@ impl fmt::Debug for Reply {
             Self::Swatches { serial, pictures } => {
                 write!(formatter, "Swatches({serial}, {})", pictures.len())
             }
+            Self::Picture(Ok(image)) => write!(formatter, "Picture({})", image.extension),
+            Self::Picture(Err(message)) => write!(formatter, "Picture(Err({message:?}))"),
         }
     }
 }
@@ -751,6 +790,7 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
         Request::Save { document } => {
             Reply::Saved(save(&document).map(|()| document.document.clone()))
         }
+        Request::ReadPicture(path) => Reply::Picture(read_picture(&path)),
         Request::Swatches {
             document,
             graphics,

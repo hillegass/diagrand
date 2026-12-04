@@ -14,8 +14,8 @@ use std::collections::BTreeSet;
 
 use diagrand_geom::{arrowhead_names, builtin_names, is_known_shape};
 use diagrand_model::{
-    Alignment, Canvas, Cap, Color, FillKind, Graphic, GraphicKind, Join, Routing, Shape, Vec2,
-    VerticalPlacement,
+    Alignment, Canvas, Cap, Color, FillKind, Graphic, GraphicKind, ImageSizing, Join, Routing,
+    Shape, TextFit, Vec2, VerticalPlacement,
 };
 use diagrand_text::attributed::{Alignment as ParagraphAlignment, AttributedText};
 use diagrand_text::rtf::{read_attributed, read_shared};
@@ -731,12 +731,14 @@ const LABEL_TURNS: &[&str] = &[
     "angle",
     "angle-to-line",
 ];
-const STROKES: &[&str] = &["none", "single", "inner", "outer"];
+const STROKES: &[&str] = &["none", "single", "double", "inner", "outer"];
 const CAPS: &[&str] = &["butt", "round", "square"];
 const JOINS: &[&str] = &["miter", "round", "bevel"];
 const ROUTINGS: &[&str] = &["straight", "curved", "orthogonal"];
 const ALIGNMENTS: &[&str] = &["left", "center", "right", "justify"];
 const PLACEMENTS: &[&str] = &["top", "middle", "bottom"];
+const IMAGE_SIZINGS: &[&str] = &["stretched", "tiled", "natural"];
+const TEXT_FITS: &[&str] = &["overflow", "clip", "grow", "fit", "follow"];
 
 const ANY: Kind = Kind::Number {
     least: -1_000_000.0,
@@ -845,6 +847,100 @@ pub static PROPERTIES: &[Property] = &[
             true
         },
     ),
+    // A shape's picture: how it is fitted, how large, and how much of what
+    // is behind it shows through (OmniGraffle's Image inspector; 4
+    // December 2026). Only a shape with a picture has them: the picture
+    // itself is given by `Command::SetImage` (`diagrand image`).
+    field(
+        "image.sizing",
+        Kind::Choice(IMAGE_SIZINGS),
+        "shapes with a picture",
+        "How its picture fills it: stretched to its shape, tiled, or at its natural size in its middle.",
+        |graphic| {
+            let shape = shape(graphic).filter(|shape| shape.image.is_some())?;
+            Some(
+                match shape.image_sizing {
+                    ImageSizing::Stretched => "stretched",
+                    ImageSizing::Tiled => "tiled",
+                    ImageSizing::Manual => "natural",
+                }
+                .to_owned(),
+            )
+        },
+        |graphic, value| {
+            if let Some(shape) = shape_mut(graphic).filter(|shape| shape.image.is_some()) {
+                shape.image_sizing = match as_text(value) {
+                    "tiled" => ImageSizing::Tiled,
+                    "natural" => ImageSizing::Manual,
+                    _ => ImageSizing::Stretched,
+                };
+            }
+            false
+        },
+    ),
+    field(
+        "image.scale",
+        Kind::Number {
+            least: 0.01,
+            most: 100.0,
+        },
+        "shapes with a picture",
+        "How much larger than its own size its picture is drawn, tiled or at its natural size: 1 is its own size.",
+        |graphic| {
+            let shape = shape(graphic).filter(|shape| shape.image.is_some())?;
+            Some(number(shape.image_scale.map_or(1.0, |(across, _)| across)))
+        },
+        |graphic, value| {
+            if let Some(shape) = shape_mut(graphic).filter(|shape| shape.image.is_some()) {
+                let scale = as_number(value);
+                shape.image_scale = Some((scale, scale));
+            }
+            false
+        },
+    ),
+    field(
+        "image.opacity",
+        Kind::Number {
+            least: 0.0,
+            most: 1.0,
+        },
+        "shapes with a picture",
+        "How much of what is behind its picture it hides: 1 hides it all, 0 shows the picture not at all.",
+        |graphic| {
+            let shape = shape(graphic).filter(|shape| shape.image.is_some())?;
+            Some(number(shape.image_opacity))
+        },
+        |graphic, value| {
+            if let Some(shape) = shape_mut(graphic).filter(|shape| shape.image.is_some()) {
+                shape.image_opacity = as_number(value);
+            }
+            false
+        },
+    ),
+    // Turned over, as OmniGraffle's Geometry inspector turns a shape: its
+    // outline mirrored about its middle, its words not (4 December 2026).
+    field(
+        "flip.horizontal",
+        Kind::Flag,
+        "shapes",
+        "Whether it is turned over left to right, its outline mirrored about its middle. Its words read as before.",
+        |graphic| shape(graphic).map(|_| flag(graphic.flipped_horizontally)),
+        |graphic, value| {
+            graphic.flipped_horizontally = as_flag(value);
+            true
+        },
+    ),
+    field(
+        "flip.vertical",
+        Kind::Flag,
+        "shapes",
+        "Whether it is turned over top to bottom, its outline mirrored about its middle. Its words read as before.",
+        |graphic| shape(graphic).map(|_| flag(graphic.flipped_vertically)),
+        |graphic, value| {
+            graphic.flipped_vertically = as_flag(value);
+            true
+        },
+    ),
     field(
         "shape",
         Kind::ShapeName,
@@ -934,12 +1030,15 @@ pub static PROPERTIES: &[Property] = &[
         "stroke",
         Kind::Choice(STROKES),
         "shapes and lines",
-        "Whether the outline is drawn, and on which side of it: single is on the outline.",
+        "Whether the outline is drawn, and how: single is on the outline; double is two lines \
+         with a gap between them, a half of the width, seen as two from a width of 3 or so.",
         |graphic| {
             drawn(graphic).then(|| {
                 let stroke = &graphic.style.stroke;
                 let name = if !stroke.draws {
                     "none"
+                } else if stroke.gap_ratio.is_some() {
+                    "double"
                 } else if stroke.inner {
                     "inner"
                 } else if stroke.outer {
@@ -957,6 +1056,10 @@ pub static PROPERTIES: &[Property] = &[
             if stroke.draws {
                 stroke.inner = choice == "inner";
                 stroke.outer = choice == "outer";
+                // A double stroke is marked by the share of its width that
+                // is the gap, a half in every document OmniGraffle wrote
+                // (`GapRatio`; 4 December 2026).
+                stroke.gap_ratio = (choice == "double").then(|| stroke.gap_ratio.unwrap_or(0.5));
             }
             // A line stops at the outer edge of the stroke of what it joins.
             true
@@ -1077,6 +1180,55 @@ pub static PROPERTIES: &[Property] = &[
             true
         },
     ),
+    // What may be attached to what: OmniGraffle's Connections inspector
+    // (the owner's request, 4 December 2026). Turned off, they refuse what
+    // would be attached from then on; what is attached already stays.
+    field(
+        "connections",
+        Kind::Flag,
+        "shapes, lines, groups and tables",
+        "Whether lines may be attached to it. What is attached already stays.",
+        |graphic| {
+            matches!(
+                graphic.kind,
+                GraphicKind::Shape(_)
+                    | GraphicKind::Line(_)
+                    | GraphicKind::Group(_)
+                    | GraphicKind::Table(_)
+            )
+            .then(|| flag(graphic.allows_connections))
+        },
+        |graphic, value| {
+            graphic.allows_connections = as_flag(value);
+            false
+        },
+    ),
+    field(
+        "line.connects",
+        Kind::Flag,
+        "lines",
+        "Whether a line's own ends may be attached to objects. Ends attached already stay.",
+        |graphic| graphic.as_line().map(|line| flag(line.ends_connect)),
+        |graphic, value| {
+            if let GraphicKind::Line(line) = &mut graphic.kind {
+                line.ends_connect = as_flag(value);
+            }
+            false
+        },
+    ),
+    field(
+        "line.labels",
+        Kind::Flag,
+        "lines",
+        "Whether a shape dropped on a line becomes its label.",
+        |graphic| graphic.as_line().map(|line| flag(line.takes_labels)),
+        |graphic, value| {
+            if let GraphicKind::Line(line) = &mut graphic.kind {
+                line.takes_labels = as_flag(value);
+            }
+            false
+        },
+    ),
     field(
         "head",
         Kind::ArrowName,
@@ -1097,6 +1249,43 @@ pub static PROPERTIES: &[Property] = &[
         |graphic, value| {
             graphic.style.stroke.tail_arrow = arrow_value(as_text(value));
             false
+        },
+    ),
+    // How large each arrowhead is drawn, as OmniGraffle's Line inspector
+    // sizes it under its pop-up (4 December 2026). The line is cut back by
+    // as much more, so what follows it is settled.
+    field(
+        "head.scale",
+        Kind::Number {
+            least: 0.1,
+            most: 10.0,
+        },
+        "lines",
+        "How much larger than its usual size the arrowhead at the end of a line is drawn: 1 is its usual size.",
+        |graphic| is_line(graphic).then(|| number(graphic.style.stroke.head_scale)),
+        |graphic, value| {
+            graphic.style.stroke.head_scale = as_number(value);
+            if let GraphicKind::Line(line) = &mut graphic.kind {
+                line.forget_route();
+            }
+            true
+        },
+    ),
+    field(
+        "tail.scale",
+        Kind::Number {
+            least: 0.1,
+            most: 10.0,
+        },
+        "lines",
+        "How much larger than its usual size the arrowhead at the start of a line is drawn: 1 is its usual size.",
+        |graphic| is_line(graphic).then(|| number(graphic.style.stroke.tail_scale)),
+        |graphic, value| {
+            graphic.style.stroke.tail_scale = as_number(value);
+            if let GraphicKind::Line(line) = &mut graphic.kind {
+                line.forget_route();
+            }
+            true
         },
     ),
     field(
@@ -1255,6 +1444,68 @@ pub static PROPERTIES: &[Property] = &[
             })
         },
     ),
+    // The space between letters and between lines, as OmniGraffle's Font
+    // inspector sets them (4 December 2026). Read from the first letter
+    // and the first paragraph; set on all, every other style kept.
+    field(
+        "font.kerning",
+        Kind::Number {
+            least: -50.0,
+            most: 500.0,
+        },
+        "shapes",
+        "Space added after each letter, in points: 0 is the font's own spacing, more spreads the \
+         letters, less draws them together. All the text takes it.",
+        |graphic| {
+            let shape = shape(graphic)?;
+            let kerning = shape
+                .text
+                .rtf
+                .as_deref()
+                .and_then(|rtf| read_shared(rtf).attributed.runs.first()?.attributes.kerning);
+            Some(number(kerning.unwrap_or(0.0)))
+        },
+        |graphic, value| {
+            let kerning = as_number(value);
+            restyle(graphic, |rich| {
+                for run in &mut rich.runs {
+                    run.attributes.kerning = Some(kerning);
+                }
+            })
+        },
+    ),
+    field(
+        "text.leading",
+        Kind::Number {
+            least: 0.0,
+            most: 1000.0,
+        },
+        "shapes",
+        "Space added between lines, in points: 0 sets them as close as the font does. All the \
+         text takes it.",
+        |graphic| {
+            let shape = shape(graphic)?;
+            let leading = shape.text.rtf.as_deref().and_then(|rtf| {
+                Some(
+                    read_shared(rtf)
+                        .attributed
+                        .paragraphs
+                        .first()?
+                        .attributes
+                        .line_spacing,
+                )
+            });
+            Some(number(leading.unwrap_or(0.0)))
+        },
+        |graphic, value| {
+            let leading = as_number(value);
+            restyle(graphic, |rich| {
+                for paragraph in &mut rich.paragraphs {
+                    paragraph.attributes.line_spacing = leading;
+                }
+            })
+        },
+    ),
     field(
         "text.placement",
         Kind::Choice(PLACEMENTS),
@@ -1306,6 +1557,45 @@ pub static PROPERTIES: &[Property] = &[
                 shape.text.vertical_padding = as_number(value);
             }
             false
+        },
+    ),
+    // What happens when words and their shape disagree about size, as
+    // OmniGraffle's Text Position says (4 December 2026).
+    field(
+        "text.fit",
+        Kind::Choice(TEXT_FITS),
+        "shapes",
+        "What happens when its words need more room than it has: overflow runs past its edge, \
+         clip cuts them off, grow makes it taller to hold them, fit makes it as big as they are, \
+         and follow sets them in its outline.",
+        |graphic| {
+            let shape = shape(graphic).filter(|shape| shape.label_of.is_none())?;
+            Some(
+                match &shape.text_fit {
+                    TextFit::Overflow | TextFit::Other { .. } => "overflow",
+                    TextFit::Clip => "clip",
+                    TextFit::ResizeVertically => "grow",
+                    TextFit::ResizeBoth => "fit",
+                    TextFit::FillsShape => "follow",
+                }
+                .to_owned(),
+            )
+        },
+        |graphic, value| {
+            let Some(shape) = shape_mut(graphic).filter(|shape| shape.label_of.is_none()) else {
+                return false;
+            };
+            shape.text_fit = match as_text(value) {
+                "clip" => TextFit::Clip,
+                "grow" => TextFit::ResizeVertically,
+                "fit" => TextFit::ResizeBoth,
+                "follow" => TextFit::FillsShape,
+                _ => TextFit::Overflow,
+            };
+            // Words that stand alone take their size at once; a shape that
+            // grows does so when its words next change.
+            let (text, style) = text_of(shape);
+            fit_words(shape, &text, style.size, true)
         },
     ),
     field(

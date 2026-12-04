@@ -106,6 +106,79 @@ impl ShapeText {
 const FLOW_PASSES: usize = 4;
 
 impl ShapeText {
+    /// Words set to clip that do not fit in `room`, cut after the last
+    /// character that leaves room for an ellipsis on the last line that
+    /// fits, and ended with one. `Err` gives back the layout as it was:
+    /// the words fit, or nothing can be cut to make them.
+    fn ellipsized(
+        &mut self,
+        words: &AttributedText,
+        options: &LayoutOptions,
+        layout: Layout,
+        room: &Rect,
+    ) -> Result<Layout, Layout> {
+        // A little over, for rounding, is not cut.
+        const SLACK: f64 = 0.5;
+        let wraps = options.max_width.is_some();
+        let fits = |set: &Layout, lines: usize| {
+            set.lines.len() <= lines
+                && set.height <= room.height + SLACK
+                && (wraps || set.width <= room.width + SLACK)
+        };
+        if layout.lines.is_empty() || fits(&layout, usize::MAX) {
+            return Err(layout);
+        }
+        let top = layout.lines[0].top;
+        let kept = layout
+            .lines
+            .iter()
+            .take_while(|line| line.bottom - top <= room.height + SLACK)
+            .count()
+            .max(1);
+        let cut = |at: usize| {
+            let mut short = words.clone();
+            let at = words.text[..at].trim_end().len();
+            short.replace(at..words.text.len(), "\u{2026}", None);
+            short
+        };
+        // Within the last line kept, the furthest place to cut that fits.
+        let line = &layout.lines[kept - 1];
+        let end = line.range.end.min(words.text.len());
+        let start = line.range.start.min(end);
+        let places: Vec<usize> = words.text[start..end]
+            .char_indices()
+            .map(|(at, _)| start + at)
+            .chain(std::iter::once(end))
+            .collect();
+        let (mut low, mut high) = (0, places.len());
+        let mut best = None;
+        while low < high {
+            let middle = (low + high) / 2;
+            let set = self.fonts.layout(&cut(places[middle]), options);
+            if fits(&set, kept) {
+                best = Some(set);
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        if let Some(set) = best {
+            return Ok(set);
+        }
+        // Not even the ellipsis fits on that line: end the one before.
+        if kept > 1 {
+            let set = self
+                .fonts
+                .layout(&cut(layout.lines[kept - 2].range.end), options);
+            if fits(&set, kept - 1) {
+                return Ok(set);
+            }
+        }
+        Err(layout)
+    }
+}
+
+impl ShapeText {
     /// Sets text to follow an outline. Returns the text and the point of
     /// the canvas its top left corner goes at.
     ///
@@ -382,6 +455,16 @@ impl TextPainter for ShapeText {
             Some((layout, at)) => (layout, Some(at)),
             None => (self.fonts.layout(&rich.attributed, &options), None),
         };
+        // Words that are cut off at the shape's edge and do not all fit end
+        // with an ellipsis where they are cut, so that it shows there is
+        // more (the owner's wish, 4 December 2026). The document's words
+        // are untouched.
+        let layout = if shape.text_fit == TextFit::Clip {
+            self.ellipsized(&rich.attributed, &options, layout, &inner)
+                .unwrap_or_else(|layout| layout)
+        } else {
+            layout
+        };
         self.last_resorts
             .extend(layout.last_resorts.iter().cloned());
         self.missing += layout.missing;
@@ -635,6 +718,46 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn clipped_words_that_do_not_fit_end_with_an_ellipsis() {
+        let bounds = Rect::new(0.0, 0.0, 120.0, 40.0);
+        let mut shape = Shape {
+            bounds,
+            text_fit: TextFit::Clip,
+            ..Shape::default()
+        };
+        let words = "the quick brown fox jumps over the lazy dog ".repeat(4);
+        shape.text.rtf = Some(format!("{{\\rtf1\\fs24 {words}}}"));
+        let graphic = Graphic::new(1, GraphicKind::Shape(shape.clone()));
+        let Setting { inner, options } = setting(&graphic, &shape, &bounds);
+        let mut painter = ShapeText::with_system_fonts();
+        let rich = rtf::read_shared(shape.text.rtf.as_deref().unwrap());
+        let whole = painter.fonts.layout(&rich.attributed, &options);
+        if whole.runs.is_empty() {
+            eprintln!("this machine has no font to set text in");
+            return;
+        }
+        let cut = painter
+            .ellipsized(&rich.attributed, &options, whole.clone(), &inner)
+            .expect("the words are cut");
+        assert!(cut.lines.len() < whole.lines.len());
+        assert!(
+            cut.height <= inner.height + 0.5,
+            "{} > {}",
+            cut.height,
+            inner.height
+        );
+        // The last line is all but full: it was cut as late as it could be.
+        let last = cut.lines.last().unwrap();
+        assert!(last.width > inner.width * 0.6, "{last:?}");
+
+        // Words that fit are left alone.
+        let mut short = rich.attributed.clone();
+        short.replace(3..short.text.len(), "", None);
+        let fits = painter.fonts.layout(&short, &options);
+        assert!(painter.ellipsized(&short, &options, fits, &inner).is_err());
     }
 
     #[test]

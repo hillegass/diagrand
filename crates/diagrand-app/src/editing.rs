@@ -737,6 +737,71 @@ impl Win {
         }
     }
 
+    /// Makes the lines selected run the other way, in one step.
+    pub(crate) fn reverse(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let lines: Vec<i64> = open
+            .selection
+            .iter()
+            .copied()
+            .filter(|id| canvas.find(*id).and_then(Graphic::as_line).is_some())
+            .collect();
+        if lines.is_empty() {
+            return;
+        }
+        let change = Change::ReverseLines {
+            canvas: open.canvas,
+            lines,
+        };
+        self.change(&change);
+    }
+
+    /// Fills the shapes selected with a picture chosen in the system's file
+    /// dialog, or takes theirs away (4 December 2026). The dialog is made
+    /// here and waited on by the worker, as Open's is.
+    pub(crate) fn picture(&mut self, what: PictureDo) {
+        match what {
+            PictureDo::Choose => {
+                let dialog = rfd::AsyncFileDialog::new()
+                    .set_title("Choose a picture")
+                    .add_filter("Picture", &diagrand_engine::session::IMAGE_EXTENSIONS)
+                    .pick_file();
+                self.send(Request::Choose(
+                    Purpose::Picture,
+                    Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
+                ));
+            }
+            PictureDo::Remove => self.give_picture(None),
+        }
+    }
+
+    /// Gives the shapes selected a picture, or with `None` takes theirs
+    /// away, in one step. Lines, labels and groups among what is selected
+    /// are passed over.
+    pub(crate) fn give_picture(&mut self, image: Option<diagrand_engine::session::NewImage>) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let shapes: Vec<i64> = self
+            .chosen()
+            .into_iter()
+            .filter(|id| canvas.find(*id).and_then(Graphic::as_shape).is_some())
+            .collect();
+        if shapes.is_empty() {
+            return;
+        }
+        let change = Change::SetImage {
+            canvas: open.canvas,
+            graphics: shapes,
+            image,
+        };
+        self.change(&change);
+    }
+
     /// Does something with the panel an equation is edited in (Plan/20,
     /// section 6), as the color panel does with colors.
     pub(crate) fn equation_panel(&mut self, what: EquationDo) {

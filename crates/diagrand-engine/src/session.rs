@@ -116,6 +116,14 @@ pub enum Command {
         vertical: Vec<f64>,
         horizontal: Vec<f64>,
     },
+    /// Gives shapes a picture to fill them, or with `None` takes theirs
+    /// away. A picture new to the document is added to it, numbered after
+    /// those it has; how it is fitted is the shapes' own (`image.sizing`).
+    SetImage {
+        canvas: usize,
+        graphics: Vec<i64>,
+        image: Option<NewImage>,
+    },
     /// Gives a line the points it passes through between its ends, in
     /// order from its tail, in place of any it had. None makes it run
     /// straight from end to end. Its ends stay where they are held, and
@@ -125,6 +133,10 @@ pub enum Command {
         line: i64,
         via: Vec<Point>,
     },
+    /// Reverses lines: each runs the other way, from where its head was to
+    /// where its tail was, so that its arrowheads point back; its labels
+    /// stay where they are.
+    ReverseLines { canvas: usize, lines: Vec<i64> },
     /// Puts one end of a line somewhere: its head, or else its tail. On a
     /// graphic it is attached to it, and goes where that goes from then
     /// on; at a place it is attached to nothing. Its labels follow.
@@ -372,6 +384,18 @@ pub enum Command {
 }
 
 /// Why a command could not be applied. The document is left as it was.
+/// A picture to be given to shapes: what kind of file it is, by the ending
+/// a file of its kind has (`png`, `jpg`, `tiff`, `pdf`), and its bytes.
+/// Whoever reads it from a file sees first that it can be drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewImage {
+    pub extension: String,
+    pub bytes: Arc<Vec<u8>>,
+}
+
+/// The kinds of picture a shape can be filled with.
+pub const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "tif", "tiff", "pdf"];
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandError {
     NoSuchCanvas {
@@ -704,6 +728,74 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
                 .filter(|effect| !bent.contains(&effect.graphic))
                 .collect();
             record(&mut report, *canvas, moved, followed);
+        }
+        Command::SetImage {
+            canvas,
+            graphics,
+            image,
+        } => {
+            canvas_at(document, *canvas)?;
+            // Each must be a shape that is not a label, and may be changed,
+            // before anything is.
+            for id in graphics {
+                let graphic = arrange::editable(&document.canvases[*canvas], *canvas, *id)?;
+                if graphic
+                    .as_shape()
+                    .filter(|shape| shape.label_of.is_none())
+                    .is_none()
+                {
+                    return Err(CommandError::BadValue(format!(
+                        "graphic #{id} takes no picture: a picture fills a shape, and not a \
+                         line, a label or a group"
+                    )));
+                }
+            }
+            if let Some(new) = image {
+                let extension = new.extension.to_ascii_lowercase();
+                if !IMAGE_EXTENSIONS.contains(&extension.as_str()) {
+                    return Err(CommandError::BadValue(format!(
+                        "a picture is one of: {}",
+                        IMAGE_EXTENSIONS.join(", ")
+                    )));
+                }
+            }
+            let number = image.as_ref().map(|new| {
+                document.add_image(&new.extension.to_ascii_lowercase(), new.bytes.clone())
+            });
+            let said = |number: Option<i64>| match number {
+                Some(number) => format!("image {number}"),
+                None => "none".to_owned(),
+            };
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let mut done = Vec::new();
+            for id in graphics {
+                let mut before = None;
+                on.modify(*id, |graphic| {
+                    if let diagrand_model::GraphicKind::Shape(shape) = &mut graphic.kind {
+                        before = shape.image;
+                        shape.image = number;
+                    }
+                });
+                if before != number {
+                    done.push(arrange::Effect {
+                        graphic: *id,
+                        property: "image",
+                        before: said(before),
+                        after: said(number),
+                    });
+                }
+            }
+            record(&mut report, *canvas, done, Vec::new());
+        }
+        Command::ReverseLines { canvas, lines } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (reversed, changed) = arrange::reverse_lines(on, *canvas, lines)?;
+            let followed = arrange::settle(on, &changed)
+                .into_iter()
+                .filter(|effect| !lines.contains(&effect.graphic))
+                .collect();
+            record(&mut report, *canvas, reversed, followed);
         }
         Command::SetLineVia { canvas, line, via } => {
             canvas_at(document, *canvas)?;

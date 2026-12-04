@@ -311,13 +311,15 @@ fn writable(graphic: &Graphic) -> bool {
 }
 
 /// Whether a line can be attached to a graphic: a shape that is not a
-/// label, a group or a table.
+/// label, a group or a table, that takes lines (OmniGraffle's "Allow
+/// connections from lines").
 fn joinable(graphic: &Graphic) -> bool {
-    match &graphic.kind {
-        GraphicKind::Shape(shape) => shape.label_of.is_none(),
-        GraphicKind::Group(_) | GraphicKind::Table(_) => true,
-        _ => false,
-    }
+    graphic.allows_connections
+        && match &graphic.kind {
+            GraphicKind::Shape(shape) => shape.label_of.is_none(),
+            GraphicKind::Group(_) | GraphicKind::Table(_) => true,
+            _ => false,
+        }
 }
 
 /// A number brought to the nearest line of a grid, or with no grid to the

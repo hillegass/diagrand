@@ -509,28 +509,18 @@ impl Builder<'_> {
                 });
                 self.items.push(Item::Pop);
             } else if let Some(ratio) = style.stroke.gap_ratio {
-                // A double stroke is a stroke with a band of the gap's
-                // color down its middle.
-                let gap = Stroke {
-                    width: stroke.width * ratio.clamp(0.0, 1.0),
-                    ..stroke.clone()
-                };
-                let gap_color = match &style.stroke.gap_color {
-                    Some(color) => self.colors.rgba(color),
-                    None => [255, 255, 255, 255],
-                };
-                self.items.push(Item::Stroke {
-                    path: outline.stroke.clone(),
-                    stroke,
-                    brush,
+                // A double stroke is two strokes, with nothing between them
+                // unless the document gives the gap a color.
+                let gap_color = style.stroke.gap_color.as_ref().map(|c| self.colors.rgba(c));
+                double(
+                    &mut self.items,
+                    &outline.stroke,
+                    &stroke,
+                    ratio,
+                    &brush,
+                    gap_color,
                     transform,
-                });
-                self.items.push(Item::Stroke {
-                    path: outline.stroke,
-                    stroke: gap,
-                    brush: Brush::Solid(gap_color),
-                    transform,
-                });
+                );
             } else {
                 self.items.push(Item::Stroke {
                     path: outline.stroke,
@@ -605,12 +595,29 @@ impl Builder<'_> {
         let brush = Brush::Solid(self.colors.rgba(&stroke.effective_color()));
         let style = stroke_style(stroke);
         if !routed.path.elements().is_empty() {
-            self.items.push(Item::Stroke {
-                path: routed.path,
-                stroke: style.clone(),
-                brush: brush.clone(),
-                transform: Affine::IDENTITY,
-            });
+            // A double line, as a shape's double stroke is drawn: two
+            // lines with nothing between them (4 December 2026). A shadow
+            // is of the whole line.
+            match stroke.gap_ratio.filter(|_| !silhouette) {
+                Some(ratio) => {
+                    let gap_color = stroke.gap_color.as_ref().map(|c| self.colors.rgba(c));
+                    double(
+                        &mut self.items,
+                        &routed.path,
+                        &style,
+                        ratio,
+                        &brush,
+                        gap_color,
+                        Affine::IDENTITY,
+                    );
+                }
+                None => self.items.push(Item::Stroke {
+                    path: routed.path.clone(),
+                    stroke: style.clone(),
+                    brush: brush.clone(),
+                    transform: Affine::IDENTITY,
+                }),
+            }
         }
         // An arrowhead is drawn solid even on a dashed line, with sharp
         // corners, and is stroked whether or not it is filled.
@@ -745,6 +752,130 @@ fn tiled(image: &Bitmap, bounds: &Rect, place: kurbo::Rect) -> Option<(Arc<Bitma
 /// A path that covers everything near an outline except its inside: a large
 /// rectangle with the outline cut out of it. `reach` is how far beyond the
 /// outline it must cover.
+/// Draws a double stroke: two strokes, each `(1 - ratio) / 2` of the
+/// width, either side of a gap `ratio` of it. The gap is left empty, so
+/// what is behind shows through, unless a color is given for it (OmniGraffle's
+/// `GapColor`), which is then painted there first.
+fn double(
+    items: &mut Vec<Item>,
+    path: &kurbo::BezPath,
+    stroke: &Stroke,
+    ratio: f64,
+    brush: &Brush,
+    gap_color: Option<Rgba>,
+    transform: Affine,
+) {
+    let ratio = ratio.clamp(0.0, 1.0);
+    if let Some(color) = gap_color {
+        items.push(Item::Stroke {
+            path: path.clone(),
+            stroke: Stroke {
+                width: stroke.width * ratio,
+                ..stroke.clone()
+            },
+            brush: Brush::Solid(color),
+            transform,
+        });
+    }
+    let rail = stroke.width * (1.0 - ratio) / 2.0;
+    // From the middle of the line to the middle of each rail.
+    let apart = (stroke.width - rail) / 2.0;
+    let mut rails = kurbo::BezPath::new();
+    for side in [apart, -apart] {
+        rails.extend(offset(path, side));
+    }
+    items.push(Item::Stroke {
+        path: rails,
+        stroke: Stroke {
+            width: rail,
+            ..stroke.clone()
+        },
+        brush: brush.clone(),
+        transform,
+    });
+}
+
+/// A path moved sideways by `by`, to the left of its direction for a
+/// positive `by`: flattened, each corner mitred so that the new path stays
+/// `by` from each side of it. Kurbo's stroker would do it, but takes the
+/// inside of a corner through the middle of the line, which here is the
+/// gap.
+fn offset(path: &kurbo::BezPath, by: f64) -> kurbo::BezPath {
+    use kurbo::{PathEl, Point};
+    // Fine enough that a curve looks smooth at any size it is drawn at.
+    const TOLERANCE: f64 = 0.02;
+    let mut lines: Vec<(Vec<Point>, bool)> = Vec::new();
+    kurbo::flatten(path.elements().iter().copied(), TOLERANCE, |el| match el {
+        PathEl::MoveTo(p) => lines.push((vec![p], false)),
+        PathEl::LineTo(p) => {
+            if let Some((points, _)) = lines.last_mut()
+                && points.last().is_none_or(|last| last.distance(p) > 1e-9)
+            {
+                points.push(p);
+            }
+        }
+        PathEl::ClosePath => {
+            if let Some((points, closed)) = lines.last_mut() {
+                *closed = true;
+                if points.len() > 1 && points[0].distance(*points.last().unwrap()) < 1e-9 {
+                    points.pop();
+                }
+            }
+        }
+        _ => {}
+    });
+    let mut moved = kurbo::BezPath::new();
+    for (points, closed) in lines {
+        let count = points.len();
+        if count < 2 {
+            continue;
+        }
+        // The left-hand normal of the segment from point i to i + 1.
+        let normal = |i: usize| {
+            let along = (points[(i + 1) % count] - points[i]).normalize();
+            kurbo::Vec2::new(-along.y, along.x)
+        };
+        let segments = if closed { count } else { count - 1 };
+        for (i, point) in points.iter().enumerate() {
+            let before = if i > 0 {
+                Some(normal(i - 1))
+            } else if closed {
+                Some(normal(count - 1))
+            } else {
+                None
+            };
+            let after = (i < segments).then(|| normal(i));
+            let shift = match (before, after) {
+                (Some(a), Some(b)) => {
+                    let sum = a + b;
+                    let cosine = a.dot(b);
+                    // A mitre, but no longer than four times the distance:
+                    // a turn back on itself is cut short.
+                    if 1.0 + cosine > 0.125 {
+                        sum * (by / (1.0 + cosine))
+                    } else if sum.hypot() > 1e-9 {
+                        sum.normalize() * (by * 4.0)
+                    } else {
+                        a * by
+                    }
+                }
+                (Some(a), None) | (None, Some(a)) => a * by,
+                (None, None) => continue,
+            };
+            let at = *point + shift;
+            if i == 0 {
+                moved.move_to(at);
+            } else {
+                moved.line_to(at);
+            }
+        }
+        if closed {
+            moved.close_path();
+        }
+    }
+    moved
+}
+
 fn everything_but(outline: &kurbo::BezPath, reach: f64) -> kurbo::BezPath {
     let around = outline.bounding_box().inflate(reach, reach);
     let mut path = around.to_path(0.1);

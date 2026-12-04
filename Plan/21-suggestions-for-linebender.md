@@ -110,6 +110,17 @@ answered, with how).
 | **Where** | `masonry_winit/src/event_loop_runner.rs` at the pin, in the handling of `WindowEventTranslation::Keyboard` |
 | **State** | to check |
 
+### On Linux the clipboard is X11's, and only the key can read it
+
+| | |
+|---|---|
+| **Seen at** | `masonry_winit` at the pin, with `copypasta` 0.10, read on Linux (COSMIC, Wayland), 4 December 2026 |
+| **What happens** | The event loop's clipboard is `copypasta`'s `ClipboardContext`, which on Linux is its X11 clipboard: under Wayland it works only through XWayland, and where that cannot be reached it is silently a clipboard that holds nothing (`NopClipboardContext`), so copy and paste do nothing and nothing says why. `copypasta` has a Wayland clipboard, but it wants the display's handle, which the loop has and does not give it. Storing (`RenderRootSignal::ClipboardStore`) unwraps the result, so a clipboard that refuses would end the program. And there is no way for a widget to ask for what the clipboard holds: it comes only with the paste key, so Edit ▸ Paste, chosen with the pointer, cannot paste words copied in another program. |
+| **What we do** | Words copied while typing are put on the system's clipboard (`set_clipboard`) and also kept, with their styles, by the program (`COPIED` in `crates/diagrand-app/src/rich.rs`); the menu's Paste pastes those. The key pastes what the system's clipboard holds. Whether words pass to and from other programs on the owner's machine has not been seen. |
+| **Suggestion** | Use the Wayland clipboard under Wayland (the display handle is to hand); log when no clipboard could be had; do not unwrap a store; and let a widget ask for the clipboard's contents, to be delivered as a `ClipboardPaste`. |
+| **Where** | `masonry_winit/src/event_loop_runner.rs` at the pin, where `clipboard_cx` is made and where `ClipboardStore` is handled |
+| **State** | to check |
+
 ## Things that are missing
 
 Listed in the order they cost us. Each is something we built, and would
@@ -139,6 +150,16 @@ rather have used. Those marked *ours to offer* are written to be given
 | **Tabs, a tree view, context menus, submenus, popovers, drag and drop, cursors of our own** | Not built yet; done without. | to check |
 | **Xilem views for Masonry widgets that have none** (number field with stepper, dropdown, tooltip, when we looked on 30 November 2026) | Done without. | to check |
 
+### Kurbo: no path offset, and a stroke's outline is not one to cut with
+
+| | |
+|---|---|
+| **Seen at** | `kurbo` 0.13.1, 4 December 2026 |
+| **What happens** | A double line (two strokes with an empty gap between) wants the line's path moved sideways. Kurbo offsets one cubic (`offset_cubic`) but not a path with its corners. The outline `stroke` gives cannot be used to cut the gap out instead: on the inside of each corner it goes to the point of the path itself and back, which fills a nonzero winding correctly but leaves overlaps that, used as a hole, would mark the gap. |
+| **What we do** | Flatten the path and move each point along the mitre of its two segments (`offset` in `crates/diagrand-render/src/build.rs`), then stroke each side thinly. |
+| **Suggestion** | A path offset with joins, as `stroke` has; or a note in `stroke`'s documentation that its outline is meant only to be filled with the nonzero rule. |
+| **State** | to check |
+
 ## Parts of the interface that led us astray
 
 ### `MessageResult::RequestRebuild` looks like the right answer and is not
@@ -155,6 +176,16 @@ the application's state read again, with the case of a view that has changed
 the state through a callback. Perhaps a name that says more than
 `RequestRebuild`. **Where:** `told` in `crates/diagrand-app/src/tests.rs`
 holds every view of ours to it. **State:** to check.
+
+### A checkbox does not say whether it is ticked
+
+| | |
+|---|---|
+| **Seen at** | Masonry at the pin, on Linux, 4 December 2026 |
+| **What happens** | `widgets::Checkbox` can be set ticked or not (`set_checked`) but has no way to be asked which it is, so a test that finds a checkbox cannot say what it shows. |
+| **What we do** | Our test reads the property the tick stands for instead (`a_line_shows_what_may_connect_in_the_properties_tab` in `crates/diagrand-app/src/tests.rs`). |
+| **Suggestion** | A `checked()` getter, as the slider and the text input have their values. |
+| **State** | to check |
 
 ### `canvas` paints only when the view is built again
 
