@@ -821,8 +821,14 @@ impl Win {
             return;
         };
         let canvas = &open.loaded.document.canvases[open.canvas];
+        // At the top of its layer, or in a group there.
         let choosable = canvas.layers.iter().any(|layer| {
-            layer.visible && !layer.locked && layer.graphics.iter().any(|top| top.id == graphic)
+            layer.visible
+                && !layer.locked
+                && layer
+                    .graphics
+                    .iter()
+                    .any(|top| top.id == graphic || top.contains(graphic))
         });
         if !choosable {
             return;

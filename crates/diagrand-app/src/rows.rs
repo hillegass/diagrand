@@ -91,6 +91,25 @@ where
     .colors(TooltipColors::LIGHT)
 }
 
+/// A small button with a picture on it, for a row of a list, which it
+/// does not make taller: a "+" beside a canvas's name.
+pub(crate) fn small_icon_button<F>(
+    glyph: &std::sync::Arc<Glyph>,
+    says: &str,
+    callback: F,
+) -> impl WidgetView<App> + use<F>
+where
+    F: Fn(&mut App) + Send + Sync + 'static,
+{
+    tooltip(
+        xilem::view::button(icon(glyph.clone(), colors::TEXT, says).side(12.0), callback)
+            .background_color(colors::CONTROL)
+            .padding(Length::const_px(1.0)),
+        says,
+    )
+    .colors(TooltipColors::LIGHT)
+}
+
 /// A row of a list that can be chosen: flat, its words at the left, and
 /// when it is the one chosen, on a band of grey. `mark` is a small
 /// picture before the words, if the row has one; `strong` has the words
@@ -123,7 +142,13 @@ where
     )
     .background_color(behind)
     .border_color(xilem::Color::TRANSPARENT)
-    .padding(Length::const_px(3.0))
+    // Nothing above or below its words: the rows of a list close together
+    // (the owner's wish, 4 December 2026: the gap between the words of one
+    // row and the next 40% of what it was).
+    .padding(xilem::masonry::properties::Padding::from_vh(
+        Length::const_px(0.0),
+        Length::const_px(3.0),
+    ))
 }
 
 /// A small picture that is pressed to switch something on or off: dark

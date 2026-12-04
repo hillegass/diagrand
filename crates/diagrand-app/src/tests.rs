@@ -5285,6 +5285,63 @@ fn a_layers_objects_are_listed_under_it_and_chosen_there() {
     assert!(bench.front().unfolded_layers.is_empty());
 }
 
+/// A group's row unfolds to list what is in it, each chosen from its own
+/// row; and an object is renamed in its row by a double click, as a
+/// canvas or a layer is (4 December 2026).
+#[test]
+fn groups_unfold_and_objects_are_renamed_in_their_rows() {
+    use xilem::masonry::core::TextEvent;
+    use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, Modifiers, NamedKey};
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "group-rows");
+    let front = bench.app.front;
+    bench.run(Command::Sidebar);
+    let flow = bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0]
+        .layers
+        .iter()
+        .position(|layer| layer.graphics.iter().any(|graphic| graphic.id == 12))
+        .unwrap();
+    bench.run(Command::FoldLayer(flow));
+    bench.run(Command::FoldGroup(12));
+    painted(&mut bench, "sidebar-group-unfolded");
+    // #13, the circle in the group @fail, chosen from its row.
+    driven(
+        &mut bench,
+        front,
+        vec![click_words("Circle: !", 1, Modifiers::empty())],
+    );
+    assert_eq!(bench.front().chosen(), [13]);
+    // Renamed there: a double click, a name typed, Return.
+    driven(&mut bench, front, vec![double_click_words("Circle: !")]);
+    assert_eq!(bench.front().renaming, Some(Renaming::Object(13)));
+    driven(
+        &mut bench,
+        front,
+        vec![
+            Box::new(|harness| harness.keyboard_type_chars("alert")),
+            Box::new(|harness| {
+                harness.process_text_event(TextEvent::Keyboard(KeyboardEvent {
+                    state: KeyState::Down,
+                    key: Key::Named(NamedKey::Enter),
+                    ..KeyboardEvent::default()
+                }));
+            }),
+        ],
+    );
+    assert_eq!(read_property(&bench, 13, "name"), "alert");
+    assert_eq!(bench.front().renaming, None);
+    // Folded again, its members are not listed.
+    bench.run(Command::FoldGroup(12));
+    assert!(bench.front().unfolded_groups.is_empty());
+}
+
 /// Something selected on the canvas has its layer marked in the sidebar,
 /// that layer unfolded and its own row marked (the owner's wish, 4
 /// December 2026). The layer new things go on is unchanged.

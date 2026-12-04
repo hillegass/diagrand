@@ -110,13 +110,11 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
             );
             let objects = unfolded.then(|| {
                 let choosable = layer.visible && !layer.locked;
-                let rows: Vec<_> = layer
-                    .graphics
-                    .iter()
-                    .rev()
-                    .map(|graphic| object_row(win, graphic, choosable))
-                    .collect();
-                group(rows)
+                let mut rows = Vec::new();
+                for graphic in layer.graphics.iter().rev() {
+                    object_rows(win, graphic, 0, choosable, &mut rows);
+                }
+                list(rows)
             });
             let row = flex_row((
                 // Its fold mark just inside the canvas's.
@@ -144,7 +142,7 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                 ),
             ))
             .gap(Length::const_px(3.0));
-            group((row, objects))
+            list((row, objects))
         })
         .collect();
     // Each canvas, and under the one showing its layers.
@@ -163,7 +161,7 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                 &icons::FOLDED
             };
             let command = Command::Canvas(index);
-            group((
+            list((
                 // Its name, and a + beside it that gives it a new layer
                 // (the owner's wish, 3 December 2026).
                 flex_row((
@@ -187,19 +185,19 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                         ))
                     }
                     .flex(1.0),
-                    icon_button(&icons::ADD, "New Layer", false, move |app: &mut App| {
+                    small_icon_button(&icons::ADD, "New Layer", move |app: &mut App| {
                         app.run(id, Command::AddLayer(index))
                     }),
                 ))
                 .gap(Length::const_px(3.0)),
-                showing.then(|| layers.take()).flatten().map(group),
+                showing.then(|| layers.take()).flatten().map(list),
             ))
         })
         .collect();
     let several_layers = canvas.layers.len() > 1;
     panel(
         (
-            group(canvases),
+            list(canvases),
             edge_across(),
             // The layer in hand: its place among the others, and the means
             // to be rid of it.
@@ -301,47 +299,120 @@ pub(crate) fn object_title(graphic: &diagrand_model::Graphic) -> String {
     }
 }
 
+/// The rows of an object and, if it is a group or a table that is
+/// unfolded, of what is in it, each a step further in: in one list, as a
+/// view cannot be made of itself.
+fn object_rows(
+    win: &Win,
+    graphic: &diagrand_model::Graphic,
+    depth: usize,
+    choosable: bool,
+    rows: &mut Vec<Box<xilem::AnyWidgetView<App, ()>>>,
+) {
+    rows.push(Box::new(object_row(win, graphic, depth, choosable)));
+    let members = graphic.members();
+    if !members.is_empty() && win.unfolded_groups.contains(&graphic.id) {
+        for member in members.iter().rev() {
+            object_rows(win, member, depth + 1, choosable, rows);
+        }
+    }
+}
+
 /// An object's row under its layer: pressed, it is selected, and with
-/// Shift (or the primary key) added to what is selected or taken from it.
-/// On a layer hidden or locked it is listed and cannot be chosen.
+/// Shift (or the primary key) added to what is selected or taken from it;
+/// pressed twice, it is renamed there. A group's or a table's has a mark
+/// that shows or hides what is in it. On a layer hidden or locked it is
+/// listed and cannot be chosen.
 fn object_row(
     win: &Win,
     graphic: &diagrand_model::Graphic,
+    depth: usize,
     choosable: bool,
 ) -> impl WidgetView<App> + use<> {
     let id = win.id;
     let graphic_id = graphic.id;
     let chosen = win.chosen().contains(&graphic_id);
-    let row = tree_row(None, object_title(graphic), chosen, false, |_: &mut App| {});
-    let row = press_watch(row, move |app: &mut App, pressed: Pressed| {
-        // The same menu as on the canvas (the owner's wish, 4 December
-        // 2026).
-        if choosable && pressed.asks_for_menu() {
-            app.run(
-                id,
-                Command::ObjectMenu {
-                    graphic: graphic_id,
-                    at: pressed.at,
-                },
-            );
-        } else if choosable && pressed.is_primary() {
-            let held = pressed.modifiers;
-            let adding = held.shift() || held.ctrl() || held.meta();
-            app.run(
-                id,
-                Command::Pick {
-                    graphic: graphic_id,
-                    adding,
-                },
-            );
-        }
+    let renaming = win.renaming == Some(Renaming::Object(graphic_id));
+    let name = if renaming {
+        Either::A(name_field(
+            win,
+            Renaming::Object(graphic_id),
+            graphic.name.clone().unwrap_or_default(),
+        ))
+    } else {
+        let row = tree_row(None, object_title(graphic), chosen, false, |_: &mut App| {});
+        Either::B(press_watch(row, move |app: &mut App, pressed: Pressed| {
+            // The same menu as on the canvas (the owner's wish, 4 December
+            // 2026).
+            if !choosable {
+            } else if pressed.asks_for_menu() {
+                app.run(
+                    id,
+                    Command::ObjectMenu {
+                        graphic: graphic_id,
+                        at: pressed.at,
+                    },
+                );
+            } else if pressed.is_primary() && pressed.count >= 2 {
+                // Renamed in its row, as a canvas or a layer is.
+                app.run(
+                    id,
+                    Command::Pick {
+                        graphic: graphic_id,
+                        adding: false,
+                    },
+                );
+                app.run(id, Command::Rename(Renaming::Object(graphic_id)));
+            } else if pressed.is_primary() {
+                let held = pressed.modifiers;
+                let adding = held.shift() || held.ctrl() || held.meta();
+                app.run(
+                    id,
+                    Command::Pick {
+                        graphic: graphic_id,
+                        adding,
+                    },
+                );
+            }
+        }))
+    };
+    // Set in under its layer, past the layer's marks, and a step further
+    // for each group it is in; a group's mark in the step before its name.
+    let indent = OBJECT_INDENT + MEMBER_INDENT * depth as f64;
+    let fold = (!graphic.members().is_empty()).then(|| {
+        let unfolded = win.unfolded_groups.contains(&graphic_id);
+        sized_box(icon_toggle(
+            if unfolded {
+                &icons::UNFOLDED
+            } else {
+                &icons::FOLDED
+            },
+            if unfolded {
+                "Hide What Is in It"
+            } else {
+                "Show What Is in It"
+            },
+            true,
+            move |app: &mut App| app.run(id, Command::FoldGroup(graphic_id)),
+        ))
+        .fixed_width(Length::const_px(MEMBER_INDENT))
     });
-    // Set in under its layer, past the layer's marks.
+    let before = if fold.is_some() {
+        indent - MEMBER_INDENT
+    } else {
+        indent
+    };
     flex_row((
-        xilem::view::FlexSpacer::Fixed(Length::const_px(OBJECT_INDENT)),
-        row.flex(1.0),
+        xilem::view::FlexSpacer::Fixed(Length::const_px(before)),
+        fold,
+        name.flex(1.0),
     ))
+    .gap(Length::const_px(0.0))
 }
+
+/// How much further in what is in a group is than the group, and how wide
+/// a group's mark is.
+const MEMBER_INDENT: f64 = 16.0;
 
 /// How far a layer's row is set in under its canvas's: its fold mark just
 /// to the right of the canvas's.
@@ -350,3 +421,14 @@ const LAYER_INDENT: f64 = 10.0;
 /// How far an object's row is set in under its layer's: its words under
 /// the layer's picture.
 const OBJECT_INDENT: f64 = 30.0;
+
+/// The rows of the list of canvases, layers and objects, close together
+/// (the owner's wish, 4 December 2026).
+fn list<Seq>(rows: Seq) -> impl WidgetView<App> + use<Seq>
+where
+    Seq: xilem::view::FlexSequence<App, ()>,
+{
+    flex_col(rows)
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(1.0))
+}

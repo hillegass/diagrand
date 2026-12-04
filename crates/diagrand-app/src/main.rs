@@ -73,7 +73,7 @@ use crate::rich::Format as TextFormat;
 use crate::rows::SQUARES_ACROSS;
 use crate::rows::{
     choice, command_button, group, lines_field, named, named_in, panel, pick, row, sharing,
-    squares, stepped_field, table_row, typed_field,
+    small_icon_button, squares, stepped_field, table_row, typed_field,
 };
 use crate::rows::{
     edge_across, edge_down, folding, folding_with, heading, icon_button, icon_toggle, label,
@@ -288,6 +288,9 @@ enum Command {
     /// Move what is selected to a layer of the canvas showing, by its
     /// place: from the menu of the second button.
     MoveToLayer(usize),
+    /// Show or hide the members of a group or table under it in the
+    /// sidebar.
+    FoldGroup(i64),
     /// Show or hide the objects of a layer of the canvas showing under it
     /// in the sidebar.
     FoldLayer(usize),
@@ -386,6 +389,8 @@ pub(crate) enum Renaming {
     Canvas,
     /// The layer in hand.
     Layer,
+    /// An object, which is what is selected, in its row.
+    Object(i64),
 }
 
 impl Renaming {
@@ -394,6 +399,7 @@ impl Renaming {
         match self {
             Self::Canvas => "canvas.name",
             Self::Layer => "layer.name",
+            Self::Object(_) => "name",
         }
     }
 }
@@ -844,6 +850,9 @@ struct Win {
     /// The layers of the canvas showing whose objects are listed under
     /// them in the sidebar, by their places; the others are folded.
     unfolded_layers: std::collections::BTreeSet<usize>,
+    /// The groups and tables whose members are listed under them in the
+    /// sidebar.
+    unfolded_groups: std::collections::BTreeSet<i64>,
     /// The panel an equation is edited in, if it is open.
     equation_panel: Option<EquationPanel>,
     /// The menu of what can be done to what was pressed on with the

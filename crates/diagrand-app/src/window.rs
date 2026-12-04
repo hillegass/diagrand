@@ -36,6 +36,7 @@ impl Win {
             color_panel: None,
             renaming: None,
             unfolded_layers: std::collections::BTreeSet::new(),
+            unfolded_groups: std::collections::BTreeSet::new(),
             equation_panel: None,
             context_menu: None,
             brand,
@@ -626,6 +627,7 @@ impl Win {
             // in the sidebar, by their places.
             open.selection.clear();
             self.unfolded_layers.clear();
+            self.unfolded_groups.clear();
             self.want_drawing();
         }
     }
@@ -1158,6 +1160,11 @@ impl Win {
                 }
                 if self.chosen().contains(&graphic) {
                     self.context_menu = Some((at, false, ContextOf::Drawing));
+                }
+            }
+            Command::FoldGroup(group) => {
+                if !self.unfolded_groups.remove(&group) {
+                    self.unfolded_groups.insert(group);
                 }
             }
             Command::FoldLayer(layer) => {
