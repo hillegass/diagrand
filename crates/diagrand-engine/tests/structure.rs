@@ -154,6 +154,35 @@ fn a_group_is_turned_over_as_a_whole() {
 }
 
 #[test]
+fn choosing_a_layer_is_no_step_to_undo() {
+    let (mut session, _) = open();
+    let layers = canvas(&session).layers.len();
+    assert!(layers > 1);
+    let other = (canvas(&session).active_layer + 1) % layers;
+    assert!(session.choose_layer(0, other).unwrap());
+    assert!(!session.can_undo());
+    assert_eq!(canvas(&session).active_layer, other);
+    assert!(!session.choose_layer(0, other).unwrap(), "chosen already");
+    assert!(session.choose_layer(0, layers).is_err());
+    // A change, and then another layer chosen: undo takes the change back
+    // and keeps the choice, and so does redo.
+    let moved = Command::Move {
+        canvas: 0,
+        graphics: vec![1],
+        by: Vec2::new(10.0, 0.0),
+    };
+    session.apply(&moved).unwrap();
+    let back = (other + 1) % layers;
+    session.choose_layer(0, back).unwrap();
+    assert!(session.undo());
+    assert_eq!(canvas(&session).active_layer, back);
+    assert_eq!(bounds(&session, 1).x, 100.0);
+    assert!(session.redo());
+    assert_eq!(canvas(&session).active_layer, back);
+    assert_eq!(bounds(&session, 1).x, 110.0);
+}
+
+#[test]
 fn objects_are_put_on_the_grid() {
     let (mut session, file) = open();
     let to_grid = |graphics: &[i64]| Command::AlignToGrid {

@@ -619,12 +619,57 @@ impl Session {
     }
 
     /// Steps back to before the last command. Returns whether there was one.
+    /// Makes a layer of a canvas the one new graphics go on, as choosing it
+    /// in a list does. It is no step to undo (the owner's word, 4 December
+    /// 2026): undo and redo keep the choice, carrying it to the document
+    /// they bring back. Returns whether anything changed.
+    pub fn choose_layer(&mut self, canvas: usize, layer: usize) -> Result<bool, CommandError> {
+        let count = self.document.canvases.len();
+        let on = self
+            .document
+            .canvases
+            .get(canvas)
+            .ok_or(CommandError::NoSuchCanvas { canvas, count })?;
+        if layer >= on.layers.len() {
+            return Err(CommandError::BadValue(format!(
+                "canvas {} has {} layers, and no layer {}",
+                canvas + 1,
+                on.layers.len(),
+                layer + 1
+            )));
+        }
+        if on.active_layer == layer {
+            return Ok(false);
+        }
+        let mut chosen = Document::clone(&self.document);
+        Arc::make_mut(&mut chosen.canvases[canvas]).active_layer = layer;
+        self.document = Arc::new(chosen);
+        Ok(true)
+    }
+
+    /// Gives the document now the layers chosen in `from`, where it has
+    /// the same canvases, so that undo and redo do not undo a choice.
+    fn keep_choices(&mut self, from: &Document) {
+        if from.canvases.len() != self.document.canvases.len() {
+            return;
+        }
+        for (index, was) in from.canvases.iter().enumerate() {
+            let now = &self.document.canvases[index];
+            let layer = was.active_layer.min(now.layers.len().saturating_sub(1));
+            if now.active_layer != layer {
+                let document = Arc::make_mut(&mut self.document);
+                Arc::make_mut(&mut document.canvases[index]).active_layer = layer;
+            }
+        }
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(previous) = self.undo.pop() else {
             return false;
         };
-        self.redo
-            .push(std::mem::replace(&mut self.document, previous));
+        let now = std::mem::replace(&mut self.document, previous);
+        self.keep_choices(&now);
+        self.redo.push(now);
         true
     }
 
@@ -633,7 +678,9 @@ impl Session {
         let Some(next) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(&mut self.document, next));
+        let now = std::mem::replace(&mut self.document, next);
+        self.keep_choices(&now);
+        self.undo.push(now);
         true
     }
 }

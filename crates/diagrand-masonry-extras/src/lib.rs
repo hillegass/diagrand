@@ -21,6 +21,7 @@
 mod beside;
 mod color_picker;
 pub mod command;
+mod elided_label;
 mod focus_watch;
 mod icon;
 mod menu_bar;
@@ -34,6 +35,7 @@ mod tooltip;
 pub use beside::Beside;
 pub use color_picker::{ColorPicker, Picked};
 pub use command::{Binding, Entry, Held, Item, KeyName, Menu, Platform, Shortcut, bindings};
+pub use elided_label::ElidedLabel;
 pub use focus_watch::{FocusWatch, FocusWithin};
 pub use icon::{Glyph, Icon};
 pub use menu_bar::{BAR_HEIGHT, MenuBarWidget, MenuColors, MenuPopup, a_menu_is_open};

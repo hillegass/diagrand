@@ -11,6 +11,7 @@
 //! the button still reports its own press.
 
 use masonry::accesskit::{Node, Role};
+use masonry::core::PointerButton;
 use masonry::core::keyboard::Modifiers;
 use masonry::core::{
     AccessCtx, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, NewWidget, PaintCtx, PointerEvent,
@@ -31,6 +32,24 @@ pub struct Pressed {
     /// Where the widget is in the window, in the window's coordinates:
     /// for whoever wants to put something beside it.
     pub place: Rect,
+    /// Which button of the pointer it was, if the system said.
+    pub button: Option<PointerButton>,
+    /// Where the pointer was, in the window's coordinates: for a menu put
+    /// where it was pressed.
+    pub at: Point,
+}
+
+impl Pressed {
+    /// Whether this is a press for a menu of what can be done: with the
+    /// second button, or with Control held, as on a Mac.
+    pub fn asks_for_menu(&self) -> bool {
+        self.button == Some(PointerButton::Secondary) || self.modifiers.ctrl()
+    }
+
+    /// Whether it was the first button, or one the system did not name.
+    pub fn is_primary(&self) -> bool {
+        matches!(self.button, None | Some(PointerButton::Primary))
+    }
 }
 
 /// A widget that holds one other and reports each press let go inside it,
@@ -88,10 +107,13 @@ impl Widget for PressWatch {
                 let place = ctx
                     .window_transform()
                     .transform_rect_bbox(ctx.content_box());
+                let at = ctx.window_transform() * ctx.local_position(down.state.position);
                 ctx.submit_action::<Pressed>(Pressed {
                     count: down.state.count,
                     modifiers: down.state.modifiers,
                     place,
+                    button: down.button,
+                    at,
                 });
             }
             PointerEvent::Down(_) => self.down = true,
@@ -106,6 +128,8 @@ impl Widget for PressWatch {
                         count: up.state.count,
                         modifiers: up.state.modifiers,
                         place,
+                        button: up.button,
+                        at: ctx.window_transform() * at,
                     });
                 }
             }

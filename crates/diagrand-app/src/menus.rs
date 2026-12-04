@@ -44,6 +44,17 @@ impl Win {
                 .enabled(canvas_at + 1 < canvas_count)
                 .into(),
         ];
+        // Making canvases and doing away with them (the owner's wish, 4
+        // December 2026: here, and not in the File menu or the sidebar).
+        canvases.extend([
+            Item::Separator,
+            Entry::new(Command::AddCanvas, "Add New Canvas")
+                .enabled(open.is_some())
+                .into(),
+            Entry::new(Command::DeleteCanvas, "Delete Current Canvas")
+                .enabled(canvas_count > 1)
+                .into(),
+        ]);
         if let Some(open) = open {
             canvases.push(Item::Separator);
             for (index, canvas) in open.loaded.document.canvases.iter().enumerate() {
@@ -211,12 +222,6 @@ impl Win {
                         .into(),
                     Entry::new(Command::SaveAs, "Save As…")
                         .shortcut(Shortcut::primary('s').with_shift())
-                        .enabled(has_document)
-                        .into(),
-                    Item::Separator,
-                    // (The owner's wish, 3 December 2026: the sidebar has
-                    // no button for it now.)
-                    Entry::new(Command::AddCanvas, "Add New Canvas")
                         .enabled(has_document)
                         .into(),
                     Item::Separator,

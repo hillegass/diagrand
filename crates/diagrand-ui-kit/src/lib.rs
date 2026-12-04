@@ -10,6 +10,7 @@
 
 mod beside;
 mod color_picker;
+mod elided_label;
 mod focus_watch;
 mod icon;
 mod menu_bar;
@@ -25,6 +26,7 @@ mod tooltip;
 
 pub use beside::{BesideView, beside};
 pub use color_picker::{Picker, color_picker};
+pub use diagrand_masonry_extras::ElidedLabel;
 pub use diagrand_masonry_extras::command;
 pub use diagrand_masonry_extras::{
     BAR_HEIGHT, Binding, Chosen, ColorPicker, Entry, FocusWatch, FocusWithin, Glyph, Held, Icon,
@@ -35,6 +37,7 @@ pub use diagrand_masonry_extras::{Choice, PopupButton, PopupChosen, PopupList};
 pub use diagrand_masonry_extras::{Slid, Slider, SliderColors};
 pub use diagrand_masonry_extras::{Stepped, Stepper, StepperColors};
 pub use diagrand_masonry_extras::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};
+pub use elided_label::{ElidedLabelView, elided_label};
 pub use focus_watch::{Watched, focus_watch};
 pub use icon::{IconView, icon};
 pub use menu_bar::{MenuBar, menu_bar};

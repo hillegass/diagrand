@@ -573,7 +573,7 @@ fn lines_and_connections(make: &mut Maker) {
 
     // A layer that is locked, with a frame round the arrowheads that
     // cannot be moved by mistake; and one that is hidden.
-    make.layer(C, "Frame (locked)");
+    make.layer(C, "Frame");
     let frame = make.shape(C, "Rectangle", (530.0, 70.0, 430.0, 660.0), "");
     make.set(
         C,
@@ -586,7 +586,7 @@ fn lines_and_connections(make: &mut Maker) {
         ],
     );
     make.treat_layer(C, 0, LayerSetting::Locked(true));
-    make.layer(C, "Hidden notes");
+    make.layer(C, "Notes");
     let note = make.shape(
         C,
         "Sticky",

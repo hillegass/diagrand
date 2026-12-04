@@ -110,12 +110,13 @@ where
     } else {
         colors::PANEL
     };
-    let words = if strong { heading(&text) } else { label(text) };
+    // Its words take the room there is, and end in "…" where they do not
+    // all fit (the owner's wish, 4 December 2026).
+    let words = diagrand_ui_kit::elided_label(text, TEXT, colors::TEXT).bold(strong);
     xilem::view::button(
         flex_row((
             mark.map(|mark| icon(mark.clone(), colors::DIM, "").side(11.0)),
-            words,
-            xilem::view::FlexSpacer::Flex(1.0),
+            words.flex(1.0),
         ))
         .gap(Length::const_px(4.0)),
         callback,

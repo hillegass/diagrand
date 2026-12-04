@@ -29,7 +29,8 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
     let active = canvas
         .active_layer
         .min(canvas.layers.len().saturating_sub(1));
-    let something_selected = !win.chosen().is_empty();
+    let chosen = win.chosen();
+    let something_selected = !chosen.is_empty();
     // A mark that is pressed to do something to a layer.
     let toggle = move |glyph: &Arc<Glyph>, says: &str, on: bool, command: Command| {
         icon_toggle(glyph, says, on, move |app: &mut App| app.run(id, command))
@@ -44,12 +45,18 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                     .fixed_width(Length::const_px(THUMBNAIL.0 / 3.0))
                     .fixed_height(Length::const_px(THUMBNAIL.1 / 3.0))
             });
-            // The layer new things go on has a pencil before it.
-            let in_hand =
-                sized_box(flex_row((index == active).then(|| {
-                    icon(icons::PENCIL.clone(), colors::TEXT, "").side(13.0)
-                })))
-                .fixed_width(Length::const_px(14.0));
+            // The layer marked as chosen is the one of what is selected,
+            // or with nothing selected the one new things go on, which is
+            // also in bold; there is no other mark for it (the owner's
+            // words, 4 December 2026).
+            let marked = if chosen.is_empty() {
+                index == active
+            } else {
+                layer
+                    .graphics
+                    .iter()
+                    .any(|top| chosen.iter().any(|id| top.id == *id || top.contains(*id)))
+            };
             let (shows, shows_says) = if layer.visible {
                 (&icons::EYE, "Hide Layer")
             } else {
@@ -76,13 +83,14 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                     tree_row(
                         None,
                         layer.name.clone(),
-                        index == active,
+                        marked,
                         index == active,
                         move |app: &mut App| {
                             app.run(id, Command::Layer(index, LayerDo::Activate));
                         },
                     ),
                     Renaming::Layer,
+                    None,
                 ))
             };
             // A mark to show or hide its objects under it.
@@ -112,7 +120,8 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                 group(rows)
             });
             let row = flex_row((
-                in_hand,
+                // Its fold mark just inside the canvas's.
+                xilem::view::FlexSpacer::Fixed(Length::const_px(LAYER_INDENT)),
                 fold,
                 picture,
                 name.flex(1.0),
@@ -185,6 +194,7 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                                 move |app: &mut App| app.run(id, command),
                             ),
                             Renaming::Canvas,
+                            Some(index),
                         ))
                     }
                     .flex(1.0),
@@ -197,20 +207,11 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
             ))
         })
         .collect();
-    let several_canvases = open.loaded.document.canvases.len() > 1;
     let several_layers = canvas.layers.len() > 1;
     panel(
         (
             group(canvases),
             edge_across(),
-            // The canvas showing: the means to be rid of it. Its name is
-            // changed in its row, by a double click.
-            several_canvases.then(|| {
-                group((
-                    label("Canvas").color(colors::DIM),
-                    row((button("Delete Canvas".to_owned(), Command::DeleteCanvas),)),
-                ))
-            }),
             // The layer in hand: its place among the others, and the means
             // to be rid of it.
             several_layers.then(|| {
@@ -238,12 +239,29 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
 }
 
 /// A row of the list that a double click renames.
-fn renamed_by_double_click<V>(id: WindowId, row: V, what: Renaming) -> impl WidgetView<App> + use<V>
+fn renamed_by_double_click<V>(
+    id: WindowId,
+    row: V,
+    what: Renaming,
+    canvas: Option<usize>,
+) -> impl WidgetView<App> + use<V>
 where
     V: WidgetView<App>,
 {
     press_watch(row, move |app: &mut App, pressed: Pressed| {
-        if pressed.count >= 2 {
+        // A canvas's row pressed with the second button, or with Control,
+        // shows the canvas and its menu (the owner's wish, 4 December 2026).
+        if let Some(canvas) = canvas
+            && pressed.asks_for_menu()
+        {
+            app.run(
+                id,
+                Command::CanvasMenu {
+                    canvas,
+                    at: pressed.at,
+                },
+            );
+        } else if pressed.is_primary() && pressed.count >= 2 {
             app.run(id, Command::Rename(what));
         }
     })
@@ -307,7 +325,7 @@ fn object_row(
     let chosen = win.chosen().contains(&graphic_id);
     let row = tree_row(None, object_title(graphic), chosen, false, |_: &mut App| {});
     let row = press_watch(row, move |app: &mut App, pressed: Pressed| {
-        if choosable {
+        if choosable && pressed.is_primary() {
             let held = pressed.modifiers;
             let adding = held.shift() || held.ctrl() || held.meta();
             app.run(
@@ -326,5 +344,10 @@ fn object_row(
     ))
 }
 
-/// How far an object's row is set in under its layer's.
-const OBJECT_INDENT: f64 = 32.0;
+/// How far a layer's row is set in under its canvas's: its fold mark just
+/// to the right of the canvas's.
+const LAYER_INDENT: f64 = 10.0;
+
+/// How far an object's row is set in under its layer's: its words under
+/// the layer's picture.
+const OBJECT_INDENT: f64 = 30.0;

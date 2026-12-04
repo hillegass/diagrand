@@ -2020,7 +2020,9 @@ fn driven(bench: &mut Bench, id: WindowId, steps: Vec<Step>) -> usize {
             // A picture drawn by the window (`xilem::view::canvas`, the
             // equation panel's) asks to be drawn again when it is laid out
             // at a new size, which is no report of the window's.
-            if matches!(answer, MessageResult::RequestRebuild) {
+            // Nor is a press that a button passes over (one with the second
+            // button, which a row's own watcher hears).
+            if matches!(answer, MessageResult::RequestRebuild | MessageResult::Nop) {
                 continue;
             }
             assert!(
@@ -2126,6 +2128,9 @@ fn the_whole_window_is_laid_out() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(Vec::new())));
+    // (The layers that selecting unfolded are folded again: this is about
+    // the page.)
+    bench.front_mut().unfolded_layers.clear();
     let open = painted(&mut bench, "window-open");
     assert!(open.colors(0..200, 13) > 2, "no menu titles");
     // The page is showing, to the right of the list of canvases.
@@ -3843,15 +3848,27 @@ fn the_sidebar_manages_layers_and_canvases() {
     bench.work();
 
     // A canvas is added, like the one showing, and is the one shown;
-    // it is named by its field; something is drawn on it. It is in the
-    // File menu.
+    // it is named by its field; something is drawn on it. Adding one and
+    // deleting the one showing are in the Canvas menu, and not in the File
+    // menu (the owner's wish, 4 December 2026); deleting, only where there
+    // are several.
     assert_eq!(bench.front().open.as_ref().unwrap().canvas, 0);
     let menus = bench.front().menus();
-    let file = menus.iter().find(|menu| menu.title == "File").unwrap();
-    assert!(file.items.iter().any(|item| matches!(
-        item,
-        Item::Entry(entry) if entry.command == Command::AddCanvas && entry.enabled
-    )));
+    let in_menu = |title: &str, command: Command| {
+        menus
+            .iter()
+            .find(|menu| menu.title == title)
+            .unwrap()
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Entry(entry) if entry.command == command => Some(entry.enabled),
+                _ => None,
+            })
+    };
+    assert_eq!(in_menu("Canvas", Command::AddCanvas), Some(true));
+    assert_eq!(in_menu("File", Command::AddCanvas), None);
+    assert_eq!(in_menu("Canvas", Command::DeleteCanvas), Some(true));
     bench.run(Command::AddCanvas);
     bench.work();
     let open = bench.front().open.as_ref().unwrap();
@@ -5053,17 +5070,36 @@ fn click_words(
     clicks: u8,
     modifiers: xilem::masonry::core::keyboard::Modifiers,
 ) -> Step {
+    press_words(
+        words,
+        clicks,
+        modifiers,
+        xilem::masonry::core::PointerButton::Primary,
+    )
+}
+
+/// Presses on words, a label's, with a button of the pointer, so many
+/// times in a row with keys held.
+fn press_words(
+    words: &'static str,
+    clicks: u8,
+    modifiers: xilem::masonry::core::keyboard::Modifiers,
+    button: xilem::masonry::core::PointerButton,
+) -> Step {
     Box::new(move |harness| {
         use xilem::masonry::core::{
-            PointerButton, PointerButtonEvent, PointerEvent, PointerInfo, PointerState, PointerType,
+            PointerButtonEvent, PointerEvent, PointerInfo, PointerState, PointerType,
         };
         let mut found = None;
         harness.inspect_widgets(|widget| {
             // The first such words, from the top.
-            if let Some(label) = widget.downcast::<xilem::masonry::widgets::Label>()
-                && label.inner().text().as_ref() == words
-                && found.is_none()
-            {
+            let says = widget
+                .downcast::<xilem::masonry::widgets::Label>()
+                .is_some_and(|label| label.inner().text().as_ref() == words)
+                || widget
+                    .downcast::<diagrand_ui_kit::ElidedLabel>()
+                    .is_some_and(|label| label.inner().text() == words);
+            if says && found.is_none() {
                 found = Some(widget.ctx().bounding_box().center());
             }
         });
@@ -5082,7 +5118,7 @@ fn click_words(
                 ..PointerState::default()
             };
             let event = |state: PointerState| PointerButtonEvent {
-                button: Some(PointerButton::Primary),
+                button: Some(button),
                 pointer,
                 state,
             };
@@ -5141,6 +5177,28 @@ fn a_layers_objects_are_listed_under_it_and_chosen_there() {
     assert!(titles.contains(&"Label: no".to_owned()), "{titles:?}");
     bench.run(Command::FoldLayer(flow));
     painted(&mut bench, "sidebar-objects");
+    // A name too long for its row ends in "…" (the owner's wish, 4
+    // December 2026); the whole of it is still the layer's.
+    bench.run(Command::Layer(0, LayerDo::Activate));
+    bench
+        .front_mut()
+        .set_as_typed("layer.name", "Notes on the flow, and on what is left to do");
+    painted(&mut bench, "sidebar-long-name");
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(|harness| {
+            let mut cut = None;
+            harness.inspect_widgets(|widget| {
+                if let Some(label) = widget.downcast::<diagrand_ui_kit::ElidedLabel>()
+                    && label.inner().text().starts_with("Notes on the flow")
+                {
+                    cut = Some(label.inner().is_elided());
+                }
+            });
+            assert_eq!(cut, Some(true), "the long name is not cut short");
+        })],
+    );
     driven(
         &mut bench,
         front,
@@ -5159,6 +5217,110 @@ fn a_layers_objects_are_listed_under_it_and_chosen_there() {
     // Folded again, they are not listed.
     bench.run(Command::FoldLayer(flow));
     assert!(bench.front().unfolded_layers.is_empty());
+}
+
+/// Something selected on the canvas has its layer marked in the sidebar,
+/// that layer unfolded and its own row marked (the owner's wish, 4
+/// December 2026). The layer new things go on is unchanged.
+#[test]
+fn what_is_selected_is_marked_in_the_sidebar() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "marked-rows");
+    bench.run(Command::Sidebar);
+    let canvas = || {
+        let open = bench.front().open.as_ref().unwrap();
+        (
+            open.loaded.document.canvases[0].active_layer,
+            open.loaded.document.canvases[0]
+                .layers
+                .iter()
+                .position(|layer| layer.graphics.iter().any(|g| g.id == 2))
+                .unwrap(),
+        )
+    };
+    let (active, flow) = canvas();
+    assert_ne!(
+        active, flow,
+        "the shape is on another layer than the one in hand"
+    );
+    assert!(bench.front().unfolded_layers.is_empty());
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![2])));
+    assert!(bench.front().unfolded_layers.contains(&flow));
+    painted(&mut bench, "sidebar-selection-marked");
+    let edited = bench.front().open.as_ref().unwrap().edited();
+    assert!(!edited, "choosing changed the document");
+    // Taking another layer in hand is no step to undo, and no change to
+    // save for (the owner's word, 4 December 2026).
+    bench.run(Command::Layer(flow, LayerDo::Activate));
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(open.loaded.document.canvases[0].active_layer, flow);
+    assert!(!open.session.can_undo());
+    assert!(!open.edited());
+    bench.run(Command::Layer(active, LayerDo::Activate));
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(open.loaded.document.canvases[0].active_layer, active);
+}
+
+/// A canvas's name pressed with the second button shows that canvas and a
+/// menu that deletes it; the sidebar has no button for that now, nor marks
+/// the layer in hand but by its band (the owner's wishes, 4 December 2026).
+#[test]
+fn a_canvas_is_deleted_from_the_menu_of_its_name() {
+    use xilem::masonry::core::PointerButton;
+    use xilem::masonry::core::keyboard::Modifiers;
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "canvas-menu");
+    let front = bench.app.front;
+    bench.run(Command::Sidebar);
+    let count = |bench: &Bench| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases
+            .len()
+    };
+    let before = count(&bench);
+    assert!(before > 1);
+    painted(&mut bench, "sidebar-plain");
+    driven(
+        &mut bench,
+        front,
+        vec![press_words(
+            "Legend",
+            1,
+            Modifiers::empty(),
+            PointerButton::Secondary,
+        )],
+    );
+    // The canvas showing stays, and the menu is about the one pressed on.
+    assert_eq!(bench.front().open.as_ref().unwrap().canvas, 0);
+    let (at, _, about) = bench.front().context_menu.unwrap();
+    assert_eq!(about, ContextOf::Canvas(1));
+    assert!(at.x < SIDEBAR_WIDTH, "{at:?}");
+    painted(&mut bench, "sidebar-canvas-menu");
+    let name = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[open.canvas].name.clone()
+    };
+    bench.run(Command::DeleteCanvasAt(1));
+    bench.work();
+    assert_eq!(count(&bench), before - 1);
+    assert!(bench.front().context_menu.is_none());
+    assert_eq!(name(&bench), "Flow");
+
+    // One before the canvas showing taken away, that canvas is still shown.
+    bench.run(Command::Undo);
+    bench.run(Command::Canvas(1));
+    assert_eq!(name(&bench), "Legend");
+    bench.run(Command::DeleteCanvasAt(0));
+    bench.work();
+    assert_eq!(name(&bench), "Legend");
 }
 
 /// A double click on a canvas's or a layer's name in the sidebar makes

@@ -1270,6 +1270,26 @@ impl Win {
     /// Carries out one of the commands for layers and canvases, by the
     /// engine's command for it.
     pub(crate) fn layers(&mut self, command: Command) {
+        // Choosing the layer new things go on is no step to undo, and no
+        // change to save for (the owner's word, 4 December 2026): it is
+        // kept, and written with the document when it is next saved.
+        if let Command::Layer(layer, LayerDo::Activate) = command {
+            let Some(open) = &mut self.open else {
+                return;
+            };
+            let was_edited = open.edited();
+            match open.session.choose_layer(open.canvas, layer) {
+                Ok(true) => {
+                    if !was_edited {
+                        open.saved = open.session.document().clone();
+                    }
+                    self.changed();
+                }
+                Ok(false) => {}
+                Err(error) => self.message = Some(error.to_string()),
+            }
+            return;
+        }
         let Some(open) = &self.open else {
             return;
         };
@@ -1332,6 +1352,7 @@ impl Win {
                 }
             }
             Command::DeleteCanvas => Change::DeleteCanvas { canvas },
+            Command::DeleteCanvasAt(at) => Change::DeleteCanvas { canvas: at },
             _ => return,
         };
         let Some(report) = self.carry_out(&change) else {
@@ -1349,6 +1370,15 @@ impl Win {
             && to != canvas
         {
             self.turn_to(to);
+        }
+        // A canvas taken away before the one showing moves it up a place:
+        // it is still the one shown.
+        if let Command::DeleteCanvasAt(at) = command
+            && at < canvas
+            && let Some(open) = &mut self.open
+        {
+            open.canvas = canvas - 1;
+            self.want_drawing();
         }
     }
 

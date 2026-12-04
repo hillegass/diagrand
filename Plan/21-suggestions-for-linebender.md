@@ -180,6 +180,16 @@ rather have used. Those marked *ours to offer* are written to be given
 | **Suggestion** | Let a widget ask for the focus when it is added (on `WidgetAdded`), and give Xilem's `text_input` a way to say it should take the focus, and select its words, when it is built: what HTML calls `autofocus`. |
 | **State** | to check |
 
+### A label cannot end in an ellipsis
+
+| | |
+|---|---|
+| **Seen at** | Masonry at the pin, 4 December 2026 |
+| **What happens** | `LineBreaking` offers wrapping, clipping and overflowing. A name in a narrow list, cut short, should end in "…" so that it is plain that there is more; clipping cuts through a letter and says nothing. |
+| **What we do** | A label of our own that sets its words with Parley and, given too little room, finds by halving the furthest character after which "…" still fits (`ElidedLabel` in `crates/diagrand-masonry-extras/src/elided_label.rs`). It could be given to Masonry. |
+| **Suggestion** | An ellipsis as a fourth `LineBreaking`, or as an option of `Clip`; and for wrapped text, a most number of lines after which the last ends in one. |
+| **State** | to check |
+
 ## Parts of the interface that led us astray
 
 ### `MessageResult::RequestRebuild` looks like the right answer and is not

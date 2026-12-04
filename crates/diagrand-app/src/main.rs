@@ -268,6 +268,16 @@ enum Command {
     Rename(Renaming),
     /// Stop renaming in the sidebar, leaving the name as it was: Escape.
     CancelRename,
+    /// Show the menu of what can be done to a canvas, pressed on by its
+    /// name in the sidebar with the second button: at a point of the
+    /// window.
+    CanvasMenu {
+        canvas: usize,
+        at: kurbo::Point,
+    },
+    /// Delete a canvas by its place, which need not be the one showing:
+    /// from the menu of its name.
+    DeleteCanvasAt(usize),
     /// Show or hide the objects of a layer of the canvas showing under it
     /// in the sidebar.
     FoldLayer(usize),
@@ -350,6 +360,15 @@ enum Command {
     /// Makes a brand of the document in the window, everything in it on
     /// the brand, and takes it into use.
     MakeBrand,
+}
+
+/// What the menu of the second button is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContextOf {
+    /// What is on the canvas, or the canvas where nothing is.
+    Drawing,
+    /// A canvas, by its place, pressed on by its name in the sidebar.
+    Canvas(usize),
 }
 
 /// What is being renamed in the sidebar.
@@ -709,7 +728,9 @@ struct Open {
     asked: Vec<u64>,
     /// The document, open for changing. `loaded` holds it as it stands.
     session: Session,
-    /// The document as it is in its file: as read, or as last saved.
+    /// The document as it is in its file: as read, or as last saved; or
+    /// that and a layer chosen since, which asks for no saving. Only told
+    /// from the document now to say whether there are changes.
     saved: Arc<Document>,
     /// The graphics that are selected, on the canvas that is showing.
     selection: Vec<i64>,
@@ -818,9 +839,9 @@ struct Win {
     /// The panel an equation is edited in, if it is open.
     equation_panel: Option<EquationPanel>,
     /// The menu of what can be done to what was pressed on with the
-    /// second button, if it is open: where, in the window, and whether the
-    /// press being heard began on it.
-    context_menu: Option<(kurbo::Point, bool)>,
+    /// second button, if it is open: where, in the window, whether the
+    /// press being heard began on it, and what it is about.
+    context_menu: Option<(kurbo::Point, bool, ContextOf)>,
     /// The brands, as the program has them now (`App::brands`).
     brand: Arc<brands::Shown>,
     /// The export sheet, while it is up. Nothing else in the window is

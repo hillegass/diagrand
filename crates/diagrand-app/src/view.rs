@@ -4,7 +4,11 @@ use super::*;
 
 /// Everything in a window below the menus, which are what `menus` says
 /// (`Win::menus`, made once for each drawing: they are not cheap).
-pub(crate) fn body(win: &Win, menus: &[Menu<Command>]) -> impl WidgetView<App> + use<> {
+/// Everything of a window but a menu bar in it. `top` is how far down the
+/// window it begins, below such a bar: what is placed by where something is
+/// in the window (a panel beside a swatch, a menu where the pointer was) is
+/// moved up by that much, as the layer it is placed on begins there.
+pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetView<App> + use<> {
     let id = win.id;
     let button = move |title: &str, command: Command| {
         text_button(title.to_owned(), move |app: &mut App| app.run(id, command))
@@ -76,7 +80,7 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>]) -> impl WidgetView<App> +
         press_watch(
             pictured(glyph, says, kept, command),
             move |app: &mut App, pressed: Pressed| {
-                if pressed.count >= 2 || pressed.modifiers.shift() {
+                if pressed.is_primary() && (pressed.count >= 2 || pressed.modifiers.shift()) {
                     app.run(id, Command::KeepTool);
                 }
             },
@@ -257,9 +261,9 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>]) -> impl WidgetView<App> +
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(Length::const_px(0.0)),
         styles_panel(win),
-        color_panel(win, open),
-        equation_panel(win),
-        context_menu(win, open, menus),
+        color_panel(win, open, top),
+        equation_panel(win, top),
+        context_menu(win, open, menus, top),
         sheet,
         question,
         new_sheet,
@@ -390,7 +394,7 @@ fn styles_panel(win: &Win) -> Option<impl WidgetView<App> + use<>> {
 /// in use and a button to add the color to it, and Cancel and Done. What is chosen shows on the drawing at once;
 /// it is kept, in one step, by Done, Return, Tab or a press anywhere else,
 /// and put back by Cancel or Escape.
-fn color_panel(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> {
+fn color_panel(win: &Win, open: &Open, top: f64) -> Option<impl WidgetView<App> + use<>> {
     let panel = win.color_panel.as_ref()?;
     let id = win.id;
     let name = panel.name;
@@ -469,9 +473,12 @@ fn color_panel(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> {
     // window, and a press anywhere on it but the panel keeps the color and
     // closes the panel: what is under it hears nothing of that press.
     Some(
-        press_watch(beside(whole, panel.place), move |app: &mut App, _| {
-            app.run(id, Command::ColorPanel(PanelDo::Press { inside: false }));
-        })
+        press_watch(
+            beside(whole, below(panel.place, top)),
+            move |app: &mut App, _| {
+                app.run(id, Command::ColorPanel(PanelDo::Press { inside: false }));
+            },
+        )
         .on_down(),
     )
 }
@@ -484,8 +491,9 @@ fn context_menu(
     win: &Win,
     open: &Open,
     menus: &[Menu<Command>],
+    top: f64,
 ) -> Option<impl WidgetView<App> + use<>> {
-    let (at, _) = win.context_menu?;
+    let (at, _, about) = win.context_menu?;
     let id = win.id;
     let entry = |command: Command| {
         menus
@@ -501,7 +509,9 @@ fn context_menu(
     // Turning, only where a shape is chosen (the owner's wish, 3 December
     // 2026).
     let turnable = entry(Command::Turn(90.0)).is_some_and(|entry| entry.enabled);
-    let commands: Vec<Option<Command>> = if open.selection.is_empty() {
+    let commands: Vec<Option<Command>> = if let ContextOf::Canvas(_) = about {
+        Vec::new()
+    } else if open.selection.is_empty() {
         vec![Some(Command::Paste), None, Some(Command::SelectAll)]
     } else {
         let turns = if turnable {
@@ -542,10 +552,22 @@ fn context_menu(
         ]
         .concat()
     };
-    let rows: Vec<_> = commands
+    let mut entries: Vec<Option<Entry<Command>>> = commands
         .into_iter()
-        .map(|command| {
-            let row = command.and_then(entry).map(|entry| {
+        .map(|command| command.and_then(entry))
+        .collect();
+    // On a canvas's name in the sidebar: that canvas, which need not be the
+    // one showing (the owner's wish, 4 December 2026).
+    if let ContextOf::Canvas(canvas) = about {
+        let several = open.loaded.document.canvases.len() > 1;
+        entries = vec![Some(
+            Entry::new(Command::DeleteCanvasAt(canvas), "Delete Canvas").enabled(several),
+        )];
+    }
+    let rows: Vec<_> = entries
+        .into_iter()
+        .map(|entry| {
+            let row = entry.map(|entry| {
                 let key = entry
                     .shortcut
                     .map(|key| key.label(Platform::here()))
@@ -598,7 +620,7 @@ fn context_menu(
     // At the pointer, to its right where there is room, kept inside the
     // window. The layer that places it covers the window: a press anywhere
     // else closes it, and is heard by nothing under it.
-    let anchor = kurbo::Rect::from_origin_size(at, (0.0, 0.0));
+    let anchor = below(kurbo::Rect::from_origin_size(at, (0.0, 0.0)), top);
     Some(
         press_watch(
             beside(whole, anchor).to_the_right(),
@@ -650,7 +672,7 @@ const EQUATION_PICTURE_SIZE: f64 = 22.0;
 /// LaTeX cannot be read, what is wrong with it, the shape meanwhile showing
 /// its words. Tab or Done keeps what was typed, Escape or Cancel puts it
 /// back, and a press anywhere else keeps it, as with the color panel.
-fn equation_panel(win: &Win) -> Option<impl WidgetView<App> + use<>> {
+fn equation_panel(win: &Win, top: f64) -> Option<impl WidgetView<App> + use<>> {
     use xilem::masonry::widgets::InsertNewline;
     let panel = win.equation_panel.as_ref()?;
     let id = win.id;
@@ -767,7 +789,7 @@ fn equation_panel(win: &Win) -> Option<impl WidgetView<App> + use<>> {
     // it.
     Some(
         press_watch(
-            beside(whole, panel.place).to_the_right(),
+            beside(whole, below(panel.place, top)).to_the_right(),
             move |app: &mut App, _| {
                 app.run(
                     id,
@@ -1134,12 +1156,12 @@ pub(crate) fn view(style: MenuStyle, win: &Win) -> impl WidgetView<App> + use<> 
         MenuStyle::InWindow => Either::A(
             flex_col((
                 menu_bar(&menus, run).colors(MenuColors::LIGHT),
-                body(win, &menus).flex(1.0),
+                body(win, &menus, diagrand_ui_kit::BAR_HEIGHT).flex(1.0),
             ))
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .gap(Length::const_px(0.0)),
         ),
-        MenuStyle::System => Either::B(body(win, &menus)),
+        MenuStyle::System => Either::B(body(win, &menus, 0.0)),
     };
     let background = (
         worker(
@@ -1224,4 +1246,10 @@ pub(crate) fn windows(app: &mut App) -> std::vec::IntoIter<WindowView<App>> {
         })
         .collect();
     all.into_iter()
+}
+
+/// A rectangle in the window's coordinates, in those of the layer below a
+/// menu bar `top` high.
+fn below(rect: kurbo::Rect, top: f64) -> kurbo::Rect {
+    rect - kurbo::Vec2::new(0.0, top)
 }

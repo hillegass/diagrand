@@ -415,6 +415,19 @@ impl Win {
                 if !graphics.is_empty() && self.tab == Tab::Canvas {
                     self.tab = Tab::Object;
                 }
+                // The layers of what is chosen are unfolded in the sidebar,
+                // so that its rows are there to be marked (the owner's
+                // wish, 4 December 2026).
+                let on = &open.loaded.document.canvases[canvas];
+                for (index, layer) in on.layers.iter().enumerate() {
+                    if layer
+                        .graphics
+                        .iter()
+                        .any(|top| graphics.iter().any(|id| top.id == *id || top.contains(*id)))
+                    {
+                        self.unfolded_layers.insert(index);
+                    }
+                }
                 open.selection = graphics;
                 open.points.clear();
             }
@@ -512,7 +525,7 @@ impl Win {
             }
             // Words are being typed on the canvas, or no longer are. (If
             // the keys have gone on to a field meanwhile, they stay its.)
-            Report::Context(at) => self.context_menu = Some((at, false)),
+            Report::Context(at) => self.context_menu = Some((at, false, ContextOf::Drawing)),
             Report::Equation { graphic, place } => {
                 self.equation_panel(EquationDo::Open(graphic, place));
             }
@@ -788,7 +801,7 @@ impl Win {
         // press anywhere but on it.
         match command {
             Command::ContextMenu { inside: Some(true) } => {
-                if let Some((_, pressed)) = &mut self.context_menu {
+                if let Some((_, pressed, _)) = &mut self.context_menu {
                     *pressed = true;
                 }
                 return;
@@ -796,7 +809,7 @@ impl Win {
             Command::ContextMenu {
                 inside: Some(false),
             } => {
-                if let Some((_, pressed)) = &mut self.context_menu
+                if let Some((_, pressed, _)) = &mut self.context_menu
                     && !std::mem::take(pressed)
                 {
                     self.context_menu = None;
@@ -1103,6 +1116,7 @@ impl Win {
             | Command::DeleteLayer
             | Command::AddCanvas
             | Command::DeleteCanvas
+            | Command::DeleteCanvasAt(_)
             | Command::Layer(..)
             | Command::MoveHere(_) => self.layers(command),
             // Dealt with above.
@@ -1132,6 +1146,10 @@ impl Win {
             Command::Rename(what) => self.renaming = Some(what),
             // What was typed is dropped before the field goes, so that its
             // losing the keys gives nothing.
+            // The canvas showing stays: the menu is beside the name pressed.
+            Command::CanvasMenu { canvas, at } => {
+                self.context_menu = Some((at, false, ContextOf::Canvas(canvas)));
+            }
             Command::FoldLayer(layer) => {
                 if !self.unfolded_layers.remove(&layer) {
                     self.unfolded_layers.insert(layer);
