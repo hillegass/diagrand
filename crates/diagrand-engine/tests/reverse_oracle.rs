@@ -1278,6 +1278,68 @@ fn omnigraffle_stores_a_line_on_a_magnet_where_diagrand_puts_it() {
     );
 }
 
+/// `corpus/probes/written.graffle` was made from nothing by Diagrand, with
+/// the script beside it, after the sitting of 4 December 2026 had changed
+/// three things it writes: a magnet inside a shape, with the frame at a
+/// half, and a line on it; a label's angle to its line, in the label's
+/// `UserInfo`; and a canvas without edges that says which ways it grows.
+/// `written2.graffle` is OmniGraffle's copy, the same day. **It kept all
+/// three as written.**
+#[test]
+fn omnigraffle_keeps_a_magnet_an_angle_to_the_line_and_a_canvas_without_edges() {
+    let (ours, _) = open("probes/written.graffle");
+    let (theirs, raw) = open("probes/written2.graffle");
+    let (mine, saved) = (&ours.canvases[0], &theirs.canvases[0]);
+
+    // The canvas is still without edges, growing every way.
+    assert_eq!(mine.sizing, diagrand_model::CanvasSizing::Infinite);
+    assert_eq!((saved.sizing, saved.grows), (mine.sizing, 15));
+
+    // The magnet is where it was put, a quarter in from the middle each
+    // way, and the line on it ends there: OmniGraffle works such an end
+    // out again on opening, and came to the same place.
+    let magnet = diagrand_model::Point::new(-0.25, -0.25);
+    for canvas in [mine, saved] {
+        let shape = canvas.find(1).unwrap();
+        assert_eq!(shape.magnets, [magnet]);
+        let line = canvas.find(3).unwrap().as_line().unwrap();
+        assert_eq!(line.head.as_ref().unwrap().magnet, Some(1));
+        assert_eq!(
+            *line.points.last().unwrap(),
+            diagrand_model::Point::new(130.0, 110.0)
+        );
+        assert_eq!(
+            diagrand_geom::magnet_place(shape, magnet, canvas),
+            Some(diagrand_model::Point::new(130.0, 110.0))
+        );
+    }
+
+    // The label is still 30 from its line, to Diagrand; to OmniGraffle it
+    // is at the angle that comes to.
+    for canvas in [mine, saved] {
+        let label = canvas.find(4).unwrap();
+        let on = label.as_shape().unwrap().label_of.clone().unwrap();
+        assert_eq!((on.orientation, on.relative), (4, Some(30.0)));
+        assert_eq!(label.rotation, 237.18);
+    }
+    let sheet = raw.as_dictionary().unwrap()["Sheets"].as_array().unwrap()[0]
+        .as_dictionary()
+        .unwrap()
+        .clone();
+    let label = sheet["GraphicsList"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|graphic| graphic.as_dictionary())
+        .find(|graphic| graphic["ID"].as_signed_integer() == Some(4))
+        .unwrap()
+        .clone();
+    assert_eq!(
+        label["UserInfo"].as_dictionary().unwrap()["DiagrandAngleToLine"].as_string(),
+        Some("30")
+    );
+}
+
 /// `corpus/probes/moved-routed.graffle` has the moved flow on two canvases.
 /// On the first the orthogonal line carries its route; on the second it
 /// does not. `moved-routed2.graffle` is OmniGraffle's copy. With the route,

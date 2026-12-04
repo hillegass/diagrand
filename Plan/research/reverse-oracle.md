@@ -796,6 +796,27 @@ and the engine's `as_magnet` were changed, and the presets' corners.
 Tests hold the numbers (`a_magnet_beyond_the_outline_is_met_at_the_outline`
 in the geometry, `omnigraffle_stores_a_line_on_a_magnet_where_diagrand_puts_it`).
 
+## Twentieth run: what Diagrand writes now
+
+`corpus/probes/written.graffle` was made from nothing by Diagrand, with
+`written.script.txt`, once the day's three changes were in: a magnet put
+inside a rectangle by `add magnet` (written as -0.25, -0.25) with a line on
+it; a label at 30 degrees to its line, the angle as the word `30` under
+`DiagrandAngleToLine` in the label's `UserInfo`; and the canvas made without
+edges by `diagrand canvas`, which wrote `AutoAdjust` 15 beside
+`CanvasSizingMode` 2. `written2.graffle` is OmniGraffle's copy, 4 December
+2026.
+
+- **The canvas is still without edges.**
+- **The magnet and the line's end on it are where Diagrand put them**, the
+  end at (130, 110), which OmniGraffle works out again on opening.
+- **The label's `UserInfo` came back with the key and its word**, so a
+  label's is kept as a shape's is; its `RotationType` and `Rotation` are
+  unchanged.
+
+A test holds the pair
+(`omnigraffle_keeps_a_magnet_an_angle_to_the_line_and_a_canvas_without_edges`).
+
 ## Not yet learned
 
 - What the present build writes for the middles of the sides (its

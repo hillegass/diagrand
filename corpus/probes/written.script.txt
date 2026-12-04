@@ -1,0 +1,14 @@
+# What made written.graffle, from nothing:
+#   diagrand new probes/written.graffle --title "Written"
+#   diagrand apply probes/written.graffle probes/written.script.txt
+# It asks whether OmniGraffle keeps three things as Diagrand has written
+# them since 4 December 2026: a magnet inside a shape, with the frame at a
+# half, and the line on it; a label's angle to its line, kept in the
+# label's UserInfo; and a canvas without edges that says which ways it
+# grows. The label is as big as the fonts of the machine that ran this.
+add shape Rectangle --at 80,80 --width 200 --height 120 --name box
+add shape Rectangle --at 420,260 --width 160 --height 80 --name far
+add magnet --on @box --at 130,110
+connect @far @box --to-magnet 1 --label "30 to the line"
+set label label.turn=angle-to-line label.angle=30
+canvas size 1 infinite
