@@ -9,6 +9,7 @@ impl Win {
     pub(crate) fn menus(&self) -> Vec<Menu<Command>> {
         let open = self.open.as_ref();
         let has_document = open.is_some();
+        let chosen_points = open.map_or(0, |open| open.points.len());
         let canvas_at = open.map_or(0, |open| open.canvas);
         let canvas_count = open.map_or(0, |open| open.drawn.len());
         let view = |command, label: &str, key: char| -> Item<Command> {
@@ -208,10 +209,18 @@ impl Win {
                         .shortcut(Shortcut::primary('v'))
                         .enabled(has_document && self.can_paste)
                         .into(),
-                    Entry::new(Command::Delete, "Delete")
-                        .shortcut(Shortcut::plain(KeyName::Backspace))
-                        .enabled(selected)
-                        .into(),
+                    // With points of a line chosen, it deletes them.
+                    Entry::new(
+                        Command::Delete,
+                        match chosen_points {
+                            0 => "Delete",
+                            1 => "Delete Point",
+                            _ => "Delete Points",
+                        },
+                    )
+                    .shortcut(Shortcut::plain(KeyName::Backspace))
+                    .enabled(selected)
+                    .into(),
                     Entry::new(Command::Duplicate, "Duplicate")
                         .shortcut(Shortcut::primary('d'))
                         .enabled(selected)
@@ -369,6 +378,21 @@ impl Win {
         let of_the_menus = bindings(menus)
             .into_iter()
             .filter(|binding| style == MenuStyle::InWindow || !binding.shortcut.primary);
+        // Escape lets go of the points chosen of a line.
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|open| !open.points.is_empty())
+            && !self.is_typing()
+            && self.sheet().is_none()
+            && self.context_menu.is_none()
+        {
+            keys.push(Binding {
+                shortcut: Shortcut::plain(KeyName::Escape),
+                command: Command::LetGoOfPoints,
+                enabled: true,
+            });
+        }
         // Escape closes the menu of the second button.
         if self.context_menu.is_some() {
             keys.push(Binding {

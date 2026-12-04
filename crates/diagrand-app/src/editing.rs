@@ -320,6 +320,33 @@ impl Win {
             }
             return;
         }
+        // Where the points chosen of a line are: each given the place typed,
+        // across or down.
+        if let "point.x" | "point.y" = name {
+            let Ok(value) = text
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| ())
+                .and_then(|value| {
+                    if value.is_finite() {
+                        Ok(value)
+                    } else {
+                        Err(())
+                    }
+                })
+            else {
+                self.message = Some(format!("{name} is a number of points"));
+                return;
+            };
+            self.move_points(|at| {
+                if name == "point.x" {
+                    diagrand_model::Point::new(value, at.y)
+                } else {
+                    diagrand_model::Point::new(at.x, value)
+                }
+            });
+            return;
+        }
         // Nor are these: the size and the grid of the canvas showing, and
         // the gaps a layout leaves, which are the window's to remember.
         if let "canvas.width" | "canvas.height" | "grid.spacing" | "layout.rank" | "layout.gap" =
@@ -348,6 +375,65 @@ impl Win {
             Ok(value) => self.set_value(name, value),
             Err(message) => self.message = Some(message),
         }
+    }
+
+    /// Moves each point chosen of the line selected to where `to` takes
+    /// it, in one step.
+    pub(crate) fn move_points(
+        &mut self,
+        to: impl Fn(diagrand_model::Point) -> diagrand_model::Point,
+    ) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let [line] = open.selection.as_slice() else {
+            return;
+        };
+        let canvas = &open.session.document().canvases[open.canvas];
+        let Some(path) = canvas.find(*line).and_then(Graphic::as_line) else {
+            return;
+        };
+        let changes: Vec<Change> = open
+            .points
+            .iter()
+            .filter_map(|point| {
+                let at = *path.points.get(*point)?;
+                let moved = to(at);
+                (moved != at).then_some(Change::MoveLinePoint {
+                    canvas: open.canvas,
+                    line: *line,
+                    point: *point,
+                    to: moved,
+                })
+            })
+            .collect();
+        if !changes.is_empty() {
+            self.change(&Change::Together(changes));
+        }
+    }
+
+    /// Where the points chosen of the line selected are, across and down:
+    /// one number each where they all agree.
+    pub(crate) fn points_at(&self) -> Option<(Option<f64>, Option<f64>)> {
+        let open = self.open.as_ref()?;
+        let [line] = open.selection.as_slice() else {
+            return None;
+        };
+        if open.points.is_empty() {
+            return None;
+        }
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let path = canvas.find(*line)?.as_line()?;
+        let places: Vec<diagrand_model::Point> = open
+            .points
+            .iter()
+            .filter_map(|point| path.points.get(*point).copied())
+            .collect();
+        let one = |part: fn(&diagrand_model::Point) -> f64| {
+            let first = part(places.first()?);
+            places.iter().all(|at| part(at) == first).then_some(first)
+        };
+        Some((one(|at| at.x), one(|at| at.y)))
     }
 
     /// The number a field that is not a property shows: the canvas's

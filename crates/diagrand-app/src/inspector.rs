@@ -5,7 +5,8 @@ use super::*;
 
 /// The titles of the inspector's parts, every one that folds: those of
 /// the Object tab in their order, then those of the Canvas tab.
-pub(crate) const PARTS: [&str; 14] = [
+pub(crate) const PARTS: [&str; 15] = [
+    "Point",
     "Fill",
     "Stroke",
     "Shadow",
@@ -111,6 +112,19 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             format!("{kind} #{}", one.id)
         }
         several => format!("{} objects", several.len()),
+    };
+    // With points of a line chosen, which: "Line #5, point 2 of 4".
+    let what = match (selected.as_slice(), open.points.as_slice()) {
+        ([line], [point]) if !template => {
+            let between = line
+                .as_line()
+                .map_or(0, |path| path.points.len().saturating_sub(2));
+            format!("Line #{}, point {point} of {between}", line.id)
+        }
+        ([line], points) if !template && !points.is_empty() => {
+            format!("Line #{}, {} points", line.id, points.len())
+        }
+        _ => what,
     };
     // What is selected, part by part, each part folding. A part is there
     // only if what is selected has what it is about.
@@ -362,7 +376,45 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             ),
         )
     });
+    // The points chosen of a line: where they are, and the means to take
+    // them out (the owner's design, 3 December 2026). First, since they
+    // are what was chosen last; the line's own parts follow, and its
+    // Geometry, which moves the whole line, is not offered meanwhile.
+    let points_at = win.points_at().filter(|_| !template);
+    let point_part = points_at.map(|(x, y)| {
+        let count = open.points.len();
+        let field = |name: &'static str, now: Option<f64>| {
+            stepped_field(
+                win,
+                name,
+                now.map_or_else(String::new, |value| {
+                    format!("{}", (value * 100.0).round() / 100.0)
+                }),
+                if now.is_none() { "Mixed" } else { "" },
+                1.0,
+                Command::StepTyped,
+            )
+        };
+        folding(
+            win,
+            "Point",
+            (
+                table_row(("X", field("point.x", x)), ("Y", field("point.y", y))),
+                row(command_button(
+                    id,
+                    if count == 1 {
+                        "Delete Point"
+                    } else {
+                        "Delete Points"
+                    },
+                    Command::Delete,
+                )),
+            ),
+        )
+    });
+    let geometry = geometry.filter(|_| points_at.is_none());
     let object = (win.tab == Tab::Object).then_some((
+        point_part,
         fill,
         stroke,
         shadow,

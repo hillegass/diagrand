@@ -206,6 +206,8 @@ enum Command {
     /// Take the tool that adds, moves and takes away magnets, and places
     /// stand-alone ones.
     PlaceMagnets,
+    /// Let go of the points chosen of a line, keeping the line selected.
+    LetGoOfPoints,
     /// Take what is selected off the canvas, to be pasted.
     Cut,
     /// Take a copy of what is selected, to be pasted.
@@ -606,6 +608,11 @@ struct Open {
     saved: Arc<Document>,
     /// The graphics that are selected, on the canvas that is showing.
     selection: Vec<i64>,
+    /// The points chosen of the one line selected, between its ends, by
+    /// their places among its points (its tail is 0): moved in the
+    /// inspector, and deleted by Delete (the owner's design, 3 December
+    /// 2026). Empty with anything else selected.
+    points: Vec<usize>,
     /// The colors the document uses, for the inspector to offer: worked
     /// out when the document changes, not each time the window is built.
     colors: Vec<[u8; 4]>,

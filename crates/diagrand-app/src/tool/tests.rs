@@ -278,24 +278,37 @@ fn the_line_tool_draws_from_shape_to_shape_or_place_to_place() {
         Some(Rect::new(60.0, 330.0, 160.0, 60.0))
     );
     assert_eq!(tool.up(), line(EndPlace::On(1), EndPlace::On(3)));
-    // From a shape to where there is nothing, and from nothing to a
-    // shape.
+    // From a shape to where there is nothing: let go there, it has a
+    // point there and goes on (the owner's rule, 3 December 2026), and a
+    // double click there ends it.
     tool.down(canvas, ON_START, 4.0, false, 1);
     tool.drag(NOWHERE + Vec2::new(0.3, 0.3), false);
     tool.follow(canvas);
     assert_eq!(tool.overlay(canvas).target, None);
-    assert_eq!(tool.up(), line(EndPlace::On(1), EndPlace::Free(NOWHERE)));
+    assert_eq!(tool.up(), None, "it goes on");
+    assert!(tool.is_clicking());
+    assert_eq!(
+        tool.down(canvas, NOWHERE, 4.0, false, 2),
+        Down::Asked {
+            gesture: line(EndPlace::On(1), EndPlace::Free(NOWHERE)).unwrap(),
+            selected: None
+        }
+    );
+    assert_eq!(tool.up(), None);
+    // From nothing to a shape: let go on it, it ends there.
     tool.down(canvas, NOWHERE, 4.0, false, 1);
     tool.drag(ON_CHECK, false);
     tool.follow(canvas);
     assert_eq!(tool.up(), line(EndPlace::Free(NOWHERE), EndPlace::On(2)));
-    // Dragged about inside the shape it starts on, it ends there, at
-    // a place: a line does not join a thing to itself.
+    // Dragged about inside the shape it starts on, it is not ended there,
+    // since a line does not join a thing to itself: it has a point there,
+    // and Escape ends it at that point.
     tool.down(canvas, ON_START, 4.0, false, 1);
     tool.drag(ON_START + Vec2::new(10.0, 10.0), false);
     tool.follow(canvas);
+    assert_eq!(tool.up(), None);
     assert_eq!(
-        tool.up(),
+        tool.finish(),
         line(EndPlace::On(1), EndPlace::Free(Point::new(150.0, 90.0)))
     );
     // A press with no drag draws nothing.
@@ -1181,4 +1194,60 @@ fn the_magnet_tool_adds_moves_and_takes_away_magnets() {
             magnet: 4
         })
     );
+}
+
+#[test]
+fn points_of_a_line_are_chosen_by_pressing_them() {
+    // A free line through two points on its way.
+    let mut session = Session::new(flow());
+    let report = session
+        .apply(&Command::DrawLine {
+            canvas: 0,
+            tail: EndPlace::Free(Point::new(500.0, 400.0)),
+            via: vec![Point::new(560.0, 400.0), Point::new(560.0, 460.0)],
+            head: EndPlace::Free(Point::new(620.0, 460.0)),
+        })
+        .unwrap();
+    let line = report.changes[0].graphic.unwrap();
+    let canvas = &session.document().canvases[0];
+    let mut tool = Tool::default();
+    tool.set_selection(vec![line]);
+    // Pressed and let go, a point between the ends is chosen, and drawn
+    // filled.
+    tool.down(canvas, Point::new(560.0, 401.0), 4.0, false, 1);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::ChoosePoints {
+            line,
+            points: vec![1]
+        })
+    );
+    assert_eq!(tool.overlay(canvas).chosen, [Point::new(560.0, 400.0)]);
+    // With the adding key, another is added, and pressed again, taken out.
+    tool.down(canvas, Point::new(560.0, 459.0), 4.0, true, 1);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::ChoosePoints {
+            line,
+            points: vec![1, 2]
+        })
+    );
+    tool.down(canvas, Point::new(560.0, 401.0), 4.0, true, 1);
+    assert_eq!(
+        tool.up(),
+        Some(Gesture::ChoosePoints {
+            line,
+            points: vec![2]
+        })
+    );
+    // An end is not chosen: pressed and let go, it does nothing.
+    tool.down(canvas, Point::new(500.0, 400.0), 4.0, false, 1);
+    assert_eq!(tool.up(), None);
+    // Dragged, a point is moved, as it always was.
+    tool.down(canvas, Point::new(560.0, 459.0), 4.0, false, 1);
+    tool.drag(Point::new(580.0, 470.0), false);
+    assert!(matches!(
+        tool.up(),
+        Some(Gesture::MovePoint { point: 2, .. })
+    ));
 }

@@ -103,6 +103,7 @@ impl Win {
             saved: session.document().clone(),
             session,
             selection: Vec::new(),
+            points: Vec::new(),
             colors: colors_of(&loaded.document),
             stale_thumbnails: false,
             tried: None,
@@ -255,7 +256,7 @@ impl Win {
     /// for one that only selects.
     pub(crate) fn command_for(canvas: usize, shape: &str, gesture: Gesture) -> Option<Change> {
         Some(match gesture {
-            Gesture::Select(_) => return None,
+            Gesture::Select(_) | Gesture::ChoosePoints { .. } => return None,
             Gesture::AddMagnet { on, at } => Change::AddMagnet {
                 canvas,
                 graphic: on,
@@ -412,6 +413,12 @@ impl Win {
                     self.tab = Tab::Object;
                 }
                 open.selection = graphics;
+                open.points.clear();
+            }
+            // Points of a line chosen: the line is what is selected.
+            Report::Done(Gesture::ChoosePoints { line, points }) => {
+                open.selection = vec![line];
+                open.points = points;
             }
             Report::Done(gesture) => {
                 let was_trying = open.tried.take().is_some();
@@ -428,6 +435,11 @@ impl Win {
                 );
                 // Words typed with the text tool: it is put down after.
                 let wrote = matches!(gesture, Gesture::SetText { .. } | Gesture::SetRich { .. });
+                // A point dragged is chosen, if it was not.
+                let dragged_point = match &gesture {
+                    Gesture::MovePoint { line, point, .. } => Some((*line, *point)),
+                    _ => None,
+                };
                 let report = Self::command_for(canvas, shape, gesture)
                     .map(|change| templates.styled(change))
                     .and_then(|change| self.carry_out(&change));
@@ -461,6 +473,12 @@ impl Win {
                 }
                 if wrote && self.tool == Mode::Text {
                     self.put_down_tool();
+                }
+                if let (Some((line, point)), Some(open)) = (dragged_point, &mut self.open)
+                    && !open.points.contains(&point)
+                {
+                    open.selection = vec![line];
+                    open.points = vec![point];
                 }
             }
             // Words are being typed on the canvas, or no longer are. (If
@@ -532,6 +550,16 @@ impl Win {
             .map(|graphic| graphic.id)
             .collect();
         open.selection.retain(|id| within_reach.contains(id));
+        // The points chosen are kept while they are still points between
+        // the ends of the one line selected.
+        let between = match open.selection.as_slice() {
+            [line] => canvas
+                .find(*line)
+                .and_then(diagrand_model::Graphic::as_line)
+                .map_or(0, |line| line.points.len().saturating_sub(1)),
+            _ => 0,
+        };
+        open.points.retain(|point| (1..between).contains(point));
         open.colors = colors_of(&open.loaded.document);
         open.stale_thumbnails = true;
         open.tried = None;
@@ -1027,6 +1055,15 @@ impl Win {
             // Dealt with above.
             Command::ContextMenu { .. } => {}
             Command::ColorPanel(what) => self.color_panel(what),
+            // The points chosen of a line are each stepped from where it is.
+            Command::StepTyped(name @ ("point.x" | "point.y"), by) => {
+                let by = if name == "point.x" {
+                    diagrand_model::Vec2::new(by, 0.0)
+                } else {
+                    diagrand_model::Vec2::new(0.0, by)
+                };
+                self.move_points(|at| at + by);
+            }
             Command::StepTyped(name, by) => {
                 if let Some(now) = self.typed_number(name) {
                     let stepped = (now + by).max(0.0);
@@ -1093,6 +1130,21 @@ impl Win {
                     field.draft = None;
                 }
             }
+            // With points of a line chosen, they go, and the line stays
+            // (the owner's rule, 3 December 2026).
+            Command::Delete
+                if self
+                    .open
+                    .as_ref()
+                    .is_some_and(|open| !open.points.is_empty()) =>
+            {
+                self.delete_points();
+            }
+            Command::LetGoOfPoints => {
+                if let Some(open) = &mut self.open {
+                    open.points.clear();
+                }
+            }
             Command::Delete => {
                 if let Some(open) = &self.open
                     && !open.selection.is_empty()
@@ -1106,6 +1158,42 @@ impl Win {
                     self.change(&change);
                 }
             }
+        }
+    }
+
+    /// Takes the points chosen out of their line, in one step: it runs
+    /// through those that are left, or straight between its ends.
+    pub(crate) fn delete_points(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let ([line], points) = (open.selection.as_slice(), &open.points) else {
+            return;
+        };
+        let canvas = &open.session.document().canvases[open.canvas];
+        let Some(path) = canvas
+            .find(*line)
+            .and_then(diagrand_model::Graphic::as_line)
+        else {
+            return;
+        };
+        let last = path.points.len().saturating_sub(1);
+        let via: Vec<diagrand_model::Point> = path
+            .points
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| (1..last).contains(index) && !points.contains(index))
+            .map(|(_, at)| *at)
+            .collect();
+        let change = Change::SetLineVia {
+            canvas: open.canvas,
+            line: *line,
+            via,
+        };
+        if self.change(&change)
+            && let Some(open) = &mut self.open
+        {
+            open.points.clear();
         }
     }
 

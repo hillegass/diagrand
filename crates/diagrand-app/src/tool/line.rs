@@ -1,10 +1,10 @@
-//! The line tool: a new line, drawn either of two ways, as in OmniGraffle.
-//! Dragged from where it starts to where it ends, it is straight. Clicked
-//! where it starts and let go, it is drawn a point at a time: each click
-//! after that is a point it passes through, and a double click ends it
-//! there. Escape ends it at the last point clicked. A click or a double
-//! click on a shape ends it attached to that shape, and an end that is on
-//! a shape is attached to it.
+//! The line tool: a new line, drawn a point at a time. Clicked or dragged
+//! from where it starts, it goes on: each click after that is a point it
+//! passes through, and so is each place a drag is let go where there is no
+//! shape; a double click ends it there (the owner's rule, 3 December 2026:
+//! a line ends on the background only by a double click). Let go on a
+//! shape, or clicked on one, it ends attached to that shape. Escape ends it
+//! at the last point made.
 
 use super::*;
 
@@ -138,6 +138,16 @@ impl Press {
     pub(super) fn finish(mut self) -> Option<Gesture> {
         let head = self.via.pop()?;
         self.ending(EndPlace::Free(head))
+    }
+
+    /// One more point for the line to pass through, unless it is where
+    /// the last one, or where the line starts, is.
+    pub(super) fn add_point(&mut self, at: Point) {
+        let repeated = self.via.last() == Some(&at)
+            || (self.via.is_empty() && self.from == EndPlace::Free(at));
+        if !repeated {
+            self.via.push(at);
+        }
     }
 
     /// What the line would end on.

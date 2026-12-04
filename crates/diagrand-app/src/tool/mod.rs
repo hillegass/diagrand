@@ -59,6 +59,10 @@ pub enum Gesture {
     MovePoint { line: i64, point: usize, to: Point },
     /// A line is to have one more point to pass through, at a place.
     AddPoint { line: i64, at: Point },
+    /// Points of a line between its ends were chosen, by their places
+    /// among its points (its tail is 0): to be moved by the inspector, or
+    /// deleted. The line is what is selected.
+    ChoosePoints { line: i64, points: Vec<usize> },
     /// An end of a line, its head or else its tail, was dragged onto a
     /// graphic, to be attached to it, or to a place where there is none,
     /// to be attached to nothing.
@@ -201,6 +205,8 @@ pub struct Overlay {
     pub lines: Vec<BezPath>,
     /// The points of the one line selected that can be dragged.
     pub points: Vec<Point>,
+    /// Those of them that are chosen, which are drawn filled.
+    pub chosen: Vec<Point>,
     /// The box being dragged out to choose by.
     pub band: Option<Rect>,
     /// The lines that show what a shape being moved has been lined up
@@ -271,6 +277,9 @@ enum Press {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tool {
     selection: Vec<i64>,
+    /// The points chosen of the one line selected, by their places among
+    /// its points.
+    points: Vec<usize>,
     press: Press,
     pointer: Pointer,
     /// Which tool is in hand.
@@ -281,6 +290,7 @@ impl Default for Tool {
     fn default() -> Self {
         Self {
             selection: Vec::new(),
+            points: Vec::new(),
             press: Press::Idle,
             pointer: Pointer {
                 from: Point::ZERO,
@@ -437,6 +447,11 @@ impl Tool {
 
     /// Takes the selection from the window, which keeps it. A press in
     /// progress goes on.
+    /// Takes from the window the points chosen of the line selected.
+    pub fn set_points(&mut self, points: Vec<usize>) {
+        self.points = points;
+    }
+
     pub fn set_selection(&mut self, selection: Vec<i64>) {
         self.selection = selection;
     }
@@ -613,11 +628,19 @@ impl Tool {
     /// The pointer is let go. Returns what the press came to, if it came to
     /// anything: a change to the document, or one graphic fewer selected.
     pub fn up(&mut self) -> Option<Gesture> {
-        // A line goes on a point at a time once it is clicked where it
-        // starts, and is not ended by letting go.
-        if let Press::Line(press) = &mut self.press
-            && (press.clicking() || self.pointer.dragged().is_none())
-        {
+        // A line is ended by letting go on a shape; let go anywhere else
+        // after a drag, it has a point there and goes on, a point at a
+        // time, until a double click ends it (the owner's rule, 3 December
+        // 2026). Clicked and let go, it goes on a point at a time too.
+        if let Press::Line(press) = &mut self.press {
+            if self.pointer.dragged().is_some() {
+                if press.over().is_some() {
+                    let done = press.trying(&self.pointer);
+                    self.press = Press::Idle;
+                    return done;
+                }
+                press.add_point(self.pointer.snapped(self.pointer.to));
+            }
             press.go_on();
             return None;
         }
@@ -625,6 +648,34 @@ impl Tool {
             let done = magnet::up(press, &self.pointer);
             self.press = Press::Idle;
             return done;
+        }
+        // A point of a line pressed and let go without being dragged is
+        // chosen; with the adding key, added to those chosen, or taken out.
+        if let Press::Select(select::Press::Pointing {
+            line,
+            point,
+            extend,
+            ..
+        }) = &self.press
+            && self.pointer.dragged().is_none()
+        {
+            let mut points = if *extend {
+                self.points.clone()
+            } else {
+                Vec::new()
+            };
+            match points.iter().position(|chosen| chosen == point) {
+                Some(at) if *extend => {
+                    points.remove(at);
+                }
+                Some(_) => {}
+                None => points.push(*point),
+            }
+            points.sort_unstable();
+            let line = *line;
+            self.press = Press::Idle;
+            self.points.clone_from(&points);
+            return Some(Gesture::ChoosePoints { line, points });
         }
         let change = self.trying();
         let press = std::mem::replace(&mut self.press, Press::Idle);
@@ -655,7 +706,13 @@ impl Tool {
             Press::Select(press) => Some(press),
             _ => None,
         };
-        let mut overlay = select::overlay(selecting, &self.pointer, &self.selection, canvas);
+        let mut overlay = select::overlay(
+            selecting,
+            &self.pointer,
+            &self.selection,
+            &self.points,
+            canvas,
+        );
         if let Press::Line(press) = &self.press {
             show_end(&mut overlay, canvas, press.over());
         }

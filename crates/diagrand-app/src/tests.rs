@@ -2889,6 +2889,82 @@ fn a_label_is_turned_from_the_label_part() {
 }
 
 #[test]
+fn points_of_a_line_are_chosen_moved_and_deleted() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "line-points");
+    // A free line through two points on its way, drawn with the line tool.
+    bench.run(Command::DrawLine);
+    bench.front_mut().pressed(Report::Done(Gesture::AddLine {
+        tail: EndPlace::Free(diagrand_model::Point::new(500.0, 400.0)),
+        via: vec![
+            diagrand_model::Point::new(560.0, 400.0),
+            diagrand_model::Point::new(560.0, 460.0),
+        ],
+        head: EndPlace::Free(diagrand_model::Point::new(620.0, 460.0)),
+    }));
+    bench.work();
+    let line = bench.front().open.as_ref().unwrap().selection[0];
+    let points = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[0]
+            .find(line)
+            .and_then(Graphic::as_line)
+            .map(|line| line.points.clone())
+            .unwrap()
+    };
+    // The first point on its way chosen: the inspector says which, and
+    // where it is.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::ChoosePoints {
+            line,
+            points: vec![1],
+        }));
+    assert_eq!(bench.front().points_at(), Some((Some(560.0), Some(400.0))));
+    assert!(enabled(&bench, Command::Delete), "Delete deletes the point");
+    painted(&mut bench, "line-point");
+    // Typed and stepped, it moves.
+    bench.front_mut().set_as_typed("point.x", "540");
+    bench.run(Command::StepTyped("point.y", 1.0));
+    assert_eq!(points(&bench)[1], diagrand_model::Point::new(540.0, 401.0));
+    // Both chosen, Delete takes them out, and the line stays, straight.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::ChoosePoints {
+            line,
+            points: vec![1, 2],
+        }));
+    assert_eq!(bench.front().points_at(), Some((None, None)), "Mixed");
+    bench.run(Command::Delete);
+    assert_eq!(points(&bench).len(), 2, "its ends only");
+    assert_eq!(bench.front().open.as_ref().unwrap().selection, [line]);
+    assert!(bench.front().open.as_ref().unwrap().points.is_empty());
+    // One step to undo.
+    bench.run(Command::Undo);
+    assert_eq!(points(&bench).len(), 4);
+    // Escape lets go of a point chosen; choosing anything else does too.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::ChoosePoints {
+            line,
+            points: vec![2],
+        }));
+    let escape = bench
+        .front()
+        .keys(MenuStyle::InWindow, &bench.front().menus())
+        .into_iter()
+        .find(|binding| binding.shortcut == Shortcut::plain(KeyName::Escape))
+        .map(|binding| binding.command);
+    assert_eq!(escape, Some(Command::LetGoOfPoints));
+    bench.run(Command::LetGoOfPoints);
+    assert!(bench.front().open.as_ref().unwrap().points.is_empty());
+    // With no point chosen, Delete deletes the line.
+    bench.run(Command::Delete);
+    let open = bench.front().open.as_ref().unwrap();
+    assert!(open.loaded.document.canvases[0].find(line).is_none());
+}
+
+#[test]
 fn a_brand_is_made_from_the_document_in_a_window() {
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "make-brand");

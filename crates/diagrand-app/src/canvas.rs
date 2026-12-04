@@ -624,6 +624,12 @@ impl DiagramWidget {
         this.ctx.request_render();
     }
 
+    /// Takes the points chosen of the line selected.
+    pub fn set_points(this: &mut WidgetMut<'_, Self>, points: Vec<usize>) {
+        this.widget.tool.set_points(points);
+        this.ctx.request_render();
+    }
+
     /// Shows every magnet on the canvas, or only those of what a line's
     /// end is dragged near.
     pub fn set_magnets(this: &mut WidgetMut<'_, Self>, shown: bool) {
@@ -1612,6 +1618,11 @@ impl Widget for DiagramWidget {
                 let square = Rect::from_center_size(view * at, (HANDLE, HANDLE));
                 painter.stroke(square, &Stroke::new(0.75), accent).draw();
             }
+            // The points of a line that are chosen, filled.
+            for at in &overlay.chosen {
+                let square = Rect::from_center_size(view * *at, (HANDLE, HANDLE));
+                painter.fill(square, accent).draw();
+            }
             // What a shape being moved has been lined up with: a thin line
             // through the edges or the middles that now meet.
             for guide in &overlay.guides {
@@ -1691,6 +1702,7 @@ where
         command,
         rulers: None,
         magnets: false,
+        points: Vec::new(),
         page: 0,
         editing: None,
         mode: Mode::Select,
@@ -1711,6 +1723,8 @@ pub struct Diagram<State, Action, F> {
     command: (u64, ViewCommand),
     rulers: Option<RulerScale>,
     magnets: bool,
+    /// The points chosen of the line selected.
+    points: Vec<usize>,
     /// Which picture this is of several: a picture of another page is
     /// fitted to the widget, and another picture of the same one is not.
     page: usize,
@@ -1732,6 +1746,12 @@ impl<State, Action, F> Diagram<State, Action, F> {
     /// Shows rulers along the top and the left, measuring in a unit.
     pub fn rulers(mut self, rulers: Option<RulerScale>) -> Self {
         self.rulers = rulers;
+        self
+    }
+
+    /// Says which points of the line selected are chosen.
+    pub fn points(mut self, points: Vec<usize>) -> Self {
+        self.points = points;
         self
     }
 
@@ -1805,6 +1825,7 @@ where
                 }
                 widget.new_words = self.new_words.clone();
                 widget.magnets = self.magnets;
+                widget.tool.set_points(self.points.clone());
                 ctx.create_pod(widget)
             }),
             (),
@@ -1824,6 +1845,9 @@ where
         }
         if prev.magnets != self.magnets {
             DiagramWidget::set_magnets(&mut element, self.magnets);
+        }
+        if prev.points != self.points {
+            DiagramWidget::set_points(&mut element, self.points.clone());
         }
         if prev.mode != self.mode {
             DiagramWidget::set_mode(&mut element, self.mode);
@@ -2231,11 +2255,19 @@ mod tests {
         }));
         assert_eq!(reports(&mut harness), [Report::Trying(None)]);
 
-        // Dragged, it is drawn as it always was.
+        // Dragged and let go where there is nothing, it is not ended: it
+        // has a point there and goes on (the owner's rule, 3 December
+        // 2026). Escape ends it at that point.
         harness.mouse_move(view * a);
         harness.mouse_button_press(None);
         harness.mouse_move(view * b);
         harness.mouse_button_release(None);
+        assert!(gestures(&mut harness).is_empty(), "it goes on");
+        harness.process_text_event(TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Escape),
+            ..KeyboardEvent::default()
+        }));
         let drawn = Gesture::AddLine {
             tail: EndPlace::Free(a),
             via: Vec::new(),

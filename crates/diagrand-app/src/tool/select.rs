@@ -128,8 +128,14 @@ pub(super) enum Press {
         /// What is round it, to line the edges dragged up with.
         guides: Guides,
     },
-    /// Dragging a point of the one line selected that is not an end.
-    Pointing { line: i64, point: usize, was: Point },
+    /// Dragging a point of the one line selected that is not an end, or
+    /// pressing it to choose it, with `extend` to add it to those chosen.
+    Pointing {
+        line: i64,
+        point: usize,
+        was: Point,
+        extend: bool,
+    },
     /// Dragging an end of the one line selected: its head, or else its
     /// tail. `over` is what the pointer is over that the end could be
     /// attached to.
@@ -328,6 +334,7 @@ pub(super) fn down(
                     line: line.id,
                     point: index,
                     was,
+                    extend,
                 }
             };
             return (Some(press), Down::Held { selected: None });
@@ -550,7 +557,9 @@ pub(super) fn trying(press: &Press, pointer: &Pointer, by: Vec2) -> Option<Gestu
                 },
             })
         }
-        Press::Pointing { line, point, was } => {
+        Press::Pointing {
+            line, point, was, ..
+        } => {
             let by = if pointer.constrain { straight(by) } else { by };
             let to = match pointer.grid {
                 Some(_) => pointer.snapped(*was + by),
@@ -586,6 +595,7 @@ pub(super) fn overlay(
     press: Option<&Press>,
     pointer: &Pointer,
     selection: &[i64],
+    points: &[usize],
     canvas: &Canvas,
 ) -> Overlay {
     let mut overlay = Overlay::default();
@@ -628,10 +638,14 @@ pub(super) fn overlay(
         }
     }
     if let Some(only) = only(selection, canvas) {
-        overlay.points = vertices(only, canvas)
-            .into_iter()
-            .map(|(_, at)| at)
+        let vertices = vertices(only, canvas);
+        // The points chosen are drawn filled.
+        overlay.chosen = vertices
+            .iter()
+            .filter(|(index, _)| points.contains(index))
+            .map(|(_, at)| *at)
             .collect();
+        overlay.points = vertices.into_iter().map(|(_, at)| at).collect();
     }
     // While it is being moved, a shape has no handles to catch at.
     let moving = matches!(press, Some(Press::Moving { .. })) && pointer.dragged().is_some();

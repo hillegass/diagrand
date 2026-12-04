@@ -190,6 +190,7 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
             )
             .rulers(rulers)
             .magnets(win.magnets)
+            .points(open.points.clone())
             .page(open.canvas)
             .refit_until(win.settling)
             .mode(win.tool)
