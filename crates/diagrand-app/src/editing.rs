@@ -813,6 +813,31 @@ impl Win {
         self.change(&change);
     }
 
+    /// Selects an object from its row in the sidebar, as a click on the
+    /// canvas would: in place of what is selected, or added to it, or
+    /// taken from it. What is on a layer hidden or locked is not.
+    pub(crate) fn pick(&mut self, graphic: i64, adding: bool) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let choosable = canvas.layers.iter().any(|layer| {
+            layer.visible && !layer.locked && layer.graphics.iter().any(|top| top.id == graphic)
+        });
+        if !choosable {
+            return;
+        }
+        let mut chosen = open.selection.clone();
+        if !adding {
+            chosen = vec![graphic];
+        } else if let Some(at) = chosen.iter().position(|id| *id == graphic) {
+            chosen.remove(at);
+        } else {
+            chosen.push(graphic);
+        }
+        self.pressed(Report::Done(Gesture::Select(chosen)));
+    }
+
     /// The shapes selected that have a picture.
     pub(crate) fn with_pictures(&self) -> Vec<i64> {
         let Some(open) = &self.open else {

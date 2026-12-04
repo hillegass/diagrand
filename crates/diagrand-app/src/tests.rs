@@ -4331,14 +4331,18 @@ fn an_icon_says_what_it_is_for_when_the_pointer_rests_on_it() {
                     .save(Path::new(&directory).join(format!("{name}.png")))
                     .unwrap();
             }
-            // The box is the one place with a run of its own grey: the
-            // first row that has twenty such pixels is its top, and the
-            // first of them its left.
+            // The box is the one place with an unbroken run of its own
+            // grey: the first row with twenty such pixels side by side is
+            // its top, and the first of them its left. (Unbroken, because
+            // the box may lie over the ruler, whose marks have that grey
+            // between them.)
+            let pale = |x: u32, y: u32| picture.get_pixel(x, y).0 == [0xF4, 0xF4, 0xF4, 0xFF];
             let found = (0..picture.height()).find_map(|y| {
-                let pale: Vec<u32> = (0..picture.width())
-                    .filter(|x| picture.get_pixel(*x, y).0 == [0xF4, 0xF4, 0xF4, 0xFF])
-                    .collect();
-                (pale.len() >= 20).then(|| (pale[0], y))
+                let mut run = 0;
+                (0..picture.width()).find_map(|x| {
+                    run = if pale(x, y) { run + 1 } else { 0 };
+                    (run == 20).then(|| (x + 1 - 20, y))
+                })
             });
             boxes.lock().unwrap().push(found);
         })
@@ -5040,6 +5044,15 @@ fn press_field(name: &'static str) -> Step {
 /// A double click on words, a label's, as the system sends one: the
 /// second press counted as the second.
 fn double_click_words(words: &'static str) -> Step {
+    click_words(words, 2, xilem::masonry::core::keyboard::Modifiers::empty())
+}
+
+/// Clicks on words, a label's, so many times in a row with keys held.
+fn click_words(
+    words: &'static str,
+    clicks: u8,
+    modifiers: xilem::masonry::core::keyboard::Modifiers,
+) -> Step {
     Box::new(move |harness| {
         use xilem::masonry::core::{
             PointerButton, PointerButtonEvent, PointerEvent, PointerInfo, PointerState, PointerType,
@@ -5061,10 +5074,11 @@ fn double_click_words(words: &'static str) -> Step {
             persistent_device_id: None,
             pointer_type: PointerType::Mouse,
         };
-        for count in [1, 2] {
+        for count in 1..=clicks {
             let state = PointerState {
                 position: xilem::dpi::PhysicalPosition::new(at.x, at.y),
                 count,
+                modifiers,
                 ..PointerState::default()
             };
             let event = |state: PointerState| PointerButtonEvent {
@@ -5091,6 +5105,60 @@ fn point_at(words: &'static str) -> Step {
         let at = found.unwrap_or_else(|| panic!("no control says {words:?}"));
         harness.mouse_move(at);
     })
+}
+
+/// A layer unfolded in the sidebar lists its objects, the frontmost
+/// first, each by its name or its kind and words; a click on one selects
+/// it, and with Shift adds it (4 December 2026).
+#[test]
+fn a_layers_objects_are_listed_under_it_and_chosen_there() {
+    use xilem::masonry::core::keyboard::Modifiers;
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "object-rows");
+    let front = bench.app.front;
+    bench.run(Command::Sidebar);
+    let canvas = &bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0];
+    let flow = canvas
+        .layers
+        .iter()
+        .position(|layer| layer.graphics.iter().any(|graphic| graphic.id == 1))
+        .unwrap();
+    let titles: Vec<String> = canvas.layers[flow]
+        .graphics
+        .iter()
+        .rev()
+        .map(|graphic| crate::sidebar::object_title(graphic))
+        .collect();
+    assert!(titles.contains(&"start".to_owned()), "{titles:?}");
+    assert!(titles.contains(&"check".to_owned()), "{titles:?}");
+    assert!(titles.contains(&"Label: no".to_owned()), "{titles:?}");
+    bench.run(Command::FoldLayer(flow));
+    painted(&mut bench, "sidebar-objects");
+    driven(
+        &mut bench,
+        front,
+        vec![
+            click_words("start", 1, Modifiers::empty()),
+            click_words("check", 1, Modifiers::SHIFT),
+        ],
+    );
+    assert_eq!(bench.front().chosen(), [1, 2]);
+    driven(
+        &mut bench,
+        front,
+        vec![click_words("start", 1, Modifiers::SHIFT)],
+    );
+    assert_eq!(bench.front().chosen(), [2]);
+    // Folded again, they are not listed.
+    bench.run(Command::FoldLayer(flow));
+    assert!(bench.front().unfolded_layers.is_empty());
 }
 
 /// A double click on a canvas's or a layer's name in the sidebar makes

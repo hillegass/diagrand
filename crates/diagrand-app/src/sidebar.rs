@@ -85,8 +85,35 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                     Renaming::Layer,
                 ))
             };
-            flex_row((
+            // A mark to show or hide its objects under it.
+            let unfolded = win.unfolded_layers.contains(&index);
+            let fold = icon_toggle(
+                if unfolded {
+                    &icons::UNFOLDED
+                } else {
+                    &icons::FOLDED
+                },
+                if unfolded {
+                    "Hide Objects"
+                } else {
+                    "Show Objects"
+                },
+                true,
+                move |app: &mut App| app.run(id, Command::FoldLayer(index)),
+            );
+            let objects = unfolded.then(|| {
+                let choosable = layer.visible && !layer.locked;
+                let rows: Vec<_> = layer
+                    .graphics
+                    .iter()
+                    .rev()
+                    .map(|graphic| object_row(win, graphic, choosable))
+                    .collect();
+                group(rows)
+            });
+            let row = flex_row((
                 in_hand,
+                fold,
                 picture,
                 name.flex(1.0),
                 // What is selected can be moved to any layer but a
@@ -118,7 +145,8 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                     Command::Layer(index, LayerDo::Lock(!layer.locked)),
                 ),
             ))
-            .gap(Length::const_px(3.0))
+            .gap(Length::const_px(3.0));
+            group((row, objects))
         })
         .collect();
     // Each canvas, and under the one showing its layers.
@@ -226,3 +254,77 @@ where
 fn name_field(win: &Win, what: Renaming, now: String) -> impl WidgetView<App> + use<> {
     typed_field_stretched(win, what.field(), now)
 }
+
+/// What an object is called in the sidebar: its name, or else what kind of
+/// thing it is, with the first of its words after.
+pub(crate) fn object_title(graphic: &diagrand_model::Graphic) -> String {
+    use diagrand_model::GraphicKind;
+    /// How many of its words are shown, at most.
+    const WORDS: usize = 24;
+    let words = graphic
+        .as_shape()
+        .and_then(|shape| shape.text.rtf.as_deref())
+        .map(diagrand_text::rtf::plain_text)
+        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|text| !text.is_empty());
+    let kind = match &graphic.kind {
+        GraphicKind::Shape(shape) if shape.label_of.is_some() => "Label".to_owned(),
+        GraphicKind::Shape(shape) if shape.text_fit == diagrand_model::TextFit::ResizeBoth => {
+            "Text".to_owned()
+        }
+        GraphicKind::Shape(shape) if shape.image.is_some() => "Picture".to_owned(),
+        GraphicKind::Shape(shape) => shape.shape.clone(),
+        GraphicKind::Line(_) => "Line".to_owned(),
+        GraphicKind::Group(_) => "Group".to_owned(),
+        GraphicKind::Table(_) => "Table".to_owned(),
+        GraphicKind::Other(_) => "Object".to_owned(),
+    };
+    let title = graphic.name.clone().unwrap_or(kind);
+    match words {
+        Some(words) if graphic.name.is_none() => {
+            let short: String = words.chars().take(WORDS).collect();
+            let more = if words.chars().count() > WORDS {
+                "…"
+            } else {
+                ""
+            };
+            format!("{title}: {short}{more}")
+        }
+        _ => title,
+    }
+}
+
+/// An object's row under its layer: pressed, it is selected, and with
+/// Shift (or the primary key) added to what is selected or taken from it.
+/// On a layer hidden or locked it is listed and cannot be chosen.
+fn object_row(
+    win: &Win,
+    graphic: &diagrand_model::Graphic,
+    choosable: bool,
+) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    let graphic_id = graphic.id;
+    let chosen = win.chosen().contains(&graphic_id);
+    let row = tree_row(None, object_title(graphic), chosen, false, |_: &mut App| {});
+    let row = press_watch(row, move |app: &mut App, pressed: Pressed| {
+        if choosable {
+            let held = pressed.modifiers;
+            let adding = held.shift() || held.ctrl() || held.meta();
+            app.run(
+                id,
+                Command::Pick {
+                    graphic: graphic_id,
+                    adding,
+                },
+            );
+        }
+    });
+    // Set in under its layer, past the layer's marks.
+    flex_row((
+        xilem::view::FlexSpacer::Fixed(Length::const_px(OBJECT_INDENT)),
+        row.flex(1.0),
+    ))
+}
+
+/// How far an object's row is set in under its layer's.
+const OBJECT_INDENT: f64 = 32.0;

@@ -168,7 +168,12 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>]) -> impl WidgetView<App> +
         ))
         .gap(Length::const_px(2.0)),
     ))
-    .padding(Length::const_px(7.0))
+    // Half as much above and below the buttons as at the sides (the
+    // owner's wish, 4 December 2026).
+    .padding(xilem::masonry::properties::Padding::from_vh(
+        Length::const_px(3.5),
+        Length::const_px(7.0),
+    ))
     .background_color(colors::BAR);
 
     // Along the bottom: what is selected, and how large the picture is

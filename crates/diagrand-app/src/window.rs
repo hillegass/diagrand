@@ -35,6 +35,7 @@ impl Win {
             keys: Keys::Commands,
             color_panel: None,
             renaming: None,
+            unfolded_layers: std::collections::BTreeSet::new(),
             equation_panel: None,
             context_menu: None,
             brand,
@@ -608,8 +609,10 @@ impl Win {
             && canvas != open.canvas
         {
             open.canvas = canvas;
-            // A selection is of one canvas.
+            // A selection is of one canvas, and so are the layers unfolded
+            // in the sidebar, by their places.
             open.selection.clear();
+            self.unfolded_layers.clear();
             self.want_drawing();
         }
     }
@@ -1129,6 +1132,12 @@ impl Win {
             Command::Rename(what) => self.renaming = Some(what),
             // What was typed is dropped before the field goes, so that its
             // losing the keys gives nothing.
+            Command::FoldLayer(layer) => {
+                if !self.unfolded_layers.remove(&layer) {
+                    self.unfolded_layers.insert(layer);
+                }
+            }
+            Command::Pick { graphic, adding } => self.pick(graphic, adding),
             Command::CancelRename => {
                 if let Some(what) = self.renaming.take()
                     && matches!(&self.keys, Keys::Field(field) if field.name == what.field())

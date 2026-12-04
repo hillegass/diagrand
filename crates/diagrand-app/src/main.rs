@@ -131,8 +131,9 @@ const WINDOW_AREA: f64 = 2.0 * 800.0 * 600.0;
 const WINDOW_MOST: (f64, f64) = (1500.0, 850.0);
 const WINDOW_LEAST: (f64, f64) = (760.0, 520.0);
 
-/// How tall the row of buttons along the top of a window is, near enough.
-const TOOLBAR_HEIGHT: f64 = 46.0;
+/// How tall the row of buttons along the top of a window is, near enough:
+/// its buttons and 3.5 points above and below them.
+const TOOLBAR_HEIGHT: f64 = 39.0;
 
 /// How long after a window is asked to change size the picture goes on
 /// being fitted to it.
@@ -267,6 +268,16 @@ enum Command {
     Rename(Renaming),
     /// Stop renaming in the sidebar, leaving the name as it was: Escape.
     CancelRename,
+    /// Show or hide the objects of a layer of the canvas showing under it
+    /// in the sidebar.
+    FoldLayer(usize),
+    /// Select an object from its row in the sidebar: in place of what is
+    /// selected, or with `adding` added to it, or taken from it if it is
+    /// there.
+    Pick {
+        graphic: i64,
+        adding: bool,
+    },
     /// Move what is selected to a layer.
     MoveHere(usize),
     /// Show or hide the panel that says how what is selected is drawn.
@@ -801,6 +812,9 @@ struct Win {
     /// The canvas showing, or the layer in hand, being renamed in the
     /// sidebar, its name a field in its row.
     renaming: Option<Renaming>,
+    /// The layers of the canvas showing whose objects are listed under
+    /// them in the sidebar, by their places; the others are folded.
+    unfolded_layers: std::collections::BTreeSet<usize>,
     /// The panel an equation is edited in, if it is open.
     equation_panel: Option<EquationPanel>,
     /// The menu of what can be done to what was pressed on with the

@@ -125,7 +125,7 @@ expandable.
 |---|---|
 | Canvas row | Thumbnail and name. Click to show the canvas. Drag to reorder. |
 | Layer row | Thumbnail, name, and toggles for visible, prints and locked. A marker shows the active layer, which receives new and pasted objects. Drag to reorder or to another canvas. |
-| Object row | Name (the shape type by default). Click to select. Drag to restack, to another layer, or into a group. |
+| Object row | Name (the shape type by default). Click to select (*built, 4 December 2026, with the layer folding over its objects; Shift adds*). Drag to restack, to another layer, or into a group. |
 | Editing | Double-click to rename. Delete key removes. Context menu for new, duplicate, delete and merge. |
 | Search | Filters by name, note, data or text. |
 
