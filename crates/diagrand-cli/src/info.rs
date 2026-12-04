@@ -172,6 +172,12 @@ fn write_document(out: &mut String, document: &Document) -> std::fmt::Result {
     if let Some(brand) = document.brand() {
         writeln!(out, "  brand       {}", quote(brand))?;
     }
+    // What is said of it, as OmniGraffle's Document Data has it.
+    for (title, key, _) in diagrand_model::DOCUMENT_DATA {
+        if let Some(said) = document.data(key) {
+            writeln!(out, "  {:<12}{}", title.to_lowercase(), quote(&said))?;
+        }
+    }
 
     writeln!(out, "  canvases    {}", document.canvases.len())?;
     let mut all = Tally::default();

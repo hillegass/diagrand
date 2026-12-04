@@ -5,7 +5,9 @@ use super::*;
 
 /// The titles of the inspector's parts, every one that folds: those of
 /// the Object tab in their order, then those of the Canvas tab.
-pub(crate) const PARTS: [&str; 15] = [
+pub(crate) const PARTS: [&str; 17] = [
+    "Brand",
+    "Document Data",
     "Point",
     "Fill",
     "Stroke",
@@ -26,7 +28,7 @@ pub(crate) const PARTS: [&str; 15] = [
 /// The panel that says how what is selected is drawn, and changes it: its
 /// fill, its stroke, its line, its words. Each thing in it runs
 /// [`Command::Set`], which is the engine's `set` by another road.
-pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
+pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App, ()>> {
     let id = win.id;
     // What it says is what the window shows: a color being tried in the
     // picker is the color its field and its picker show.
@@ -655,6 +657,64 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         (canvas_size, background, grid, laid_out)
     });
 
+    // The document itself: the brand it was made in, and what is said of
+    // it, as OmniGraffle's Document Data inspector has it (kept in its
+    // UserInfo, which Spotlight reads on a Mac).
+    let about_document = (win.tab == Tab::Document).then(|| {
+        let document = &open.loaded.document;
+        let made_in = document
+            .brand()
+            .and_then(|brand| win.brand.names.iter().position(|name| name == brand));
+        let brands = win
+            .brand
+            .names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name.clone(), Command::DocumentBrand(index)))
+            .collect();
+        let brand = folding(
+            win,
+            "Brand",
+            (
+                row(sized_box(
+                    pick(id, brands, made_in)
+                        .none("None")
+                        .label("document.brand"),
+                )
+                .fixed_width(Length::const_px(ROOM))),
+                row(sized_box(
+                    label(
+                        "What it is drawn in: its tools, its colors and its styles. \
+                         The Canvas tab gives a canvas the brand's background.",
+                    )
+                    .color(colors::DIM)
+                    .line_break_mode(xilem::masonry::properties::LineBreaking::WordWrap),
+                )
+                .fixed_width(Length::const_px(ROOM))),
+            ),
+        );
+        // Each name over its field, the field as wide as the room: some
+        // names are long, and some of what is said too.
+        let fields: Vec<_> = diagrand_model::DOCUMENT_DATA
+            .iter()
+            .map(|(title, key, list)| {
+                flex_col((
+                    row(label(*title).color(colors::DIM)),
+                    row(typed_field_saying(
+                        win,
+                        key,
+                        document.data(key).unwrap_or_default(),
+                        ROOM,
+                        if *list { "with commas between" } else { "" },
+                    )),
+                ))
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .gap(Length::const_px(2.0))
+            })
+            .collect();
+        (brand, folding(win, "Document Data", fields))
+    });
+
     // Across the top, the tabs, the one showing dark; and under them its
     // name.
     let tab = |glyph: &Arc<Glyph>, says: &str, tab: Tab| {
@@ -666,6 +726,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         tab(&icons::OBJECT, "Object", Tab::Object),
         tab(&icons::PROPERTIES, "Properties", Tab::Properties),
         tab(&icons::CANVAS, "Canvas", Tab::Canvas),
+        tab(&icons::DOCUMENT, "Document", Tab::Document),
     ));
     // The tab's name, and on the Object tab what is selected, on one
     // line (the owner's wish, 3 December 2026).
@@ -677,6 +738,13 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         )),
         // The brand the document was made in, as it says (the owner's
         // decision, 3 December 2026).
+        Tab::Document => row((
+            heading("Document"),
+            Some(
+                label(diagrand_engine::shown::fit_to_show(&open.loaded.name, 30))
+                    .color(colors::DIM),
+            ),
+        )),
         Tab::Canvas => row((
             heading("Canvas"),
             open.loaded.document.brand().map(|brand| {
@@ -708,6 +776,12 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
         )
         .fixed_width(Length::const_px(ROOM)))
     });
+    // Each tab's parts are boxed: the view's type is otherwise so deep
+    // that building it overflowed a test's stack in a debug build (the
+    // Document tab, 3 December 2026).
+    let object = object.map(|parts| parts_of(parts).boxed());
+    let about_canvas = about_canvas.map(|parts| parts_of(parts).boxed());
+    let about_document = about_document.map(|parts| parts_of(parts).boxed());
     panel(
         (
             tabs,
@@ -717,9 +791,21 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> impl WidgetView<App> + use<> 
             connections,
             nothing,
             about_canvas,
+            about_document,
         ),
         INSPECTOR_WIDTH,
     )
+    .boxed()
+}
+
+/// A tab's parts, spaced as the panel spaces its rows.
+fn parts_of<Seq>(parts: Seq) -> impl WidgetView<App> + use<Seq>
+where
+    Seq: xilem::view::FlexSequence<App, ()>,
+{
+    flex_col(parts)
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(rows::BETWEEN))
 }
 
 /// The colors a document uses that the palette in use lacks: at most a

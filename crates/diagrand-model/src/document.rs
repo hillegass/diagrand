@@ -15,6 +15,24 @@ use crate::raw::{self, Fields, Source, Written};
 /// knows.
 pub const CURRENT_VERSION: i64 = 16;
 
+/// What can be said of a document in its `UserInfo`, as OmniGraffle's
+/// Document Data inspector has it: the name it is shown by, its key (the
+/// Spotlight keys OmniGraffle uses; only `kMDItemSubject` and
+/// `kMDItemDescription` have been seen in its documents, and the rest
+/// follow Spotlight's names), and whether it is a list.
+pub const DOCUMENT_DATA: &[(&str, &str, bool)] = &[
+    ("Subject", "kMDItemSubject", false),
+    ("Description", "kMDItemDescription", false),
+    ("Comments", "kMDItemComment", false),
+    ("Version", "kMDItemVersion", false),
+    ("Copyright", "kMDItemCopyright", false),
+    ("Authors", "kMDItemAuthors", true),
+    ("Organizations", "kMDItemOrganizations", true),
+    ("Languages", "kMDItemLanguages", true),
+    ("Keywords", "kMDItemKeywords", true),
+    ("Projects", "kMDItemProjects", true),
+];
+
 /// The key in a document's `UserInfo` that names the brand it was made in
 /// (the owner's decision, 3 December 2026).
 pub const BRAND_KEY: &str = "Brand";
@@ -222,6 +240,43 @@ impl Document {
             None => {
                 info.remove(BRAND_KEY);
             }
+        }
+        self.user_info = (!info.is_empty()).then_some(info);
+    }
+
+    /// What the document's `UserInfo` says under a key, as words: a text
+    /// as it is, a list of texts joined by commas. `None` if it says
+    /// nothing there, or nothing that is words.
+    pub fn data(&self, key: &str) -> Option<String> {
+        match self.user_info.as_ref()?.get(key)? {
+            Value::String(text) => Some(text.clone()),
+            Value::Array(items) => {
+                let words: Vec<&str> = items.iter().filter_map(Value::as_string).collect();
+                Some(words.join(", "))
+            }
+            _ => None,
+        }
+    }
+
+    /// Says something of the document in its `UserInfo` under a key, or
+    /// with nothing (empty words) takes the key away; `list` writes it as a
+    /// list, its words parted at commas, as OmniGraffle keeps its authors
+    /// and keywords. Whatever else is there is kept.
+    pub fn set_data(&mut self, key: &str, words: &str, list: bool) {
+        let mut info = self.user_info.take().unwrap_or_default();
+        let words = words.trim();
+        if words.is_empty() {
+            info.remove(key);
+        } else if list {
+            let items: Vec<Value> = words
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(|item| Value::String(item.to_owned()))
+                .collect();
+            info.insert(key.to_owned(), Value::Array(items));
+        } else {
+            info.insert(key.to_owned(), Value::String(words.to_owned()));
         }
         self.user_info = (!info.is_empty()).then_some(info);
     }

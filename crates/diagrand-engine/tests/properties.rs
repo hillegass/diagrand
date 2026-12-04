@@ -638,3 +638,46 @@ fn a_label_is_turned_as_its_orientation_says() {
         .unwrap();
     assert_eq!((label.orientation, label.relative), (4, Some(45.0)));
 }
+
+#[test]
+fn what_is_said_of_a_document_is_kept_in_its_user_info() {
+    let mut session = session();
+    let say = |session: &mut Session, key: &str, words: &str| {
+        session.apply(&Command::SetDocumentData {
+            key: key.to_owned(),
+            words: words.to_owned(),
+        })
+    };
+    let report = say(&mut session, "kMDItemSubject", "Order flow").unwrap();
+    assert_eq!(report.changes[0].property, "Subject");
+    say(
+        &mut session,
+        "kMDItemKeywords",
+        "orders, returns ,, billing",
+    )
+    .unwrap();
+    let document = session.document();
+    assert_eq!(
+        document.data("kMDItemSubject").as_deref(),
+        Some("Order flow")
+    );
+    assert_eq!(
+        document.data("kMDItemKeywords").as_deref(),
+        Some("orders, returns, billing")
+    );
+    // Written as OmniGraffle keeps them: a list as a list.
+    let root = document.to_plist();
+    let info = root.as_dictionary().unwrap()["UserInfo"]
+        .as_dictionary()
+        .unwrap();
+    assert_eq!(info["kMDItemKeywords"].as_array().unwrap().len(), 3);
+    // Nothing takes it away; one step to undo; an unknown key is refused.
+    say(&mut session, "kMDItemSubject", "  ").unwrap();
+    assert_eq!(session.document().data("kMDItemSubject"), None);
+    session.undo();
+    assert_eq!(
+        session.document().data("kMDItemSubject").as_deref(),
+        Some("Order flow")
+    );
+    assert!(say(&mut session, "kMDItemNonsense", "x").is_err());
+}

@@ -172,6 +172,13 @@ impl App {
             }
             Command::Brand(what) => self.brand(id, what),
             Command::MakeBrand => self.make_brand(id),
+            Command::DocumentBrand(index) => {
+                let name = self.brands.get(index).map(|brand| brand.name.clone());
+                if let (Some(win), Some(name)) = (self.win(id), name) {
+                    win.change(&Change::SetBrand { brand: Some(name) });
+                }
+                self.settle();
+            }
             _ => {
                 if let Some(win) = self.win(id) {
                     win.run(command);

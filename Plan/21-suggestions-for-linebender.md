@@ -267,6 +267,18 @@ Worth saying, since it is why we are still here.
 - **One painter interface under the screen and under the tests**, so that what the tests render is what the window shows.
 - **On Linux it came up the first time.** Built on a Mac for a month and never run on Linux, the window opened on Wayland (COSMIC) on the first try on 2 December 2026, drew correctly, and ran several windows; every test passed at once. Neither fault found that day was the toolkit's.
 
+## Building a view overflowed the stack (3 December 2026)
+
+Seen at Xilem `0703de2`, in a debug build, in `masonry_testing`'s harness
+on a test thread (Rust's 2 MiB stack). The window's inspector is one view
+of a tuple of `Option`s of tuples of views, and adding one more tab's parts
+to it took `View::build` past the stack: "has overflowed its stack" in
+`tests::arrowheads_and_fonts_are_chosen_from_pop_up_lists`. Boxing each
+tab's parts (`WidgetView::boxed`) mended it (`crates/diagrand-app/src/
+inspector.rs`, `parts_of`). Nothing warns as a view's type grows toward
+that; a note in the docs that deep static views cost stack in debug builds,
+and that `boxed()` is the remedy, would have saved the search.
+
 ## Sent, and what came of it
 
 Nothing has been sent yet.

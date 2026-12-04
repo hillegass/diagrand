@@ -18,7 +18,7 @@ use diagrand_ui_kit::Choice;
 pub(crate) const GAP: f64 = 4.0;
 
 /// The room between one group of rows and the next.
-const BETWEEN: f64 = 12.0;
+pub(crate) const BETWEEN: f64 = 12.0;
 
 /// The room round the edge of a panel.
 const EDGE: f64 = 8.0;

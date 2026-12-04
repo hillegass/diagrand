@@ -2965,6 +2965,39 @@ fn points_of_a_line_are_chosen_moved_and_deleted() {
 }
 
 #[test]
+fn the_document_tab_says_what_the_document_is() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "document-tab");
+    bench.run(Command::Inspect(Tab::Document));
+    // What is said of it, typed: kept in its UserInfo, a list as a list,
+    // each a step to undo.
+    bench
+        .front_mut()
+        .set_as_typed("kMDItemSubject", "Order flow");
+    bench.front_mut().set_as_typed("kMDItemAuthors", "Ann, Bo");
+    let document = |bench: &Bench| bench.front().open.as_ref().unwrap().loaded.document.clone();
+    assert_eq!(
+        document(&bench).data("kMDItemSubject").as_deref(),
+        Some("Order flow")
+    );
+    assert_eq!(
+        document(&bench).data("kMDItemAuthors").as_deref(),
+        Some("Ann, Bo")
+    );
+    // It names no brand: a brand chosen there is its own from then on, and
+    // its window draws in it.
+    assert_eq!(document(&bench).brand(), None);
+    bench.run(Command::DocumentBrand(1));
+    assert_eq!(document(&bench).brand(), Some("Dark"));
+    assert_eq!(bench.front().brand.current, 1);
+    bench.work();
+    painted(&mut bench, "document-tab");
+    bench.run(Command::Undo);
+    assert_eq!(document(&bench).brand(), None);
+    assert_eq!(bench.front().brand.current, 0);
+}
+
+#[test]
 fn a_brand_is_made_from_the_document_in_a_window() {
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "make-brand");

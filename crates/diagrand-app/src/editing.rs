@@ -320,6 +320,17 @@ impl Win {
             }
             return;
         }
+        // What is said of the document.
+        if diagrand_model::DOCUMENT_DATA
+            .iter()
+            .any(|(_, key, _)| *key == name)
+        {
+            self.change(&Change::SetDocumentData {
+                key: name.to_owned(),
+                words: text.to_owned(),
+            });
+            return;
+        }
         // Where the points chosen of a line are: each given the place typed,
         // across or down.
         if let "point.x" | "point.y" = name {

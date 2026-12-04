@@ -206,6 +206,9 @@ enum Command {
     /// Take the tool that adds, moves and takes away magnets, and places
     /// stand-alone ones.
     PlaceMagnets,
+    /// Says the document was made in a brand, by its place among the
+    /// brands: its windows draw in it from then on.
+    DocumentBrand(usize),
     /// Let go of the points chosen of a line, keeping the line selected.
     LetGoOfPoints,
     /// Take what is selected off the canvas, to be pasted.
@@ -460,6 +463,8 @@ enum Tab {
     Canvas,
     /// More of what is selected: how lines connect to it (its magnets).
     Properties,
+    /// The document itself: its brand, and what is said of it.
+    Document,
 }
 
 /// What can be done with the brands, which are the program's and not a

@@ -105,6 +105,16 @@ glyph!(
 );
 
 glyph!(
+    /// The document itself: a page with its corner turned down.
+    DOCUMENT,
+    Glyph::new(24.0)
+        .stroke("M6 3h8l5 5v13H6z")
+        .stroke("M14 3v5h5")
+        .stroke("M9 13h7")
+        .stroke("M9 17h7")
+);
+
+glyph!(
     /// Magnets: a horseshoe magnet, its two poles marked.
     MAGNET,
     Glyph::new(24.0)
@@ -299,6 +309,7 @@ pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
         ("text", TEXT.clone()),
         ("magnet", MAGNET.clone()),
         ("properties", PROPERTIES.clone()),
+        ("document", DOCUMENT.clone()),
         ("front", FRONT.clone()),
         ("back", BACK.clone()),
         ("group", GROUP.clone()),

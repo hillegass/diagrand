@@ -3528,6 +3528,15 @@ fn info_says_which_brand_a_document_was_made_in() {
     fs::write(&copy, text).unwrap();
     let info = listing(&["info", path]);
     assert!(info.contains("\n  brand       \"Dark\"\n"), "{info}");
+    // What is said of a document, as OmniGraffle's Document Data has it,
+    // is shown too.
+    let text = fs::read_to_string(&copy).unwrap().replacen(
+        "<key>Brand</key>",
+        "<key>kMDItemSubject</key>\n\t\t<string>Order flow</string>\n\t\t<key>Brand</key>",
+        1,
+    );
+    fs::write(&copy, text).unwrap();
+    assert!(listing(&["info", path]).contains("\n  subject     \"Order flow\"\n"));
     // And an edit keeps it.
     listing(&["move", path, "@start", "--by", "10,0"]);
     assert!(listing(&["info", path]).contains("  brand       \"Dark\""));

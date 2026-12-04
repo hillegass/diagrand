@@ -83,6 +83,10 @@ pub enum Command {
     /// Says which brand the document was made in, in its `UserInfo`, or
     /// says nothing of one. Its tools in the window follow it.
     SetBrand { brand: Option<String> },
+    /// Says something of the document in its `UserInfo`, under one of the
+    /// keys of [`diagrand_model::DOCUMENT_DATA`]: words, or for a list its
+    /// items parted at commas; nothing takes the key away.
+    SetDocumentData { key: String, words: String },
     /// Gives a graphic a magnet at a place on the canvas, or with no
     /// graphic makes a stand-alone magnet there ([`crate::magnets`]), which
     /// the report names as created.
@@ -952,6 +956,22 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             if before != *brand {
                 document.set_brand(brand.as_deref());
                 said(&mut report, 0, vec![("brand", before, brand.clone())]);
+            }
+        }
+        Command::SetDocumentData { key, words } => {
+            let Some((name, _, list)) = diagrand_model::DOCUMENT_DATA
+                .iter()
+                .find(|(_, known, _)| known == key)
+            else {
+                return Err(CommandError::BadValue(format!(
+                    "{key:?} is not something said of a document"
+                )));
+            };
+            let before = document.data(key);
+            document.set_data(key, words, *list);
+            let after = document.data(key);
+            if before != after {
+                said(&mut report, 0, vec![(name, before, after)]);
             }
         }
         Command::AddMagnet {

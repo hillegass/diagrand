@@ -21,7 +21,7 @@ mod units;
 
 pub use canvas::{Canvas, CanvasSizing, CustomShape, Grid, Layer};
 pub use color::{Color, Components};
-pub use document::{BRAND_KEY, CURRENT_VERSION, Document, Loaded, ModelError};
+pub use document::{BRAND_KEY, CURRENT_VERSION, DOCUMENT_DATA, Document, Loaded, ModelError};
 pub use geometry::{BezPath, Point, Rect, Size, Vec2};
 pub use graphic::{
     Alignment, Connection, FontInfo, Graphic, GraphicKind, Group, ImageSizing, LabelAttachment,
