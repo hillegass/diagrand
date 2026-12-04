@@ -5285,6 +5285,59 @@ fn a_layers_objects_are_listed_under_it_and_chosen_there() {
     assert!(bench.front().unfolded_layers.is_empty());
 }
 
+/// The menu of the second button offers to move what is selected to each
+/// other layer of the canvas, a locked one greyed (the owner's word, 4
+/// December 2026).
+#[test]
+fn the_menu_moves_to_every_other_layer() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "move-to-layers");
+    let front = bench.app.front;
+    // Five layers: the two there were and three more, one hidden and one
+    // locked.
+    for _ in 0..3 {
+        bench.run(Command::AddLayer(0));
+    }
+    bench.run(Command::Layer(0, LayerDo::Show(false)));
+    bench.run(Command::Layer(1, LayerDo::Lock(true)));
+    let layers = bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0]
+        .layers
+        .len();
+    assert_eq!(layers, 5);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    bench
+        .front_mut()
+        .pressed(Report::Context(kurbo::Point::new(300.0, 200.0)));
+    painted(&mut bench, "context-menu-layers");
+    let rows = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let into = rows.clone();
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(move |harness| {
+            harness.inspect_widgets(|widget| {
+                if let Some(label) = widget.downcast::<diagrand_ui_kit::ElidedLabel>()
+                    && label.inner().text().starts_with("Move to Layer")
+                {
+                    into.lock().unwrap().push(label.inner().text().to_owned());
+                }
+            });
+        })],
+    );
+    let rows = rows.lock().unwrap().clone();
+    // Every layer but the one it is on.
+    assert_eq!(rows.len(), layers - 1, "{rows:?}");
+}
+
 /// A group's row unfolds to list what is in it, each chosen from its own
 /// row; and an object is renamed in its row by a double click, as a
 /// canvas or a layer is (4 December 2026).

@@ -195,7 +195,10 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
         })
         .collect();
     let several_layers = canvas.layers.len() > 1;
-    panel(
+    // Half the margin at the left that other panels have, and the "+"
+    // a few pixels in from the scroll bar (the owner's wish, 4 December
+    // 2026).
+    panel_within(
         (
             list(canvases),
             edge_across(),
@@ -222,6 +225,8 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
             }),
         ),
         SIDEBAR_WIDTH,
+        SIDEBAR_LEFT,
+        SIDEBAR_RIGHT,
     )
 }
 
@@ -397,8 +402,10 @@ fn object_row(
         ))
         .fixed_width(Length::const_px(MEMBER_INDENT))
     });
+    // (No less than nothing: at the top of a layer the mark may be wider
+    // than the room before the names.)
     let before = if fold.is_some() {
-        indent - MEMBER_INDENT
+        (indent - MEMBER_INDENT).max(0.0)
     } else {
         indent
     };
@@ -416,11 +423,11 @@ const MEMBER_INDENT: f64 = 16.0;
 
 /// How far a layer's row is set in under its canvas's: its fold mark just
 /// to the right of the canvas's.
-const LAYER_INDENT: f64 = 10.0;
+const LAYER_INDENT: f64 = 5.0;
 
 /// How far an object's row is set in under its layer's: its words under
 /// the layer's picture.
-const OBJECT_INDENT: f64 = 30.0;
+const OBJECT_INDENT: f64 = 15.0;
 
 /// The rows of the list of canvases, layers and objects, close together
 /// (the owner's wish, 4 December 2026).
@@ -432,3 +439,10 @@ where
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .gap(Length::const_px(1.0))
 }
+
+/// The room at the left of the sidebar's list, half another panel's.
+const SIDEBAR_LEFT: f64 = 4.0;
+
+/// The room at the right of the sidebar's list: the scroll bar's, and a
+/// few pixels more.
+const SIDEBAR_RIGHT: f64 = 16.0;

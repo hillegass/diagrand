@@ -556,16 +556,17 @@ fn context_menu(
         .into_iter()
         .map(|command| command.and_then(entry))
         .collect();
-    // What is selected can be moved to any other layer that shows and is
-    // not locked (the owner's wish, 4 December 2026: in place of a button
-    // on each layer's row).
+    // What is selected can be moved to any other layer of the canvas (the
+    // owner's wishes, 4 December 2026: in place of a button on each
+    // layer's row, and every other layer listed). One that is locked is
+    // listed greyed, as nothing can be put on it; one that is hidden can be
+    // moved to, and what is moved then goes out of sight.
     if about == ContextOf::Drawing && !open.selection.is_empty() {
         let on = &open.loaded.document.canvases[open.canvas];
         let mut moves = on
             .layers
             .iter()
             .enumerate()
-            .filter(|(_, layer)| layer.visible && !layer.locked)
             .filter(|(_, layer)| {
                 // Not one that holds all of it already.
                 !open
@@ -574,10 +575,13 @@ fn context_menu(
                     .all(|id| layer.graphics.iter().any(|top| top.id == *id))
             })
             .map(|(index, layer)| {
-                Some(Entry::new(
-                    Command::MoveToLayer(index),
-                    format!("Move to Layer “{}”", menu_words(&layer.name)),
-                ))
+                Some(
+                    Entry::new(
+                        Command::MoveToLayer(index),
+                        format!("Move to Layer “{}”", menu_words(&layer.name)),
+                    )
+                    .enabled(!layer.locked),
+                )
             })
             .peekable();
         if moves.peek().is_some() {

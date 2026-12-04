@@ -275,6 +275,35 @@ where
         .background_color(colors::PANEL)
 }
 
+/// A panel as [`panel`], its rows given all its width but `left` at the
+/// left and `right` at the right: the sidebar, whose list reaches nearly
+/// to the scroll bar (the owner's wish, 4 December 2026).
+pub(crate) fn panel_within<Seq>(
+    rows: Seq,
+    width: f64,
+    left: f64,
+    right: f64,
+) -> impl WidgetView<App> + use<Seq>
+where
+    Seq: FlexSequence<App, ()>,
+{
+    let column = sized_box(
+        flex_col(rows)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(Length::const_px(BETWEEN)),
+    )
+    .fixed_width(Length::const_px(width))
+    .padding(xilem::masonry::properties::Padding {
+        top: Length::const_px(EDGE),
+        bottom: Length::const_px(EDGE),
+        left: Length::const_px(left),
+        right: Length::const_px(right),
+    });
+    sized_box(portal(column).constrain_horizontal(true))
+        .fixed_width(Length::const_px(width))
+        .background_color(colors::PANEL)
+}
+
 /// Rows that belong together, close under one another.
 pub(crate) fn group<Seq>(rows: Seq) -> impl WidgetView<App> + use<Seq>
 where

@@ -72,8 +72,8 @@ use crate::rich::Clip as WordsClip;
 use crate::rich::Format as TextFormat;
 use crate::rows::SQUARES_ACROSS;
 use crate::rows::{
-    choice, command_button, group, lines_field, named, named_in, panel, pick, row, sharing,
-    small_icon_button, squares, stepped_field, table_row, typed_field,
+    choice, command_button, group, lines_field, named, named_in, panel, panel_within, pick, row,
+    sharing, small_icon_button, squares, stepped_field, table_row, typed_field,
 };
 use crate::rows::{
     edge_across, edge_down, folding, folding_with, heading, icon_button, icon_toggle, label,
