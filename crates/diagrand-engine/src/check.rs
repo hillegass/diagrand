@@ -438,6 +438,72 @@ fn shared(a: &Rect, b: &Rect) -> Option<Rect> {
     (width > 0.0 && height > 0.0).then(|| Rect::new(x, y, width, height))
 }
 
+/// What two shapes share of the canvas by their outlines as they are
+/// drawn, turned and mirrored.
+enum Shared {
+    /// Nothing.
+    Apart,
+    /// One lies wholly within the other.
+    Within,
+    /// So much: the box round what they share.
+    Part(Rect),
+}
+
+/// What two shapes share by their outlines, worked out over `part`, the
+/// rectangle where the boxes round them meet: a grid of points across it,
+/// each counted inside or outside each outline. A grid of 48 each way is
+/// well under a point apart for shapes of the usual sizes, and what it
+/// misses is a sliver that no one would call an overlap.
+fn shared_outlines(scene: &Scene<'_>, a: &Solid<'_>, b: &Solid<'_>, part: &Rect) -> Shared {
+    const STEPS: usize = 48;
+    let drawn = |solid: &Solid<'_>| -> Option<kurbo::BezPath> {
+        let shape = solid.graphic.as_shape()?;
+        let frame = Frame::of(solid.graphic)?;
+        let fill = outline(
+            shape,
+            solid.graphic.style.stroke.corner_radius,
+            Some(scene.canvas),
+        )
+        .fill;
+        Some(frame.to_canvas() * fill)
+    };
+    let (Some(first), Some(second)) = (drawn(a), drawn(b)) else {
+        return Shared::Apart;
+    };
+    let (mut in_first, mut in_second, mut in_both) = (0usize, 0usize, 0usize);
+    let mut both: Option<kurbo::Rect> = None;
+    let step = (part.width / STEPS as f64, part.height / STEPS as f64);
+    for row in 0..STEPS {
+        for column in 0..STEPS {
+            // The middle of each cell of the grid.
+            let point = kurbo::Point::new(
+                part.x + (column as f64 + 0.5) * step.0,
+                part.y + (row as f64 + 0.5) * step.1,
+            );
+            let one = kurbo::Shape::contains(&first, point);
+            let other = kurbo::Shape::contains(&second, point);
+            in_first += usize::from(one);
+            in_second += usize::from(other);
+            if one && other {
+                in_both += 1;
+                let cell = kurbo::Rect::from_center_size(point, step);
+                both = Some(both.map_or(cell, |both| both.union(cell)));
+            }
+        }
+    }
+    let Some(both) = both else {
+        return Shared::Apart;
+    };
+    // Wholly within: every point of one that the grid saw is in the other,
+    // and the grid saw all of it, its box being inside where they meet.
+    let first_within = in_both == in_first && holds(part, &a.extent);
+    let second_within = in_both == in_second && holds(part, &b.extent);
+    if first_within || second_within {
+        return Shared::Within;
+    }
+    Shared::Part(Rect::new(both.x0, both.y0, both.width(), both.height()))
+}
+
 /// Whether one rectangle holds another, give or take half a point.
 fn holds(outer: &Rect, inner: &Rect) -> bool {
     const SLACK: f64 = 0.5;
@@ -793,13 +859,25 @@ fn overlap(scene: &Scene<'_>, all: &mut Vec<Finding>) {
             let Some(part) = shared(&a.extent, &b.extent) else {
                 continue;
             };
+            // A shape turned or mirrored is judged by its outline, not by
+            // the upright box round it, which reaches well beyond it (an
+            // ellipse turned 45° was said to overlap what its outline did
+            // not reach, 4 December 2026).
+            let part = if a.upright && b.upright {
+                // One wholly inside the other is a box with something in
+                // it, which is how diagrams are drawn. (If the box is in
+                // front and filled, that is `covered`.)
+                if holds(&a.extent, &b.extent) || holds(&b.extent, &a.extent) {
+                    continue;
+                }
+                part
+            } else {
+                match shared_outlines(scene, a, b, &part) {
+                    Shared::Part(part) => part,
+                    Shared::Within | Shared::Apart => continue,
+                }
+            };
             if part.width <= 1.0 || part.height <= 1.0 {
-                continue;
-            }
-            // One wholly inside the other is a box with something in it,
-            // which is how diagrams are drawn. (If the box is in front and
-            // filled, that is `covered`.)
-            if holds(&a.extent, &b.extent) || holds(&b.extent, &a.extent) {
                 continue;
             }
             found.add(

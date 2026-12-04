@@ -177,6 +177,74 @@ fn shapes_that_partly_cover_each_other_are_found() {
     assert!(about(&found(&session), "overlap").is_empty());
 }
 
+/// A turned shape is judged by its outline, not by the upright box round
+/// it (4 December 2026: an ellipse turned 45° was said to overlap squares
+/// its outline did not reach).
+#[test]
+fn a_turned_shape_overlaps_only_where_its_outline_reaches() {
+    // An ellipse 250 by 110, turned 45° about its middle (625, 355): its
+    // long axis runs from the upper left to the lower right, and the box
+    // round it, from (498, 228) to (752, 482), is empty at the lower left.
+    let turned = |session: &mut Session| {
+        let ellipse = add(
+            session,
+            "Circle",
+            Rect::new(500.0, 300.0, 250.0, 110.0),
+            None,
+        );
+        set(session, &[ellipse], "rotation", "45");
+        ellipse
+    };
+    // A square across that empty corner of the box, partly in it and
+    // partly out (as the boxes alone go, an overlap of 22×32), is clear of
+    // the ellipse itself.
+    let mut session = flow();
+    turned(&mut session);
+    add(
+        &mut session,
+        "Rectangle",
+        Rect::new(480.0, 450.0, 40.0, 40.0),
+        None,
+    );
+    assert!(about(&found(&session), "overlap").is_empty());
+
+    // One across its edge, half in and half out, overlaps it, by about
+    // what it covers and no more than the square.
+    let mut session = flow();
+    let ellipse = turned(&mut session);
+    let square = add(
+        &mut session,
+        "Rectangle",
+        Rect::new(566.0, 374.0, 40.0, 40.0),
+        None,
+    );
+    let findings = found(&session);
+    assert_eq!(about(&findings, "overlap"), [[ellipse, square]]);
+    let message = &of(&findings, "overlap")[0].message;
+    let size: Vec<f64> = message
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .split('×')
+        .map(|number| number.parse().unwrap())
+        .collect();
+    assert!(
+        size.iter().all(|side| *side > 5.0 && *side <= 41.0),
+        "{message}"
+    );
+
+    // One wholly inside it is a shape with something in it.
+    let mut session = flow();
+    turned(&mut session);
+    add(
+        &mut session,
+        "Rectangle",
+        Rect::new(605.0, 335.0, 40.0, 40.0),
+        None,
+    );
+    assert!(about(&found(&session), "overlap").is_empty());
+}
+
 #[test]
 fn a_shape_inside_another_is_a_box_with_something_in_it_unless_it_is_hidden() {
     // The box behind and what it holds in front: how diagrams are drawn.
