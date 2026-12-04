@@ -219,6 +219,13 @@ drawn again as it is typed.
 The equation takes the color, size and alignment of the shape's text. The
 font family is not used: mathematics wants a font made for it.
 
+**Examples to try an engine on are in `Plan/equations.txt`** (4 December
+2026, for the owner to edit and add to): twenty well-known equations, each
+in dollar signs with its name in a comment above it, a blank line between
+them. They have fractions, roots, integrals, sums, Greek letters, bold
+letters, subscripts and superscripts, brackets that grow, hats, and arrows
+over one letter and over two.
+
 ### What draws it
 
 MathML is not the way. There are crates that turn LaTeX into MathML

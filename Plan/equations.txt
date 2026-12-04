@@ -1,0 +1,59 @@
+% Maxwell's equations: Gauss's law
+$\nabla \cdot \mathbf{E} = \frac{\rho}{\varepsilon_0}$
+
+% Maxwell's equations: Gauss's law for magnetism
+$\nabla \cdot \mathbf{B} = 0$
+
+% Maxwell's equations: Faraday's law
+$\nabla \times \mathbf{E} = -\frac{\partial \mathbf{B}}{\partial t}$
+
+% Maxwell's equations: Ampère's law, with Maxwell's addition
+$\nabla \times \mathbf{B} = \mu_0 \mathbf{J} + \mu_0 \varepsilon_0 \frac{\partial \mathbf{E}}{\partial t}$
+
+% A probability density integrates to one
+$\int_{-\infty}^{\infty} p(x)\,dx = 1$
+
+% Mass and energy
+$E = mc^2$
+
+% Euler's identity
+$e^{i\pi} + 1 = 0$
+
+% Pythagoras
+$a^2 + b^2 = c^2$
+
+% The quadratic formula
+$x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$
+
+% Schrödinger's equation
+$i\hbar \frac{\partial}{\partial t} \Psi(\mathbf{r}, t) = \hat{H} \Psi(\mathbf{r}, t)$
+
+% Bayes' theorem
+$P(A \mid B) = \frac{P(B \mid A)\,P(A)}{P(B)}$
+
+% The normal distribution
+$f(x) = \frac{1}{\sigma \sqrt{2\pi}} \, e^{-\frac{(x - \mu)^2}{2\sigma^2}}$
+
+% The Fourier transform
+$\hat{f}(\xi) = \int_{-\infty}^{\infty} f(x) \, e^{-2\pi i x \xi} \, dx$
+
+% The fundamental theorem of calculus
+$\int_a^b f'(x)\,dx = f(b) - f(a)$
+
+% The Basel problem
+$\sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}$
+
+% Einstein's field equations
+$G_{\mu\nu} + \Lambda g_{\mu\nu} = \frac{8\pi G}{c^4} T_{\mu\nu}$
+
+% The Navier-Stokes equations
+$\rho \left( \frac{\partial \mathbf{u}}{\partial t} + (\mathbf{u} \cdot \nabla) \mathbf{u} \right) = -\nabla p + \mu \nabla^2 \mathbf{u} + \mathbf{f}$
+
+% The Lorentz force
+$\vec{F} = q \left( \vec{E} + \vec{v} \times \vec{B} \right)$
+
+% A unit vector
+$\hat{\mathbf{n}} = \frac{\vec{v}}{\lVert \vec{v} \rVert}$
+
+% The vector from one point to another
+$\overrightarrow{AB} = \vec{b} - \vec{a}$
