@@ -722,6 +722,17 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                     )
                 }),
                 tick("Locked", "locked"),
+                // A note kept with it, of several lines: Return begins a
+                // line, and what is typed is kept when the keys go
+                // elsewhere.
+                one.then(|| {
+                    flex_col((
+                        label("Note"),
+                        lines_field(win, "note", read("note").unwrap_or_default()),
+                    ))
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                    .gap(Length::const_px(2.0))
+                }),
             ),
         )
     });

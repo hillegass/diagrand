@@ -802,6 +802,41 @@ pub static PROPERTIES: &[Property] = &[
             },
         },
     },
+    // OmniGraffle's note, in its Object Data: words kept with the object
+    // and drawn nowhere. It is RTF; here it is plain words, and words the
+    // same as it has leave it as it was, styles and all.
+    Property {
+        name: "note",
+        kind: Kind::Text,
+        applies: "any object",
+        help: "A note kept with it, drawn nowhere: plain words, of several lines if need be. Empty takes it away.",
+        reach: Reach::Whole,
+        access: Access::Field {
+            get: |graphic| {
+                Some(
+                    graphic
+                        .notes
+                        .as_deref()
+                        .map(diagrand_text::rtf::plain_text)
+                        .unwrap_or_default(),
+                )
+            },
+            set: |graphic, value| {
+                let words = as_text(value).trim_end();
+                let now = graphic
+                    .notes
+                    .as_deref()
+                    .map(diagrand_text::rtf::plain_text)
+                    .unwrap_or_default();
+                if now.trim_end() != words {
+                    graphic.notes = (!words.is_empty()).then(|| {
+                        diagrand_text::rtf_write::write_attributed(&AttributedText::plain(words))
+                    });
+                }
+                false
+            },
+        },
+    },
     Property {
         name: "locked",
         kind: Kind::Flag,

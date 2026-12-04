@@ -80,7 +80,7 @@ Adding a property to the model means adding a row; the inspector field, the
 | Inspector | Controls | Tier |
 |---|---|---|
 | **Connections** | For lines: may lines attach to it, may it attach to objects, may shapes become labels (*built, 4 December 2026*), route from centres (*what it writes is not known*). For shapes: allow connections (*built*), magnet presets (*built*), group behaviour, layout rank. | 3 |
-| **Object Data** | Name (*built, with Locked, 4 December 2026*), rich-text note, key-value table | 3 |
+| **Object Data** | Name (*built, with Locked, 4 December 2026*), rich-text note (*built as plain words, in a box of several lines, 4 December 2026*), key-value table | 3 |
 | **Action** | Open a URL or file, jump to a canvas or object, show or hide layers | 4 |
 
 ## Canvas inspectors

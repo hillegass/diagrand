@@ -245,6 +245,7 @@ In this order:
 
 Saved up for OmniGraffle, for the next sitting at the Mac:
 
+- **Line hops and inner shadows: what OmniGraffle writes** (4 December 2026). No document in the corpus has either, and the manual names only two kinds of hop (Round hops over, Round hops under). Give a line each Line Hops choice in turn, and a shape an inner shadow, save, and see the keys; export a picture of two crossing lines with hops. Until then Diagrand cannot read, write or draw them.
 - **Natural Size and Make Same Size** (4 December 2026): whether OmniGraffle keeps a shape's middle or its top left corner when Arrange ▸ Size makes it another size; Diagrand keeps its middle, as it did for Make Same Width and Height.
 - **A group turned over** (4 December 2026): the owner saw that OmniGraffle turns each shape of a group over and mirrors where each is, which Diagrand now does (`Command::Flip`). Still to see: whether OmniGraffle turns the shapes' magnets over with them (Diagrand does, so a line on the left magnet of a shape turned over left to right ends on its right), what it does with a turned shape in a group, and with lines in the group; and whether it writes anything on the group itself.
 

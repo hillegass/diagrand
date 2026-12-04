@@ -6143,6 +6143,31 @@ fn the_inspector_sets_cap_join_flips_padding_name_and_lock() {
     let name = read(&bench, "name");
     assert!(name.starts_with("save") && name.contains('d'), "{name}");
 
+    // A note of two lines: Return begins the second, and it is kept when
+    // the keys go to another field, in one step.
+    let return_key = TextEvent::Keyboard(KeyboardEvent {
+        state: KeyState::Down,
+        key: Key::Named(NamedKey::Enter),
+        ..KeyboardEvent::default()
+    });
+    driven(
+        &mut bench,
+        front,
+        vec![
+            press_field("note"),
+            Box::new(|harness| harness.keyboard_type_chars("first")),
+            Box::new(move |harness| {
+                harness.process_text_event(return_key);
+            }),
+            Box::new(|harness| harness.keyboard_type_chars("second")),
+            press_field("name"),
+        ],
+    );
+    assert_eq!(read(&bench, "note"), "first\nsecond");
+    painted(&mut bench, "inspector-object-note");
+    bench.run(Command::Undo);
+    assert_eq!(read(&bench, "note"), "");
+
     // Locked, and unlocked again from the same tick.
     bench.run(Command::Set("locked", Setting::To("yes")));
     assert_eq!(read(&bench, "locked"), "yes");

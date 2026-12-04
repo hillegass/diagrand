@@ -417,7 +417,18 @@ pub(crate) fn typed_field_saying(
     width: f64,
     placeholder: &'static str,
 ) -> impl WidgetView<App> + use<> {
-    sized_box(field_of(win, name, now, placeholder)).fixed_width(Length::const_px(width))
+    sized_box(field_of(win, name, now, placeholder, false)).fixed_width(Length::const_px(width))
+}
+
+/// A field of several lines, as wide as the room it is given, in which
+/// Return begins a new line: what is typed is given when the field loses
+/// the keys (to a press elsewhere, or Tab). For a note.
+pub(crate) fn lines_field(
+    win: &Win,
+    name: &'static str,
+    now: String,
+) -> impl WidgetView<App> + use<> {
+    field_of(win, name, now, "", true)
 }
 
 /// A field for a number, as wide as the room it is given, with a stepper
@@ -436,7 +447,7 @@ pub(crate) fn stepped_field(
 ) -> impl WidgetView<App> + use<> {
     let id = win.id;
     flex_row((
-        field_of(win, name, now, placeholder).flex(1.0),
+        field_of(win, name, now, placeholder, false).flex(1.0),
         stepper(move |app: &mut App, up: bool| {
             let by = if up { step } else { -step };
             app.run(id, to(name, by));
@@ -452,6 +463,7 @@ fn field_of(
     name: &'static str,
     now: String,
     placeholder: &'static str,
+    several_lines: bool,
 ) -> impl WidgetView<App> + use<> {
     let id = win.id;
     let shown = match &win.keys {
@@ -480,6 +492,11 @@ fn field_of(
         text_input(shown, typed)
             .text_size(TEXT)
             .placeholder(placeholder)
+            .insert_newline(if several_lines {
+                xilem::InsertNewline::OnEnter
+            } else {
+                xilem::InsertNewline::Never
+            })
             .on_enter(entered),
         focus,
     )
