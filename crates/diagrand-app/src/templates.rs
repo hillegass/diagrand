@@ -42,12 +42,24 @@ impl Templates {
                 name: None,
                 text: None,
             }),
-            line: made(Change::DrawLine {
-                canvas: 0,
-                tail: EndPlace::Free(diagrand_model::Point::new(0.0, 200.0)),
-                via: Vec::new(),
-                head: EndPlace::Free(diagrand_model::Point::new(100.0, 200.0)),
-            }),
+            // Curved, to begin with (the owner's wish, 3 December 2026): a
+            // line through points bends smoothly through them.
+            line: {
+                let mut line = Graphic::clone(&made(Change::DrawLine {
+                    canvas: 0,
+                    tail: EndPlace::Free(diagrand_model::Point::new(0.0, 200.0)),
+                    via: Vec::new(),
+                    head: EndPlace::Free(diagrand_model::Point::new(100.0, 200.0)),
+                }));
+                if let Some(kind) = properties::find("line.type") {
+                    properties::set_on(
+                        &mut line,
+                        kind,
+                        &properties::Value::Choice("curved".into()),
+                    );
+                }
+                Arc::new(line)
+            },
             text: made(Change::AddText {
                 canvas: 0,
                 at: diagrand_model::Point::new(0.0, 300.0),

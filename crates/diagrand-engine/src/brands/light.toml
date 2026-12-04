@@ -68,7 +68,7 @@ name = "Headings"
 family = ["Georgia", "Noto Serif", "Liberation Serif", "DejaVu Serif"]
 
 [[style]]
-name = "Shape"
+name = "Standard Shape"
 for = "shapes"
 shape = "Rectangle"
 "stroke.corner" = 4
@@ -78,13 +78,13 @@ shape = "Rectangle"
 shadow = false
 
 [[style]]
-name = "Line"
+name = "Standard Line"
 for = "lines"
 "stroke.width" = 2
 "stroke.color" = "#666666"
 shadow = false
 
 [[style]]
-name = "Text"
+name = "Standard Text"
 for = "text"
 "text.color" = "#000000"

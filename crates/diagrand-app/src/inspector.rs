@@ -266,8 +266,18 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             "Line",
             Some(kind),
             (
-                named("Head", arrow("head", false)),
-                named("Tail", arrow("tail", true)),
+                // A fifth wider than a choice beside a name (the owner's
+                // wish, 3 December 2026), their short names given less.
+                named_in(
+                    "Head",
+                    ARROW_NAME,
+                    sized_box(arrow("head", false)).fixed_width(Length::const_px(ARROW_CHOICE)),
+                ),
+                named_in(
+                    "Tail",
+                    ARROW_NAME,
+                    sized_box(arrow("tail", true)).fixed_width(Length::const_px(ARROW_CHOICE)),
+                ),
             ),
         )
     });
@@ -347,7 +357,20 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             "Label",
             (
                 number("Offset", "label.offset", 1.0),
-                number("Along", "label.position", 0.05),
+                // How far along, a slider from the tail to the head (the
+                // owner's wish, 3 December 2026), tried as it is dragged.
+                named("Along", {
+                    let now = match win.reading("label.position", canvas) {
+                        Some(properties::Reading::One(share)) => share.parse::<f64>().ok(),
+                        _ => None,
+                    };
+                    sized_box(slider(now, move |app: &mut App, share, done| {
+                        if let Some(win) = app.win(id) {
+                            win.set_slid("label.position", share, done);
+                        }
+                    }))
+                    .fixed_width(Length::const_px(BESIDE_NAME))
+                }),
                 // The whole of the row: its longest choice is long, and
                 // each says what it is.
                 row(sized_box(one_of(
@@ -367,7 +390,13 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
         )
     });
     // A tool's style has no place or size.
-    let geometry = (has("x") && !template).then(|| {
+    // Nor have lines alone (the owner's decision, 3 December 2026): their
+    // X and Y are the corner of the box round their points, which is no
+    // place on them, and moving a line attached at its ends moves only its
+    // bends. With shapes beside them, all move together.
+    let only_lines =
+        !selected.is_empty() && selected.iter().all(|graphic| graphic.as_line().is_some());
+    let geometry = (has("x") && !template && !only_lines).then(|| {
         folding(
             win,
             "Geometry",
@@ -715,19 +744,6 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
         (brand, folding(win, "Document Data", fields))
     });
 
-    // Across the top, the tabs, the one showing dark; and under them its
-    // name.
-    let tab = |glyph: &Arc<Glyph>, says: &str, tab: Tab| {
-        icon_button(glyph, says, win.tab == tab, move |app: &mut App| {
-            app.run(id, Command::Inspect(tab))
-        })
-    };
-    let tabs = row((
-        tab(&icons::OBJECT, "Object", Tab::Object),
-        tab(&icons::PROPERTIES, "Properties", Tab::Properties),
-        tab(&icons::CANVAS, "Canvas", Tab::Canvas),
-        tab(&icons::DOCUMENT, "Document", Tab::Document),
-    ));
     // The tab's name, and on the Object tab what is selected, on one
     // line (the owner's wish, 3 December 2026).
     let title = match win.tab {
@@ -784,7 +800,6 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
     let about_document = about_document.map(|parts| parts_of(parts).boxed());
     panel(
         (
-            tabs,
             title,
             brand_style,
             object,
@@ -934,6 +949,10 @@ const ROOM: f64 = rows::room(INSPECTOR_WIDTH);
 
 /// The room beside a name.
 const BESIDE_NAME: f64 = ROOM - rows::NAMED - rows::GAP;
+/// The arrowheads' pop-ups, a fifth wider than a choice beside a name, and
+/// the room left for their names.
+const ARROW_CHOICE: f64 = BESIDE_NAME * 1.2;
+const ARROW_NAME: f64 = ROOM - ARROW_CHOICE - rows::GAP;
 
 /// How big a color's swatch is; how wide the share beside it; and the
 /// slider for its opacity, what is left of the row between them.

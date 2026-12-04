@@ -837,7 +837,7 @@ fn a_double_click_on_a_line_asks_for_a_point_there() {
     assert!(!tool.is_pressed());
     assert_eq!(tool.up(), None);
     // A double click on a shape is to type over its words, and holds
-    // nothing either. So is one on a label; one on a group is not.
+    // nothing either. So is one on a label.
     assert_eq!(
         tool.down(canvas, ON_START, 4.0, false, 2),
         Down::Edit {
@@ -854,9 +854,12 @@ fn a_double_click_on_a_line_asks_for_a_point_there() {
         tool.down(canvas, on_label, 2.0, false, 2),
         Down::Edit { graphic: 9, .. }
     ));
+    // On a group, the words of the shape in it under the pointer, the
+    // group staying what is selected (the owner's rule, 3 December 2026).
     assert_eq!(
         tool.down(canvas, Point::new(380.0, 220.0), 4.0, false, 2),
-        Down::Held {
+        Down::Edit {
+            graphic: 4,
             selected: Some(vec![12])
         }
     );
@@ -1250,4 +1253,32 @@ fn points_of_a_line_are_chosen_by_pressing_them() {
         tool.up(),
         Some(Gesture::MovePoint { point: 2, .. })
     ));
+}
+
+#[test]
+fn a_stand_alone_magnet_is_chosen_by_a_box_and_has_no_handles() {
+    let mut session = Session::new(flow());
+    let report = session
+        .apply(&Command::AddMagnet {
+            canvas: 0,
+            graphic: None,
+            at: Point::new(600.0, 500.0),
+        })
+        .unwrap();
+    let magnet = report.changes[0].graphic.unwrap();
+    let canvas = &session.document().canvases[0];
+    let mut tool = Tool::default();
+    // A box dragged round it from nothing takes it.
+    tool.down(canvas, Point::new(570.0, 470.0), 4.0, false, 1);
+    tool.drag(Point::new(630.0, 530.0), false);
+    assert_eq!(tool.follow(canvas), Some(vec![magnet]));
+    tool.up();
+    // Chosen, it is a ring round where it is, with no handles to size it.
+    let overlay = tool.overlay(canvas);
+    assert_eq!(overlay.outlines.len(), 1);
+    assert_eq!(overlay.handles, None);
+    // And it is dragged like anything chosen.
+    tool.down(canvas, Point::new(600.5, 500.5), 4.0, false, 1);
+    tool.drag(Point::new(640.5, 520.5), false);
+    assert!(matches!(tool.up(), Some(Gesture::Move { .. })));
 }

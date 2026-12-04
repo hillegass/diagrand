@@ -2443,6 +2443,50 @@ mod tests {
     }
 
     #[test]
+    fn a_double_click_in_a_group_types_over_the_words_of_the_shape_there() {
+        use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent, NamedKey};
+
+        let mut harness = editing(600, 400);
+        let (_, view) = view_of(&mut harness);
+        reports(&mut harness);
+        let escape = TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Escape),
+            ..KeyboardEvent::default()
+        });
+        // The group #12 holds #4, "Show error", at (300,190) 160×60, and
+        // the circle #13, "!", at (446,206) 28×28. Double-clicked on the
+        // box, the group is what is selected and the box's words are typed
+        // over (the owner's rule, 3 December 2026).
+        for (at, graphic, said) in [
+            (Point::new(350.0, 220.0), 4, "Oops"),
+            (Point::new(460.0, 220.0), 13, "?"),
+        ] {
+            double_click(&mut harness, view * at);
+            assert!(typing(&mut harness), "{graphic}");
+            let reported = reports(&mut harness);
+            assert!(
+                reported.contains(&Report::Done(Gesture::Select(vec![12])))
+                    || !reported
+                        .iter()
+                        .any(|report| matches!(report, Report::Done(Gesture::Select(_)))),
+                "{reported:?}"
+            );
+            harness.keyboard_type_chars(said);
+            harness.process_text_event(escape.clone());
+            let reported = reports(&mut harness);
+            assert!(
+                reported.iter().any(|report| matches!(
+                    report,
+                    Report::Done(Gesture::SetRich { graphic: g, text, .. })
+                        if *g == graphic && text.text == said
+                )),
+                "{graphic}: {reported:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_double_click_on_a_shape_types_over_its_words() {
         use xilem::masonry::core::keyboard::{KeyState, KeyboardEvent, NamedKey};
 

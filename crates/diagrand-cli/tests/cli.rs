@@ -3354,7 +3354,17 @@ fn what_is_added_can_be_given_a_style_of_a_brand() {
     listing(&["new", path]);
     // Dark's style for shapes: its fill, its thin white border.
     listing(&[
-        "add", path, "shape", "--style", "Shape", "--brand", "dark", "--at", "10,10", "--name", "a",
+        "add",
+        path,
+        "shape",
+        "--style",
+        "Standard Shape",
+        "--brand",
+        "dark",
+        "--at",
+        "10,10",
+        "--name",
+        "a",
     ]);
     let show = |object: &str| listing(&["show", path, object]);
     let a = show("@a");
@@ -3368,7 +3378,7 @@ fn what_is_added_can_be_given_a_style_of_a_brand() {
         "shape",
         "Diamond",
         "--style",
-        "shape",
+        "standard shape",
         "--brand",
         "Dark",
         "--right-of",
@@ -3383,14 +3393,31 @@ fn what_is_added_can_be_given_a_style_of_a_brand() {
     assert!(b.contains("stroke.color    #FFFFFF"), "{b}");
     // A style for lines is given to the line and not to its label.
     listing(&[
-        "connect", path, "@a", "@b", "--style", "Line", "--brand", "Dark", "--label", "go",
+        "connect",
+        path,
+        "@a",
+        "@b",
+        "--style",
+        "Standard Line",
+        "--brand",
+        "Dark",
+        "--label",
+        "go",
     ]);
     let line = show("line");
     assert!(line.contains("stroke.color    #FFF2A8"), "{line}");
     assert!(line.contains("stroke.width    2"), "{line}");
     // With no brand named, Light's, the document having none of its own.
     listing(&[
-        "add", path, "shape", "--style", "Shape", "--below", "@a", "--name", "c",
+        "add",
+        path,
+        "shape",
+        "--style",
+        "Standard Shape",
+        "--below",
+        "@a",
+        "--name",
+        "c",
     ]);
     assert!(show("@c").contains("stroke.color    #666666"));
     // A style the brand has not is said to be none, and what it has listed.
@@ -3404,7 +3431,9 @@ fn what_is_added_can_be_given_a_style_of_a_brand() {
         outcome.errors
     );
     assert!(
-        outcome.errors.contains("\"Shape\", \"Line\", \"Text\""),
+        outcome
+            .errors
+            .contains("\"Standard Shape\", \"Standard Line\", \"Standard Text\""),
         "{}",
         outcome.errors
     );
@@ -3569,7 +3598,10 @@ fn the_tool_says_what_brands_there_are() {
         light.contains("  font \"Headings\": \"Georgia\""),
         "{light}"
     );
-    assert!(light.contains("  style \"Shape\" for shapes: "), "{light}");
+    assert!(
+        light.contains("  style \"Standard Shape\" for shapes: "),
+        "{light}"
+    );
     let directory = scratch("brands");
     let copy = copy_of("features/flow.graffle", &directory);
     let path = copy.to_str().unwrap();
@@ -3581,7 +3613,11 @@ fn the_tool_says_what_brands_there_are() {
             listing(&["set", path, "@start", &format!("fill.color={color}")]);
         }
         // And every setting of every style, as it stands.
-        for (style, objects) in [("Shape", "@start"), ("Line", "line"), ("Text", "@note")] {
+        for (style, objects) in [
+            ("Standard Shape", "@start"),
+            ("Standard Line", "line"),
+            ("Standard Text", "@note"),
+        ] {
             let line = shown
                 .lines()
                 .find(|line| line.starts_with(&format!("  style \"{style}\" ")))

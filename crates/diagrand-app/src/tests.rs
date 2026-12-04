@@ -835,12 +835,12 @@ fn a_style_on_the_canvas_is_taken_from_the_panel_under_the_well() {
         panel.current,
         "Rectangle, stroke: Gray, width: 2, corner: 4"
     );
-    // The brand's styles for shapes come first: the Default brand has one.
+    // The brand's styles for shapes come first: Light has one.
     assert_eq!(
         panel.brand,
         [(
             0,
-            "Shape: Rectangle, stroke: Gray, width: 2, corner: 4".to_owned()
+            "Standard Shape: Rectangle, stroke: Gray, width: 2, corner: 4".to_owned()
         )]
     );
     assert_eq!(panel.choices.len(), 6, "{:?}", panel.choices);
@@ -910,7 +910,11 @@ fn a_style_on_the_canvas_is_taken_from_the_panel_under_the_well() {
     let panel = bench.front().styles.as_ref().unwrap();
     assert_eq!(panel.brand.len(), 1, "{:?}", panel.brand);
     assert_eq!(panel.brand[0].0, 1);
-    assert!(panel.brand[0].1.starts_with("Line: "), "{:?}", panel.brand);
+    assert!(
+        panel.brand[0].1.starts_with("Standard Line: "),
+        "{:?}",
+        panel.brand
+    );
     bench.run(Command::TakeBrandStyle(1));
     bench.front_mut().pressed(Report::Done(Gesture::AddLine {
         tail: EndPlace::Free(diagrand_model::Point::new(500.0, 700.0)),
@@ -930,7 +934,11 @@ fn a_style_on_the_canvas_is_taken_from_the_panel_under_the_well() {
     bench.run(Command::Styles);
     let panel = bench.front().styles.as_ref().unwrap();
     assert_eq!(panel.brand.len(), 1, "{:?}", panel.brand);
-    assert!(panel.brand[0].1.starts_with("Text: "), "{:?}", panel.brand);
+    assert!(
+        panel.brand[0].1.starts_with("Standard Text: "),
+        "{:?}",
+        panel.brand
+    );
 }
 
 #[test]
@@ -2828,7 +2836,7 @@ fn magnets_are_set_on_the_properties_tab() {
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![2])));
-    bench.run(Command::Inspect(Tab::Properties));
+    bench.run(Command::InspectorTab(Tab::Properties));
     assert_eq!(chosen(&mut bench), Some(0));
     bench.run(Command::Set("magnets", Setting::To("compass")));
     assert_eq!(read_property(&bench, 2, "magnets"), "compass");
@@ -2965,10 +2973,116 @@ fn points_of_a_line_are_chosen_moved_and_deleted() {
 }
 
 #[test]
+fn the_inspectors_tabs_are_in_the_toolbar_and_show_and_hide_it() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "inspector-tabs");
+    let state = |bench: &Bench| (bench.front().inspector, bench.front().tab);
+    assert_eq!(state(&bench), (true, Tab::Object));
+    painted(&mut bench, "inspector-tabs");
+    // The tab showing, pressed again, hides the inspector.
+    bench.run(Command::InspectorTab(Tab::Object));
+    assert!(!bench.front().inspector);
+    // Any tab pressed shows it again, at that tab.
+    bench.run(Command::InspectorTab(Tab::Canvas));
+    assert_eq!(state(&bench), (true, Tab::Canvas));
+    // Another tab pressed while it shows turns to that tab.
+    bench.run(Command::InspectorTab(Tab::Document));
+    assert_eq!(state(&bench), (true, Tab::Document));
+    bench.run(Command::InspectorTab(Tab::Document));
+    assert_eq!(state(&bench), (false, Tab::Document));
+    // View > Inspector still shows and hides it.
+    bench.run(Command::Inspector);
+    assert_eq!(state(&bench), (true, Tab::Document));
+}
+
+#[test]
+fn new_lines_are_curved_and_a_label_slides_along_by_a_slider() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "curved-lines");
+    // The line tool draws curved lines, to begin with.
+    bench.run(Command::DrawLine);
+    bench.front_mut().pressed(Report::Done(Gesture::AddLine {
+        tail: EndPlace::Free(diagrand_model::Point::new(500.0, 400.0)),
+        via: vec![diagrand_model::Point::new(560.0, 440.0)],
+        head: EndPlace::Free(diagrand_model::Point::new(620.0, 400.0)),
+    }));
+    bench.work();
+    let made = bench.front().open.as_ref().unwrap().selection[0];
+    assert_eq!(read_property(&bench, made, "line.type"), "curved");
+    open_only(&mut bench, &["Line"]);
+    painted(&mut bench, "line-part");
+    // A line alone has no Geometry in the inspector; with a shape, they
+    // have one together.
+    let geometry_shown = |bench: &mut Bench| {
+        let front = bench.app.front;
+        let found = Arc::new(std::sync::Mutex::new(false));
+        let into = found.clone();
+        driven(
+            bench,
+            front,
+            vec![Box::new(move |harness| {
+                harness.inspect_widgets(|widget| {
+                    if let Some(watch) = widget.downcast::<diagrand_ui_kit::FocusWatch>() {
+                        *into.lock().unwrap() |= watch.inner().label() == Some("x");
+                    }
+                });
+            })],
+        );
+        found.lock().map(|shown| *shown).unwrap_or(false)
+    };
+    open_only(&mut bench, &["Line", "Geometry"]);
+    assert!(!geometry_shown(&mut bench), "a line alone");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![made, 1])));
+    assert!(geometry_shown(&mut bench), "a line and a shape");
+    // A label is slid along its line by the slider: tried as it moves,
+    // one step when let go.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![9])));
+    bench.front_mut().set_slid("label.position", 0.25, false);
+    assert_eq!(
+        read_property(&bench, 9, "label.position"),
+        "0.5",
+        "only tried"
+    );
+    bench.front_mut().set_slid("label.position", 0.25, true);
+    assert_eq!(read_property(&bench, 9, "label.position"), "0.25");
+    open_only(&mut bench, &["Label"]);
+    painted(&mut bench, "label-part");
+    bench.run(Command::Undo);
+    assert_eq!(read_property(&bench, 9, "label.position"), "0.5");
+}
+
+#[test]
+fn words_typed_in_a_shape_in_a_group_are_its_own() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "group-words");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![12])));
+    // As the canvas reports words typed in #4, in the group #12.
+    bench.front_mut().pressed(Report::Done(Gesture::SetRich {
+        graphic: 4,
+        text: diagrand_text::attributed::AttributedText::plain("Oops"),
+        grown: None,
+    }));
+    assert_eq!(read_property(&bench, 4, "text"), "Oops");
+    assert_eq!(
+        bench.front().open.as_ref().unwrap().selection,
+        [12],
+        "the group stays chosen"
+    );
+    bench.run(Command::Undo);
+    assert_eq!(read_property(&bench, 4, "text"), "Show error");
+}
+
+#[test]
 fn the_document_tab_says_what_the_document_is() {
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "document-tab");
-    bench.run(Command::Inspect(Tab::Document));
+    bench.run(Command::InspectorTab(Tab::Document));
     // What is said of it, typed: kept in its UserInfo, a list as a list,
     // each a step to undo.
     bench
@@ -3088,7 +3202,7 @@ fn the_empty_window_makes_a_new_document_in_the_brand_chosen_there() {
         .as_dictionary()
         .unwrap();
     assert_eq!(info["Brand"].as_string(), Some("Dark"));
-    bench.run(Command::Inspect(Tab::Canvas));
+    bench.run(Command::InspectorTab(Tab::Canvas));
     painted(&mut bench, "made-in-dark");
 }
 
@@ -3131,7 +3245,7 @@ fn the_dark_brand_gives_black_canvases_and_light_lines() {
     // The canvas already there keeps its white until asked.
     assert!(canvas(&bench, 0).background.is_none());
     open_only(&mut bench, &["Background"]);
-    bench.run(Command::Inspect(Tab::Canvas));
+    bench.run(Command::InspectorTab(Tab::Canvas));
     painted(&mut bench, "dark-before");
     bench.run(Command::SetCanvas(CanvasSetting::Background([0, 0, 0])));
     assert_eq!(
@@ -4229,7 +4343,7 @@ fn the_inspector_has_tabs_and_parts_that_fold() {
 
     // The other tab is about the canvas; and choosing something brings
     // the inspector back to what is chosen.
-    bench.run(Command::Inspect(Tab::Canvas));
+    bench.run(Command::InspectorTab(Tab::Canvas));
     assert_eq!(bench.front().tab, Tab::Canvas);
     painted(&mut bench, "inspector-canvas");
     bench
@@ -4252,7 +4366,7 @@ fn the_canvas_tab_sizes_the_canvas_sets_its_grid_and_lays_it_out() {
 
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "inspector-canvas");
-    bench.run(Command::Inspect(Tab::Canvas));
+    bench.run(Command::InspectorTab(Tab::Canvas));
     let canvas = |bench: &Bench| {
         let open = bench.front().open.as_ref().unwrap();
         open.loaded.document.canvases[0].clone()
@@ -5162,7 +5276,10 @@ fn a_style_of_the_brand_is_given_to_what_is_selected() {
     );
     assert_eq!(
         found.lock().unwrap().clone(),
-        Some((vec!["Shape".to_owned(), "Line".to_owned()], None))
+        Some((
+            vec!["Standard Shape".to_owned(), "Standard Line".to_owned()],
+            None
+        ))
     );
     painted(&mut bench, "brand-style");
 

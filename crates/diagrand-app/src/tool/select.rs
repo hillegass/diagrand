@@ -158,7 +158,10 @@ fn sizable(graphic: &Graphic) -> bool {
     // frame, and would have to be carried with it.
     let upright = graphic.rotation == 0.0;
     match &graphic.kind {
-        GraphicKind::Shape(shape) => shape.label_of.is_none(),
+        // A stand-alone magnet is a point, with no size to give it.
+        GraphicKind::Shape(shape) => {
+            shape.label_of.is_none() && !diagrand_engine::magnets::is_stand_alone(graphic)
+        }
         GraphicKind::Group(_) | GraphicKind::Table(_) => upright,
         _ => false,
     }
@@ -372,14 +375,27 @@ pub(super) fn down(
         return (Some(press), Down::Held { selected });
     };
     let was = selection.clone();
-    // A double click on a shape is to type over its words.
-    if clicks >= 2 && canvas.find(id).is_some_and(writable) {
-        *selection = vec![id];
-        let down = Down::Edit {
-            graphic: id,
-            selected: (*selection != was).then(|| selection.clone()),
-        };
-        return (None, down);
+    // A double click on a shape is to type over its words; on a group, or
+    // a table, over those of the shape in it under the pointer, the group
+    // staying what is selected (the owner's rule, 3 December 2026).
+    if clicks >= 2 {
+        let mut inner = id;
+        while canvas.find(inner).is_some_and(|found| {
+            matches!(found.kind, GraphicKind::Group(_) | GraphicKind::Table(_))
+        }) {
+            match diagrand_engine::hit::hit_within(canvas, inner, point, reach) {
+                Some(member) => inner = member,
+                None => break,
+            }
+        }
+        if canvas.find(inner).is_some_and(writable) {
+            *selection = vec![id];
+            let down = Down::Edit {
+                graphic: inner,
+                selected: (*selection != was).then(|| selection.clone()),
+            };
+            return (None, down);
+        }
     }
     // A double click on a line gives it a point there, to drag by.
     if clicks >= 2
@@ -634,7 +650,15 @@ pub(super) fn overlay(
                 }
             }
         } else {
-            outlines(graphic, canvas, &mut overlay.outlines);
+            // A stand-alone magnet, as a ring round where it is.
+            if diagrand_engine::magnets::is_stand_alone(graphic)
+                && let Some(bounds) = graphic.bounds()
+            {
+                let ring = kurbo::Circle::new(bounds.center(), 5.0);
+                overlay.outlines.push(kurbo::Shape::to_path(&ring, 0.1));
+            } else {
+                outlines(graphic, canvas, &mut overlay.outlines);
+            }
         }
     }
     if let Some(only) = only(selection, canvas) {

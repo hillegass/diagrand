@@ -72,8 +72,8 @@ use crate::rich::Format as TextFormat;
 use crate::rows::SQUARES_ACROSS;
 use crate::rows::typed_field_saying;
 use crate::rows::{
-    choice, command_button, group, named, panel, pick, row, sharing, squares, stepped_field,
-    table_row, typed_field,
+    choice, command_button, group, named, named_in, panel, pick, row, sharing, squares,
+    stepped_field, table_row, typed_field,
 };
 use crate::rows::{
     edge_across, edge_down, folding, folding_with, heading, icon_button, icon_toggle, label,
@@ -268,8 +268,10 @@ enum Command {
     Brand(BrandDo),
     /// Do something on the sheet that a picture is exported from.
     Exporting(ExportDo),
-    /// Show another tab of the inspector.
-    Inspect(Tab),
+    /// A tab's button in the toolbar pressed: shows the inspector at that
+    /// tab, or hides it if it is showing that tab (the owner's design, 3
+    /// December 2026).
+    InspectorTab(Tab),
     /// Fold a part of the inspector away, by its title, or open it again.
     Fold(&'static str),
     /// Change something about the canvas showing: its size, its grid.

@@ -1015,7 +1015,14 @@ impl Win {
             Command::Magnets => self.magnets = !self.magnets,
             Command::Sidebar => self.sidebar = !self.sidebar,
             Command::Inspector => self.inspector = !self.inspector,
-            Command::Inspect(tab) => self.tab = tab,
+            Command::InspectorTab(tab) => {
+                if self.inspector && self.tab == tab {
+                    self.inspector = false;
+                } else {
+                    self.inspector = true;
+                    self.tab = tab;
+                }
+            }
             Command::Fold(title) => {
                 if !self.folded.remove(title) {
                     self.folded.insert(title);

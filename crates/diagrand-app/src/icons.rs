@@ -51,16 +51,6 @@ glyph!(
 );
 
 glyph!(
-    /// The panel down the right: the same, the other way about.
-    INSPECTOR,
-    Glyph::new(24.0)
-        .stroke(&frame(3.0, 4.0, 21.0, 20.0))
-        .stroke("M15 4v16")
-        .stroke("M17 8h1.5")
-        .stroke("M17 11h1.5")
-);
-
-glyph!(
     /// Choosing: the arrow a pointer is.
     SELECT,
     Glyph::new(24.0).fill("M6 3L6 19.5L10.3 15.6L13.2 21.5L15.6 20.3L12.8 14.6L18.5 14.2Z")
@@ -313,7 +303,6 @@ pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
         ("front", FRONT.clone()),
         ("back", BACK.clone()),
         ("group", GROUP.clone()),
-        ("inspector", INSPECTOR.clone()),
         ("zoom out", ZOOM_OUT.clone()),
         ("zoom in", ZOOM_IN.clone()),
         ("actual", ACTUAL.clone()),

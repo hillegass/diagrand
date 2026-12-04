@@ -285,6 +285,20 @@ where
     .gap(Length::const_px(GAP))
 }
 
+/// The same, the name's column as wide as said: for short names beside
+/// wide controls.
+pub(crate) fn named_in<V>(name: &str, width: f64, control: V) -> impl WidgetView<App> + use<V>
+where
+    V: WidgetView<App>,
+{
+    flex_row((
+        sized_box(label(name.to_owned()).text_alignment(xilem::TextAlign::End))
+            .fixed_width(Length::const_px(width)),
+        control.flex(1.0),
+    ))
+    .gap(Length::const_px(GAP))
+}
+
 /// A button that runs a command in a window.
 pub(crate) fn command_button(
     id: WindowId,

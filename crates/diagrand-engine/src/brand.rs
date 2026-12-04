@@ -1027,15 +1027,15 @@ shadow = false
         use crate::session::Session;
         let default = Brand::light();
         let shape = default.first_for(StyleFor::Shapes, &dummy_line()).unwrap();
-        assert_eq!(shape.name, "Shape");
+        assert_eq!(shape.name, "Standard Shape");
         let line = default.first_for(StyleFor::Lines, &dummy_line()).unwrap();
-        assert_eq!(line.name, "Line");
+        assert_eq!(line.name, "Standard Line");
         assert_eq!(
             default
                 .first_for(StyleFor::Text, &dummy_line())
                 .unwrap()
                 .name,
-            "Text"
+            "Standard Text"
         );
         assert!(!shape.fits(&dummy_line()), "a line has no outline");
         assert!(line.fits(&dummy_line()));
@@ -1313,30 +1313,30 @@ shadow = false
         };
         // Light: rectangles, rounded a little; dark gray two points wide;
         // black words; no shadows.
-        assert!(has(&light, "Shape", ("shape", "Rectangle")));
-        assert!(has(&light, "Shape", ("stroke.corner", "4")));
-        for name in ["Shape", "Line"] {
+        assert!(has(&light, "Standard Shape", ("shape", "Rectangle")));
+        assert!(has(&light, "Standard Shape", ("stroke.corner", "4")));
+        for name in ["Standard Shape", "Standard Line"] {
             assert!(has(&light, name, ("shadow", "no")));
             assert!(has(&light, name, ("stroke.width", "2")));
             assert!(has(&light, name, ("stroke.color", "#666666")));
         }
-        assert!(has(&light, "Text", ("text.color", "#000000")));
+        assert!(has(&light, "Standard Text", ("text.color", "#000000")));
         // Dark: dark gray shapes with thin white borders, white lines,
         // white words.
-        assert!(has(&dark, "Shape", ("fill.color", "#333333")));
-        assert!(has(&dark, "Shape", ("stroke.width", "1")));
-        assert!(has(&dark, "Shape", ("stroke.color", "#FFFFFF")));
-        assert!(has(&dark, "Shape", ("text.color", "#FFFFFF")));
+        assert!(has(&dark, "Standard Shape", ("fill.color", "#333333")));
+        assert!(has(&dark, "Standard Shape", ("stroke.width", "1")));
+        assert!(has(&dark, "Standard Shape", ("stroke.color", "#FFFFFF")));
+        assert!(has(&dark, "Standard Shape", ("text.color", "#FFFFFF")));
         assert!(
-            has(&dark, "Line", ("stroke.color", "#FFF2A8")),
+            has(&dark, "Standard Line", ("stroke.color", "#FFF2A8")),
             "light yellow"
         );
-        assert!(has(&dark, "Text", ("text.color", "#FFFFFF")));
+        assert!(has(&dark, "Standard Text", ("text.color", "#FFFFFF")));
         // Words bold, so that they show on dark gray and on black.
-        for name in ["Shape", "Text"] {
+        for name in ["Standard Shape", "Standard Text"] {
             assert!(has(&dark, name, ("font", "HelveticaNeue-Bold")));
         }
-        for name in ["Shape", "Line"] {
+        for name in ["Standard Shape", "Standard Line"] {
             assert!(has(&dark, name, ("shadow", "no")));
         }
     }

@@ -854,6 +854,15 @@ impl Win {
 
     /// Gives the labels selected an angle, from the slider: tried as it is
     /// dragged, and one step when let go.
+    /// Gives what is selected a number from a slider: tried as it is
+    /// dragged, and one step when let go.
+    pub(crate) fn set_slid(&mut self, name: &'static str, value: f64, done: bool) {
+        let changes = self.changes_to_set(name, properties::Value::Number(value));
+        if !changes.is_empty() {
+            self.carry_or_try(changes, done);
+        }
+    }
+
     pub(crate) fn set_label_angle(&mut self, degrees: f64, done: bool) {
         let value = properties::Value::Number(degrees.round().clamp(-180.0, 180.0));
         let changes = self.changes_to_set("label.angle", value);

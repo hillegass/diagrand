@@ -111,6 +111,14 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         says,
     )
     .colors(TooltipColors::LIGHT);
+    let inspector_tab = |glyph: &Arc<Glyph>, says: &str, tab: Tab| {
+        pictured(
+            glyph,
+            says,
+            win.inspector && win.tab == tab,
+            Command::InspectorTab(tab),
+        )
+    };
     let toolbar = flex_row((
         pictured(&icons::SIDEBAR, "Sidebar", false, Command::Sidebar),
         xilem::view::FlexSpacer::Fixed(Length::const_px(18.0)),
@@ -149,7 +157,16 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         ),
         pictured(&icons::GROUP, "Group", false, Command::Group),
         xilem::view::FlexSpacer::Flex(1.0),
-        pictured(&icons::INSPECTOR, "Inspector", false, Command::Inspector),
+        // The inspector's tabs, here and not over the inspector, where
+        // they scrolled away with it; the one showing is dark, and pressed
+        // again hides the inspector (the owner's design, 3 December 2026).
+        flex_row((
+            inspector_tab(&icons::OBJECT, "Object", Tab::Object),
+            inspector_tab(&icons::PROPERTIES, "Properties", Tab::Properties),
+            inspector_tab(&icons::CANVAS, "Canvas", Tab::Canvas),
+            inspector_tab(&icons::DOCUMENT, "Document", Tab::Document),
+        ))
+        .gap(Length::const_px(2.0)),
     ))
     .padding(Length::const_px(7.0))
     .background_color(colors::BAR);
