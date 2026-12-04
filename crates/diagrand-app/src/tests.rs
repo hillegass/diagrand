@@ -5208,6 +5208,12 @@ fn a_layers_objects_are_listed_under_it_and_chosen_there() {
         ],
     );
     assert_eq!(bench.front().chosen(), [1, 2]);
+    // Each chosen from its row is scrolled into sight: the view is asked
+    // to show the last one's extent (the diamond, #2, at (80,180) 120×80).
+    assert_eq!(
+        bench.front().command.1,
+        ViewCommand::Reveal(kurbo::Rect::new(80.0, 180.0, 200.0, 260.0))
+    );
     driven(
         &mut bench,
         front,

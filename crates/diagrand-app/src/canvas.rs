@@ -87,6 +87,9 @@ pub enum ViewCommand {
     Format(Format),
     /// Cut, copy, paste or select within the words being typed.
     Clip(Clip),
+    /// Move the view by as little as shows a part of the canvas, in
+    /// points, with a little room round it; not if it shows already.
+    Reveal(Rect),
 }
 
 /// What the canvas tells the window.
@@ -502,6 +505,40 @@ impl DiagramWidget {
         self.center_on(area.center());
     }
 
+    /// Moves the view by as little as brings `area`, in points, into what
+    /// shows, with a margin round it; where it is larger than what shows,
+    /// its top and left are shown. Not centred: as little as will do (the
+    /// owner's wish, 4 December 2026).
+    fn reveal(&mut self, area: Rect) {
+        /// The room left round it, in pixels.
+        const MARGIN: f64 = 24.0;
+        if !area.is_finite() || self.zoom <= 0.0 {
+            return;
+        }
+        let window = self.window();
+        let shows = Rect::new(
+            self.origin.x + window.x0 / self.zoom,
+            self.origin.y + window.y0 / self.zoom,
+            self.origin.x + window.x1 / self.zoom,
+            self.origin.y + window.y1 / self.zoom,
+        );
+        let room = MARGIN / self.zoom;
+        let wanted = area.inflate(room, room);
+        // How far along one way: to its far end if that is out of sight,
+        // but never so far that its near end goes.
+        let along = |near: f64, far: f64, from: f64, to: f64| {
+            if near < from {
+                near - from
+            } else if far > to {
+                (far - to).min(near - from)
+            } else {
+                0.0
+            }
+        };
+        self.origin.x += along(wanted.x0, wanted.x1, shows.x0, shows.x1);
+        self.origin.y += along(wanted.y0, wanted.y1, shows.y0, shows.y1);
+    }
+
     fn center_on(&mut self, point: Point) {
         self.origin = point - self.middle().to_vec2() / self.zoom;
     }
@@ -714,6 +751,7 @@ impl DiagramWidget {
                 let middle = widget.middle();
                 widget.zoom_about(factor, middle);
             }
+            ViewCommand::Reveal(area) => widget.reveal(area),
             ViewCommand::PanBy(pixels) => {
                 if pixels.x.is_finite() && pixels.y.is_finite() {
                     widget.origin += pixels / widget.zoom;
@@ -3567,6 +3605,43 @@ mod tests {
             DiagramWidget::apply(&mut widget, ViewCommand::PanBy(Vec2::new(f64::NAN, 0.0)));
         });
         assert_eq!(view_of(&mut harness).1, after);
+    }
+
+    #[test]
+    fn the_view_moves_by_as_little_as_shows_what_is_asked_for() {
+        let mut harness = harness(400, 400);
+        for _ in 0..3 {
+            harness.edit_root_widget(|mut widget| {
+                DiagramWidget::apply(&mut widget, ViewCommand::ZoomBy(2.0));
+            });
+        }
+        let shows = |harness: &mut TestHarness<DiagramWidget>, area: Rect| {
+            let (_, view) = view_of(harness);
+            let seen = view.transform_rect_bbox(area);
+            seen.x0 >= 0.0 && seen.y0 >= 0.0 && seen.x1 <= 400.0 && seen.y1 <= 400.0
+        };
+        let (_, before) = view_of(&mut harness);
+        // Something in sight already: nothing moves.
+        let middle = before.inverse() * Point::new(200.0, 200.0);
+        let near = Rect::from_center_size(middle, (10.0, 10.0));
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::apply(&mut widget, ViewCommand::Reveal(near));
+        });
+        assert_eq!(view_of(&mut harness).1, before);
+        // Something out of sight to the right and below is brought just
+        // inside, by its far corner, with a margin: not to the middle.
+        let far = before.inverse() * Point::new(900.0, 700.0);
+        let away = Rect::from_origin_size(far, (10.0, 10.0));
+        assert!(!shows(&mut harness, away));
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::apply(&mut widget, ViewCommand::Reveal(away));
+        });
+        assert!(shows(&mut harness, away));
+        let (zoom, after) = view_of(&mut harness);
+        let corner = after * Point::new(away.x1, away.y1);
+        assert!((corner.x - (400.0 - 24.0)).abs() < 1e-6, "{corner:?}");
+        assert!((corner.y - (400.0 - 24.0)).abs() < 1e-6, "{corner:?}");
+        assert_eq!(zoom, view_of(&mut harness).0);
     }
 
     #[test]

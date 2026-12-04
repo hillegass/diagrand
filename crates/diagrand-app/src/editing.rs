@@ -827,6 +827,12 @@ impl Win {
         if !choosable {
             return;
         }
+        // What it covers, turned as it is; a line, by its points.
+        let extent = canvas.find(graphic).and_then(|found| {
+            diagrand_geom::Frame::of(found)
+                .map(|frame| frame.extent())
+                .or_else(|| found.bounds())
+        });
         let mut chosen = open.selection.clone();
         if !adding {
             chosen = vec![graphic];
@@ -835,7 +841,13 @@ impl Win {
         } else {
             chosen.push(graphic);
         }
+        let chosen_now = chosen.contains(&graphic);
         self.pressed(Report::Done(Gesture::Select(chosen)));
+        // Chosen from its row, it is scrolled into sight, by as little as
+        // will do (the owner's wish, 4 December 2026).
+        if chosen_now && let Some(extent) = extent {
+            self.ask(ViewCommand::Reveal(kurbo::Rect::from(extent)));
+        }
     }
 
     /// The shapes selected that have a picture.
