@@ -798,6 +798,26 @@ fn text_that_did_not_wrap_wraps_once_it_is_resized_by_hand() {
         .unwrap();
     let after = canvas(&session).find(3).unwrap().as_shape().unwrap();
     assert_eq!((after.wraps, &after.text_fit), (true, &before));
+
+    // And a shape told not to wrap stays so, however it is resized (the
+    // owner found it wrapping again, 4 December 2026).
+    session
+        .apply(&Command::Set {
+            canvas: 0,
+            graphics: vec![3],
+            property: "text.wrap".into(),
+            value: diagrand_engine::properties::Value::Flag(false),
+        })
+        .unwrap();
+    session
+        .apply(&Command::ResizeByHand {
+            canvas: 0,
+            graphic: 3,
+            bounds: Rect::new(60.0, 330.0, 200.0, 60.0),
+        })
+        .unwrap();
+    let after = canvas(&session).find(3).unwrap().as_shape().unwrap();
+    assert_eq!((after.wraps, after.bounds.width), (false, 200.0));
 }
 
 #[test]

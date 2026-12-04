@@ -166,10 +166,12 @@ pub enum Command {
         bounds: Rect,
     },
     /// As [`Command::SetBounds`], for a shape resized by hand, with one
-    /// thing more: if its text did not wrap and it has been given another
-    /// width, its text now wraps to that width. Words that stood on one
-    /// line as wide as they were (text with no box, as `add text` makes it)
-    /// would otherwise stick out of a box made narrower than they are.
+    /// thing more: if it is words whose box follows them (text with no box,
+    /// as `add text` makes it, which does not wrap and is sized to its
+    /// words) and it has been given another width, its words now wrap to
+    /// that width, as they would otherwise stick out of a box made narrower
+    /// than they are. A shape that was told not to wrap is left so (the
+    /// owner's word, 4 December 2026).
     ResizeByHand {
         canvas: usize,
         graphic: i64,
@@ -872,13 +874,12 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
                 on.modify(*graphic, |found| {
                     if let diagrand_model::GraphicKind::Shape(shape) = &mut found.kind
                         && !shape.wraps
+                        && shape.text_fit == diagrand_model::TextFit::ResizeBoth
                     {
                         shape.wraps = true;
                         // It no longer takes its width from its words; its
                         // height still follows them.
-                        if shape.text_fit == diagrand_model::TextFit::ResizeBoth {
-                            shape.text_fit = diagrand_model::TextFit::ResizeVertically;
-                        }
+                        shape.text_fit = diagrand_model::TextFit::ResizeVertically;
                     }
                 });
             }
