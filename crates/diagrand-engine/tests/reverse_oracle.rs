@@ -11,7 +11,7 @@
 use diagrand_corpus::repository_document;
 use diagrand_engine::graph::{Graph, text_of};
 use diagrand_format::graffle::read_graffle_file;
-use diagrand_format::plist_io::Value;
+use diagrand_format::plist_io::{Dictionary, Value};
 use diagrand_model::{Canvas, Color, Document, Graphic, GraphicKind, ImageSizing};
 
 fn open(name: &str) -> (Document, Value) {
@@ -32,6 +32,67 @@ fn hex(color: &Option<Color>) -> Option<String> {
     color.as_ref().map(Color::hex)
 }
 
+/// A canvas's dictionary as the file has it, counting from 0.
+fn sheet(raw: &Value, index: usize) -> &Dictionary {
+    raw.as_dictionary().unwrap()["Sheets"].as_array().unwrap()[index]
+        .as_dictionary()
+        .unwrap()
+}
+
+/// A graphic's dictionary as the file has it, by its ID, among those at the
+/// top of a canvas.
+fn written(raw: &Value, canvas: usize, id: i64) -> &Dictionary {
+    sheet(raw, canvas)["GraphicsList"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_dictionary)
+        .find(|graphic| graphic["ID"].as_signed_integer() == Some(id))
+        .unwrap_or_else(|| panic!("no graphic #{id} on canvas {canvas}"))
+}
+
+/// Holds that OmniGraffle's copy of a canvas has every graphic of ours
+/// where ours has it: the same graphics in the same order and nesting,
+/// each with its name, its place and size and its turn; a line with its
+/// points, its route and what its ends are on; a shape with its outline,
+/// its words and the color of its fill.
+fn assert_kept(mine: &Canvas, saved: &Canvas) {
+    let (mine, saved) = (graphics(mine), graphics(saved));
+    assert_eq!(mine.len(), saved.len());
+    for ((a, a_depth), (b, b_depth)) in mine.iter().zip(&saved) {
+        assert_eq!((a.id, a_depth, &a.name), (b.id, b_depth, &b.name));
+        assert_eq!(a.bounds(), b.bounds(), "#{}", a.id);
+        assert_eq!(a.rotation, b.rotation, "#{}", a.id);
+        match (&a.kind, &b.kind) {
+            (GraphicKind::Line(a_line), GraphicKind::Line(b_line)) => {
+                assert_eq!(a_line.points, b_line.points, "#{}", a.id);
+                assert_eq!(a_line.stored_path, b_line.stored_path, "#{}", a.id);
+                assert_eq!(
+                    (
+                        a_line.tail.as_ref().map(|end| end.target),
+                        a_line.head.as_ref().map(|end| end.target)
+                    ),
+                    (
+                        b_line.tail.as_ref().map(|end| end.target),
+                        b_line.head.as_ref().map(|end| end.target)
+                    )
+                );
+            }
+            (GraphicKind::Shape(a_shape), GraphicKind::Shape(b_shape)) => {
+                assert_eq!(a_shape.shape, b_shape.shape, "#{}", a.id);
+                assert_eq!(text_of(a), text_of(b));
+                assert_eq!(
+                    hex(&a.style.fill.color),
+                    hex(&b.style.fill.color),
+                    "#{}",
+                    a.id
+                );
+            }
+            _ => panic!("#{} changed its kind", a.id),
+        }
+    }
+}
+
 #[test]
 fn omnigraffle_keeps_what_diagrand_wrote() {
     let (ours, _) = open("features/flow.graffle");
@@ -44,7 +105,7 @@ fn omnigraffle_keeps_what_diagrand_wrote() {
         assert_eq!(ours.id, theirs.id);
         assert_eq!(ours.name, theirs.name);
         assert_eq!(ours.size, theirs.size, "{canvas}");
-        assert_eq!(ours.sizing, theirs.sizing, "{canvas}");
+        assert_eq!(ours.sizing(), theirs.sizing(), "{canvas}");
         assert_eq!(ours.grid.spacing, theirs.grid.spacing, "{canvas}");
         assert_eq!(ours.grid.snaps, theirs.grid.snaps, "{canvas}");
 
@@ -742,10 +803,7 @@ fn omnigraffle_keeps_what_diagrand_arranged() {
     }
 
     // In OmniGraffle's copy no member of a group says which layer it is on.
-    let sheets = raw.as_dictionary().unwrap()["Sheets"].as_array().unwrap();
-    let list = sheets[0].as_dictionary().unwrap()["GraphicsList"]
-        .as_array()
-        .unwrap();
+    let list = sheet(&raw, 0)["GraphicsList"].as_array().unwrap();
     let mut members = 0;
     for graphic in list.iter().filter_map(|graphic| graphic.as_dictionary()) {
         for member in graphic
@@ -795,39 +853,13 @@ fn omnigraffle_opens_what_diagrand_made_from_nothing() {
     assert_eq!((ours.canvases.len(), theirs.canvases.len()), (1, 1));
     let (mine, saved) = (&ours.canvases[0], &theirs.canvases[0]);
     assert_eq!(saved.name, "From nothing");
-    assert_eq!(saved.sizing, diagrand_model::CanvasSizing::Flexible);
+    assert_eq!(saved.sizing(), diagrand_model::CanvasSizing::Flexible);
     assert_eq!(saved.layers.len(), 1);
     // It gave the canvas a background, which Diagrand had not.
     assert!(mine.background.is_none() && saved.background.is_some());
 
-    let (mine, saved) = (graphics(mine), graphics(saved));
-    assert_eq!(mine.len(), 10);
-    assert_eq!(mine.len(), saved.len());
-    for ((a, a_depth), (b, b_depth)) in mine.iter().zip(&saved) {
-        assert_eq!((a.id, a_depth, &a.name), (b.id, b_depth, &b.name));
-        assert_eq!(a.bounds(), b.bounds(), "#{}", a.id);
-        match (&a.kind, &b.kind) {
-            (GraphicKind::Line(a_line), GraphicKind::Line(b_line)) => {
-                assert_eq!(a_line.points, b_line.points, "#{}", a.id);
-                assert_eq!(a_line.stored_path, b_line.stored_path, "#{}", a.id);
-                assert_eq!(
-                    (
-                        a_line.tail.as_ref().map(|end| end.target),
-                        a_line.head.as_ref().map(|end| end.target)
-                    ),
-                    (
-                        b_line.tail.as_ref().map(|end| end.target),
-                        b_line.head.as_ref().map(|end| end.target)
-                    )
-                );
-            }
-            (GraphicKind::Shape(a_shape), GraphicKind::Shape(b_shape)) => {
-                assert_eq!(a_shape.shape, b_shape.shape, "#{}", a.id);
-                assert_eq!(text_of(a), text_of(b));
-            }
-            _ => panic!("#{} changed its kind", a.id),
-        }
-    }
+    assert_eq!(graphics(mine).len(), 10);
+    assert_kept(mine, saved);
     // The graph is the one that was built.
     let graph = Graph::of(&theirs.canvases[0]);
     assert_eq!((graph.nodes.len(), graph.edges.len()), (5, 3));
@@ -861,48 +893,15 @@ fn omnigraffle_keeps_a_flowchart_drawn_in_the_window() {
     let (theirs, _) = open("features/flowchart2.graffle");
     assert_eq!((ours.canvases.len(), theirs.canvases.len()), (1, 1));
     let (mine, saved) = (&ours.canvases[0], &theirs.canvases[0]);
-    assert_eq!(mine.sizing, diagrand_model::CanvasSizing::Infinite);
-    assert_eq!(saved.sizing, diagrand_model::CanvasSizing::Fixed);
+    assert_eq!(mine.sizing(), diagrand_model::CanvasSizing::Infinite);
+    assert_eq!(saved.sizing(), diagrand_model::CanvasSizing::Fixed);
     assert_eq!(
         saved.size.map(|size| (size.width, size.height)),
         Some((1.0, 1.0))
     );
 
-    let (mine, saved) = (graphics(mine), graphics(saved));
-    assert_eq!(mine.len(), 14);
-    assert_eq!(mine.len(), saved.len());
-    for ((a, a_depth), (b, b_depth)) in mine.iter().zip(&saved) {
-        assert_eq!((a.id, a_depth, &a.name), (b.id, b_depth, &b.name));
-        assert_eq!(a.bounds(), b.bounds(), "#{}", a.id);
-        assert_eq!(a.rotation, b.rotation, "#{}", a.id);
-        match (&a.kind, &b.kind) {
-            (GraphicKind::Line(a_line), GraphicKind::Line(b_line)) => {
-                assert_eq!(a_line.points, b_line.points, "#{}", a.id);
-                assert_eq!(a_line.stored_path, b_line.stored_path, "#{}", a.id);
-                assert_eq!(
-                    (
-                        a_line.tail.as_ref().map(|end| end.target),
-                        a_line.head.as_ref().map(|end| end.target)
-                    ),
-                    (
-                        b_line.tail.as_ref().map(|end| end.target),
-                        b_line.head.as_ref().map(|end| end.target)
-                    )
-                );
-            }
-            (GraphicKind::Shape(a_shape), GraphicKind::Shape(b_shape)) => {
-                assert_eq!(a_shape.shape, b_shape.shape, "#{}", a.id);
-                assert_eq!(text_of(a), text_of(b));
-                assert_eq!(
-                    hex(&a.style.fill.color),
-                    hex(&b.style.fill.color),
-                    "#{}",
-                    a.id
-                );
-            }
-            _ => panic!("#{} changed its kind", a.id),
-        }
-    }
+    assert_eq!(graphics(mine).len(), 14);
+    assert_kept(mine, saved);
 }
 
 /// `corpus/probes/turned.graffle` has one slanting line with a label turned
@@ -1027,7 +1026,7 @@ fn omnigraffle_does_not_keep_a_canvas_of_mode_two() {
         ours.canvases.iter().zip(&theirs.canvases).zip(expected)
     {
         assert_eq!((mine.name.as_str(), saved.name.as_str()), (name, name));
-        assert_eq!((mine.sizing, saved.sizing), (was, is), "{name}");
+        assert_eq!((mine.sizing(), saved.sizing()), (was, is), "{name}");
         assert_eq!(
             saved.size.map(|size| (size.width, size.height)),
             size,
@@ -1056,13 +1055,7 @@ fn omnigraffle_keeps_what_it_does_not_know_in_user_info() {
     assert_eq!(ours.brand(), Some("Dark"));
     assert_eq!(theirs.brand(), Some("Dark"));
     let of_shape = |raw: &Value| {
-        let sheet = raw.as_dictionary().unwrap()["Sheets"].as_array().unwrap()[0]
-            .as_dictionary()
-            .unwrap();
-        let shape = sheet["GraphicsList"].as_array().unwrap()[0]
-            .as_dictionary()
-            .unwrap();
-        shape["UserInfo"].as_dictionary().unwrap()["DiagrandProbe"]
+        written(raw, 0, 1)["UserInfo"].as_dictionary().unwrap()["DiagrandProbe"]
             .as_string()
             .map(str::to_owned)
     };
@@ -1084,8 +1077,7 @@ fn omnigraffle_keeps_what_it_does_not_know_in_user_info() {
 fn the_model_reads_each_kind_of_canvas_omnigraffle_makes() {
     use diagrand_model::CanvasSizing::{Fixed, Flexible, Infinite};
     let (document, raw) = open("probes/sizing.graffle");
-    let sheets = raw.as_dictionary().unwrap()["Sheets"].as_array().unwrap();
-    let stated = |index: usize, key: &str| sheets[index].as_dictionary().unwrap().get(key).cloned();
+    let stated = |index: usize, key: &str| sheet(&raw, index).get(key).cloned();
     let expected = [
         ("Fixed", Fixed, Some((653.0, 655.0)), 0),
         ("Flexible", Flexible, Some((269.0, 185.0)), 15),
@@ -1097,7 +1089,7 @@ fn the_model_reads_each_kind_of_canvas_omnigraffle_makes() {
         document.canvases.iter().zip(expected).enumerate()
     {
         assert_eq!(canvas.name, name);
-        assert_eq!(canvas.sizing, sizing, "{name}");
+        assert_eq!(canvas.sizing(), sizing, "{name}");
         assert_eq!(
             canvas.size.map(|size| (size.width, size.height)),
             size,
@@ -1193,15 +1185,15 @@ fn a_canvas_without_edges_says_which_ways_it_grows() {
     assert_eq!((ours.canvases.len(), theirs.canvases.len()), (6, 6));
     for (mine, saved) in ours.canvases.iter().zip(&theirs.canvases) {
         assert_eq!(mine.name, saved.name);
-        assert_eq!(mine.sizing, Infinite, "{}", mine.name);
-        let kept = if mine.grows == 15 { Infinite } else { Fixed };
-        assert_eq!(saved.sizing, kept, "{}", mine.name);
-        assert_eq!(saved.grows, mine.grows.max(0), "{}", mine.name);
+        assert_eq!(mine.sizing(), Infinite, "{}", mine.name);
+        let kept = if mine.grows() == 15 { Infinite } else { Fixed };
+        assert_eq!(saved.sizing(), kept, "{}", mine.name);
+        assert_eq!(saved.grows(), mine.grows().max(0), "{}", mine.name);
     }
     assert_eq!(
         ours.canvases
             .iter()
-            .filter(|canvas| canvas.grows == 15)
+            .filter(|canvas| canvas.grows() == 15)
             .count(),
         5
     );
@@ -1210,20 +1202,17 @@ fn a_canvas_without_edges_says_which_ways_it_grows() {
     // way; made fixed again, it says none, and the key is gone.
     let (document, _) = open("features/flow.graffle");
     let mut session = Session::new(document);
-    let written = |session: &Session| {
+    let says = |session: &Session| {
         let plist = session.document().to_plist();
-        let sheet = plist.as_dictionary().unwrap()["Sheets"].as_array().unwrap()[0]
-            .as_dictionary()
-            .unwrap()
-            .clone();
+        let canvas = sheet(&plist, 0);
         (
-            sheet["CanvasSizingMode"].as_signed_integer(),
-            sheet
+            canvas["CanvasSizingMode"].as_signed_integer(),
+            canvas
                 .get("AutoAdjust")
                 .and_then(|value| value.as_signed_integer()),
         )
     };
-    assert_eq!(written(&session), (Some(0), None));
+    assert_eq!(says(&session), (Some(0), None));
     for (sizing, expected) in [
         (Infinite, (Some(2), Some(15))),
         (Flexible, (Some(1), Some(15))),
@@ -1235,7 +1224,7 @@ fn a_canvas_without_edges_says_which_ways_it_grows() {
                 to: CanvasSetting::Sizing(sizing),
             })
             .unwrap();
-        assert_eq!(written(&session), expected, "{sizing:?}");
+        assert_eq!(says(&session), expected, "{sizing:?}");
     }
 }
 
@@ -1292,8 +1281,8 @@ fn omnigraffle_keeps_a_magnet_an_angle_to_the_line_and_a_canvas_without_edges() 
     let (mine, saved) = (&ours.canvases[0], &theirs.canvases[0]);
 
     // The canvas is still without edges, growing every way.
-    assert_eq!(mine.sizing, diagrand_model::CanvasSizing::Infinite);
-    assert_eq!((saved.sizing, saved.grows), (mine.sizing, 15));
+    assert_eq!(mine.sizing(), diagrand_model::CanvasSizing::Infinite);
+    assert_eq!((saved.sizing(), saved.grows()), (mine.sizing(), 15));
 
     // The magnet is where it was put, a quarter in from the middle each
     // way, and the line on it ends there: OmniGraffle works such an end
@@ -1322,20 +1311,8 @@ fn omnigraffle_keeps_a_magnet_an_angle_to_the_line_and_a_canvas_without_edges() 
         assert_eq!((on.orientation, on.relative), (4, Some(30.0)));
         assert_eq!(label.rotation, 237.18);
     }
-    let sheet = raw.as_dictionary().unwrap()["Sheets"].as_array().unwrap()[0]
-        .as_dictionary()
-        .unwrap()
-        .clone();
-    let label = sheet["GraphicsList"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|graphic| graphic.as_dictionary())
-        .find(|graphic| graphic["ID"].as_signed_integer() == Some(4))
-        .unwrap()
-        .clone();
     assert_eq!(
-        label["UserInfo"].as_dictionary().unwrap()["DiagrandAngleToLine"].as_string(),
+        written(&raw, 0, 4)["UserInfo"].as_dictionary().unwrap()["DiagrandAngleToLine"].as_string(),
         Some("30")
     );
 }

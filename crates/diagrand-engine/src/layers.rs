@@ -102,7 +102,7 @@ pub(crate) fn set_canvas(
     };
     let did = match *to {
         CanvasSetting::Sizing(sizing) => {
-            let before = sizing_name(canvas.sizing);
+            let before = sizing_name(canvas.sizing());
             if sizing == CanvasSizing::Fixed && canvas.size.is_none() {
                 canvas.size = Some(size_now(canvas));
             }
@@ -430,8 +430,7 @@ pub(crate) fn add_canvas(
     let mut canvas = Canvas::new(id, name.clone());
     if let Some(model) = like.and_then(|like| document.canvases.get(like)) {
         canvas.size = model.size;
-        canvas.sizing = model.sizing;
-        canvas.grows = model.grows;
+        canvas.set_sizing_as(model);
         canvas.grid = model.grid.clone();
         canvas.display_scale.clone_from(&model.display_scale);
     }

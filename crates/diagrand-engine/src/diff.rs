@@ -145,7 +145,7 @@ pub fn diff(a: &Document, b: &Document) -> Diff {
 
 /// A canvas's size as a listing gives it.
 fn size_of(canvas: &Canvas) -> String {
-    let sizing = match canvas.sizing {
+    let sizing = match canvas.sizing() {
         CanvasSizing::Fixed => "fixed".to_owned(),
         CanvasSizing::Flexible => "flexible".to_owned(),
         CanvasSizing::Infinite => "infinite".to_owned(),

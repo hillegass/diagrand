@@ -1,0 +1,25 @@
+# How the model keeps documents whole
+
+The rules by which a document that is not touched is written back as it was, and an edit changes only its own keys. Read it before touching `diagrand-model`.
+
+These notes were a section of `CLAUDE.md` until 4 December 2026, when that file was cut down to what every session needs. They are kept as they were written. Add to them the day a thing is learned.
+
+Every struct read from a plist dictionary (a *node*) keeps that dictionary as
+its `source`, less the keys that became child nodes. Writing computes the
+canonical form of the fields as they are now and as they were read; where the
+two agree, the original entry is written back exactly, and where they differ
+the new one replaces it. So an untouched document is written back identical,
+and an edit changes only its own keys. All 80 documents shipped with
+OmniGraffle pass through unchanged, and a test holds that.
+
+Rules that follow, each learned the hard way or nearly:
+
+- **The canonical form must tell any two field values apart.** An enumeration that meets an unknown value keeps it whole (`Routing::Other { line_type, bezier }`), never a bare `Other`. Otherwise changing away from the unknown value cannot remove its keys.
+- **Reading a node's own fields must not depend on its children.** The old canonical form is computed from the source with the children stripped. (This is why layers are stored front to back, in file order: `ActiveLayerIndex` stays a plain index.)
+- **Reading never fails.** A missing or malformed key leaves the field at its default and stays in the source. Only "not a document at all" and the old single-canvas layout are errors.
+- **A child key is taken from the source only if its value has the expected type.** A `Style` that is a string stays where it is.
+- **Three kinds of source:** `New` (made by Diagrand; written canonically in full), `Absent` (the file had no such dictionary; written only if it changes), `Read`.
+- **Caches are dropped when stale, and a line's route is regenerated:** changed text loses `RTFD`; a changed color loses `archive`. A line's `LogicalPath` follows `Line::route`: `AsRead` writes the file's own back unless the line changed, when it is left out; `Forgotten` (`Line::forget_route`) leaves it out; `Computed` (`Line::set_route`) writes the route the line now holds. `arrange::settle` forgets and then sets, so anything that goes through it is right. A picture of the document in the file (`!Preview`, `preview.jpeg`) is left out once the document differs (`engine::save::file_for`).
+- Dictionary equality in the `plist` crate ignores key order. `Source` sorts its list of taken keys for the same reason.
+- Our own `Rect` is origin and size, not Kurbo's two corners, so a width survives a move.
+- **A graphic's `Layer` key that names no layer is written back as it was read only while its canvas has as many layers as the file gave it** (`Canvas::layers_read`, `assign_layer`). The key is kept so that a broken document is not mended behind anyone's back; but once a layer was deleted, a key that had been right named none, was taken for one that never did, and was written back wrong. The command line found it the day `layer delete` was written; the window had been doing it since layers were built.

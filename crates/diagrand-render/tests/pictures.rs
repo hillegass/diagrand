@@ -47,11 +47,11 @@ fn line(id: i64, points: &[(f64, f64)]) -> Graphic {
 fn canvas(size: Option<(f64, f64)>, layers: Vec<(&str, Vec<Graphic>)>) -> Canvas {
     let mut canvas = Canvas::new(1, "Test");
     canvas.size = size.map(|(width, height)| Size::new(width, height));
-    canvas.sizing = if size.is_some() {
+    canvas.set_sizing(if size.is_some() {
         CanvasSizing::Fixed
     } else {
         CanvasSizing::Flexible
-    };
+    });
     // The model lists layers front to back.
     canvas.layers = layers
         .into_iter()

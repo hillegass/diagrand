@@ -443,7 +443,7 @@ fn what_is_off_a_fixed_canvas_is_found_with_the_move_that_brings_it_back() {
 
     // A canvas that grows to fit has no edge to pass.
     let mut document = (**session.document()).clone();
-    std::sync::Arc::make_mut(&mut document.canvases[0]).sizing = CanvasSizing::Flexible;
+    std::sync::Arc::make_mut(&mut document.canvases[0]).set_sizing(CanvasSizing::Flexible);
     let findings = check(&document.canvases[0], None);
     assert!(about(&findings, "off-canvas").is_empty());
 }

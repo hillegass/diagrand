@@ -4359,17 +4359,17 @@ fn the_canvas_tab_sizes_the_canvas_sets_its_grid_and_lays_it_out() {
         let open = bench.front().open.as_ref().unwrap();
         open.loaded.document.canvases[0].clone()
     };
-    assert_eq!(canvas(&bench).sizing, CanvasSizing::Fixed);
+    assert_eq!(canvas(&bench).sizing(), CanvasSizing::Fixed);
 
     // How it is sized, and how large: each is a step to undo.
     bench.run(Command::SetCanvas(CanvasSetting::Sizing(
         CanvasSizing::Flexible,
     )));
-    assert_eq!(canvas(&bench).sizing, CanvasSizing::Flexible);
+    assert_eq!(canvas(&bench).sizing(), CanvasSizing::Flexible);
     bench.front_mut().set_as_typed("canvas.width", "1000");
     let sized = canvas(&bench);
     assert_eq!(
-        sized.sizing,
+        sized.sizing(),
         CanvasSizing::Fixed,
         "given a width, it is fixed"
     );
@@ -4381,9 +4381,9 @@ fn the_canvas_tab_sizes_the_canvas_sets_its_grid_and_lays_it_out() {
     );
     assert_eq!(canvas(&bench).size.map(|size| size.height), Some(600.0));
     bench.run(Command::Undo);
-    assert_eq!(canvas(&bench).sizing, CanvasSizing::Flexible);
+    assert_eq!(canvas(&bench).sizing(), CanvasSizing::Flexible);
     bench.run(Command::Undo);
-    assert_eq!(canvas(&bench).sizing, CanvasSizing::Fixed);
+    assert_eq!(canvas(&bench).sizing(), CanvasSizing::Fixed);
 
     // Each number has a stepper: a step of the canvas's is one to undo,
     // and a layout's gaps are the window's.

@@ -42,14 +42,16 @@ pub struct Canvas {
     pub name: String,
     /// The size in points. `None` in old files, which size a canvas by pages.
     pub size: Option<Size>,
-    pub sizing: CanvasSizing,
+    /// How the canvas takes its size. Read by [`Canvas::sizing`] and set by
+    /// [`Canvas::set_sizing`] alone, so that it cannot be changed without
+    /// `grows` being kept in step.
+    sizing: CanvasSizing,
     /// Which ways the canvas may grow: OmniGraffle's `AutoAdjust`, a bit
     /// for each of the four ways, 15 for all and 0 for none. Its own
     /// flexible canvases and those without edges say 15, and **a canvas
     /// without edges that says nothing here it takes for a fixed one a
     /// point across** (`corpus/probes/edgeless2.graffle`, 4 December 2026).
-    /// [`Canvas::set_sizing`] keeps it in step with `sizing`.
-    pub grows: i64,
+    grows: i64,
     /// The layers, front to back, as OmniGraffle's sidebar lists them. There
     /// is always at least one.
     pub layers: Vec<Arc<Layer>>,
@@ -256,6 +258,23 @@ impl Canvas {
 
     /// Every way a canvas may grow, as [`Canvas::grows`] says it.
     pub const GROWS_EVERY_WAY: i64 = 15;
+
+    /// How the canvas takes its size.
+    pub fn sizing(&self) -> CanvasSizing {
+        self.sizing
+    }
+
+    /// Which ways the canvas may grow, as the file says it (`AutoAdjust`):
+    /// [`Canvas::GROWS_EVERY_WAY`] for all four, 0 for none.
+    pub fn grows(&self) -> i64 {
+        self.grows
+    }
+
+    /// Takes its size as another canvas does, growing the ways it grows.
+    pub fn set_sizing_as(&mut self, other: &Canvas) {
+        self.sizing = other.sizing;
+        self.grows = other.grows;
+    }
 
     /// Says how the canvas takes its size, and with it which ways it may
     /// grow: a fixed one no way; a flexible one or one without edges every

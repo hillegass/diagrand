@@ -293,7 +293,7 @@ fn a_canvas_is_sized_and_its_grid_set() {
         session.apply(&Command::SetCanvas { canvas, to })
     };
     // The first canvas is 800 by 600, and fixed.
-    assert_eq!(canvas(&session).sizing, CanvasSizing::Fixed);
+    assert_eq!(canvas(&session).sizing(), CanvasSizing::Fixed);
     let report = set(&mut session, 0, CanvasSetting::Width(1000.0)).unwrap();
     assert_eq!(report.changes[0].property, "canvas.width");
     assert_eq!(report.changes[0].before.as_deref(), Some("800"));
@@ -313,20 +313,20 @@ fn a_canvas_is_sized_and_its_grid_set() {
         CanvasSetting::Sizing(CanvasSizing::Infinite),
     )
     .unwrap();
-    assert_eq!(canvas(&session).sizing, CanvasSizing::Infinite);
+    assert_eq!(canvas(&session).sizing(), CanvasSizing::Infinite);
     assert!(session.undo() && session.undo());
     let size = canvas(&session).size.unwrap();
     assert_eq!(
-        (size.width, canvas(&session).sizing),
+        (size.width, canvas(&session).sizing()),
         (800.0, CanvasSizing::Fixed)
     );
 
     // The second canvas grows to hold what is on it. Made fixed, it is
     // given a size that holds it; given a height, it is fixed.
     let second = |session: &Session| session.document().canvases[1].clone();
-    assert_eq!(second(&session).sizing, CanvasSizing::Flexible);
+    assert_eq!(second(&session).sizing(), CanvasSizing::Flexible);
     set(&mut session, 1, CanvasSetting::Height(500.0)).unwrap();
-    assert_eq!(second(&session).sizing, CanvasSizing::Fixed);
+    assert_eq!(second(&session).sizing(), CanvasSizing::Fixed);
     assert_eq!(second(&session).size.map(|size| size.height), Some(500.0));
 
     // Its grid.
@@ -358,5 +358,5 @@ fn a_canvas_is_sized_and_its_grid_set() {
     let written = file_for(&file, session.document());
     let again = Document::from_plist(&written.data).unwrap().document;
     assert_eq!(again.canvases[0].grid.spacing, Some(25.0));
-    assert_eq!(again.canvases[1].sizing, CanvasSizing::Fixed);
+    assert_eq!(again.canvases[1].sizing(), CanvasSizing::Fixed);
 }

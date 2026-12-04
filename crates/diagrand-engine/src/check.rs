@@ -1029,7 +1029,7 @@ fn label_overlap(scene: &Scene<'_>, all: &mut Vec<Finding>) {
 }
 
 fn off_canvas(scene: &Scene<'_>, all: &mut Vec<Finding>) {
-    let (CanvasSizing::Fixed, Some(size)) = (scene.canvas.sizing, scene.canvas.size) else {
+    let (CanvasSizing::Fixed, Some(size)) = (scene.canvas.sizing(), scene.canvas.size) else {
         return;
     };
     let mut found = Found::new("off-canvas", all);

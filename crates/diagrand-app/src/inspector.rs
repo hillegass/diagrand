@@ -564,12 +564,15 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             row(sized_box(stepped(name, now, step)).fixed_width(Length::const_px(NUMBER)))
         };
         // Its size as a row of a table, as Geometry's is.
-        let size = canvas.size.filter(|_| canvas.sizing == fixed).map(|size| {
-            table_row(
-                ("W", stepped("canvas.width", whole(size.width), 10.0)),
-                ("H", stepped("canvas.height", whole(size.height), 10.0)),
-            )
-        });
+        let size = canvas
+            .size
+            .filter(|_| canvas.sizing() == fixed)
+            .map(|size| {
+                table_row(
+                    ("W", stepped("canvas.width", whole(size.width), 10.0)),
+                    ("H", stepped("canvas.height", whole(size.height), 10.0)),
+                )
+            });
         let canvas_size = folding(
             win,
             "Canvas Size",
@@ -584,7 +587,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                         ],
                         [fixed, flexible, infinite]
                             .iter()
-                            .position(|sizing| *sizing == canvas.sizing)
+                            .position(|sizing| *sizing == canvas.sizing())
                             .unwrap_or(0),
                     ),
                 ),

@@ -45,6 +45,27 @@ do next", says what comes next.
 | [20-better-than-omnigraffle.md](20-better-than-omnigraffle.md) | Where Diagrand could do better than OmniGraffle, and the code that exists only to imitate it. A running list |
 | [21-suggestions-for-linebender.md](21-suggestions-for-linebender.md) | What building on Xilem, Masonry, Vello and Parley has taught us that their authors might want to hear: faults, gaps, traps, and what worked. A running list |
 
+### Working notes
+
+[notes/](notes/) holds what has been learned in the building that a session
+needs before it changes an area: the rules of the window, each with its date;
+what OmniGraffle has confirmed; how the model keeps a document whole; traps.
+`CLAUDE.md`, at the top of the repository, says which to read before what.
+They were sections of that file until 4 December 2026.
+
+| File | Contents |
+|---|---|
+| [notes/window.md](notes/window.md) | The window: the owner's rules for it, the toolkit's traps, how it is tested |
+| [notes/omnigraffle.md](notes/omnigraffle.md) | What OmniGraffle has confirmed, in short, and how more is learned |
+| [notes/model.md](notes/model.md) | How a document nobody touched is written back as it was |
+| [notes/drawing.md](notes/drawing.md) | Outlines, routes, colors, images, pictures |
+| [notes/changing-documents.md](notes/changing-documents.md) | Commands, settling, properties, layout |
+| [notes/command-line.md](notes/command-line.md) | The rules of the `diagrand` command |
+| [notes/pitfalls.md](notes/pitfalls.md) | Traps met once |
+| [notes/machines.md](notes/machines.md) | Arriving at the Linux machine, or back from the Mac |
+| [notes/standing.md](notes/standing.md) | What is built, what has been seen and by whom |
+| [notes/layout.md](notes/layout.md) | Every crate, module by module |
+
 ### Research notes
 
 The plan rests on the research documents in [research/](research/). They are

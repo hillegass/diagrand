@@ -427,11 +427,17 @@ pub fn magnet_place(target: &Graphic, magnet: Point, canvas: &Canvas) -> Option<
     if outline.contains(out) {
         return Some(out);
     }
-    let way = path::segments(&polyline(&[frame.bounds.center(), out]));
-    let met = path::crossings(&way, &outline)
+    Some(leaves_at(&outline, frame.bounds.center(), out).unwrap_or(out))
+}
+
+/// Where the straight way from the middle of a shape out to a place beyond
+/// it leaves the shape for good: the crossing of its outline farthest from
+/// the middle. `None` if the way does not cross it.
+fn leaves_at(outline: &BezPath, middle: Point, beyond: Point) -> Option<Point> {
+    let way = path::segments(&polyline(&[middle, beyond]));
+    path::crossings(&way, outline)
         .last()
-        .map(|place| path::point_and_direction(&way, *place).0);
-    Some(met.unwrap_or(out))
+        .map(|place| path::point_and_direction(&way, *place).0)
 }
 
 /// The magnet a connection names, if the target has it.
@@ -621,10 +627,7 @@ fn aim(
         center.x + leaves.x * extent.width / 2.0,
         center.y + leaves.y * extent.height / 2.0,
     );
-    let way = path::segments(&polyline(&[center, out]));
-    let met = target_outline(target, canvas)
-        .and_then(|outline| path::crossings(&way, &outline).last().copied())
-        .map(|place| path::point_and_direction(&way, place).0);
+    let met = target_outline(target, canvas).and_then(|outline| leaves_at(&outline, center, out));
     End {
         point: met.unwrap_or(out),
         leaves: Some(leaves),
@@ -644,12 +647,9 @@ fn nearest_magnet(
         return None;
     }
     let center = frame.bounds.center();
-    let approach = path::segments(&polyline(&[toward, center]));
     let met = target_outline(target, canvas)
-        .and_then(|outline| path::crossings(&approach, &outline).first().copied())
-        .map_or(toward, |place| {
-            path::point_and_direction(&approach, place).0
-        });
+        .and_then(|outline| leaves_at(&outline, center, toward))
+        .unwrap_or(toward);
     target
         .magnets
         .iter()

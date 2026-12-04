@@ -218,7 +218,7 @@ fn area(canvas: &Canvas, options: &Options) -> kurbo::Rect {
     if let Some(told) = options.area {
         return told;
     }
-    if let (CanvasSizing::Fixed, Some(size)) = (canvas.sizing, canvas.size)
+    if let (CanvasSizing::Fixed, Some(size)) = (canvas.sizing(), canvas.size)
         && size.width > 0.0
         && size.height > 0.0
     {

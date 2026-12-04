@@ -88,9 +88,9 @@ pub(crate) fn canvas_size(canvas: &Canvas) -> String {
             "{}×{} {}",
             number(size.width),
             number(size.height),
-            canvas.sizing.name()
+            canvas.sizing().name()
         ),
-        None => format!("{}, size not stated", canvas.sizing.name()),
+        None => format!("{}, size not stated", canvas.sizing().name()),
     }
 }
 
