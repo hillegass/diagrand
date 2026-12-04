@@ -208,9 +208,14 @@ typing), `check` measuring it, `describe` saying `equation`, the skill, and a
 tick in the inspector's Font part; and the same day, at the owner's word, the
 panel it is edited in, opened by a double click, as designed below, but for
 one thing: its picture is drawn in the window and not by the worker, setting
-an equation being so quick (`Plan/notes/window.md`). **Not yet built**: words
-in scripts KaTeX's fonts lack, which are left blank (and said to be by
-`render`). Whether OmniGraffle keeps the mark is asked at the
+an equation being so quick (`Plan/notes/window.md`). Words in scripts KaTeX's
+fonts lack were left blank at first, and were **built the same day** too,
+at the owner's word, by setting such an equation twice, the second time with the measurements of the machine's
+fonts that have those characters, and drawing them from those fonts (a
+serif where there is one: Noto Serif, Times New Roman, Georgia, DejaVu
+Serif, Liberation Serif). So those characters, and only those, look as the
+machine's fonts make them. What RaTeX might do better is in
+`22-suggestions-for-ratex.md`. Whether OmniGraffle keeps the mark is asked at the
 next sitting at the Mac (`17-roadmap.md`).
 
 ### What it is

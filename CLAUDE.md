@@ -24,6 +24,10 @@ Say which version it was seen at and where our code shows it. Nothing in it
 has been checked against the projects' `main` or their issue trackers, and
 nothing is sent to them without the owner saying so.
 
+`Plan/22-suggestions-for-ratex.md` is a third, begun on 4 December 2026 at the
+owner's request: the same for RaTeX, which sets Diagrand's equations, kept
+the same way and sent only on the owner's word.
+
 ## The notes
 
 This file is what every session needs. The rest of what has been learned is
@@ -174,7 +178,7 @@ The short of it; `Plan/notes/layout.md` says what is in each, module by module.
 | `packaging/macos/make_app.py`, `Icon/` | Makes `Diagrand.app` on a Mac. |
 | `Plan/` | The plan, kept in step with the code, and the notes (`Plan/notes/`). |
 
-Dependencies point downward only: format, model, then text, geom and math, then
+Dependencies point downward only: format, model, then text and geom, then math, then
 render and engine, then cli; masonry-extras, then ui-kit, then app. Nothing below a front end may depend on a window
 system, a GPU, or Xilem.
 
@@ -241,6 +245,6 @@ As things stood on 4 December 2026, when the owner went back to Linux:
 
 - **Nothing is owed.** Every question that was saved up for OmniGraffle and could be asked was asked and answered that day, and what Diagrand writes differently for it was sent back through OmniGraffle and kept (`corpus/probes/written2.graffle`). The owner says what is next.
 - **The window, as use directs**, is the standing work (the roadmap's 7): the owner tries things and says what is wrong in a sentence. Much of what was built on 3 December is still untried with a mouse ("Where things stand").
-- **Waiting for the owner's word, and not to be started unasked**: equations in scripts KaTeX's fonts lack (`Plan/20-better-than-omnigraffle.md`, section 6); a run of the evaluation tasks; CI.
+- **Waiting for the owner's word, and not to be started unasked**: a run of the evaluation tasks; CI.
 - **Small things that could be done on Linux without asking much**: the two gaps in `Plan/notes/machines.md` ("Coming back to Linux after a day at the Mac"). Say what is proposed first; they were not asked for.
 - **For the next sitting at the Mac** (`Plan/17-roadmap.md`, "Saved up for OmniGraffle"): whether OmniGraffle opens a package Diagrand wrote, which wants a package of OmniGraffle's own to begin from; whether it keeps a drawing tool's style with the document; what its present build writes for magnets at the middles of the sides. None is pressing.

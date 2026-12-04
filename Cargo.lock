@@ -1007,6 +1007,7 @@ dependencies = [
 name = "diagrand-math"
 version = "0.1.0"
 dependencies = [
+ "diagrand-text",
  "kurbo",
  "ratex-font",
  "ratex-katex-fonts",

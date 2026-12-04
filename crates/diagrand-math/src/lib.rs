@@ -145,14 +145,36 @@ fn set_anew(latex: &str, size: f64, color: [u8; 4]) -> Result<Equation, Refusal>
     };
     // RaTeX is young, and a document may be hostile: a fault of its own is
     // a refusal, not the end of the program.
+    //
+    // Characters KaTeX's fonts lack (words in Cyrillic, Greek written as
+    // words, Chinese) are set again with the measurements of the machine's
+    // fonts that have them, and drawn from those: set once to learn which
+    // they are, and again, only if there are any.
     let placed = std::panic::catch_unwind(|| {
         let nodes =
             ratex_parser::parse(latex).map_err(|error| Refusal::Unreadable(error.to_string()))?;
         let layout = ratex_layout::layout(&nodes, &options);
         ratex_layout::validate_layout(&layout).map_err(Refusal::Unreadable)?;
-        Ok(ratex_layout::to_display_list(&layout))
+        let placed = ratex_layout::to_display_list(&layout);
+        let lacking = lacking(&placed);
+        if lacking.is_empty() {
+            return Ok((placed, HashMap::new()));
+        }
+        let glyphs: HashMap<char, Arc<Fallback>> = lacking
+            .into_iter()
+            .filter_map(|ch| Some((ch, fallback(ch)?)))
+            .collect();
+        let metrics = glyphs
+            .iter()
+            .map(|(ch, glyph)| (*ch, glyph.metrics))
+            .collect();
+        let layout =
+            ratex_layout::layout_with_fallback_metrics(&nodes, &options, Arc::new(metrics));
+        ratex_layout::validate_layout(&layout).map_err(Refusal::Unreadable)?;
+        Ok((ratex_layout::to_display_list(&layout), glyphs))
     })
     .map_err(|_| Refusal::Failed)??;
+    let (placed, fallbacks) = placed;
 
     let reasonable = |ems: f64| ems.is_finite() && ems.abs() <= MAX_EMS;
     if !reasonable(placed.width) || !reasonable(placed.height) || !reasonable(placed.depth) {
@@ -175,7 +197,10 @@ fn set_anew(latex: &str, size: f64, color: [u8; 4]) -> Result<Equation, Refusal>
                 font,
                 char_code,
                 color,
-            } => match glyph(font, *char_code) {
+            } => match glyph(font, *char_code).or_else(|| {
+                let ch = char::from_u32(*char_code)?;
+                Some(fallbacks.get(&ch)?.outline.clone())
+            }) {
                 // A glyph's outline is in ems, y up, from its baseline.
                 Some(outline) => parts.push(Part {
                     path: to_points
@@ -234,6 +259,124 @@ fn set_anew(latex: &str, size: f64, color: [u8; 4]) -> Result<Equation, Refusal>
         parts,
         missing,
     })
+}
+
+/// The characters that KaTeX's fonts lack among what is placed, each once.
+fn lacking(placed: &ratex_types::DisplayList) -> Vec<char> {
+    let mut lacking = Vec::new();
+    for item in &placed.items {
+        if let DisplayItem::GlyphPath {
+            font, char_code, ..
+        } = item
+            && glyph(font, *char_code).is_none()
+            && let Some(ch) = char::from_u32(*char_code)
+            && !lacking.contains(&ch)
+        {
+            lacking.push(ch);
+        }
+    }
+    lacking
+}
+
+/// A character KaTeX's fonts lack, as one of the machine's fonts draws it.
+struct Fallback {
+    /// Its outline in ems, y up from its baseline.
+    outline: BezPath,
+    /// How wide it is, and how far it reaches above and below its baseline,
+    /// in ems, for RaTeX to set it by.
+    metrics: ratex_layout::FallbackGlyphMetrics,
+}
+
+/// The families asked for a character KaTeX's fonts lack, the first this
+/// machine has: a serif, as KaTeX's own words are (Noto Serif and DejaVu
+/// Serif on Linux, Times New Roman and Georgia on a Mac). A character that
+/// family lacks is found in another font, as for ordinary words.
+const FALLBACK_FAMILIES: [&str; 5] = [
+    "Noto Serif",
+    "Times New Roman",
+    "Georgia",
+    "DejaVu Serif",
+    "Liberation Serif",
+];
+
+/// A character KaTeX's fonts lack, from the machine's fonts: laid out alone
+/// by `diagrand-text`, which finds a font that has it, and its glyph read
+/// from that font. Each thread keeps what it has found, and reads the
+/// machine's fonts only when such a character first comes.
+fn fallback(ch: char) -> Option<Arc<Fallback>> {
+    use diagrand_text::attributed::AttributedText;
+    use diagrand_text::layout::{Fonts, LayoutOptions};
+    thread_local! {
+        static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
+        static FOUND: RefCell<HashMap<char, Option<Arc<Fallback>>>> = RefCell::new(HashMap::new());
+    }
+    if let Some(found) = FOUND.with(|found| found.borrow().get(&ch).cloned()) {
+        return found;
+    }
+    // Set large, so that the advance is exact; read back in ems.
+    const SIZE: f64 = 1000.0;
+    let made = FONTS.with(|fonts| {
+        let mut fonts = fonts.borrow_mut();
+        let fonts = fonts.get_or_insert_with(Fonts::system);
+        // A font is asked for by the PostScript name of its plainest face.
+        let families = fonts.families();
+        let font = FALLBACK_FAMILIES
+            .into_iter()
+            .find_map(|wanted| {
+                families
+                    .iter()
+                    .find(|(family, _)| family == wanted)
+                    .map(|(_, postscript)| postscript.clone())
+            })
+            .unwrap_or_else(|| "TimesNewRomanPSMT".to_owned());
+        let options = LayoutOptions {
+            default_font: font,
+            default_size: SIZE,
+            ..LayoutOptions::default()
+        };
+        let layout = fonts.layout(&AttributedText::plain(ch.to_string()), &options);
+        if layout.missing > 0 {
+            return None;
+        }
+        let mut outline = BezPath::new();
+        let mut width = 0.0;
+        for run in &layout.runs {
+            let font = FontRef::from_index(run.font.data.as_ref(), run.font.index).ok()?;
+            let outlines = font.outline_glyphs();
+            for placed in &run.glyphs {
+                let shape = outlines.get(skrifa::GlyphId::new(placed.id))?;
+                let mut pen = Pen(BezPath::new());
+                shape
+                    .draw(
+                        DrawSettings::unhinted(Size::new(1.0), LocationRef::default()),
+                        &mut pen,
+                    )
+                    .ok()?;
+                let along = (placed.x - run.x) / SIZE;
+                outline.extend(Affine::translate((along, 0.0)) * pen.0);
+            }
+            width += run.advance / SIZE;
+        }
+        if outline.is_empty() && width <= 0.0 {
+            return None;
+        }
+        let bounds = outline.bounding_box();
+        let (height, depth) = if outline.is_empty() {
+            (0.0, 0.0)
+        } else {
+            (bounds.y1.max(0.0), (-bounds.y0).max(0.0))
+        };
+        Some(Arc::new(Fallback {
+            outline,
+            metrics: ratex_layout::FallbackGlyphMetrics {
+                width,
+                height,
+                depth,
+            },
+        }))
+    });
+    FOUND.with(|found| found.borrow_mut().insert(ch, made.clone()));
+    made
 }
 
 fn path_of(commands: &[PathCommand]) -> BezPath {
@@ -435,11 +578,26 @@ mod tests {
         assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
     }
 
-    /// Words in a script KaTeX's fonts lack take their room and are said to
-    /// be missing.
+    /// Words in a script KaTeX's fonts lack are drawn from the machine's
+    /// fonts, which on every machine Diagrand is built for have Cyrillic;
+    /// what no font has takes its room and is said to be missing.
     #[test]
-    fn characters_no_font_has_are_counted() {
-        let equation = set(r"\text{сила}", 12.0, BLACK).unwrap();
-        assert_eq!(equation.missing, 4);
+    fn characters_katex_lacks_are_drawn_from_the_machines_fonts() {
+        let cyrillic = set(r"\text{сила} = ma", 12.0, BLACK).unwrap();
+        assert_eq!(cyrillic.missing, 0);
+        let latin = set(r"\text{abcd} = ma", 12.0, BLACK).unwrap();
+        // Four letters each way, drawn, and of about the same width.
+        assert_eq!(cyrillic.parts.len(), latin.parts.len());
+        assert!(
+            (cyrillic.width / latin.width - 1.0).abs() < 0.4,
+            "{} against {}",
+            cyrillic.width,
+            latin.width
+        );
+        // A character in no font at all, from the private use area.
+        let nowhere = set("\\text{\u{F8FF}\u{10FFFD}}", 12.0, BLACK);
+        if let Ok(nowhere) = nowhere {
+            assert!(nowhere.missing > 0);
+        }
     }
 }

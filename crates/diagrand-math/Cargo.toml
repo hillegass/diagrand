@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 kurbo.workspace = true
+diagrand-text.workspace = true
 skrifa.workspace = true
 ratex-parser.workspace = true
 ratex-layout.workspace = true
