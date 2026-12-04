@@ -802,6 +802,72 @@ impl Win {
         self.change(&change);
     }
 
+    /// The shapes selected that have a picture.
+    pub(crate) fn with_pictures(&self) -> Vec<i64> {
+        let Some(open) = &self.open else {
+            return Vec::new();
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        self.chosen()
+            .into_iter()
+            .filter(|id| {
+                canvas
+                    .find(*id)
+                    .and_then(Graphic::as_shape)
+                    .is_some_and(|shape| shape.image.is_some())
+            })
+            .collect()
+    }
+
+    /// Asks the worker how large the pictures of the shapes selected are
+    /// of themselves, for Natural Size: reading a picture can take a
+    /// moment.
+    pub(crate) fn ask_natural_sizes(&mut self) {
+        let graphics = self.with_pictures();
+        let Some(open) = &self.open else {
+            return;
+        };
+        if graphics.is_empty() {
+            return;
+        }
+        let request = Request::PictureSizes {
+            document: open.loaded.clone(),
+            canvas: open.canvas,
+            graphics,
+        };
+        self.send(request);
+    }
+
+    /// Makes each shape the size of its picture, about its middle, as Make
+    /// Same Size does, in one step.
+    pub(crate) fn give_natural_sizes(&mut self, sizes: &[(i64, (f64, f64))]) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let changes: Vec<Change> = sizes
+            .iter()
+            .filter_map(|(id, (width, height))| {
+                let bounds = canvas.find(*id)?.as_shape()?.bounds;
+                let middle = bounds.center();
+                let natural = diagrand_model::Rect::new(
+                    middle.x - width / 2.0,
+                    middle.y - height / 2.0,
+                    *width,
+                    *height,
+                );
+                (natural != bounds).then_some(Change::SetBounds {
+                    canvas: open.canvas,
+                    graphic: *id,
+                    bounds: natural,
+                })
+            })
+            .collect();
+        if !changes.is_empty() {
+            self.carry_or_try(changes, true);
+        }
+    }
+
     /// Does something with the panel an equation is edited in (Plan/20,
     /// section 6), as the color panel does with colors.
     pub(crate) fn equation_panel(&mut self, what: EquationDo) {
@@ -1323,6 +1389,17 @@ impl Win {
                     axis,
                     gap: None,
                 });
+            }
+            Command::SameSizeBoth => {
+                let changes = [Axis::Across, Axis::Down]
+                    .into_iter()
+                    .map(|axis| Change::MatchSize {
+                        canvas,
+                        graphics: graphics.clone(),
+                        axis,
+                    })
+                    .collect();
+                self.carry_or_try(changes, true);
             }
             Command::SameSize(axis) => {
                 self.change(&Change::MatchSize {

@@ -139,6 +139,10 @@ impl Win {
             Item::Separator,
             arranging(Command::SameSize(Axis::Across), "Make Same Width", 2).into(),
             arranging(Command::SameSize(Axis::Down), "Make Same Height", 2).into(),
+            arranging(Command::SameSizeBoth, "Make Same Size", 2).into(),
+            Entry::new(Command::NaturalSize, "Natural Size")
+                .enabled(!self.with_pictures().is_empty())
+                .into(),
             Item::Separator,
             Entry::new(Command::AlignToGrid, "Align to Grid")
                 .enabled(not_lines >= 1 && has_grid)
@@ -404,6 +408,8 @@ impl Win {
                         | Command::Align(_)
                         | Command::Distribute(_)
                         | Command::SameSize(_)
+                        | Command::SameSizeBoth
+                        | Command::NaturalSize
                         | Command::AlignToGrid
                         | Command::Flip(_)
                         | Command::Lock(_)

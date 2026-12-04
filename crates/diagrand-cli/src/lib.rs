@@ -860,6 +860,9 @@ struct ImageArgs {
     /// Take their pictures away.
     #[arg(long)]
     remove: bool,
+    /// Make each the size its picture has of itself, about its middle, as same-size does.
+    #[arg(long, conflicts_with_all = ["picture", "remove"])]
+    natural_size: bool,
     #[command(flatten)]
     write: WriteOptions,
 }
@@ -1271,6 +1274,7 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
         Command::Bend(told) => edit::step_bend(edit, &told.line, &told.via, told.straight),
         Command::Reverse(told) => edit::step_reverse(edit, &told.lines),
         Command::Flip(told) => edit::step_flip(edit, &told.objects, told.way.horizontally),
+        Command::Image(told) if told.natural_size => edit::step_natural_size(edit, &told.objects),
         Command::Image(told) => {
             edit::step_image(edit, &told.objects, told.picture.as_deref(), told.remove)
         }

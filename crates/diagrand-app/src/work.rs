@@ -107,6 +107,25 @@ fn list(loaded: &Loaded, canvas: &Canvas, options: &Options, text: &mut ShapeTex
     build_with(canvas, options, text, &mut images)
 }
 
+/// The size each shape's picture has of itself, in points; shapes with no
+/// picture, or one that cannot be read, are left out.
+fn picture_sizes(loaded: &Loaded, canvas: usize, graphics: &[i64]) -> Vec<(i64, (f64, f64))> {
+    use diagrand_render::Images as _;
+    let Some(canvas) = loaded.document.canvases.get(canvas) else {
+        return Vec::new();
+    };
+    let mut images =
+        DocumentImages::with_added(&loaded.file.resources, &loaded.document.added_images);
+    graphics
+        .iter()
+        .filter_map(|id| {
+            let image = canvas.find(*id)?.as_shape()?.image?;
+            let size = images.image(image)?.natural_size();
+            (size.width > 0.0 && size.height > 0.0).then_some((*id, (size.width, size.height)))
+        })
+        .collect()
+}
+
 /// A picture in the form the toolkit shows.
 fn brush(picture: &Picture) -> ImageBrush {
     ImageBrush::new(ImageData {
@@ -681,6 +700,13 @@ pub enum Request {
     },
     /// Read a picture from a file, and see that it can be drawn.
     ReadPicture(PathBuf),
+    /// Find the size each of some shapes' pictures has of itself, in
+    /// points, for Natural Size.
+    PictureSizes {
+        document: Arc<Loaded>,
+        canvas: usize,
+        graphics: Vec<i64>,
+    },
 }
 
 /// What came of a request.
@@ -708,6 +734,9 @@ pub enum Reply {
     /// A picture read from a file, to fill the shapes selected; or what is
     /// wrong with the file.
     Picture(Result<diagrand_engine::session::NewImage, String>),
+    /// The size of each picture asked about that could be read, by the
+    /// shape it fills, in points.
+    PictureSizes(Vec<(i64, (f64, f64))>),
 }
 
 impl fmt::Debug for Reply {
@@ -730,6 +759,7 @@ impl fmt::Debug for Reply {
             }
             Self::Picture(Ok(image)) => write!(formatter, "Picture({})", image.extension),
             Self::Picture(Err(message)) => write!(formatter, "Picture(Err({message:?}))"),
+            Self::PictureSizes(sizes) => write!(formatter, "PictureSizes({sizes:?})"),
         }
     }
 }
@@ -791,6 +821,11 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
             Reply::Saved(save(&document).map(|()| document.document.clone()))
         }
         Request::ReadPicture(path) => Reply::Picture(read_picture(&path)),
+        Request::PictureSizes {
+            document,
+            canvas,
+            graphics,
+        } => Reply::PictureSizes(picture_sizes(&document, canvas, &graphics)),
         Request::Swatches {
             document,
             graphics,

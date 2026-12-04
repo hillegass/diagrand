@@ -1040,7 +1040,9 @@ impl Win {
             | Command::Align(_)
             | Command::Distribute(_)
             | Command::SameSize(_)
+            | Command::SameSizeBoth
             | Command::AlignToGrid => self.arrange(command),
+            Command::NaturalSize => self.ask_natural_sizes(),
             Command::Turn(by) => self.turn(by),
             Command::Flip(axis) => self.flip(axis),
             Command::Lock(on) => self.lock(on),
@@ -1320,6 +1322,7 @@ impl Win {
             }
             Reply::Picture(Ok(image)) => self.give_picture(Some(image)),
             Reply::Picture(Err(message)) => self.message = Some(message),
+            Reply::PictureSizes(sizes) => self.give_natural_sizes(&sizes),
             Reply::Chosen(Purpose::Open, Some(path)) => {
                 self.busy = Some("opening");
                 self.send(Request::Open(path));

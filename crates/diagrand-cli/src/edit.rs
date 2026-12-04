@@ -1761,6 +1761,68 @@ pub(crate) fn step_reverse(edit: &mut Edit<'_>, lines: &[String]) -> Result<Stri
     Ok(format!("reversed {}", count(ids.len(), "line", "lines")))
 }
 
+/// `image --natural-size`: shapes made the size of their pictures.
+pub(crate) fn step_natural_size(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+) -> Result<String, Failure> {
+    use diagrand_render::Images as _;
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.on_bad_value = "diagrand describe FILE lists the shapes";
+    let mut sized = Vec::new();
+    {
+        let document = edit.session.document();
+        let mut images = diagrand_render::DocumentImages::with_added(
+            &edit.original.resources,
+            &document.added_images,
+        );
+        for id in &ids {
+            let Some(shape) = edit.canvas().find(*id).and_then(Graphic::as_shape) else {
+                continue;
+            };
+            let Some(size) = shape
+                .image
+                .and_then(|image| images.image(image))
+                .map(|bitmap| bitmap.natural_size())
+                .filter(|size| size.width > 0.0 && size.height > 0.0)
+            else {
+                continue;
+            };
+            // About its middle, as `same-size` does.
+            let middle = shape.bounds.center();
+            sized.push((
+                *id,
+                diagrand_model::Rect::new(
+                    middle.x - size.width / 2.0,
+                    middle.y - size.height / 2.0,
+                    size.width,
+                    size.height,
+                ),
+            ));
+        }
+    }
+    if sized.is_empty() {
+        return Err(Failure::new("none of them has a picture that can be read")
+            .hint("diagrand image FILE @logo --picture logo.png gives one"));
+    }
+    for (id, bounds) in &sized {
+        edit.apply(&Command::SetBounds {
+            canvas: edit.canvas,
+            graphic: *id,
+            bounds: *bounds,
+        })?;
+    }
+    Ok(format!(
+        "made {} the size of {}",
+        count(sized.len(), "shape", "shapes"),
+        if sized.len() == 1 {
+            "its picture"
+        } else {
+            "their pictures"
+        }
+    ))
+}
+
 /// `flip`: objects turned over, a group as a whole.
 pub(crate) fn step_flip(
     edit: &mut Edit<'_>,

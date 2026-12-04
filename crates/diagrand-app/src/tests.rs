@@ -6191,6 +6191,34 @@ fn a_picture_chosen_fills_the_shape_selected() {
     bench.run(Command::Undo);
     assert!(has_picture(&bench));
 
+    // Natural Size, offered only where a shape selected has a picture,
+    // makes #3 the picture's own size, 330 points square, about its middle,
+    // in one step; Make Same Size, with #2, makes both as large as #3.
+    assert!(enabled(&bench, Command::NaturalSize));
+    let middle = where_is(&bench, 3).center();
+    bench.run(Command::NaturalSize);
+    bench.work();
+    let natural = where_is(&bench, 3);
+    assert_eq!((natural.width, natural.height), (330.0, 330.0));
+    assert_eq!(natural.center(), middle);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![2, 3])));
+    bench.run(Command::SameSizeBoth);
+    let made = where_is(&bench, 2);
+    assert_eq!((made.width, made.height), (330.0, 330.0));
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 3).center(), middle);
+    assert!(where_is(&bench, 3).width < 330.0);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![2])));
+    assert!(!enabled(&bench, Command::NaturalSize));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+
     // A file that is no picture is said to be so, and changes nothing.
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     bench.heard(Reply::Chosen(Purpose::Picture, Some(manifest)));

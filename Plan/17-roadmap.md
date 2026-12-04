@@ -245,6 +245,7 @@ In this order:
 
 Saved up for OmniGraffle, for the next sitting at the Mac:
 
+- **Natural Size and Make Same Size** (4 December 2026): whether OmniGraffle keeps a shape's middle or its top left corner when Arrange ▸ Size makes it another size; Diagrand keeps its middle, as it did for Make Same Width and Height.
 - **A group turned over** (4 December 2026): the owner saw that OmniGraffle turns each shape of a group over and mirrors where each is, which Diagrand now does (`Command::Flip`). Still to see: whether OmniGraffle turns the shapes' magnets over with them (Diagrand does, so a line on the left magnet of a shape turned over left to right ends on its right), what it does with a turned shape in a group, and with lines in the group; and whether it writes anything on the group itself.
 
 - **How OmniGraffle draws a double line** (4 December 2026): give a line a Double Stroke 4 points wide with an arrowhead at its head, and export a picture of it; Diagrand draws the gap down the line and the arrowhead as on a single line, which is a guess.

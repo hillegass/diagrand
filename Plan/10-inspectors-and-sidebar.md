@@ -170,7 +170,7 @@ their engine functions:
 | Order | Bring to front, send to back, forward, backward |
 | Group | Group, ungroup; later table and subgraph operations |
 | Align and distribute | As the Alignment inspector |
-| Size | Same width, same height, same size, natural size, size to fit image |
+| Size | Same width, same height, same size, natural size (*built, 4 December 2026*), size to fit image |
 | Lock | Lock, unlock (*built, 4 December 2026*) |
 | Grid | Align to grid (*built, 4 December 2026*; `align --grid`) |
 | Flip and rotate | As the Geometry inspector (*built: rotate left and right 90°, flip either way*) |

@@ -233,6 +233,11 @@ enum Command {
     /// Make what is selected as wide (across) or as tall (down) as the
     /// largest of it.
     SameSize(Axis),
+    /// Make what is selected as wide and as tall as the largest of it.
+    SameSizeBoth,
+    /// Make each shape selected that has a picture the size its picture
+    /// has of itself, about its middle.
+    NaturalSize,
     /// Turn each shape selected so many degrees clockwise about its
     /// middle, from where it is: -90 to the left, 90 to the right.
     Turn(f64),
