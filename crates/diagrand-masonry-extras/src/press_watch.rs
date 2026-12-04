@@ -33,12 +33,15 @@ pub struct Pressed {
     pub place: Rect,
 }
 
-/// A widget that holds one other and reports each press let go inside it.
-/// It draws nothing and takes exactly the room of what it holds.
+/// A widget that holds one other and reports each press let go inside it,
+/// or, made [`on_down`](Self::on_down), each press as it begins. It draws
+/// nothing and takes exactly the room of what it holds.
 pub struct PressWatch {
     child: WidgetPod<dyn Widget>,
     /// Whether a press began inside, and has not yet been let go.
     down: bool,
+    /// Whether a press is reported as it begins rather than when let go.
+    on_down: bool,
 }
 
 impl PressWatch {
@@ -46,7 +49,22 @@ impl PressWatch {
         Self {
             child: child.erased().to_pod(),
             down: false,
+            on_down: false,
         }
+    }
+
+    /// Reports each press as it begins, before anything held has acted on
+    /// it. A press that ends in a button inside closing what holds this
+    /// widget would otherwise be reported by a widget that is gone, which
+    /// Xilem logs as an error; whoever only wants to know where presses
+    /// begin wants this.
+    pub fn on_down(mut self) -> Self {
+        self.on_down = true;
+        self
+    }
+
+    pub fn set_on_down(this: &mut WidgetMut<'_, Self>, on_down: bool) {
+        this.widget.on_down = on_down;
     }
 
     pub fn child_mut<'t>(this: &'t mut WidgetMut<'_, Self>) -> WidgetMut<'t, dyn Widget> {
@@ -66,6 +84,16 @@ impl Widget for PressWatch {
         event: &PointerEvent,
     ) {
         match event {
+            PointerEvent::Down(down) if self.on_down => {
+                let place = ctx
+                    .window_transform()
+                    .transform_rect_bbox(ctx.content_box());
+                ctx.submit_action::<Pressed>(Pressed {
+                    count: down.state.count,
+                    modifiers: down.state.modifiers,
+                    place,
+                });
+            }
             PointerEvent::Down(_) => self.down = true,
             PointerEvent::Up(up) => {
                 let was_down = std::mem::take(&mut self.down);
@@ -215,5 +243,29 @@ mod tests {
         );
         // The button inside still reports each press itself.
         assert_eq!(buttons, 3);
+    }
+
+    #[test]
+    fn on_down_a_press_is_told_before_what_is_inside_acts_on_it() {
+        let widget = PressWatch::new(Button::with_text("Swatch").prepare()).on_down();
+        let mut harness = TestHarness::create_with(
+            DefaultProperties::default(),
+            widget.prepare().with_props(PropertySet::default()),
+            TestHarnessParams::default().with_size((200, 100)),
+        );
+        click(&mut harness, (100.0, 50.0), 1, Modifiers::SHIFT);
+        // First the watch, as the press goes down; then the button, as it
+        // is let go; and the watch says nothing more.
+        let mut order = Vec::new();
+        while let Some((action, _)) = harness.pop_action_erased() {
+            if let Some(press) = action.downcast_ref::<Pressed>() {
+                assert_eq!(press.modifiers, Modifiers::SHIFT);
+                order.push("watch");
+            }
+            if action.downcast_ref::<ButtonPress>().is_some() {
+                order.push("button");
+            }
+        }
+        assert_eq!(order, ["watch", "button"]);
     }
 }

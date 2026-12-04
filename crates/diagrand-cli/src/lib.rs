@@ -275,6 +275,14 @@ enum Command {
     ///
     /// Example: diagrand reverse FILE '#9'
     Reverse(Box<ReverseArgs>),
+    /// Turn objects over, left to right or top to bottom.
+    ///
+    /// A shape is turned over where it is, its words reading as before. A group is turned
+    /// over as a whole: each thing in it is turned over and put where its mirror image is,
+    /// so that what was at the top is at the bottom. Lines attached follow.
+    ///
+    /// Example: diagrand flip FILE '#12' --vertically
+    Flip(Box<FlipArgs>),
     /// Lay a diagram out by its lines: what each line runs from above what it runs to.
     ///
     /// Shapes are put in ranks, in the order that crosses fewest lines, the whole keeping
@@ -312,7 +320,8 @@ enum Command {
         #[command(flatten)]
         write: WriteOptions,
     },
-    /// Line objects up with the first one named, which stays where it is.
+    /// Line objects up with the first one named, which stays where it is; or with --grid,
+    /// put each on the canvas's grid.
     ///
     /// Example: diagrand align FILE @start @check @save --center
     Align(Box<AlignArgs>),
@@ -813,6 +822,31 @@ struct ReverseArgs {
     write: WriteOptions,
 }
 
+/// What `flip` is told.
+#[derive(clap::Args)]
+struct FlipArgs {
+    file: PathBuf,
+    /// The objects: '#ID', @name or a selector. Quote # in a shell.
+    #[arg(required = true, value_name = "OBJECTS")]
+    objects: Vec<String>,
+    #[command(flatten)]
+    way: FlipWay,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// Which way `flip` turns things over: one of these.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct FlipWay {
+    /// Left to right, about an upright line through the middle.
+    #[arg(long)]
+    horizontally: bool,
+    /// Top to bottom, about a level line through the middle.
+    #[arg(long)]
+    vertically: bool,
+}
+
 /// What `image` is told.
 #[derive(clap::Args)]
 struct ImageArgs {
@@ -913,6 +947,10 @@ struct AlongArgs {
     /// Line up their bottom edges.
     #[arg(long)]
     bottom: bool,
+    /// Put each on the canvas's grid: the top left corner of each at the
+    /// grid point nearest it. One object is enough; none stays.
+    #[arg(long)]
+    grid: bool,
 }
 
 /// Which way `distribute` spaces objects: one of these.
@@ -1078,6 +1116,7 @@ fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
         Command::Bend(told) => Some((&told.file, &told.write)),
         Command::Image(told) => Some((&told.file, &told.write)),
         Command::Reverse(told) => Some((&told.file, &told.write)),
+        Command::Flip(told) => Some((&told.file, &told.write)),
         Command::Style(told) => Some((&told.file, &told.write)),
         Command::Layout(told) => Some((&told.file, &told.write)),
         Command::Canvas(told) => Some((&told.file, &told.write)),
@@ -1231,6 +1270,7 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
         }
         Command::Bend(told) => edit::step_bend(edit, &told.line, &told.via, told.straight),
         Command::Reverse(told) => edit::step_reverse(edit, &told.lines),
+        Command::Flip(told) => edit::step_flip(edit, &told.objects, told.way.horizontally),
         Command::Image(told) => {
             edit::step_image(edit, &told.objects, told.picture.as_deref(), told.remove)
         }
@@ -1245,6 +1285,7 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             keep_lines,
             ..
         } => edit::step_delete(edit, objects, *keep_lines),
+        Command::Align(told) if told.along.grid => edit::step_to_grid(edit, &told.objects),
         Command::Align(told) => {
             use diagrand_engine::session::Along;
             let along = &told.along;
@@ -1524,6 +1565,7 @@ pub fn run(
         | Command::Bend(_)
         | Command::Image(_)
         | Command::Reverse(_)
+        | Command::Flip(_)
         | Command::Style(_)
         | Command::Layout(_)
         | Command::Canvas(_)) => match destination(editing) {

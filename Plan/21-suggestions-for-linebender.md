@@ -160,6 +160,16 @@ rather have used. Those marked *ours to offer* are written to be given
 | **Suggestion** | A path offset with joins, as `stroke` has; or a note in `stroke`'s documentation that its outline is meant only to be filled with the nonzero rule. |
 | **State** | to check |
 
+### An action from a widget removed by the action before it is an error
+
+| | |
+|---|---|
+| **Seen at** | Xilem at the pin, on Linux, 4 December 2026 |
+| **What happens** | One pointer event can give two actions: a button's, and then that of a widget round it that watches presses. If the first makes the application take the panel away, the second is still delivered, and Xilem logs `Got action … for unknown widget. Did you forget to use with_action_widget?`, at the level of an error. Nothing is wrong, and the hint points the wrong way. |
+| **What we do** | Our watching widget reports on the press going down, before the button acts (`PressWatch::on_down` in `crates/diagrand-masonry-extras/src/press_watch.rs`). |
+| **Suggestion** | Drop, at the level of a debug message, an action from a widget that was removed while the event that made it was being handled; or say in the message that this is one way it comes about. |
+| **State** | to check |
+
 ## Parts of the interface that led us astray
 
 ### `MessageResult::RequestRebuild` looks like the right answer and is not

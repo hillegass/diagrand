@@ -171,9 +171,9 @@ their engine functions:
 | Group | Group, ungroup; later table and subgraph operations |
 | Align and distribute | As the Alignment inspector |
 | Size | Same width, same height, same size, natural size, size to fit image |
-| Lock | Lock, unlock |
-| Grid | Align to grid |
-| Flip and rotate | As the Geometry inspector |
+| Lock | Lock, unlock (*built, 4 December 2026*) |
+| Grid | Align to grid (*built, 4 December 2026*; `align --grid`) |
+| Flip and rotate | As the Geometry inspector (*built: rotate left and right 90°, flip either way*) |
 
 Alignment anchors on the first object selected, which is why the selection is
 an ordered list ([02-architecture.md](02-architecture.md)).

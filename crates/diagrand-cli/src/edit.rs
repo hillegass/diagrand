@@ -1168,6 +1168,22 @@ pub(crate) fn step_align(
     ))
 }
 
+/// `align --grid`: each object's top left corner onto the grid.
+pub(crate) fn step_to_grid(edit: &mut Edit<'_>, objects: &[String]) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.on_bad_value = "give the canvas a grid first: diagrand canvas FILE grid 1 10";
+    let before = edit.report.changes.len();
+    edit.apply(&Command::AlignToGrid {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+    })?;
+    Ok(format!(
+        "put {} on the grid; {} moved",
+        count(ids.len(), "object", "objects"),
+        changed(&edit.report, before, "position")
+    ))
+}
+
 /// `distribute`: the same gap between each object and the next.
 pub(crate) fn step_distribute(
     edit: &mut Edit<'_>,
@@ -1743,6 +1759,30 @@ pub(crate) fn step_reverse(edit: &mut Edit<'_>, lines: &[String]) -> Result<Stri
         lines: ids.clone(),
     })?;
     Ok(format!("reversed {}", count(ids.len(), "line", "lines")))
+}
+
+/// `flip`: objects turned over, a group as a whole.
+pub(crate) fn step_flip(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    across: bool,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.on_bad_value = "diagrand flip FILE '#12' --vertically";
+    edit.apply(&Command::Flip {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        across,
+    })?;
+    Ok(format!(
+        "turned {} over {}",
+        count(ids.len(), "object", "objects"),
+        if across {
+            "left to right"
+        } else {
+            "top to bottom"
+        }
+    ))
 }
 
 /// `image`: shapes filled with a picture read from a file, or their

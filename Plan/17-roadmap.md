@@ -245,6 +245,8 @@ In this order:
 
 Saved up for OmniGraffle, for the next sitting at the Mac:
 
+- **A group turned over** (4 December 2026): the owner saw that OmniGraffle turns each shape of a group over and mirrors where each is, which Diagrand now does (`Command::Flip`). Still to see: whether OmniGraffle turns the shapes' magnets over with them (Diagrand does, so a line on the left magnet of a shape turned over left to right ends on its right), what it does with a turned shape in a group, and with lines in the group; and whether it writes anything on the group itself.
+
 - **How OmniGraffle draws a double line** (4 December 2026): give a line a Double Stroke 4 points wide with an arrowhead at its head, and export a picture of it; Diagrand draws the gap down the line and the arrowhead as on a single line, which is a guess.
 - **Pictures and reversed lines as Diagrand now writes them** (4 December 2026): make a copy of `corpus/features/flow.graffle`, then `diagrand image COPY @save --picture crates/diagrand-engine/assets/earth.jpg`, `diagrand set COPY @save image.sizing=natural image.scale=0.3`, `diagrand reverse COPY '#6'` and `diagrand set COPY '#6' head.scale=2`; open it in OmniGraffle (it was flat and is now zipped), see that the picture is where Diagrand draws it, at its size, and that the line points from Save record to Valid? with its arrowhead twice the size; then save it as a copy. And: whether OmniGraffle's own Reverse leaves the arrowheads with the head and tail, as Diagrand's does, or moves them. **Before that, run the corpus tests on the Mac** (`installed_documents_round_trip`): the model now writes a picture's sizing, which every one of OmniGraffle's documents with a picture must still pass through unchanged.
 

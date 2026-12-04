@@ -236,6 +236,13 @@ enum Command {
     /// Turn each shape selected so many degrees clockwise about its
     /// middle, from where it is: -90 to the left, 90 to the right.
     Turn(f64),
+    /// Turn each shape selected over, left to right (across) or top to
+    /// bottom (down), from how it is now.
+    Flip(Axis),
+    /// Lock what is selected against change, or unlock it.
+    Lock(bool),
+    /// Put the top left corner of each thing selected on the grid.
+    AlignToGrid,
     /// A number of a field that is not a property, by its name as
     /// `Win::set_as_typed` knows it (the canvas's size, its grid's
     /// spacing, the gaps of a layout), made so much more or less.

@@ -5,7 +5,7 @@
 use diagrand_corpus::repository_document;
 use diagrand_engine::save::file_for;
 use diagrand_engine::session::{
-    Along, Axis, ChangeReport, Clip, Command, CommandError, Depth, Session,
+    Along, Axis, CanvasSetting, ChangeReport, Clip, Command, CommandError, Depth, Session,
 };
 use diagrand_format::graffle::{GraffleFile, read_graffle_file};
 use diagrand_geom::route;
@@ -63,6 +63,131 @@ fn reread(file: &GraffleFile, session: &Session) -> Document {
     let loaded = Document::from_plist(&written.data).unwrap();
     assert!(loaded.issues.is_empty(), "{:?}", loaded.issues);
     loaded.document
+}
+
+#[test]
+fn a_group_is_turned_over_as_a_whole() {
+    let (mut session, file) = open();
+    // One above the other, the lower one smaller and turned.
+    let high = add(&mut session, Rect::new(600.0, 100.0, 100.0, 40.0));
+    let low = add(&mut session, Rect::new(620.0, 200.0, 60.0, 60.0));
+    session
+        .apply(&Command::Set {
+            canvas: 0,
+            graphics: vec![low],
+            property: "rotation".into(),
+            value: diagrand_engine::properties::Value::Number(30.0),
+        })
+        .unwrap();
+    let report = session
+        .apply(&Command::Group {
+            canvas: 0,
+            graphics: vec![high, low],
+            name: None,
+        })
+        .unwrap();
+    let group = report
+        .changes
+        .iter()
+        .find_map(|change| change.graphic.filter(|id| ![high, low].contains(id)))
+        .unwrap();
+    let flip = |across| Command::Flip {
+        canvas: 0,
+        graphics: vec![group],
+        across,
+    };
+    let turned = |session: &Session, id| {
+        let graphic = canvas(session).find(id).unwrap();
+        (
+            graphic.flipped_horizontally,
+            graphic.flipped_vertically,
+            graphic.rotation,
+        )
+    };
+    // Top to bottom about the group's middle: the one that was lower is
+    // now higher (the owner, looking at OmniGraffle, 4 December 2026),
+    // each turned over, the turned one turned the other way. The low one,
+    // turned, reaches above 200 and below 260; the group is what it covers.
+    let before = (bounds(&session, high), bounds(&session, low));
+    session.apply(&flip(false)).unwrap();
+    let (now_high, now_low) = (bounds(&session, high), bounds(&session, low));
+    assert!(now_low.y < now_high.y, "{now_low:?} {now_high:?}");
+    assert_eq!((now_high.width, now_high.height), (100.0, 40.0));
+    assert_eq!(now_high.x, before.0.x);
+    assert_eq!(now_low.x, before.1.x);
+    // Mirrored: the gap between them is the same.
+    let gap = |a: Rect, b: Rect| (b.center().y - a.center().y).abs();
+    assert!((gap(now_high, now_low) - gap(before.0, before.1)).abs() < 1e-9);
+    assert_eq!(turned(&session, high), (false, true, 0.0));
+    assert_eq!(turned(&session, low), (false, true, 330.0));
+
+    // Left to right, and then each way again, it is as it was.
+    session.apply(&flip(true)).unwrap();
+    assert_eq!(turned(&session, high), (true, true, 0.0));
+    session.apply(&flip(true)).unwrap();
+    session.apply(&flip(false)).unwrap();
+    assert_eq!((bounds(&session, high), bounds(&session, low)), before);
+    assert_eq!(turned(&session, low), (false, false, 30.0));
+    reread(&file, &session);
+
+    // A shape alone is turned over where it is; a label is not.
+    session.apply(&flip(true)).unwrap();
+    let report = session
+        .apply(&Command::Flip {
+            canvas: 0,
+            graphics: vec![1],
+            across: false,
+        })
+        .unwrap();
+    assert_eq!(bounds(&session, 1), Rect::new(100.0, 40.0, 80.0, 80.0));
+    assert!(canvas(&session).find(1).unwrap().flipped_vertically);
+    assert!(said(&report).contains(&(1, "flip")));
+    assert!(
+        session
+            .apply(&Command::Flip {
+                canvas: 0,
+                graphics: vec![9],
+                across: true,
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn objects_are_put_on_the_grid() {
+    let (mut session, file) = open();
+    let to_grid = |graphics: &[i64]| Command::AlignToGrid {
+        canvas: 0,
+        graphics: graphics.to_vec(),
+    };
+    // Without a spacing there is no grid to put things on.
+    let mut bare = Document::clone(session.document());
+    std::sync::Arc::make_mut(&mut bare.canvases[0]).grid.spacing = None;
+    assert!(matches!(
+        Session::new(bare).apply(&to_grid(&[1])),
+        Err(CommandError::BadValue(_))
+    ));
+    session
+        .apply(&Command::SetCanvas {
+            canvas: 0,
+            to: CanvasSetting::GridSpacing(25.0),
+        })
+        .unwrap();
+    session
+        .apply(&Command::Move {
+            canvas: 0,
+            graphics: vec![1, 12],
+            by: Vec2::new(7.0, -11.0),
+        })
+        .unwrap();
+    let report = session.apply(&to_grid(&[1, 12, 6])).unwrap();
+    for id in [1, 12] {
+        let at = bounds(&session, id);
+        assert_eq!((at.x % 25.0, at.y % 25.0), (0.0, 0.0), "#{id} at {at:?}");
+    }
+    // The line named is left, and follows what it is attached to.
+    assert!(!said(&report).contains(&(6, "position")));
+    reread(&file, &session);
 }
 
 #[test]

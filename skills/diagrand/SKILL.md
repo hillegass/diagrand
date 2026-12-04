@@ -74,6 +74,7 @@ Things to notice:
 - `font.kerning` adds space after each letter, in points (negative draws them together), and `text.leading` adds space between lines; both keep every other style of the words.
 - `text.fit` says what happens when words need more room than their shape has: `overflow` (they run past its edge), `clip` (cut at its edge, drawn ending in "…"; the words themselves are kept whole), `grow` (it grows taller when they change), `fit` (it takes their size) or `follow` (they are set in its outline).
 - `stroke=double` draws an outline or a line as two lines with a gap between them, a half of `stroke.width`, so give it a width of 3 or more; `stroke=single` makes it one again.
+- `diagrand flip FILE '#12' --vertically` (or `--horizontally`) turns objects over. A shape is turned over where it is, its words reading as before; a group is turned over as a whole, each thing in it turned over and put where its mirror image is, so that what was at the bottom is at the top. Lines attached follow.
 - `diagrand reverse FILE '#9'` makes a line run the other way: what its ends are on is swapped, so its arrowhead points back. `head.scale` and `tail.scale` size an arrowhead (1 is its usual size).
 - `diagrand image FILE @logo --picture logo.png` fills a shape with a picture (PNG, JPEG, TIFF or PDF), and `--remove` takes it away; `image.sizing` (`stretched`, `tiled`, `natural`), `image.scale` and `image.opacity` say how it fills the shape. A flat document that gains a picture is written zipped.
 - **An equation** is words in LaTeX, marked: `add FILE text --text '$x = \frac{-b \pm \sqrt{b^2-4ac}}{2a}$' --at 40,40 equation=yes`, or `set FILE OBJECT equation=yes` for words already there. Diagrand draws them as mathematics, as TeX would, in the words' size and color, centred unless the words say left or right; words that stand alone take the size of the equation. The words stay as they are, dollar signs and all, so other programs show the LaTeX. `describe` says `equation` before them, and `check` measures what is drawn. LaTeX that cannot be read is drawn as its words; `render` draws it either way.
@@ -188,6 +189,7 @@ Changing:
 | `move FILE OBJECTS --by DX,DY` or `--to X,Y` | moves; attached lines and their labels follow |
 | `resize FILE OBJECTS --width W --height H` | a new size |
 | `align FILE FIRST OTHERS --left` (or `--center --right --top --middle --bottom`) | lines the others up with FIRST, **which stays where it is** |
+| `align FILE OBJECTS --grid` | puts the top left corner of each on the canvas's grid, at the nearest grid point; the canvas needs a grid spacing (`canvas FILE grid 1 10`) |
 | `distribute FILE OBJECTS --across` or `--down`, `[--gap N]` | equal gaps; lines are not counted |
 | `same-size FILE OBJECTS --width` and/or `--height` | each as wide or as tall as the largest, its middle staying put; lines are passed over |
 | `order FILE OBJECTS --front` (or `--back --forward --backward`) | which is drawn on top |

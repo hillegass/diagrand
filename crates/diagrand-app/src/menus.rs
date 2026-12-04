@@ -74,6 +74,25 @@ impl Win {
         let spacing = |command, label: &'static str| -> Entry<Command> {
             Entry::new(command, label).enabled(not_lines >= 3)
         };
+        // Whether anything selected is locked, and whether anything is not:
+        // Unlock is for the one and Lock for the other (the owner found
+        // Unlock offered for what was not locked, 4 December 2026).
+        let locks = self.open.as_ref().map_or((false, false), |open| {
+            let canvas = &open.loaded.document.canvases[open.canvas];
+            self.chosen()
+                .iter()
+                .filter_map(|id| canvas.find(*id))
+                .fold((false, false), |(some, not), graphic| {
+                    (some || graphic.locked, not || !graphic.locked)
+                })
+        });
+        // Lining up with the grid wants a grid to line up with.
+        let has_grid = self.open.as_ref().is_some_and(|open| {
+            open.loaded.document.canvases[open.canvas]
+                .grid
+                .spacing
+                .is_some_and(|spacing| spacing.is_finite() && spacing > 0.0)
+        });
         // Turning is for shapes; a line has no turn of its own.
         let turnable = not_lines >= 1;
         let arrange: Vec<Item<Command>> = vec![
@@ -101,6 +120,12 @@ impl Win {
             Entry::new(Command::Turn(90.0), "Rotate Right 90°")
                 .enabled(turnable)
                 .into(),
+            Entry::new(Command::Flip(Axis::Across), "Flip Horizontally")
+                .enabled(turnable)
+                .into(),
+            Entry::new(Command::Flip(Axis::Down), "Flip Vertically")
+                .enabled(turnable)
+                .into(),
             Item::Separator,
             arranging(Command::Align(Along::Left), "Align Left Edges", 2).into(),
             arranging(Command::Align(Along::Center), "Align Centers", 2).into(),
@@ -114,6 +139,19 @@ impl Win {
             Item::Separator,
             arranging(Command::SameSize(Axis::Across), "Make Same Width", 2).into(),
             arranging(Command::SameSize(Axis::Down), "Make Same Height", 2).into(),
+            Item::Separator,
+            Entry::new(Command::AlignToGrid, "Align to Grid")
+                .enabled(not_lines >= 1 && has_grid)
+                .into(),
+            Item::Separator,
+            Entry::new(Command::Lock(true), "Lock")
+                .shortcut(Shortcut::primary('l'))
+                .enabled(locks.1)
+                .into(),
+            Entry::new(Command::Lock(false), "Unlock")
+                .shortcut(Shortcut::primary('l').with_shift())
+                .enabled(locks.0)
+                .into(),
         ];
         // The tools, the one in hand ticked. A letter alone takes one.
         let mut tools: Vec<Item<Command>> = vec![
@@ -342,6 +380,19 @@ impl Win {
                         | Command::Paste
                         | Command::SelectAll
                 );
+                // Over a shape, the menu's cut, copy, paste and select all
+                // are the words' (`ViewCommand::Clip`), and stay, without
+                // their keys, which reach the editor as keys.
+                let for_the_editor = on_canvas
+                    && self.words.is_some()
+                    && matches!(
+                        entry.command,
+                        Command::Cut | Command::Copy | Command::Paste | Command::SelectAll
+                    );
+                if for_the_editor {
+                    entry.shortcut = None;
+                    continue;
+                }
                 let of_the_document = matches!(
                     entry.command,
                     Command::Undo
@@ -353,6 +404,10 @@ impl Win {
                         | Command::Align(_)
                         | Command::Distribute(_)
                         | Command::SameSize(_)
+                        | Command::AlignToGrid
+                        | Command::Flip(_)
+                        | Command::Lock(_)
+                        | Command::Turn(_)
                 );
                 let waits = of_the_words || (on_canvas && of_the_document);
                 if waits {

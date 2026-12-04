@@ -260,6 +260,13 @@ fn only<'a>(selection: &[i64], canvas: &'a Canvas) -> Option<&'a Graphic> {
 /// that holds them all, which stretches them together. A label is left
 /// out: it goes where its line goes.
 pub(super) fn resizable(selection: &[i64], canvas: &Canvas) -> Option<(Vec<i64>, Frame)> {
+    // What is locked has no handles, and nothing with it is resized.
+    if selection
+        .iter()
+        .any(|id| canvas.find(*id).is_some_and(|graphic| graphic.locked))
+    {
+        return None;
+    }
     if let Some(graphic) = only(selection, canvas) {
         let frame = Frame::of(Some(graphic).filter(|graphic| sizable(graphic))?)?;
         return Some((vec![graphic.id], frame));
@@ -358,6 +365,24 @@ pub(super) fn down(
             };
             return (Some(press), Down::Held { selected: None });
         }
+    }
+    // A locked thing is chosen by a click, so that it can be unlocked or
+    // looked at, but neither dragged nor resized: the click goes no
+    // further (the owner found a locked shape could not be chosen, and so
+    // not unlocked, 4 December 2026). What is on a locked layer is not.
+    if hit(canvas, point, reach).is_none()
+        && let Some(id) = locked_at(canvas, point, reach)
+    {
+        let was = selection.clone();
+        if !extend {
+            *selection = vec![id];
+        } else if let Some(at) = selection.iter().position(|chosen| *chosen == id) {
+            selection.remove(at);
+        } else {
+            selection.push(id);
+        }
+        let selected = (*selection != was).then(|| selection.clone());
+        return (None, Down::Held { selected });
     }
     let Some(id) = hit(canvas, point, reach) else {
         // On nothing: what was selected goes, unless the adding key
@@ -992,4 +1017,17 @@ pub(super) fn resized(press: &Press, pointer: &Pointer, by: Vec2) -> (Rect, Vec<
         pulled.y += was.y - now.y;
     }
     (pulled, lines)
+}
+
+/// The frontmost graphic at a point that is locked itself, on a layer that
+/// shows and is not locked, if nothing else is in front of it there.
+fn locked_at(canvas: &Canvas, point: Point, reach: f64) -> Option<i64> {
+    let id = diagrand_engine::hit::hits(canvas, point, reach, true)
+        .into_iter()
+        .next()?;
+    let layer = canvas
+        .layers
+        .iter()
+        .find(|layer| layer.graphics.iter().any(|top| top.id == id))?;
+    (!layer.locked && canvas.find(id)?.locked).then_some(id)
 }

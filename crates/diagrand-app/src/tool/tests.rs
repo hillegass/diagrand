@@ -321,6 +321,47 @@ fn the_line_tool_draws_from_shape_to_shape_or_place_to_place() {
 }
 
 #[test]
+fn a_locked_shape_is_chosen_by_a_click_and_not_moved() {
+    let mut session = Session::new(flow());
+    session
+        .apply(&Command::Set {
+            canvas: 0,
+            graphics: vec![1],
+            property: "locked".into(),
+            value: diagrand_engine::properties::Value::Flag(true),
+        })
+        .unwrap();
+    let canvas = &session.document().canvases[0];
+    let mut tool = Tool::default();
+    // Chosen, so that it can be unlocked (the owner found it could not
+    // be, 4 December 2026).
+    assert_eq!(
+        tool.down(canvas, ON_START, 4.0, false, 1),
+        Down::Held {
+            selected: Some(vec![1])
+        }
+    );
+    // A drag from it moves nothing.
+    tool.drag(ON_START + Vec2::new(30.0, 20.0), false);
+    assert_eq!(tool.trying(), None);
+    assert_eq!(tool.up(), None);
+    assert_eq!(tool.selection(), [1]);
+    // Marked by its outline, with no handles to resize it by.
+    let overlay = tool.overlay(canvas);
+    assert_eq!(overlay.handles, None);
+    assert_eq!(overlay.outlines.len(), 1);
+    // With the key held it is added to what is chosen, and taken away.
+    tool.down(canvas, ON_CHECK, 4.0, false, 1);
+    tool.up();
+    tool.down(canvas, ON_START, 4.0, true, 1);
+    tool.up();
+    assert_eq!(tool.selection(), [2, 1]);
+    tool.down(canvas, ON_START, 4.0, true, 1);
+    tool.up();
+    assert_eq!(tool.selection(), [2]);
+}
+
+#[test]
 fn dragging_moves_what_is_selected_by_whole_points() {
     let document = flow();
     let canvas = &document.canvases[0];

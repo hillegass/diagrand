@@ -355,24 +355,28 @@ fn styles_panel(win: &Win) -> Option<impl WidgetView<App> + use<>> {
     .corner_radius(Length::const_px(8.0));
     let whole = press_watch(whole, move |app: &mut App, _| {
         app.run(id, Command::StylesPress { inside: true });
-    });
+    })
+    .on_down();
     // Below the well, which is at the left of the toolbar after the
     // sidebar's switch. The layer that places it covers the whole window,
     // and a press anywhere on it but the panel, the well included, puts
     // the panel away: what is under it hears nothing of that press.
-    Some(press_watch(
-        flex_col((
-            xilem::view::FlexSpacer::Fixed(Length::const_px(STYLES_AT.1)),
-            flex_row((
-                xilem::view::FlexSpacer::Fixed(Length::const_px(STYLES_AT.0)),
-                whole,
+    Some(
+        press_watch(
+            flex_col((
+                xilem::view::FlexSpacer::Fixed(Length::const_px(STYLES_AT.1)),
+                flex_row((
+                    xilem::view::FlexSpacer::Fixed(Length::const_px(STYLES_AT.0)),
+                    whole,
+                    xilem::view::FlexSpacer::Flex(1.0),
+                ))
+                .cross_axis_alignment(CrossAxisAlignment::Start),
                 xilem::view::FlexSpacer::Flex(1.0),
-            ))
-            .cross_axis_alignment(CrossAxisAlignment::Start),
-            xilem::view::FlexSpacer::Flex(1.0),
-        )),
-        move |app: &mut App, _| app.run(id, Command::StylesPress { inside: false }),
-    ))
+            )),
+            move |app: &mut App, _| app.run(id, Command::StylesPress { inside: false }),
+        )
+        .on_down(),
+    )
 }
 
 /// The panel a color is chosen in, beside the swatch it was opened from
@@ -452,18 +456,19 @@ fn color_panel(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> {
     .corner_radius(Length::const_px(8.0));
     let whole = press_watch(whole, move |app: &mut App, _| {
         app.run(id, Command::ColorPanel(PanelDo::Press { inside: true }));
-    });
+    })
+    .on_down();
     // To the left of the swatch, its top level with the swatch's, so that
     // it hangs beside the inspector over the drawing, moved up if it must
     // be to stay in the window. The layer that places it covers the
     // window, and a press anywhere on it but the panel keeps the color and
     // closes the panel: what is under it hears nothing of that press.
-    Some(press_watch(
-        beside(whole, panel.place),
-        move |app: &mut App, _| {
+    Some(
+        press_watch(beside(whole, panel.place), move |app: &mut App, _| {
             app.run(id, Command::ColorPanel(PanelDo::Press { inside: false }));
-        },
-    ))
+        })
+        .on_down(),
+    )
 }
 
 /// The menu of what can be done to what was pressed on with the second
@@ -583,22 +588,26 @@ fn context_menu(
     .corner_radius(Length::const_px(6.0));
     let whole = press_watch(whole, move |app: &mut App, _| {
         app.run(id, Command::ContextMenu { inside: Some(true) });
-    });
+    })
+    .on_down();
     // At the pointer, to its right where there is room, kept inside the
     // window. The layer that places it covers the window: a press anywhere
     // else closes it, and is heard by nothing under it.
     let anchor = kurbo::Rect::from_origin_size(at, (0.0, 0.0));
-    Some(press_watch(
-        beside(whole, anchor).to_the_right(),
-        move |app: &mut App, _| {
-            app.run(
-                id,
-                Command::ContextMenu {
-                    inside: Some(false),
-                },
-            );
-        },
-    ))
+    Some(
+        press_watch(
+            beside(whole, anchor).to_the_right(),
+            move |app: &mut App, _| {
+                app.run(
+                    id,
+                    Command::ContextMenu {
+                        inside: Some(false),
+                    },
+                );
+            },
+        )
+        .on_down(),
+    )
 }
 
 /// How wide the menu of the second button is.
@@ -746,19 +755,23 @@ fn equation_panel(win: &Win) -> Option<impl WidgetView<App> + use<>> {
             id,
             Command::EquationPanel(EquationDo::Press { inside: true }),
         );
-    });
+    })
+    .on_down();
     // Beside the shape, to its right where there is room. A press
     // anywhere on the layer but the panel keeps what was typed and closes
     // it.
-    Some(press_watch(
-        beside(whole, panel.place).to_the_right(),
-        move |app: &mut App, _| {
-            app.run(
-                id,
-                Command::EquationPanel(EquationDo::Press { inside: false }),
-            );
-        },
-    ))
+    Some(
+        press_watch(
+            beside(whole, panel.place).to_the_right(),
+            move |app: &mut App, _| {
+                app.run(
+                    id,
+                    Command::EquationPanel(EquationDo::Press { inside: false }),
+                );
+            },
+        )
+        .on_down(),
+    )
 }
 
 /// How wide the panel of styles is.

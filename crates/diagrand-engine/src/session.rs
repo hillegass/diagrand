@@ -307,6 +307,21 @@ pub enum Command {
         graphics: Vec<i64>,
         along: Along,
     },
+    /// Turns graphics over, left to right (`across`) or top to bottom. A
+    /// shape is turned over where it is. A group is turned over as a
+    /// whole, as OmniGraffle does it: each thing in it is turned over and
+    /// put where its mirror image is, across the middle of the group, so
+    /// that what was at the top is at the bottom. A line alone is mirrored
+    /// across its own middle. Lines attached follow.
+    Flip {
+        canvas: usize,
+        graphics: Vec<i64>,
+        across: bool,
+    },
+    /// Moves each graphic so that the top left corner of what it covers
+    /// is on the canvas's grid, at the grid point nearest. Lines among
+    /// them are left, and follow what they are attached to.
+    AlignToGrid { canvas: usize, graphics: Vec<i64> },
     /// Spreads graphics out in a row or a column, with the same gap between
     /// each and the next. Lines are not counted, and stay where they are
     /// unless what they are attached to moves. With no gap given, the two at the ends stay and
@@ -925,6 +940,27 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
             let id = create::add_line(on, *canvas, points, name.as_deref())?;
             note(&mut report, *canvas, &[id], "created");
+        }
+        Command::Flip {
+            canvas,
+            graphics,
+            across,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (flipped, changed) = arrange::flip(on, *canvas, graphics, *across)?;
+            let followed = arrange::settle(on, &changed)
+                .into_iter()
+                .filter(|effect| !graphics.contains(&effect.graphic))
+                .collect();
+            record(&mut report, *canvas, flipped, followed);
+        }
+        Command::AlignToGrid { canvas, graphics } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (moved, changed) = arrange::align_to_grid(on, *canvas, graphics)?;
+            let followed = arrange::settle(on, &changed);
+            record(&mut report, *canvas, moved, followed);
         }
         Command::Align {
             canvas,

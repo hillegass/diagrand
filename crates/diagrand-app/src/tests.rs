@@ -1546,6 +1546,28 @@ fn while_words_are_typed_the_edit_menu_is_theirs() {
         selection: 0..4,
         typing: None,
     });
+    // The menu's Copy is there for them, without its key, which reaches
+    // the editor as a key; Delete, and what would change the document
+    // under the typing, wait.
+    bench.front_mut().keys = Keys::Canvas;
+    let entry = |bench: &Bench, command: Command| {
+        bench
+            .front()
+            .menus()
+            .iter()
+            .flat_map(|menu| menu.items.iter())
+            .find_map(|item| match item {
+                Item::Entry(entry) if entry.command == command => {
+                    Some((entry.enabled, entry.shortcut.is_some()))
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(entry(&bench, Command::Copy), (true, false));
+    assert_eq!(entry(&bench, Command::SelectAll), (true, false));
+    assert!(!entry(&bench, Command::Delete).0);
+    assert!(!entry(&bench, Command::Lock(true)).0);
     // Copy and Cut go to the words (the editor, which is not here), and
     // the shape is neither copied nor cut.
     let before = bench
@@ -5446,6 +5468,46 @@ fn pop_up_choices(harness: &mut Shown, showing: &str) -> Vec<String> {
         }
     });
     found
+}
+
+#[test]
+fn the_arrange_menu_flips_locks_and_puts_things_on_the_grid() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "arrange-more");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    // Each flip turns it over, and back.
+    bench.run(Command::Flip(Axis::Across));
+    bench.work();
+    assert_eq!(read_property(&bench, 3, "flip.horizontal"), "yes");
+    assert_eq!(read_property(&bench, 3, "flip.vertical"), "no");
+    bench.run(Command::Flip(Axis::Down));
+    bench.run(Command::Flip(Axis::Across));
+    bench.work();
+    assert_eq!(read_property(&bench, 3, "flip.horizontal"), "no");
+    assert_eq!(read_property(&bench, 3, "flip.vertical"), "yes");
+
+    // Locked, and then unlocked; it stays selected, so that it can be.
+    // Each is offered only where it would do something.
+    assert!(enabled(&bench, Command::Lock(true)));
+    assert!(!enabled(&bench, Command::Lock(false)));
+    bench.run(Command::Lock(true));
+    bench.work();
+    assert_eq!(read_property(&bench, 3, "locked"), "yes");
+    assert!(enabled(&bench, Command::Lock(false)));
+    assert!(!enabled(&bench, Command::Lock(true)));
+    bench.run(Command::Lock(false));
+    bench.work();
+    assert_eq!(read_property(&bench, 3, "locked"), "no");
+
+    // Align to Grid puts its corner on the grid.
+    bench.front_mut().set_as_typed("grid.spacing", "25");
+    assert!(enabled(&bench, Command::AlignToGrid));
+    bench.run(Command::AlignToGrid);
+    bench.work();
+    let now = where_is(&bench, 3);
+    assert_eq!((now.x % 25.0, now.y % 25.0), (0.0, 0.0), "{now:?}");
 }
 
 #[test]

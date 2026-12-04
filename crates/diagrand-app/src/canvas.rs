@@ -174,6 +174,22 @@ struct Grows {
     padding: f64,
 }
 
+/// A shape's room for words, mirrored as its outline is where the shape is
+/// turned over.
+fn mirrored(
+    mut area: diagrand_model::Rect,
+    bounds: &diagrand_model::Rect,
+    graphic: &diagrand_model::Graphic,
+) -> diagrand_model::Rect {
+    if graphic.flipped_horizontally {
+        area.x = bounds.x + bounds.max_x() - area.max_x();
+    }
+    if graphic.flipped_vertically {
+        area.y = bounds.y + bounds.max_y() - area.max_y();
+    }
+    area
+}
+
 impl Grows {
     /// The bounds the shape needs for words of a height, and the room the
     /// words then have: `None` if it has room enough as it was.
@@ -886,7 +902,14 @@ impl DiagramWidget {
                 let area = if shape.label_of.is_some() {
                     label_place(graphic, canvas).unwrap_or(shape.bounds)
                 } else {
-                    outline(shape, graphic.style.stroke.corner_radius, Some(canvas)).text_area
+                    // The room belongs to the outline, and is mirrored with
+                    // it, as the canvas draws the words (`ShapeText`): the
+                    // words are typed where they are drawn (the owner found
+                    // them typed on the other side of the middle of a shape
+                    // turned over, 4 December 2026).
+                    let room =
+                        outline(shape, graphic.style.stroke.corner_radius, Some(canvas)).text_area;
+                    mirrored(room, &shape.bounds, graphic)
                 };
                 let side = shape.text.side_padding.max(0.0);
                 let upright = shape.text.vertical_padding.max(0.0);
@@ -2839,6 +2862,32 @@ mod tests {
         assert!(
             text.len() == "Save record".len() + 1 && text.contains('x'),
             "{text:?}"
+        );
+    }
+
+    #[test]
+    fn words_are_typed_where_a_shape_turned_over_draws_them() {
+        use diagrand_model::{Graphic, GraphicKind, Rect, Shape};
+        let bounds = Rect::new(100.0, 100.0, 200.0, 100.0);
+        // A room for words in the lower part of the shape, and to the left.
+        let room = Rect::new(110.0, 160.0, 120.0, 30.0);
+        let mut graphic = Graphic::new(
+            1,
+            GraphicKind::Shape(Shape {
+                bounds,
+                ..Shape::default()
+            }),
+        );
+        assert_eq!(mirrored(room, &bounds, &graphic), room);
+        graphic.flipped_vertically = true;
+        assert_eq!(
+            mirrored(room, &bounds, &graphic),
+            Rect::new(110.0, 110.0, 120.0, 30.0)
+        );
+        graphic.flipped_horizontally = true;
+        assert_eq!(
+            mirrored(room, &bounds, &graphic),
+            Rect::new(170.0, 110.0, 120.0, 30.0)
         );
     }
 

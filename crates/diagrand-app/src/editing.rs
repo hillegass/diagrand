@@ -1042,6 +1042,44 @@ impl Win {
         }
     }
 
+    /// Locks what is selected against change, or unlocks it. One step.
+    pub(crate) fn lock(&mut self, on: bool) {
+        let changes = self.changes_to_set("locked", properties::Value::Flag(on));
+        if !changes.is_empty() {
+            self.carry_or_try(changes, true);
+        }
+    }
+
+    /// Turns what is selected over, from how it is now: a shape where it
+    /// is, a group as a whole (the engine's `Flip`). Labels are left out.
+    /// One step.
+    pub(crate) fn flip(&mut self, axis: Axis) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let canvas = open.canvas;
+        let on = &open.session.document().canvases[canvas];
+        let graphics: Vec<i64> = self
+            .chosen()
+            .into_iter()
+            .filter(|id| {
+                on.find(*id).is_some_and(|graphic| {
+                    graphic
+                        .as_shape()
+                        .is_none_or(|shape| shape.label_of.is_none())
+                })
+            })
+            .collect();
+        if graphics.is_empty() {
+            return;
+        }
+        self.change(&Change::Flip {
+            canvas,
+            graphics,
+            across: axis == Axis::Across,
+        });
+    }
+
     /// Turns each shape selected to so many degrees, from the slider in the
     /// inspector: tried on the drawing while it is dragged, given in one
     /// step when it is let go. Kept from 0 to 360.
@@ -1267,6 +1305,9 @@ impl Win {
                         .filter(|id| on.find(*id).is_some())
                         .collect();
                 }
+            }
+            Command::AlignToGrid => {
+                self.change(&Change::AlignToGrid { canvas, graphics });
             }
             Command::Align(along) => {
                 self.change(&Change::Align {

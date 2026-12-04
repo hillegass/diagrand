@@ -1039,8 +1039,11 @@ impl Win {
             | Command::Ungroup
             | Command::Align(_)
             | Command::Distribute(_)
-            | Command::SameSize(_) => self.arrange(command),
+            | Command::SameSize(_)
+            | Command::AlignToGrid => self.arrange(command),
             Command::Turn(by) => self.turn(by),
+            Command::Flip(axis) => self.flip(axis),
+            Command::Lock(on) => self.lock(on),
             Command::Grid => {
                 self.grid = !self.grid;
                 // Every canvas is now drawn wrongly; each is drawn again

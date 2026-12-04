@@ -1001,6 +1001,163 @@ pub(crate) fn align(
     Ok(move_each(canvas, &moves))
 }
 
+/// Turns graphics over, left to right (`across`) or top to bottom: a shape
+/// where it is, a group as a whole about its own middle, a line alone
+/// about its own. Returns what was turned over and what moved, for
+/// [`settle`].
+pub(crate) fn flip(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+    across: bool,
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    let boxes = arrangeable(canvas, index, ids)?;
+    let way = if across {
+        "left to right"
+    } else {
+        "top to bottom"
+    };
+    let mut effects = Vec::new();
+    let mut changed = BTreeSet::new();
+    for (id, extent) in boxes {
+        let Some(graphic) = canvas.find(id) else {
+            continue;
+        };
+        if graphic
+            .as_shape()
+            .is_some_and(|shape| shape.label_of.is_some())
+        {
+            return Err(CommandError::BadValue(format!(
+                "#{id} is a label, which is not turned over; turn over its line"
+            )));
+        }
+        let middle = extent.center();
+        canvas.modify(id, |graphic| match graphic.kind {
+            // A shape alone is turned over in its own frame, where it is.
+            GraphicKind::Shape(_) => {
+                if across {
+                    graphic.flipped_horizontally = !graphic.flipped_horizontally;
+                } else {
+                    graphic.flipped_vertically = !graphic.flipped_vertically;
+                }
+            }
+            _ => mirror(graphic, middle, across, &mut changed),
+        });
+        changed.insert(id);
+        effects.push(Effect {
+            graphic: id,
+            property: "flip",
+            before: String::new(),
+            after: format!("turned over {way}"),
+        });
+    }
+    Ok((effects, changed))
+}
+
+/// Puts a graphic where its mirror image is across a line through
+/// `middle`, upright (`across`) or level, and turns it over: a shape is
+/// turned over in its frame and its turn made the other way, a line's
+/// points and handles are mirrored, and a group's members each so.
+/// Labels are left: they follow their lines when the canvas is settled.
+fn mirror(graphic: &mut Graphic, middle: Point, across: bool, changed: &mut BTreeSet<i64>) {
+    let reflect = |point: Point| {
+        if across {
+            Point::new(2.0 * middle.x - point.x, point.y)
+        } else {
+            Point::new(point.x, 2.0 * middle.y - point.y)
+        }
+    };
+    match &mut graphic.kind {
+        GraphicKind::Shape(shape) => {
+            if shape.label_of.is_some() {
+                return;
+            }
+            let center = reflect(shape.bounds.center());
+            shape.bounds = Rect::new(
+                center.x - shape.bounds.width / 2.0,
+                center.y - shape.bounds.height / 2.0,
+                shape.bounds.width,
+                shape.bounds.height,
+            );
+            // Mirrored on the canvas, a shape turned one way is turned the
+            // other, and turned over in its own frame.
+            if graphic.rotation != 0.0 {
+                graphic.rotation = (-graphic.rotation).rem_euclid(360.0);
+            }
+            if across {
+                graphic.flipped_horizontally = !graphic.flipped_horizontally;
+            } else {
+                graphic.flipped_vertically = !graphic.flipped_vertically;
+            }
+            changed.insert(graphic.id);
+        }
+        GraphicKind::Line(line) => {
+            // An end that is attached is aimed again when the canvas is
+            // settled, at where what it is attached to now is.
+            let last = line.points.len().saturating_sub(1);
+            let (tail, head) = (line.tail.is_some(), line.head.is_some());
+            for (at, point) in line.points.iter_mut().enumerate() {
+                if !((at == 0 && tail) || (at == last && head)) {
+                    *point = reflect(*point);
+                }
+            }
+            // A handle is an offset from its end, mirrored with it.
+            for handle in &mut line.control_points {
+                *handle = if across {
+                    Point::new(-handle.x, handle.y)
+                } else {
+                    Point::new(handle.x, -handle.y)
+                };
+            }
+            line.forget_route();
+            changed.insert(graphic.id);
+        }
+        GraphicKind::Group(group) | GraphicKind::Table(group) => {
+            for member in &mut group.members {
+                mirror(Arc::make_mut(member), middle, across, changed);
+            }
+            changed.insert(graphic.id);
+        }
+        GraphicKind::Other(_) => {}
+    }
+}
+
+/// Puts the top left corner of each graphic's extent on the nearest point
+/// of the canvas's grid. Lines are left where they are, and follow what
+/// they are attached to. Returns what moved, as [`move_graphics`] does.
+pub(crate) fn align_to_grid(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    let Some(spacing) = canvas
+        .grid
+        .spacing
+        .filter(|spacing| spacing.is_finite() && *spacing > 0.0)
+    else {
+        return Err(CommandError::BadValue(
+            "the canvas has no grid spacing to line up with; give it one first".into(),
+        ));
+    };
+    let not_lines: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|id| {
+            canvas
+                .find(*id)
+                .is_some_and(|graphic| graphic.as_line().is_none())
+        })
+        .collect();
+    let boxes = arrangeable(canvas, index, &not_lines)?;
+    let on_grid = |at: f64| (at / spacing).round() * spacing - at;
+    let moves: Vec<(i64, Vec2)> = boxes
+        .iter()
+        .map(|(id, bounds)| (*id, Vec2::new(on_grid(bounds.x), on_grid(bounds.y))))
+        .filter(|(_, by)| by.x.abs() > 1e-9 || by.y.abs() > 1e-9)
+        .collect();
+    Ok(move_each(canvas, &moves))
+}
+
 /// Spreads graphics out in a row or a column with the same gap between
 /// each and the next. Lines among them are left where they are and not
 /// counted (the owner's rule, 3 December 2026): those attached follow
