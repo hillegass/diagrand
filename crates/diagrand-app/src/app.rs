@@ -31,6 +31,7 @@ impl App {
             quitting: false,
             ended: host::Ended::default(),
             resizes: host::Resizes::default(),
+            focuses: host::Focuses::default(),
             last_keyed: None,
             clipboard: None,
             brands: brands::Brands::standard(),
@@ -146,6 +147,14 @@ impl App {
                     }
                 }
                 self.settle();
+            }
+            // A name in the sidebar becomes a field, which is to have the
+            // keys as soon as it is there.
+            Command::Rename(what) => {
+                if let Some(win) = self.win(id) {
+                    win.run(command);
+                    self.focuses.ask(id, what.field());
+                }
             }
             // What is cut or copied is the program's, for any window to
             // paste.

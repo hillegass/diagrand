@@ -1990,6 +1990,13 @@ fn driven(bench: &mut Bench, id: WindowId, steps: Vec<Step>) -> usize {
             .with_background(theme::WINDOW),
     );
     host::give_keys(harness.render_root());
+    // A field asked to have the keys has them, as the host gives them.
+    for (_, label) in bench.app.focuses.take() {
+        assert!(
+            host::focus_field(harness.render_root(), label),
+            "no field {label} to give the keys to"
+        );
+    }
     // What laying the window out reported (the canvas, its
     // magnification) is passed on too, but not counted.
     let mut reports = 0;
@@ -1999,6 +2006,10 @@ fn driven(bench: &mut Bench, id: WindowId, steps: Vec<Step>) -> usize {
             reports = 0;
         }
         while let Some((action, widget)) = harness.pop_action_erased() {
+            let said = format!(
+                "{action:?} from {}",
+                harness.get_widget_with_id(widget).short_type_name()
+            );
             let path = ctx.get_id_path(widget).expect("a widget of a view").clone();
             let mut message =
                 MessageCtx::new(std::mem::take(ctx.environment()), path, DynMessage(action));
@@ -2014,7 +2025,7 @@ fn driven(bench: &mut Bench, id: WindowId, steps: Vec<Step>) -> usize {
             }
             assert!(
                 matches!(answer, MessageResult::Action(())),
-                "answered {answer:?}"
+                "answered {answer:?} to {said}"
             );
             reports += 1;
         }
@@ -5026,6 +5037,47 @@ fn press_field(name: &'static str) -> Step {
 /// A step that moves the pointer onto the control whose words, shown
 /// when the pointer rests on it, begin `words`: found by what it says,
 /// not by where it is.
+/// A double click on words, a label's, as the system sends one: the
+/// second press counted as the second.
+fn double_click_words(words: &'static str) -> Step {
+    Box::new(move |harness| {
+        use xilem::masonry::core::{
+            PointerButton, PointerButtonEvent, PointerEvent, PointerInfo, PointerState, PointerType,
+        };
+        let mut found = None;
+        harness.inspect_widgets(|widget| {
+            // The first such words, from the top.
+            if let Some(label) = widget.downcast::<xilem::masonry::widgets::Label>()
+                && label.inner().text().as_ref() == words
+                && found.is_none()
+            {
+                found = Some(widget.ctx().bounding_box().center());
+            }
+        });
+        let at = found.unwrap_or_else(|| panic!("no words {words:?}"));
+        harness.mouse_move(at);
+        let pointer = PointerInfo {
+            pointer_id: None,
+            persistent_device_id: None,
+            pointer_type: PointerType::Mouse,
+        };
+        for count in [1, 2] {
+            let state = PointerState {
+                position: xilem::dpi::PhysicalPosition::new(at.x, at.y),
+                count,
+                ..PointerState::default()
+            };
+            let event = |state: PointerState| PointerButtonEvent {
+                button: Some(PointerButton::Primary),
+                pointer,
+                state,
+            };
+            harness.process_pointer_event(PointerEvent::Down(event(state.clone())));
+            harness.process_pointer_event(PointerEvent::Up(event(state)));
+        }
+    })
+}
+
 fn point_at(words: &'static str) -> Step {
     Box::new(move |harness| {
         let mut found = None;
@@ -5039,6 +5091,115 @@ fn point_at(words: &'static str) -> Step {
         let at = found.unwrap_or_else(|| panic!("no control says {words:?}"));
         harness.mouse_move(at);
     })
+}
+
+/// A double click on a canvas's or a layer's name in the sidebar makes
+/// it a field there, with the keys; Return gives the name, and the field
+/// goes (the owner's design, 4 December 2026).
+#[test]
+fn canvases_and_layers_are_renamed_in_their_rows() {
+    use xilem::masonry::core::TextEvent;
+    use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, NamedKey};
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "rename-rows");
+    let front = bench.app.front;
+    bench.run(Command::Sidebar);
+    let canvas_name = |bench: &Bench| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .name
+            .clone()
+    };
+    let return_key = || {
+        TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Enter),
+            ..KeyboardEvent::default()
+        })
+    };
+    assert_eq!(canvas_name(&bench), "Flow");
+    driven(&mut bench, front, vec![double_click_words("Flow")]);
+    assert_eq!(bench.front().renaming, Some(Renaming::Canvas));
+    painted(&mut bench, "sidebar-renaming");
+    // The field has the keys at once, its words all selected: what is
+    // typed takes their place.
+    driven(
+        &mut bench,
+        front,
+        vec![
+            Box::new(|harness| harness.keyboard_type_chars("Flowchart")),
+            Box::new(move |harness| {
+                harness.process_text_event(return_key());
+            }),
+        ],
+    );
+    assert_eq!(canvas_name(&bench), "Flowchart");
+    assert_eq!(bench.front().renaming, None);
+    assert_eq!(bench.front().keys, Keys::Commands);
+
+    // The layer in hand the same way; one undo takes its name back.
+    let layer = |bench: &Bench| {
+        let canvas = &bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0];
+        canvas.layers[canvas.active_layer].name.clone()
+    };
+    let was = layer(&bench);
+    let shown: &'static str = Box::leak(was.clone().into_boxed_str());
+    driven(&mut bench, front, vec![double_click_words(shown)]);
+    assert_eq!(bench.front().renaming, Some(Renaming::Layer));
+    driven(
+        &mut bench,
+        front,
+        vec![
+            Box::new(|harness| harness.keyboard_type_chars("Steps")),
+            Box::new(move |harness| {
+                harness.process_text_event(return_key());
+            }),
+        ],
+    );
+    assert_eq!(layer(&bench), "Steps");
+    bench.run(Command::Undo);
+    assert_eq!(layer(&bench), was);
+
+    // Escape leaves the name as it was, whatever was typed.
+    let escape = || {
+        TextEvent::Keyboard(KeyboardEvent {
+            state: KeyState::Down,
+            key: Key::Named(NamedKey::Escape),
+            ..KeyboardEvent::default()
+        })
+    };
+    driven(&mut bench, front, vec![double_click_words(shown)]);
+    driven(
+        &mut bench,
+        front,
+        vec![
+            Box::new(|harness| harness.keyboard_type_chars("Never")),
+            Box::new(move |harness| {
+                harness.process_text_event(escape());
+            }),
+        ],
+    );
+    assert_eq!(bench.front().renaming, None);
+    assert_eq!(bench.front().keys, Keys::Commands);
+    assert_eq!(layer(&bench), was);
+    // Nor does the field's going, which loses it the keys, give it.
+    bench.front_mut().field_focus("layer.name", false);
+    assert_eq!(layer(&bench), was);
+    // There are no fields for names below the list any more.
+    painted(&mut bench, "sidebar-after-renaming");
 }
 
 #[test]

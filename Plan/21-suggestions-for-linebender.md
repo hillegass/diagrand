@@ -170,6 +170,16 @@ rather have used. Those marked *ours to offer* are written to be given
 | **Suggestion** | Drop, at the level of a debug message, an action from a widget that was removed while the event that made it was being handled; or say in the message that this is one way it comes about. |
 | **State** | to check |
 
+### A field that appears cannot be given the keys from the view
+
+| | |
+|---|---|
+| **Seen at** | Xilem and Masonry at the pin, 4 December 2026 |
+| **What happens** | A name in a list becomes a field when it is double-clicked, and the field should have the keys at once, its words selected. Only an event or an action context can ask for the focus (`request_focus`, `set_focus`); a widget just added gets `Update::WidgetAdded` with an update context, which cannot, nor can a timer; and a Xilem view, which makes the field, has no way to ask at all. |
+| **What we do** | The application notes the field's label, and our own event loop, after the driver has handled the action and the view is built again, finds the field in the render root and calls `RenderRoot::focus_on`, selecting its words with `TextArea::select_byte_range` (`Focuses` and `focus_field` in `crates/diagrand-app/src/host.rs`). |
+| **Suggestion** | Let a widget ask for the focus when it is added (on `WidgetAdded`), and give Xilem's `text_input` a way to say it should take the focus, and select its words, when it is built: what HTML calls `autofocus`. |
+| **State** | to check |
+
 ## Parts of the interface that led us astray
 
 ### `MessageResult::RequestRebuild` looks like the right answer and is not

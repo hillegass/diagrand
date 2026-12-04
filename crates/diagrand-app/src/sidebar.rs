@@ -65,18 +65,30 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
             } else {
                 (&icons::UNLOCK, "Lock Layer")
             };
+            // Its name takes it in hand: new graphics go on it. A double
+            // click renames it there, Return or Tab ending the renaming
+            // (the owner's design, 4 December 2026).
+            let name = if index == active && win.renaming == Some(Renaming::Layer) {
+                Either::A(name_field(win, Renaming::Layer, layer.name.clone()))
+            } else {
+                Either::B(renamed_by_double_click(
+                    id,
+                    tree_row(
+                        None,
+                        layer.name.clone(),
+                        index == active,
+                        index == active,
+                        move |app: &mut App| {
+                            app.run(id, Command::Layer(index, LayerDo::Activate));
+                        },
+                    ),
+                    Renaming::Layer,
+                ))
+            };
             flex_row((
                 in_hand,
                 picture,
-                // Its name takes it in hand: new graphics go on it.
-                tree_row(
-                    None,
-                    layer.name.clone(),
-                    index == active,
-                    index == active,
-                    move |app: &mut App| app.run(id, Command::Layer(index, LayerDo::Activate)),
-                )
-                .flex(1.0),
+                name.flex(1.0),
                 // What is selected can be moved to any layer but a
                 // locked one.
                 (something_selected && !layer.locked).then(|| {
@@ -129,13 +141,24 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                 // Its name, and a + beside it that gives it a new layer
                 // (the owner's wish, 3 December 2026).
                 flex_row((
-                    tree_row(
-                        Some(mark),
-                        canvas_title(index, &canvas.name),
-                        showing,
-                        showing,
-                        move |app: &mut App| app.run(id, command),
-                    )
+                    if showing && win.renaming == Some(Renaming::Canvas) {
+                        Either::A(flex_row((
+                            icon(mark.clone(), colors::DIM, "").side(11.0),
+                            name_field(win, Renaming::Canvas, canvas.name.clone()).flex(1.0),
+                        )))
+                    } else {
+                        Either::B(renamed_by_double_click(
+                            id,
+                            tree_row(
+                                Some(mark),
+                                canvas_title(index, &canvas.name),
+                                showing,
+                                showing,
+                                move |app: &mut App| app.run(id, command),
+                            ),
+                            Renaming::Canvas,
+                        ))
+                    }
                     .flex(1.0),
                     icon_button(&icons::ADD, "New Layer", false, move |app: &mut App| {
                         app.run(id, Command::AddLayer(index))
@@ -148,46 +171,58 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
         .collect();
     let several_canvases = open.loaded.document.canvases.len() > 1;
     let several_layers = canvas.layers.len() > 1;
-    let layer_name = canvas
-        .layers
-        .get(active)
-        .map(|layer| layer.name.clone())
-        .unwrap_or_default();
     panel(
         (
             group(canvases),
             edge_across(),
-            // The canvas showing: its name, and the means to be rid of it.
-            group((
-                label("Canvas").color(colors::DIM),
-                row((
-                    typed_field(win, "canvas.name", canvas.name.clone(), 130.0),
-                    several_canvases.then(|| button("Delete".to_owned(), Command::DeleteCanvas)),
-                )),
-            )),
-            // The layer in hand: its name, its place among the others, and
-            // the means to be rid of it.
-            group((
-                label("Layer").color(colors::DIM),
-                row((
-                    typed_field(win, "layer.name", layer_name, 130.0),
-                    several_layers.then(|| button("Delete".to_owned(), Command::DeleteLayer)),
-                )),
-                several_layers.then(|| {
-                    sharing(vec![
-                        button("Top".to_owned(), Command::Layer(active, LayerDo::Place(0))),
-                        button(
-                            "Up".to_owned(),
-                            Command::Layer(active, LayerDo::Place(active.saturating_sub(1))),
-                        ),
-                        button(
-                            "Down".to_owned(),
-                            Command::Layer(active, LayerDo::Place(active + 1)),
-                        ),
-                    ])
-                }),
-            )),
+            // The canvas showing: the means to be rid of it. Its name is
+            // changed in its row, by a double click.
+            several_canvases.then(|| {
+                group((
+                    label("Canvas").color(colors::DIM),
+                    row((button("Delete Canvas".to_owned(), Command::DeleteCanvas),)),
+                ))
+            }),
+            // The layer in hand: its place among the others, and the means
+            // to be rid of it.
+            several_layers.then(|| {
+                group((
+                    label("Layer").color(colors::DIM),
+                    row((button("Delete Layer".to_owned(), Command::DeleteLayer),)),
+                    several_layers.then(|| {
+                        sharing(vec![
+                            button("Top".to_owned(), Command::Layer(active, LayerDo::Place(0))),
+                            button(
+                                "Up".to_owned(),
+                                Command::Layer(active, LayerDo::Place(active.saturating_sub(1))),
+                            ),
+                            button(
+                                "Down".to_owned(),
+                                Command::Layer(active, LayerDo::Place(active + 1)),
+                            ),
+                        ])
+                    }),
+                ))
+            }),
         ),
         SIDEBAR_WIDTH,
     )
+}
+
+/// A row of the list that a double click renames.
+fn renamed_by_double_click<V>(id: WindowId, row: V, what: Renaming) -> impl WidgetView<App> + use<V>
+where
+    V: WidgetView<App>,
+{
+    press_watch(row, move |app: &mut App, pressed: Pressed| {
+        if pressed.count >= 2 {
+            app.run(id, Command::Rename(what));
+        }
+    })
+}
+
+/// The name of the canvas showing, or of the layer in hand, being typed in
+/// its row: Return gives it, and so do Tab and a press elsewhere.
+fn name_field(win: &Win, what: Renaming, now: String) -> impl WidgetView<App> + use<> {
+    typed_field_stretched(win, what.field(), now)
 }

@@ -420,6 +420,15 @@ pub(crate) fn typed_field_saying(
     sized_box(field_of(win, name, now, placeholder, false)).fixed_width(Length::const_px(width))
 }
 
+/// A field as [`typed_field`], as wide as the room it is given.
+pub(crate) fn typed_field_stretched(
+    win: &Win,
+    name: &'static str,
+    now: String,
+) -> impl WidgetView<App> + use<> {
+    field_of(win, name, now, "", false)
+}
+
 /// A field of several lines, as wide as the room it is given, in which
 /// Return begins a new line: what is typed is given when the field loses
 /// the keys (to a press elsewhere, or Tab). For a note.
@@ -483,6 +492,15 @@ fn field_of(
             win.field_entered(name, &text);
         }
     };
+    // Escape, which the field keeps for itself: a name being typed in the
+    // sidebar is left as it was (the owner's word, 4 December 2026).
+    let cancelled = move |app: &mut App, _: String| {
+        if let Some(win) = app.win(id)
+            && win.renaming.is_some_and(|what| what.field() == name)
+        {
+            win.run(Command::CancelRename);
+        }
+    };
     let focus = move |app: &mut App, inside: bool| {
         if let Some(win) = app.win(id) {
             win.field_focus(name, inside);
@@ -497,7 +515,8 @@ fn field_of(
             } else {
                 xilem::InsertNewline::Never
             })
-            .on_enter(entered),
+            .on_enter(entered)
+            .on_cancel(cancelled),
         focus,
     )
     // Known by its name, to a screen reader and to a test.

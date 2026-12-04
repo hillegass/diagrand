@@ -34,6 +34,7 @@ impl Win {
             can_paste: false,
             keys: Keys::Commands,
             color_panel: None,
+            renaming: None,
             equation_panel: None,
             context_menu: None,
             brand,
@@ -1124,6 +1125,17 @@ impl Win {
             }
             Command::Set(name, setting) => self.set(name, setting),
             Command::Canvas(canvas) => self.turn_to(canvas),
+            // Begun in `App::run`, which asks for the field to have the keys.
+            Command::Rename(what) => self.renaming = Some(what),
+            // What was typed is dropped before the field goes, so that its
+            // losing the keys gives nothing.
+            Command::CancelRename => {
+                if let Some(what) = self.renaming.take()
+                    && matches!(&self.keys, Keys::Field(field) if field.name == what.field())
+                {
+                    self.keys = Keys::Commands;
+                }
+            }
             Command::PreviousCanvas => {
                 if let Some(open) = &self.open {
                     self.turn_to(open.canvas.saturating_sub(1));

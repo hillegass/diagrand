@@ -83,6 +83,70 @@ impl Resizes {
     }
 }
 
+/// Fields that are to have the keys once the window has been built
+/// again, by the label each is known by (`focus_watch(…).label(…)`): a
+/// field that appears where there was none, as a name in the sidebar when
+/// it is renamed. A widget can take the keys only while it handles an
+/// event, and the field does not exist until after the event that asked
+/// for it, so the driver gives them after each action
+/// (`Plan/21-suggestions-for-linebender.md`).
+#[derive(Clone, Default)]
+pub struct Focuses(Arc<Mutex<Vec<(Window, &'static str)>>>);
+
+impl Focuses {
+    /// Asks for the field labelled `label` in a window to have the keys.
+    pub fn ask(&self, window: Window, label: &'static str) {
+        if let Ok(mut asked) = self.0.lock() {
+            asked.push((window, label));
+        }
+    }
+
+    /// What has been asked for and not yet done.
+    pub fn take(&self) -> Vec<(Window, &'static str)> {
+        self.0
+            .lock()
+            .map(|mut asked| std::mem::take(&mut *asked))
+            .unwrap_or_default()
+    }
+}
+
+/// Gives the keys to the field labelled `label`, if the window has one:
+/// to the first thing in it that takes them, with all its words selected,
+/// so that what is typed replaces them. Says whether it did.
+pub fn focus_field(root: &mut RenderRoot, label: &str) -> bool {
+    use xilem::masonry::core::WidgetRef;
+    fn takes_keys(widget: WidgetRef<'_, dyn xilem::masonry::core::Widget>) -> Option<WidgetId> {
+        if widget.ctx().accepts_focus() {
+            return Some(widget.id());
+        }
+        widget.children().into_iter().find_map(takes_keys)
+    }
+    fn find(
+        widget: WidgetRef<'_, dyn xilem::masonry::core::Widget>,
+        label: &str,
+    ) -> Option<WidgetId> {
+        if let Some(watch) = widget.downcast::<diagrand_ui_kit::FocusWatch>()
+            && watch.inner().label() == Some(label)
+        {
+            return takes_keys(widget);
+        }
+        widget
+            .children()
+            .into_iter()
+            .find_map(|child| find(child, label))
+    }
+    let Some(id) = find(root.get_subwindow_root(0), label) else {
+        return false;
+    };
+    root.edit_widget(id, |mut widget| {
+        if let Some(mut area) = widget.try_downcast::<xilem::masonry::widgets::TextArea<true>>() {
+            let end = area.widget.text().to_string().len();
+            xilem::masonry::widgets::TextArea::select_byte_range(&mut area, 0, end);
+        }
+    });
+    root.focus_on(Some(id))
+}
+
 /// How much of a screen is left clear round a window that is given a
 /// size, across and down, for the system's menu bar, a dock and the
 /// window's own title.
@@ -93,6 +157,7 @@ const CLEAR: (f64, f64) = (40.0, 140.0);
 struct Sizing<D> {
     driver: D,
     resizes: Resizes,
+    focuses: Focuses,
 }
 
 impl<D> Sizing<D> {
@@ -107,6 +172,9 @@ impl<D> Sizing<D> {
                 height = height.min(room.height - CLEAR.1);
             }
             let _ = handle.request_inner_size(LogicalSize::new(width, height));
+        }
+        for (window, label) in self.focuses.take() {
+            focus_field(ctx.render_root(window), label);
         }
     }
 }
@@ -148,6 +216,7 @@ pub fn run(
     driver: impl AppDriver + 'static,
     ended: Ended,
     resizes: Resizes,
+    focuses: Focuses,
 ) -> Result<(), EventLoopError> {
     // Whoever set up logging first keeps it.
     let _ = xilem::masonry::app::try_init_tracing();
@@ -159,7 +228,11 @@ pub fn run(
             // The light look, for every window.
             diagrand_ui_kit::theme::properties(),
         ),
-        driver: Box::new(Sizing { driver, resizes }),
+        driver: Box::new(Sizing {
+            driver,
+            resizes,
+            focuses,
+        }),
         ended,
     };
     event_loop.run_app(&mut host)

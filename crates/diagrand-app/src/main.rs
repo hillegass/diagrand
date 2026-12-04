@@ -71,7 +71,6 @@ use crate::inspector::{colors_of, inspector};
 use crate::rich::Clip as WordsClip;
 use crate::rich::Format as TextFormat;
 use crate::rows::SQUARES_ACROSS;
-use crate::rows::typed_field_saying;
 use crate::rows::{
     choice, command_button, group, lines_field, named, named_in, panel, pick, row, sharing,
     squares, stepped_field, table_row, typed_field,
@@ -80,6 +79,7 @@ use crate::rows::{
     edge_across, edge_down, folding, folding_with, heading, icon_button, icon_toggle, label,
     text_button, tree_row,
 };
+use crate::rows::{typed_field_saying, typed_field_stretched};
 use crate::sidebar::{canvas_title, sidebar};
 use crate::templates::Templates;
 use crate::tool::{Gesture, Mode};
@@ -262,6 +262,11 @@ enum Command {
     /// Do something to a layer of the canvas showing, counting from 0 at
     /// the front.
     Layer(usize, LayerDo),
+    /// Begin renaming the canvas showing, or the layer in hand, in its row
+    /// of the sidebar (a double click on its name).
+    Rename(Renaming),
+    /// Stop renaming in the sidebar, leaving the name as it was: Escape.
+    CancelRename,
     /// Move what is selected to a layer.
     MoveHere(usize),
     /// Show or hide the panel that says how what is selected is drawn.
@@ -334,6 +339,25 @@ enum Command {
     /// Makes a brand of the document in the window, everything in it on
     /// the brand, and takes it into use.
     MakeBrand,
+}
+
+/// What is being renamed in the sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Renaming {
+    /// The canvas showing.
+    Canvas,
+    /// The layer in hand.
+    Layer,
+}
+
+impl Renaming {
+    /// The field the name is typed in, as `Win::set_as_typed` knows it.
+    pub(crate) fn field(self) -> &'static str {
+        match self {
+            Self::Canvas => "canvas.name",
+            Self::Layer => "layer.name",
+        }
+    }
 }
 
 /// Words being typed on the canvas, as the editor last said them.
@@ -774,6 +798,9 @@ struct Win {
     keys: Keys,
     /// The panel a color is being chosen in, if it is open.
     color_panel: Option<ColorPanel>,
+    /// The canvas showing, or the layer in hand, being renamed in the
+    /// sidebar, its name a field in its row.
+    renaming: Option<Renaming>,
     /// The panel an equation is edited in, if it is open.
     equation_panel: Option<EquationPanel>,
     /// The menu of what can be done to what was pressed on with the
@@ -885,6 +912,8 @@ struct App {
     ended: host::Ended,
     /// The sizes windows are to be given, for the event loop to carry out.
     resizes: host::Resizes,
+    /// Fields to be given the keys once windows are built again.
+    focuses: host::Focuses,
     /// The command last run by a key or from the system's menu bar: which
     /// it was, whether it came from the menu bar, and when (`keyed`).
     last_keyed: Option<(Command, bool, std::time::Instant)>,
@@ -950,10 +979,11 @@ fn run(app: App) -> Result<(), EventLoopError> {
     let proxy = event_loop.create_proxy();
     let ended = app.ended.clone();
     let resizes = app.resizes.clone();
+    let focuses = app.focuses.clone();
     let (driver, first) = Xilem::new(app, windows)
         .into_driver_and_windows(move |event| proxy.send_event(event).map_err(|error| error.0));
     // The loop is ours, for what the toolkit's own gets wrong (`host`).
-    host::run(event_loop, first, driver, ended, resizes)
+    host::run(event_loop, first, driver, ended, resizes, focuses)
 }
 
 #[cfg(test)]

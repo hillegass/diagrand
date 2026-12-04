@@ -268,6 +268,11 @@ impl Win {
     /// The keys have come to a field of the inspector, or left it. What
     /// was typed into a field that is left is made of it.
     pub(crate) fn field_focus(&mut self, name: &'static str, inside: bool) {
+        // A name in the sidebar is renamed until its field loses the keys
+        // (to Tab, or a press elsewhere), and is given then.
+        if !inside && self.renaming.is_some_and(|what| what.field() == name) {
+            self.renaming = None;
+        }
         if inside {
             self.keys = Keys::Field(Field { name, draft: None });
         } else if matches!(&self.keys, Keys::Field(field) if field.name == name) {
@@ -294,6 +299,12 @@ impl Win {
     pub(crate) fn field_entered(&mut self, name: &'static str, text: &str) {
         self.keys = Keys::Field(Field { name, draft: None });
         self.set_as_typed(name, text);
+        // Return ends the renaming of a name in the sidebar: its field
+        // goes, and the keys with it.
+        if self.renaming.is_some_and(|what| what.field() == name) {
+            self.renaming = None;
+            self.keys = Keys::Commands;
+        }
         // Return in the panel a color is chosen in keeps the color and
         // closes it, as Return anywhere in the panel does.
         if name == "color.hex" && self.message.is_none() {
