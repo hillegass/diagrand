@@ -308,6 +308,17 @@ enum Cut {
 ///
 /// An end on a magnet stays where the magnet is. An end attached to another
 /// line is already where it should be.
+///
+/// **The cut is where the line last leaves the graphic**, counting from
+/// that end: a line that comes back through the shape it started from is
+/// not drawn until it is clear of it for good. That is how OmniGraffle drew
+/// an orthogonal line of the owner's whose bar ran through the corner of
+/// the turned box it left (`corpus/probes/squarerotated2.png`, 4 December
+/// 2026): it began the line at the box's lower edge, where the bar comes
+/// out. An orthogonal line begins on the outline already, and is cut only
+/// if it comes back so. Only the tail of an orthogonal line has been seen;
+/// the head, and the other kinds of line, are taken to be the same, and no
+/// document of OmniGraffle's tells them apart.
 fn cut_at_target(
     run: &[kurbo::PathSeg],
     connection: Option<&Connection>,
@@ -323,9 +334,8 @@ fn cut_at_target(
     let Some(target) = canvas.find(connection.target) else {
         return Cut::None;
     };
-    // A shape with magnets holds a line by one of them, named or not, and an
-    // orthogonal line already ends on the side it leaves from.
-    if matches!(target.kind, GraphicKind::Line(_)) || !target.magnets.is_empty() || orthogonal {
+    // A shape with magnets holds a line by one of them, named or not.
+    if matches!(target.kind, GraphicKind::Line(_)) || !target.magnets.is_empty() {
         return Cut::None;
     }
     let (Some(outline), Some(first), Some(last)) =
@@ -334,17 +344,29 @@ fn cut_at_target(
         return Cut::None;
     };
     let end = if at_end { last.end() } else { first.start() };
-    if !outline.contains(end) {
+    // An orthogonal line's end is on the outline, not inside it.
+    if !orthogonal && !outline.contains(end) {
         return Cut::None;
     }
     let crossings = path::crossings(run, &outline);
+    // The crossing farthest from this end.
     let crossing = if at_end {
-        crossings.last()
-    } else {
         crossings.first()
+    } else {
+        crossings.last()
     };
     match crossing {
+        Some(&position) if orthogonal => {
+            // Where it begins is itself a crossing, and no cut.
+            let at = path::point_and_direction(run, position).0;
+            if (at - end).hypot() < 0.5 {
+                Cut::None
+            } else {
+                Cut::At(position)
+            }
+        }
         Some(&position) => Cut::At(position),
+        None if orthogonal => Cut::None,
         None => Cut::Hidden,
     }
 }
@@ -957,6 +979,52 @@ mod tests {
             "{start:?}"
         );
         assert!((end - Point::new(426.0, 371.5)).hypot() < 0.01, "{end:?}");
+    }
+
+    #[test]
+    fn a_line_that_comes_back_through_its_shape_is_cut_where_it_last_leaves() {
+        // The owner's second drawing of 4 December 2026: the same two
+        // turned boxes nearer together, so that the bar of the orthogonal
+        // line between them runs down through the corner of the box it
+        // left. OmniGraffle, given this route, drew the line from where
+        // the bar comes out of the box's lower edge, 285 points down in
+        // its picture, and nothing of the level leg before it
+        // (`corpus/probes/squarerotated2.png`).
+        let mut lost = shape(2, "Rectangle", Rect::new(177.0, 112.0, 158.0, 228.0));
+        lost.rotation = 326.0;
+        let mut found = shape(
+            3,
+            "Rectangle",
+            Rect::new(400.151_169_485, 290.828_125, 199.0, 199.0),
+        );
+        found.rotation = 23.0;
+        let mut joined = line(9, &[(0.0, 0.0), (1.0, 1.0)], Some(2), Some(3));
+        joined.style.stroke.routing = Routing::Orthogonal;
+        let diagram = canvas(vec![lost, found, joined]);
+        let routed = route(diagram.find(9).unwrap(), &diagram).unwrap();
+        // The route is as Diagrand saved it and OmniGraffle kept it.
+        let (start, end) = ends(&routed.logical);
+        assert!(
+            (start - Point::new(351.291, 226.0)).hypot() < 0.01,
+            "{start:?}"
+        );
+        assert!(
+            (end - Point::new(391.558, 390.328)).hypot() < 0.01,
+            "{end:?}"
+        );
+        // What is drawn begins on the bar, where it leaves the box.
+        let (drawn, _) = ends(&routed.path);
+        assert!((drawn.x - 371.425).abs() < 0.01, "{drawn:?}");
+        assert!((drawn.y - 284.5).abs() < 1.5, "{drawn:?}");
+        let outline = target_outline(diagram.find(2).unwrap(), &diagram).unwrap();
+        let near = path::segments(&outline)
+            .iter()
+            .map(|piece| {
+                use kurbo::ParamCurveNearest as _;
+                piece.nearest(drawn, 1e-6).distance_sq
+            })
+            .fold(f64::INFINITY, f64::min);
+        assert!(near.sqrt() < 0.05, "{} from the outline", near.sqrt());
     }
 
     #[test]

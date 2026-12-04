@@ -368,17 +368,19 @@ fn a_label_off_its_line_is_found_where_the_document_is_believed() {
             .contains("away from line #7")
     );
 
-    // Given the route, it kept the label on the line; given only the
-    // middle of the route, it put the label some way along from its place.
+    // Given the route, it kept the label on the line. Given none, it saved
+    // a rough route of its own, from the middle of the diamond down and
+    // across, and put the label two fifths of the way along what is left
+    // of that once it is cut at the diamond: 84 of 210 points, which is 14
+    // along the level leg, and the label's middle is at 214. That is where
+    // Diagrand reckons it too, now that an orthogonal line is cut where it
+    // leaves its shape (4 December 2026); before, it counted from the
+    // middle of the diamond, and called this label some way from its place.
     let routed = open("probes/moved-routed2.graffle");
     assert!(about(&check(&routed.canvases[0], None), "stray-label").is_empty());
-    let findings = check(&routed.canvases[1], None);
-    assert_eq!(about(&findings, "stray-label"), [[10, 7]]);
-    assert!(
-        of(&findings, "stray-label")[0]
-            .message
-            .contains("along line #7")
-    );
+    assert!(about(&check(&routed.canvases[1], None), "stray-label").is_empty());
+    let label = routed.canvases[1].find(10).unwrap().bounds().unwrap();
+    assert!((label.center().x - 214.0).abs() < 0.01);
 
     // A label whose line has no saved route is drawn where the line
     // carries it, whatever the document says of it: `flow.graffle` gives

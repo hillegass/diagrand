@@ -245,7 +245,7 @@ In this order:
 
 Saved up for OmniGraffle, for the next sitting at the Mac:
 
-- How it routes an orthogonal line between shapes that are turned: open `corpus/probes/squarerotated.graffle`, move a box a little so that it routes the line again, and save it as `squarerotated2.graffle` with a picture. Diagrand begins such a line where the level or upright way out from the middle of the shape crosses its outline (4 December 2026), which is a guess.
+- How it routes an orthogonal line between shapes that are turned: open `corpus/probes/squarerotated.graffle`, move a box a little so that it routes the line again, and save it as `squarerotated2.graffle` with a picture. Diagrand begins such a line where the level or upright way out from the middle of the shape crosses its outline (4 December 2026), which is a guess. *The owner saved `squarerotated2.graffle` that day without moving anything, so OmniGraffle kept the route it was given and its own routing is still unseen; what its picture did show is that a line is cut where it last leaves its shape, which Diagrand now does (`research/reverse-oracle.md`, twenty-first run). To see its routing, a box must be moved in OmniGraffle before saving.*
 
 - **`corpus/probes/written.graffle`** (4 December 2026), to be saved as `written2.graffle`: the three things Diagrand writes differently since that day's sitting, none of which has yet been through OmniGraffle as Diagrand writes it. A magnet put inside a shape by `add magnet`, and the line on it; a label at an angle to its line, the angle in the label's `UserInfo`; a canvas made without edges by `diagrand canvas`, which now says `AutoAdjust` 15. *Saved the same day, and all three kept as written (`research/reverse-oracle.md`, twentieth run).*
 

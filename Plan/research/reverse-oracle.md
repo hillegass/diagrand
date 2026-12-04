@@ -817,8 +817,46 @@ edges by `diagrand canvas`, which wrote `AutoAdjust` 15 beside
 A test holds the pair
 (`omnigraffle_keeps_a_magnet_an_angle_to_the_line_and_a_canvas_without_edges`).
 
+## Twenty-first run: a line that comes back through its shape
+
+`corpus/probes/squarerotated.graffle` the owner drew in Diagrand's window on
+4 December 2026: three turned shapes, and an orthogonal line from one turned
+box to another, its bar running down through the corner of the box it left.
+`squarerotated.png` is Diagrand's picture of it. `squarerotated2.graffle` is
+OmniGraffle's copy, saved with nothing moved, and `squarerotated2.png` its
+picture.
+
+- **OmniGraffle kept the route it was given**, as it does: the same four
+  points. So how it would route a line between turned shapes by itself is
+  not learned from this.
+- **It drew the line only from where it last leaves the box.** The route
+  begins on the box's outline, goes level for twenty points, and turns down
+  through the box's corner; OmniGraffle's picture has nothing of the level
+  leg, and begins the line on the bar where it comes out of the box's lower
+  edge, 285 points down. Diagrand drew all of it, from the outline.
+- So a line is cut at the crossing of its shape's outline that is farthest
+  from that end, and an orthogonal line is cut too. Diagrand had cut at the
+  nearest crossing, and orthogonal lines not at all. Changed that day;
+  ours now begins the line at the same pixel. No document of OmniGraffle's
+  has a line that crosses its own shape twice, so nothing else moved: the
+  route and label scores are as they were.
+- Seen only for the tail of an orthogonal line. The head, and curved and
+  straight lines, are taken to be alike.
+- **A label OmniGraffle placed two days before bears it out.** In
+  `moved-routed2.graffle`, second canvas, the orthogonal line's saved route
+  runs from the middle of a diamond down and across, and its label, at 0.4
+  along, is at 214 across: 0.4 of the 210 points left once the route is
+  cut at the diamond's lowest point, and not of the 250 from its middle.
+  With orthogonal lines cut, Diagrand reckons that label where OmniGraffle
+  put it, and `check` no longer calls it out of place.
+
+Tests in the geometry hold it by its numbers
+(`a_line_that_comes_back_through_its_shape_is_cut_where_it_last_leaves`).
+
 ## Not yet learned
 
+- How OmniGraffle routes an orthogonal line between turned shapes: a box
+  must be moved in it before the copy is saved.
 - What the present build writes for the middles of the sides (its
   installed documents, from older builds, have them at 1).
 - The keys of four of Document Data's lists: Organizations, Languages,
