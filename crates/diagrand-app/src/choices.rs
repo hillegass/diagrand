@@ -143,6 +143,135 @@ fn picture(head: &diagrand_geom::Arrowhead, at_tail: bool) -> Glyph {
     }
 }
 
+/// A small picture of each of a brand's styles, in its order, for the
+/// Brand Style pop-up (the owner's wish to try them, 4 December 2026):
+/// what its tool would draw in it, on a square of the brand's background.
+/// `None` for a style that is for nothing a tool draws. Made once for each
+/// brand, and kept while it is the same brand.
+pub(crate) fn style_pictures(brand: &Arc<Brand>) -> Arc<Vec<Option<Arc<Glyph>>>> {
+    type Made = Option<(Arc<Brand>, Arc<Vec<Option<Arc<Glyph>>>>)>;
+    thread_local! {
+        static MADE: std::cell::RefCell<Made> = const { std::cell::RefCell::new(None) };
+    }
+    MADE.with(|made| {
+        if let Some((was, pictures)) = &*made.borrow()
+            && Arc::ptr_eq(was, brand)
+        {
+            return pictures.clone();
+        }
+        let plain = templates::Templates::new();
+        let pictures: Arc<Vec<_>> = Arc::new(
+            brand
+                .styles
+                .iter()
+                .map(|style| style_picture(brand, style, &plain).map(Arc::new))
+                .collect(),
+        );
+        *made.borrow_mut() = Some((brand.clone(), pictures.clone()));
+        pictures
+    })
+}
+
+/// A color of the model's, for a picture.
+fn painted(color: &diagrand_model::Color) -> xilem::Color {
+    let [red, green, blue, alpha] = color.to_rgba8();
+    xilem::Color::from_rgba8(red, green, blue, alpha)
+}
+
+/// How thick a line of so many points is drawn in a picture: thinner, but
+/// never so thin that it cannot be seen, nor so thick that it fills it.
+fn picture_width(points: f64) -> f64 {
+    (points * 0.6).clamp(0.6, 3.0)
+}
+
+/// One style's picture: a shape, a line or words as its tool draws them
+/// in it, on the brand's background.
+fn style_picture(
+    brand: &Brand,
+    style: &diagrand_engine::brand::BrandStyle,
+    plain: &templates::Templates,
+) -> Option<Glyph> {
+    use diagrand_engine::brand::StyleFor;
+    let (kind, tool) = [
+        (StyleFor::Shapes, Mode::Shape),
+        (StyleFor::Lines, Mode::Line),
+        (StyleFor::Text, Mode::Text),
+    ]
+    .into_iter()
+    .find(|(kind, tool)| {
+        plain
+            .of(*tool)
+            .is_some_and(|graphic| style.is_for(*kind, graphic))
+    })?;
+    let graphic = templates::branded(brand, style).on(plain.of(tool)?);
+    let [red, green, blue] = brand.background.unwrap_or([0xFF, 0xFF, 0xFF]);
+    let ground = kurbo::RoundedRect::new(0.5, 0.5, GRID - 0.5, GRID - 0.5, 3.0).to_path(0.1);
+    let mut glyph = Glyph::new(GRID).colored(
+        ground,
+        Some(xilem::Color::from_rgb8(red, green, blue)),
+        Some((xilem::Color::from_rgb8(0xC8, 0xC8, 0xC8), 0.75)),
+    );
+    let stroke = &graphic.style.stroke;
+    let border = stroke.draws.then(|| {
+        (
+            painted(&stroke.effective_color()),
+            picture_width(stroke.width),
+        )
+    });
+    match kind {
+        StyleFor::Shapes => {
+            let mut shape = graphic.as_shape()?.clone();
+            shape.bounds = diagrand_model::Rect::new(4.0, 6.0, GRID - 8.0, GRID - 12.0);
+            // Corners as large as they would look on a shape a few times
+            // the size.
+            let outline =
+                diagrand_geom::outline(&shape, (stroke.corner_radius * 0.5).min(4.0), None);
+            let fill = &graphic.style.fill;
+            let fill = fill.draws.then(|| painted(&fill.effective_color()));
+            glyph = glyph.colored(outline.stroke, fill, border);
+        }
+        StyleFor::Lines => {
+            let line =
+                Line::new((ENDS.0 + 1.0, GRID / 2.0), (ENDS.1 - 1.0, GRID / 2.0)).to_path(0.1);
+            if let Some((color, width)) = border {
+                glyph = glyph.colored(line, None, Some((color, width)));
+                if let Some(head) = stroke
+                    .head_arrow
+                    .as_deref()
+                    .and_then(diagrand_geom::arrowhead)
+                {
+                    let place = Affine::translate((ENDS.1 - 1.0, GRID / 2.0))
+                        * Affine::scale_non_uniform(-LARGER, LARGER);
+                    let outline: BezPath = place * head.path.clone();
+                    glyph = glyph.colored(
+                        outline,
+                        head.filled.then_some(color),
+                        Some((color, width.min(1.0))),
+                    );
+                }
+            }
+        }
+        StyleFor::Text => {
+            // Two lines of words, in their color.
+            let words = properties::find("text.color")
+                .and_then(|property| property.read(&graphic))
+                .and_then(|hex| {
+                    let hex = hex.trim_start_matches('#');
+                    let byte = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
+                    Some(xilem::Color::from_rgb8(byte(0)?, byte(2)?, byte(4)?))
+                })
+                .unwrap_or(xilem::Color::BLACK);
+            for bar in [
+                kurbo::Rect::new(5.0, 8.0, GRID - 5.0, 10.5),
+                kurbo::Rect::new(5.0, 13.5, GRID - 9.0, 16.0),
+            ] {
+                glyph = glyph.colored(bar.to_path(0.1), Some(words), None);
+            }
+        }
+    }
+    Some(glyph)
+}
+
 /// Every family of fonts this machine has, as (what is shown, the name a
 /// document gives its plainest face), worked out once.
 fn installed() -> &'static Vec<(String, &'static str)> {

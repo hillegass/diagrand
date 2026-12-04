@@ -1165,12 +1165,19 @@ pub static PROPERTIES: &[Property] = &[
         Kind::Text,
         "shapes",
         "The font of the text, by its PostScript name, such as Helvetica-Bold. \
-         All the text takes it.",
+         All the text takes it; words that were bold or italic stay so.",
         |graphic| shape(graphic).map(|shape| words_style(graphic, shape).font),
         |graphic, value| {
             let font = as_text(value).to_owned();
             restyle(graphic, |rich| {
                 for run in &mut rich.runs {
+                    // Words in a bold or italic face stay bold or italic
+                    // in the new one (the owner's rule, 4 December 2026,
+                    // for a brand's style), held now as the run's own.
+                    if let Some(was) = &run.attributes.font {
+                        run.attributes.bold |= was.contains("Bold");
+                        run.attributes.italic |= was.contains("Italic") || was.contains("Oblique");
+                    }
                     run.attributes.font = Some(font.clone());
                 }
             })
@@ -1832,6 +1839,48 @@ mod tests {
             );
         }
         assert!(find("fill.colour").is_none());
+    }
+
+    /// A font set over words keeps those that were bold or italic so,
+    /// whether their face said it or they did (the owner's rule, 4
+    /// December 2026).
+    #[test]
+    fn words_set_in_another_font_stay_bold_and_italic() {
+        use diagrand_model::{GraphicKind, Shape, TextBlock};
+        let rtf = r"{\rtf1\ansi{\fonttbl\f0\fswiss Helvetica-Bold;\f1\fswiss Helvetica;}\f0 Bold \f1\i slanted \i0 plain}";
+        let mut text = TextBlock::default();
+        text.rtf = Some(rtf.to_owned());
+        let mut graphic = Graphic::new(
+            1,
+            GraphicKind::Shape(Shape {
+                text,
+                ..Shape::default()
+            }),
+        );
+        let font = find("font").unwrap();
+        set_on(&mut graphic, font, &font.parse("Georgia").unwrap());
+        let rich =
+            read_attributed(graphic.as_shape().unwrap().text.rtf.as_deref().unwrap()).attributed;
+        let runs: Vec<_> = rich
+            .runs
+            .iter()
+            .map(|run| {
+                (
+                    &rich.text[run.range.clone()],
+                    run.attributes.font.as_deref(),
+                    run.attributes.bold,
+                    run.attributes.italic,
+                )
+            })
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                ("Bold ", Some("Georgia"), true, false),
+                ("slanted ", Some("Georgia"), false, true),
+                ("plain", Some("Georgia"), false, false),
+            ]
+        );
     }
 
     #[test]

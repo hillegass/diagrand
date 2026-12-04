@@ -5433,3 +5433,194 @@ fn the_turn_is_set_by_its_slider_and_shown_from_0_to_360() {
     bench.run(Command::Undo);
     assert_eq!(read_property(&bench, 3, "rotation"), "0");
 }
+
+/// What the Brand Style pop-up of the window in front shows: its
+/// choices, the one in force, and what it says with none.
+fn brand_style_shown(bench: &mut Bench) -> (Vec<String>, Option<usize>, String) {
+    let front = bench.app.front;
+    let found = Arc::new(std::sync::Mutex::new(None));
+    let into = found.clone();
+    driven(
+        bench,
+        front,
+        vec![Box::new(move |harness| {
+            harness.inspect_widgets(|widget| {
+                if let Some(button) = widget.downcast::<diagrand_ui_kit::PopupButton>()
+                    && button.inner().label() == Some("brand.style")
+                {
+                    let words = button
+                        .inner()
+                        .choices()
+                        .iter()
+                        .filter_map(|choice| choice.label().map(str::to_owned))
+                        .collect();
+                    *into.lock().unwrap() = Some((
+                        words,
+                        button.inner().chosen(),
+                        button.inner().none().to_owned(),
+                    ));
+                }
+            });
+        })],
+    );
+    let shown = found.lock().unwrap().clone();
+    shown.expect("no Brand Style pop-up")
+}
+
+/// The Brand Style pop-up shows the style what is selected has: the
+/// first in the brand's order where it has several, Mixed where what is
+/// selected differs, Apply Style… where it has none (the owner's design
+/// and words, 4 December 2026).
+#[test]
+fn the_brand_style_pop_up_shows_the_style_of_what_is_selected() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "brand-style-shown");
+    let select = |bench: &mut Bench, ids: Vec<i64>| {
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(ids)));
+    };
+    select(&mut bench, vec![2]);
+    let (choices, chosen, none) = brand_style_shown(&mut bench);
+    assert_eq!(choices, ["Standard Shape"]);
+    assert_eq!((chosen, none.as_str()), (None, "Apply Style…"));
+
+    bench.run(Command::ApplyBrandStyle(0));
+    let (_, chosen, _) = brand_style_shown(&mut bench);
+    assert_eq!(chosen, Some(0), "it has it now");
+
+    // Another shape, which has none, shows none.
+    select(&mut bench, vec![3]);
+    let (_, chosen, none) = brand_style_shown(&mut bench);
+    assert_eq!((chosen, none.as_str()), (None, "Apply Style…"));
+    // The two together differ.
+    select(&mut bench, vec![2, 3]);
+    let (_, chosen, none) = brand_style_shown(&mut bench);
+    assert_eq!((chosen, none.as_str()), (None, "Mixed"));
+    // Changed in what the style says, it has it no longer.
+    select(&mut bench, vec![2]);
+    bench.run(Command::Set("stroke.width", Setting::To("5")));
+    let (_, chosen, _) = brand_style_shown(&mut bench);
+    assert_eq!(chosen, None);
+}
+
+/// A pop-up shows what its view says, not what was last chosen in it:
+/// a choice the window did not take is put back when the view is built
+/// again, though the view says what it said before.
+#[test]
+fn a_pop_up_shows_what_the_window_says_not_what_was_chosen_in_it() {
+    use masonry_testing::{TestHarness, TestHarnessParams};
+    use xilem::core::View as _;
+    use xilem::masonry::core::Widget as _;
+    use xilem::masonry::properties::Dimensions;
+    use xilem::masonry::widgets::Passthrough;
+
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "pop-up-put-back");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![3])));
+    let runtime = Arc::new(xilem::tokio::runtime::Runtime::new().unwrap());
+    let mut ctx = xilem::ViewCtx::new(Arc::new(Nowhere), runtime);
+    let contents = view(bench.app.menus, bench.front());
+    let (pod, mut state) = contents.build(&mut ctx, &mut bench.app);
+    bench.rehire();
+    let mut harness = TestHarness::create_with(
+        theme::properties(),
+        Passthrough::new(pod.new_widget)
+            .prepare()
+            .with_props(Dimensions::MAX),
+        TestHarnessParams::default().with_size((900, 600)),
+    );
+    let find = |harness: &mut Shown| {
+        let mut found = None;
+        harness.inspect_widgets(|widget| {
+            if let Some(button) = widget.downcast::<diagrand_ui_kit::PopupButton>()
+                && button.inner().label() == Some("brand.style")
+            {
+                found = Some((widget.id(), button.inner().chosen()));
+            }
+        });
+        found.expect("no Brand Style pop-up")
+    };
+    let (id, chosen) = find(&mut harness);
+    assert_eq!(chosen, None);
+    // Chosen in the widget, as a press on a row chooses, and not taken.
+    harness.edit_widget_with_id(id, |mut widget| {
+        let mut button = widget.downcast::<diagrand_ui_kit::PopupButton>();
+        let choices = button.widget.choices().to_vec();
+        diagrand_ui_kit::PopupButton::set(&mut button, choices, Some(0));
+    });
+    assert_eq!(find(&mut harness).1, Some(0));
+    let again = view(bench.app.menus, bench.front());
+    harness.edit_root_widget(|mut root| {
+        let mut inside = Passthrough::child_mut(&mut root);
+        again.rebuild(
+            &contents,
+            &mut state,
+            &mut ctx,
+            inside.downcast(),
+            &mut bench.app,
+        );
+    });
+    assert_eq!(find(&mut harness).1, None);
+}
+
+/// Each brand style in the pop-up has a picture of what its tool draws in
+/// it (the owner's wish to try them, 4 December 2026). With
+/// `DIAGRAND_APP_DUMP`, the list is painted open, in Light and in Dark.
+#[test]
+fn the_brand_styles_are_offered_with_pictures() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "brand-style-pictures");
+    // A shape and a line: both their styles are offered.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![2, 5])));
+    for (brand, picture) in [(0, "brand-styles-light.png"), (1, "brand-styles-dark.png")] {
+        bench.run(Command::Brand(BrandDo::Choose(brand)));
+        let front = bench.app.front;
+        let found = Arc::new(std::sync::Mutex::new(None));
+        let into = found.clone();
+        driven(
+            &mut bench,
+            front,
+            vec![Box::new(move |harness| {
+                let mut at = None;
+                harness.inspect_widgets(|widget| {
+                    if let Some(button) = widget.downcast::<diagrand_ui_kit::PopupButton>()
+                        && button.inner().label() == Some("brand.style")
+                    {
+                        let pictured = button
+                            .inner()
+                            .choices()
+                            .iter()
+                            .map(|choice| {
+                                matches!(
+                                    choice,
+                                    diagrand_ui_kit::Choice::Item {
+                                        picture: Some(_),
+                                        ..
+                                    }
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        *into.lock().unwrap() = Some(pictured);
+                        at = Some(widget.ctx().bounding_box().center());
+                    }
+                });
+                let at = at.expect("no Brand Style pop-up");
+                harness.mouse_move(at);
+                harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+                harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+                if let Ok(directory) = std::env::var("DIAGRAND_APP_DUMP") {
+                    let _ = harness
+                        .render()
+                        .save(std::path::Path::new(&directory).join(picture));
+                }
+            })],
+        );
+        let pictured = found.lock().unwrap().clone();
+        assert_eq!(pictured, Some(vec![true, true]), "{picture}");
+    }
+}

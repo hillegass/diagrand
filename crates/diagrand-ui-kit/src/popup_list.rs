@@ -92,7 +92,15 @@ where
         mut element: Mut<'_, Self::Element>,
         _: &mut State,
     ) {
-        if prev.choices != self.choices || prev.chosen != self.chosen {
+        // What it shows is what the view says, not what was last chosen
+        // in it: a choice the application did not take, or that leaves
+        // it saying the same as before, is put back (the Brand Style
+        // pop-up went on showing a style after another shape was
+        // selected, 4 December 2026).
+        if prev.choices != self.choices
+            || prev.chosen != self.chosen
+            || element.widget.chosen() != self.chosen
+        {
             PopupButton::set(&mut element, self.choices.clone(), self.chosen);
         }
         if prev.label != self.label {

@@ -111,6 +111,37 @@ impl Win {
         style.applies_to(canvas, &self.chosen())
     }
 
+    /// Which of the brand's styles what is selected has, for the Brand
+    /// Style pop-up to show (the owner's design, 4 December 2026): the
+    /// index of the style where every graphic selected has the same one
+    /// (the first in the brand's order that it has,
+    /// `BrandStyle::is_on`), and otherwise none, with what the pop-up
+    /// says then: Mixed where they differ, Apply Style… where none has
+    /// one.
+    pub(crate) fn brand_style_in_force(&self) -> (Option<usize>, &'static str) {
+        const NONE: &str = "Apply Style…";
+        let Some(open) = &self.open else {
+            return (None, NONE);
+        };
+        let canvas = &open.session.document().canvases[open.canvas];
+        let brand = &self.brand.brand;
+        let styles: Vec<_> = brand
+            .styles
+            .iter()
+            .map(|style| templates::branded(brand, style))
+            .collect();
+        let mut seen: Option<Option<usize>> = None;
+        for graphic in self.chosen().iter().filter_map(|id| canvas.find(*id)) {
+            let has = styles.iter().position(|style| style.is_on(graphic));
+            match seen {
+                None => seen = Some(has),
+                Some(was) if was != has => return (None, "Mixed"),
+                Some(_) => {}
+            }
+        }
+        (seen.flatten(), NONE)
+    }
+
     /// Gives what is selected a style of the brand in use, in one step
     /// (the owner's design, 3 December 2026).
     pub(crate) fn apply_brand_style(&mut self, index: usize) {

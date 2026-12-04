@@ -773,25 +773,47 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
         )),
     };
     // The brand's styles that would give something to what is selected,
-    // to give it one (the owner's design, 3 December 2026). The list does
-    // something and shows nothing: no style is ever in force in it.
-    let styles: Vec<(String, Command)> = if win.tab == Tab::Object && !template {
+    // to give it one (the owner's design, 3 December 2026), showing the
+    // one it has, or Mixed, or Apply Style… (4 December 2026), each with a
+    // picture of what its tool draws in it (the owner's wish to try them,
+    // the same day).
+    let mut in_force = None;
+    let mut none = "";
+    let mut indices = Vec::new();
+    let styles: Vec<diagrand_ui_kit::Choice> = if win.tab == Tab::Object && !template {
+        let (has, says) = win.brand_style_in_force();
+        none = says;
+        let pictures = crate::choices::style_pictures(&win.brand.brand);
         win.brand
             .brand
             .styles
             .iter()
             .enumerate()
             .filter(|(index, _)| win.brand_style_applies(*index))
-            .map(|(index, style)| (style.name.clone(), Command::ApplyBrandStyle(index)))
+            .map(|(index, style)| {
+                if has == Some(index) {
+                    in_force = Some(indices.len());
+                }
+                indices.push(index);
+                let choice = diagrand_ui_kit::Choice::item(style.name.clone());
+                match pictures.get(index).cloned().flatten() {
+                    Some(picture) => choice.with_picture(picture),
+                    None => choice,
+                }
+            })
             .collect()
     } else {
         Vec::new()
     };
     let brand_style = (!styles.is_empty()).then(|| {
         row(sized_box(
-            pick(id, styles, None)
-                .none("Brand Style…")
-                .label("brand.style"),
+            popup_list(styles, in_force, move |app: &mut App, at| {
+                if let Some(index) = indices.get(at) {
+                    app.run(id, Command::ApplyBrandStyle(*index));
+                }
+            })
+            .none(none)
+            .label("brand.style"),
         )
         .fixed_width(Length::const_px(ROOM)))
     });

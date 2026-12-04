@@ -224,6 +224,47 @@ impl BrandStyle {
         *graphic != before
     }
 
+    /// Whether a graphic has this style already: giving it would change
+    /// none of what the style says, nor turn a fill or a stroke on or off.
+    /// Whatever else the graphic has does not count, since a style changes
+    /// only what it says (the owner's rule, 4 December 2026). A group has
+    /// it where everything in it that the style is for has it, and there
+    /// is something.
+    pub fn is_on(&self, graphic: &Graphic) -> bool {
+        let values = self.values();
+        if values.is_empty() {
+            return false;
+        }
+        let mut read: Vec<&'static properties::Property> =
+            values.iter().map(|(property, _)| *property).collect();
+        for switch in ["fill", "stroke"] {
+            if let Some(switch) = properties::find(switch)
+                && !read.iter().any(|property| property.name == switch.name)
+            {
+                read.push(switch);
+            }
+        }
+        let (mut any, mut all) = (false, true);
+        graphic.walk(0, &mut |inner: &Graphic, _| {
+            let for_it = StyleFor::of(inner)
+                .is_some_and(|kind| self.for_.is_empty() || self.for_.contains(&kind));
+            if !for_it
+                || !values
+                    .iter()
+                    .any(|(property, _)| property.read(inner).is_some())
+            {
+                return;
+            }
+            any = true;
+            let mut given = inner.clone();
+            self.give(&mut given);
+            all &= read
+                .iter()
+                .all(|property| property.read(inner) == property.read(&given));
+        });
+        any && all
+    }
+
     /// The commands that give graphics on a canvas this style, a `Set` to
     /// each setting, given only to those it applies to (to a group, to
     /// whatever in it it applies to). Empty if it applies to none of them.
@@ -1070,6 +1111,79 @@ shadow = false
         // One step to undo.
         session.undo();
         assert!(!session.can_undo());
+    }
+
+    /// A style changes only what it says, and Light's Standard Shape says
+    /// that a shape is white, as the tool draws it (the owner's decisions,
+    /// 4 December 2026, after it left a blue shape blue). A style for text
+    /// is not given to a shape.
+    #[test]
+    fn a_style_changes_what_it_says_and_nothing_else() {
+        use crate::session::Session;
+        let light = Brand::light();
+        let style = |name: &str| {
+            light
+                .styles
+                .iter()
+                .find(|style| style.name == name)
+                .unwrap()
+        };
+        let mut session = Session::new(example());
+        let canvas = &session.document().canvases[0];
+        let mut id = None;
+        canvas.walk(|graphic, depth| {
+            if depth == 0
+                && id.is_none()
+                && graphic
+                    .as_shape()
+                    .is_some_and(|shape| shape.label_of.is_none())
+            {
+                id = Some(graphic.id);
+            }
+        });
+        let id = id.expect("a shape");
+        let set = |property: &str, text: &str| Command::Set {
+            canvas: 0,
+            graphics: vec![id],
+            property: property.to_owned(),
+            value: properties::find(property).unwrap().parse(text).unwrap(),
+        };
+        session
+            .apply(&Command::Together(vec![
+                set("fill", "solid"),
+                set("fill.color", "#0000FF"),
+                set("stroke.cap", "round"),
+            ]))
+            .unwrap();
+        let read = |session: &Session, name: &str| {
+            let graphic = session.document().canvases[0].find(id).unwrap();
+            properties::find(name).unwrap().read(graphic)
+        };
+        let give = |session: &mut Session, name: &str| {
+            let commands = style(name).given_to(0, &session.document().canvases[0], &[id]);
+            assert!(!commands.is_empty(), "{name} gives nothing");
+            session.apply(&Command::Together(commands)).unwrap();
+        };
+
+        give(&mut session, "Standard Shape");
+        assert_eq!(read(&session, "fill").as_deref(), Some("solid"));
+        assert_eq!(read(&session, "fill.color").as_deref(), Some("#FFFFFF"));
+        // What the style does not say is as it was.
+        assert_eq!(read(&session, "stroke.cap").as_deref(), Some("round"));
+
+        let canvas = &session.document().canvases[0];
+        assert!(style("Standard Text").given_to(0, canvas, &[id]).is_empty());
+        // It has the style now, though its ends are still round; and has
+        // it no longer once something the style says is changed.
+        let shape = |session: &Session| session.document().canvases[0].find(id).unwrap().clone();
+        assert!(style("Standard Shape").is_on(&shape(&session)));
+        assert!(!style("Standard Line").is_on(&shape(&session)));
+        session.apply(&set("fill.color", "#0000FF")).unwrap();
+        assert!(!style("Standard Shape").is_on(&shape(&session)));
+        // A fill turned off is a change, though its color is still white.
+        session.apply(&set("fill.color", "#FFFFFF")).unwrap();
+        session.apply(&set("fill", "none")).unwrap();
+        assert!(!style("Standard Shape").is_on(&shape(&session)));
     }
 
     fn example() -> diagrand_model::Document {

@@ -23,13 +23,26 @@ use masonry::layout::{LenReq, Length};
 use masonry::peniko::Color;
 
 /// A picture for an icon: what is stroked and what is filled, on a square
-/// grid so many units across.
+/// grid so many units across, in the color it is painted with; and under
+/// those, parts in colors of their own, for a small picture of something
+/// that has colors (a sample of a style in a list of them).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Glyph {
     grid: f64,
     weight: f64,
     strokes: Vec<BezPath>,
     fills: Vec<BezPath>,
+    colored: Vec<Colored>,
+}
+
+/// A part of a glyph in colors of its own: filled, then stroked, with
+/// either left out.
+#[derive(Debug, Clone, PartialEq)]
+struct Colored {
+    path: BezPath,
+    fill: Option<Color>,
+    /// The color and how thick, in units of the grid.
+    stroke: Option<(Color, f64)>,
 }
 
 /// Paints a glyph in one color, as large as fits in the middle of `area`.
@@ -40,6 +53,17 @@ pub(crate) fn paint_glyph(painter: &mut Painter<'_>, glyph: &Glyph, area: Rect, 
         area.x0 + (area.width() - side) / 2.0,
         area.y0 + (area.height() - side) / 2.0,
     )) * Affine::scale(scale);
+    for part in &glyph.colored {
+        let path = place * part.path.clone();
+        if let Some(fill) = part.fill {
+            painter.fill(&path, fill).draw();
+        }
+        if let Some((stroke, width)) = part.stroke {
+            painter
+                .stroke(&path, &Stroke::new(width * scale), stroke)
+                .draw();
+        }
+    }
     for path in &glyph.fills {
         painter.fill(&(place * path.clone()), color).draw();
     }
@@ -65,6 +89,7 @@ impl Glyph {
             weight: 1.75,
             strokes: Vec::new(),
             fills: Vec::new(),
+            colored: Vec::new(),
         }
     }
 
@@ -87,9 +112,23 @@ impl Glyph {
         self
     }
 
-    /// How many paths it has, of both kinds.
+    /// Adds a path in colors of its own, whatever color the glyph is
+    /// painted in: filled with `fill`, then stroked with `stroke`, a color
+    /// and how thick in units of the grid. Such parts are painted first,
+    /// in the order they were added.
+    pub fn colored(
+        mut self,
+        path: BezPath,
+        fill: Option<Color>,
+        stroke: Option<(Color, f64)>,
+    ) -> Self {
+        self.colored.push(Colored { path, fill, stroke });
+        self
+    }
+
+    /// How many paths it has, of every kind.
     pub fn len(&self) -> usize {
-        self.strokes.len() + self.fills.len()
+        self.strokes.len() + self.fills.len() + self.colored.len()
     }
 
     /// Whether there is nothing in it.

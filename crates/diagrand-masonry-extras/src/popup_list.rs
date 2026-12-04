@@ -284,6 +284,11 @@ impl PopupButton {
         &self.choices
     }
 
+    /// What it says with no choice in force.
+    pub fn none(&self) -> &str {
+        &self.none
+    }
+
     /// The choice in force, for tests.
     pub fn chosen(&self) -> Option<usize> {
         self.chosen
