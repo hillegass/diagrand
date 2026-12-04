@@ -133,8 +133,8 @@ store the choice itself.
 
 A color may name a color space, embed an ICC profile, or name nothing; it may
 also carry an archived Cocoa object that says the same thing again. Diagrand
-converts through `moxcms` as it draws, guesses Generic RGB for a color that
-names no space (unconfirmed), and recognises a default only in one spelling
+converts through `moxcms` as it draws, takes a color that names no space for Generic RGB
+(confirmed on 4 December 2026, `corpus/probes/looks2.png`), and recognises a default only in one spelling
 because OmniGraffle does. About 700 lines across the model and the renderer.
 
 *What would be better:* sRGB and Display P3 by name, and nothing else, for
@@ -168,7 +168,7 @@ it is small.
 - Arrowheads grow with the line by (4 + width) / 5, sit back from the end, and are stroked as wide as the line. A curved line's handles are 0.283305 of the span. These are OmniGraffle's numbers, measured, and cost only a constant each.
 - `Star` is read as `AdjustableStar`.
 - OmniGraffle's names for outlines are kept as it spells them, `Trapazoid` among them, and the inspector's list of outlines shows other words for a few (`outline_words` in `crates/diagrand-app/src/choices.rs`: "Box" for `Rectangle`, "Trapezoid", "Star" for `AdjustableStar`). A table of names to show, kept only because the names in the file are OmniGraffle's.
-- A shadow is lowered to an image before it reaches the screen, and what a shadow should look like is still unconfirmed.
+- A shadow is lowered to an image before it reaches the screen. What a shadow should look like was confirmed on 4 December 2026: ours is OmniGraffle's to within a few levels (`corpus/probes/looks2.png`).
 - A value equal to the default is never written, and numbers in geometry are written as C's `%.17g`, so that Diagrand's files match OmniGraffle's byte for byte where they say the same thing. Useful for tests; not needed for compatibility.
 
 ## 4. Where OmniGraffle's behaviour is not understood, and matching it is not worth much
@@ -189,3 +189,76 @@ it is small.
 - Styles that are named and shared, so that changing one changes every shape that uses it.
 - A text form of a document that can be kept in version control and merged.
 - Copy and Paste through the system's clipboard in OmniGraffle's own form, so that shapes pass between the two programs, with a picture and plain text beside it for every other program. Diagrand's clipboard is its own for now (`App::clipboard`), and nothing leaves the program.
+
+## 6. Equations (thought over with the owner, not built)
+
+The owner draws diagrams with a good deal of mathematics in them, and asked
+on 4 December 2026 for this. OmniGraffle has nothing of the kind: an equation
+there is a picture pasted in, or LaTeX left as it was typed. What follows is
+the design as the two of us left it that day. Nothing of it is written, and
+the first step, a trial of the engine, waits for the owner's word.
+
+### What it is
+
+- **Any shape or text may be marked "Equation"**, by a checkbox in the inspector. Its words are then taken as LaTeX mathematics and drawn as an equation in the shape, where they would have been drawn as words.
+- **The LaTeX stays the shape's ordinary text**, dollar signs and all, so OmniGraffle shows `$x_1 + y^2 = z$` and loses nothing. Untick the box and Diagrand shows the same.
+- **The mark is kept in the shape's `UserInfo`**, as the word `YES` under a key of Diagrand's own, beside a label's angle to its line (`OwnData` in the model). That is the one place OmniGraffle is known to keep what it does not understand (`corpus/probes/dark2.graffle`), and a word is what has been seen to survive there; a true boolean has not been tried. It shows in OmniGraffle among the object's data. **Format**, and settled.
+
+### How it is edited
+
+A double click on an equation does not open the editor of words. It opens a
+panel with the LaTeX to type in above and the equation as it will look below,
+drawn again as it is typed.
+
+1. **A panel beside the shape, not a window of its own**, placed as the color panel is. The toolkit can make a second window, but the keys of each window are our own plumbing (`host.rs`) and have been fragile.
+2. **Tab keeps what was typed and Escape puts it back**, as typing in a shape already ends. Return makes a new line, for an equation of several.
+3. **LaTeX that cannot be read never draws nothing.** The panel says what is wrong, and the shape shows the source until it reads again.
+4. **The whole text is one equation, to begin with.** Words with `$…$` among them is a good deal harder: a box of mathematics has to sit in a line of words that is being broken. Keeping the dollar signs in what is stored leaves that open for later.
+5. **The font of the mathematics comes with the program**, about a megabyte, under the SIL Open Font License. An equation then looks the same on a Mac and on Linux, and a test may compare its pixels, which no test of ordinary words can.
+
+The equation takes the color, size and alignment of the shape's text. The
+font family is not used: mathematics wants a font made for it.
+
+### What draws it
+
+MathML is not the way. There are crates that turn LaTeX into MathML
+(`pulldown-latex`, `latex2mathml`, `math-core`), but MathML says what an
+equation is and not where its parts go; something must still set it, and
+nothing we build on does. No MathML renderer in Rust was found outside the
+browsers' engines.
+
+What is wanted goes from LaTeX straight to glyphs and rules with their
+places, which are turned into outlines and put in the display list. PNG, SVG,
+PDF and the window then draw equations with no more work, and no font need be
+embedded in a PDF.
+
+What crates.io had on 4 December 2026. None of these has been built or run
+here; their names and what they say of themselves is all that was read.
+
+| Candidate | What it is | What is against it |
+|---|---|---|
+| **RaTeX** (`ratex-parser`, `ratex-layout`, `ratex-katex-fonts`) | An engine after KaTeX, in Rust, MIT. It makes a display list, and KaTeX's fonts can be built in. | Young: 0.1.16. The one to try first. |
+| `katex-native` | KaTeX's layout done natively, to a display list. MIT, with fonts under the OFL. | Younger still: 0.1.1. |
+| Typst with `mitex` | Typst's own mathematics, with the LaTeX turned into Typst first. The best to look at. | A great deal to depend on; and Typst is a programming language, so running it over a document's words sits badly with the rule that nothing in a document is executed ([19-security.md](19-security.md)). |
+| `katex`, `mathjax_svg` | The JavaScript libraries, run in a JavaScript engine built into the program. | Carries a JavaScript engine. Ruled out. |
+
+**The trial**, a day: a dozen of the owner's own equations through RaTeX, to
+see how much of LaTeX it reads, how the result looks, and whether it can be
+held to a limit, so that an equation from a hostile document cannot hang the
+program or exhaust it (macros that expand without end are the usual way).
+
+### How much work
+
+Three to five days of sittings like those of early December, if the engine
+holds up.
+
+- **The mark.** Small: a key in `UserInfo`, a property `equation`, a checkbox.
+- **Drawing.** Most of it: set the equation, turn it into outlines, and place it in the shape's room for words.
+- **Size.** A shape that fits its text, a shape that grows as it is typed in, and `check`'s "text too long" must each measure the equation and not its LaTeX.
+- **The panel.** About two days; the picture below is drawn by the worker, as the export sheet's is.
+- **The command line and the skill.** Small: `set FILE OBJECT equation=yes`, and `describe` showing the LaTeX.
+
+### What is not known
+
+- Whether RaTeX reads enough, and whether it is kept up. If not, the choice is between something heavier and a typesetter of our own, which is weeks and not days.
+- What OmniGraffle does to the size of a shape that fits its text, when the text is LaTeX twice as long as the equation it stands for. It did not resize such text on opening when last looked at (`arranged2.graffle`); a shape someone then edits there will be sized for the LaTeX.

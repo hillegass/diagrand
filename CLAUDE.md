@@ -79,6 +79,8 @@ decisions below:
 - **Spelling is American: color and colors** (the owner's rule, 2 December 2026), in code, in what the program says, in the notes and the plan. The British spelling is left only where it is a name that must not exist (tests that `fill.colour` and `colour` are refused and suggestions offered) and in the corpus, where a shape is named "linear no end colour" in documents that must stay as OmniGraffle saved them.
 - The owner's name, address and home folder are private: they go to no outside service, and the address and home folder in no document that is committed. **Of the name in the repository the owner said, on 4 December 2026, "I don't care about my name showing up"**, when asked whether to rewrite the history that has it (`test.graffle` and `moved-routed2.graffle` before that day): the history is left as it is, and a copy OmniGraffle saved need not be held back for the name alone. The home folder's path is still taken out (a canvas's `OutlineStyleURL`).
 
+**Equations** were thought over with the owner on 4 December 2026 and are not begun: a shape marked "Equation" has its words taken as LaTeX and drawn as an equation, edited in a panel with a preview. The design, the owner's five decisions and the engines looked at are in `Plan/20-better-than-omnigraffle.md`, section 6. **The owner put the trial of the engine off ("Let's wait on doing the spike for now"): do not start it unasked.**
+
 Offered to the owner and not yet asked for (do not build them unasked):
 writing a key small
 only where it is pressed by itself, and with a capital wherever a modifier is
@@ -397,7 +399,7 @@ after the first fixes there and kept tools: 611 tests pass and rustfmt is clean;
 fails it**: the `collapsible_match` in `color_picker.rs` that the newer
 toolchain found on Linux failed every run from the first push there until
 it was mended on 3 December 2026, and nobody saw, since the runs were not
-looked at. Check `gh run list` after pushing. What is left is the CLI's
+looked at. **CI is put off until the application settles** (the owner's decision, 4 December 2026: "I'm not that interested in CI right now"): do not look at `gh run list` after pushing, do not report on its runs, and do not spend time mending it; GitHub starts none of its jobs meanwhile, the account's payments having failed, and that is not ours to chase. What stands in for it is run by hand before a push: every test, clippy with no warnings and rustfmt on the machine in use, and the type-check for the other machine ("Where the work is done"). What is left is the CLI's
 allowance for `large_unopt_stack_frames`, a lint this toolchain no longer
 knows, which says so and does not fail (`-D warnings` does not cover
 `unknown_lints`). **From the afternoon of 3 December 2026 GitHub started no
