@@ -99,10 +99,10 @@ it. Write **Diagrand** where it is a name people read (prose, menus, window
 titles) and **`diagrand`** where it is typed or is an identifier (the command,
 crates, paths, the stem of environment variables).
 
-Two things still carry the old name, on purpose:
+One thing still carries the old name, on purpose, and one did until lately:
 
 - The test documents in `corpus/` say `Creator: diagrat`, and so does `corpus/make_fixtures.py`, so that the documents stay byte for byte as they are and the copies OmniGraffle saved of them still match. Leave them.
-- The GitHub repository is still `diagrat` until the owner renames it. The remote's URL changes then; nothing else does.
+- The GitHub repository was `diagrat` until the owner renamed it `Diagrand` (found on 4 December 2026, when a push said it had moved). A clone made before then still has the old URL, which GitHub forwards: `git remote set-url origin` with `Diagrand.git` in place of `diagrat.git` mends it, as was done on the Mac that day.
 
 ## Decisions that are settled
 
