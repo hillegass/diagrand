@@ -14,8 +14,8 @@ use std::collections::BTreeSet;
 
 use diagrand_geom::{arrowhead_names, builtin_names, is_known_shape};
 use diagrand_model::{
-    Alignment, Canvas, Cap, Color, FillKind, Graphic, GraphicKind, ImageSizing, Join, Routing,
-    Shape, TextFit, Vec2, VerticalPlacement,
+    Alignment, Canvas, Cap, Color, FillKind, Graphic, GraphicKind, ImageSizing, Join, Point,
+    Routing, Shape, TextFit, Vec2, VerticalPlacement,
 };
 use diagrand_text::attributed::{Alignment as ParagraphAlignment, AttributedText};
 use diagrand_text::rtf::{read_attributed, read_shared};
@@ -738,6 +738,8 @@ const ROUTINGS: &[&str] = &["straight", "curved", "orthogonal"];
 const ALIGNMENTS: &[&str] = &["left", "center", "right", "justify"];
 const PLACEMENTS: &[&str] = &["top", "middle", "bottom"];
 const IMAGE_SIZINGS: &[&str] = &["stretched", "tiled", "natural"];
+/// What a shadow falls behind: OmniGraffle's "behind layer" and "behind object".
+const SHADOW_BEHIND: &[&str] = &["layer", "object"];
 const TEXT_FITS: &[&str] = &["overflow", "clip", "grow", "fit", "follow"];
 
 const ANY: Kind = Kind::Number {
@@ -894,6 +896,50 @@ pub static PROPERTIES: &[Property] = &[
             if let Some(shape) = shape_mut(graphic).filter(|shape| shape.image.is_some()) {
                 let scale = as_number(value);
                 shape.image_scale = Some((scale, scale));
+            }
+            false
+        },
+    ),
+    // Where a picture at its natural size, or the one of a tiling that
+    // the others are laid from, is in its shape: 0 in the middle, 1 just
+    // out of it to the right or upward, -1 to the left or downward, as
+    // OmniGraffle writes it (`Offset`).
+    field(
+        "image.offset.x",
+        Kind::Number {
+            least: -1.0,
+            most: 1.0,
+        },
+        "shapes with a picture",
+        "Where its picture is across the shape, natural or tiled: 0 in the middle, 1 just out of it to the right, -1 to the left.",
+        |graphic| {
+            let shape = shape(graphic).filter(|shape| shape.image.is_some())?;
+            Some(number(shape.image_offset.map_or(0.0, |offset| offset.x)))
+        },
+        |graphic, value| {
+            if let Some(shape) = shape_mut(graphic).filter(|shape| shape.image.is_some()) {
+                let y = shape.image_offset.map_or(0.0, |offset| offset.y);
+                shape.image_offset = Some(Point::new(as_number(value), y));
+            }
+            false
+        },
+    ),
+    field(
+        "image.offset.y",
+        Kind::Number {
+            least: -1.0,
+            most: 1.0,
+        },
+        "shapes with a picture",
+        "Where its picture is up and down the shape, natural or tiled: 0 in the middle, 1 just out of it upward, -1 downward.",
+        |graphic| {
+            let shape = shape(graphic).filter(|shape| shape.image.is_some())?;
+            Some(number(shape.image_offset.map_or(0.0, |offset| offset.y)))
+        },
+        |graphic, value| {
+            if let Some(shape) = shape_mut(graphic).filter(|shape| shape.image.is_some()) {
+                let x = shape.image_offset.map_or(0.0, |offset| offset.x);
+                shape.image_offset = Some(Point::new(x, as_number(value)));
             }
             false
         },
@@ -1296,6 +1342,29 @@ pub static PROPERTIES: &[Property] = &[
         |graphic| drawn(graphic).then(|| flag(graphic.style.shadow.draws)),
         |graphic, value| {
             graphic.style.shadow.draws = as_flag(value);
+            false
+        },
+    ),
+    // OmniGraffle's shadow behind the object, falling on what is just
+    // under it, or behind the layer, under everything on its layer
+    // (`Beneath`).
+    field(
+        "shadow.behind",
+        Kind::Choice(SHADOW_BEHIND),
+        "shapes and lines",
+        "What its shadow falls behind: the whole layer it is on, so that it darkens nothing on that layer, or only the object itself.",
+        |graphic| {
+            drawn(graphic).then(|| {
+                if graphic.style.shadow.beneath {
+                    "object"
+                } else {
+                    "layer"
+                }
+                .to_owned()
+            })
+        },
+        |graphic, value| {
+            graphic.style.shadow.beneath = as_text(value) == "object";
             false
         },
     ),

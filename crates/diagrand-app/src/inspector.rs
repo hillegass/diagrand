@@ -235,6 +235,15 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             "Shadow",
             Some(tick),
             (
+                // Behind the whole layer, or only behind the object, as
+                // OmniGraffle offers it.
+                named(
+                    "Behind",
+                    narrow(one_of(
+                        "shadow.behind",
+                        &[("Layer", "layer"), ("Object", "object")],
+                    )),
+                ),
                 number("Blur", "shadow.blur", 1.0),
                 pair(("X", "shadow.x"), ("Y", "shadow.y")),
                 colors("shadow.color"),
@@ -580,6 +589,13 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                     )
                 }),
                 tiled_or_natural.then(|| number("Scale", "image.scale", 0.1)),
+                // Where in the shape: 1 just out of it, as OmniGraffle has it.
+                tiled_or_natural.then(|| {
+                    table_row(
+                        ("X", stepped("image.offset.x", 0.1)),
+                        ("Y", stepped("image.offset.y", 0.1)),
+                    )
+                }),
                 number("Opacity", "image.opacity", 0.1),
             ),
         )

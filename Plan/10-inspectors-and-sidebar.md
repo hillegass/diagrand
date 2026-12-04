@@ -66,10 +66,10 @@ Adding a property to the model means adding a row; the inspector field, the
 |---|---|---|
 | **Fill** | Type (none, solid, linear, radial, double linear, double radial, stipple, marker, squiggle, plastic); colors and swap; gradient midpoint, angle, centre; swatches. Later: blend mode, backdrop effect. | 2; exotic types 4 |
 | **Stroke** | Type (none, single, double, freehand, plastic, inner, outer); color; thickness; dash pattern; join; cap (*cap and join built, and double, on shapes and lines, 4 December 2026*) | 2; exotic types 4 |
-| **Shadow** | Mode (none, behind object, behind layer, inner); blur; color; offset | 2 |
+| **Shadow** | Mode (none, behind object, behind layer (*built, 4 December 2026*), inner); blur; color; offset | 2 |
 | **Shape** | Shape picker popover; corner radius. Later: combine, intersect, subtract, uncombine. | 2; combining 4 |
 | **Line** | Routing type; tail and head arrowheads with sizes; reverse (*sizes and reverse built, 4 December 2026*); curve radius; line hops | 2; hops 3 |
-| **Image** | Set, remove (*built*), link or embed; opacity; natural, stretch or tile; scale (*built, 4 December 2026*); offset; image details. Later: mask. | 2; mask 4 |
+| **Image** | Set, remove (*built*), link or embed; opacity; natural, stretch or tile; scale (*built, 4 December 2026*); offset (*built, 4 December 2026*); image details. Later: mask. | 2; mask 4 |
 | **Font** | Family, typeface, size, color, kerning, leading (*kerning and leading built, 4 December 2026*) | 2 |
 | **Text Position** | Vertical and horizontal alignment; fit mode (*built, 4 December 2026*); wrap to shape; padding (*built, 4 December 2026*). Later: custom text area, text rotation. | 2; extras 4 |
 | **Geometry** | Position, size, rotation, flip (*built, 4 December 2026*); scaling behaviour; for labels, position along the line, offset and orientation | 2 |

@@ -6181,9 +6181,20 @@ fn a_picture_chosen_fills_the_shape_selected() {
     assert_eq!(read_property(&bench, 3, "image.sizing"), "stretched");
     bench.run(Command::Set("image.sizing", Setting::To("natural")));
     bench.run(Command::Set("image.scale", Setting::To("0.3")));
+    bench.run(Command::Set("image.offset.x", Setting::To("-0.5")));
     bench.work();
+    assert_eq!(read_property(&bench, 3, "image.offset.x"), "-0.5");
+    assert_eq!(read_property(&bench, 3, "image.offset.y"), "0");
     open_only(&mut bench, &["Image"]);
     painted(&mut bench, "inspector-image");
+    // A shadow falls behind its layer unless it is told to fall behind
+    // the object alone.
+    assert_eq!(read_property(&bench, 3, "shadow.behind"), "layer");
+    bench.run(Command::Set("shadow", Setting::To("yes")));
+    bench.run(Command::Set("shadow.behind", Setting::To("object")));
+    assert_eq!(read_property(&bench, 3, "shadow.behind"), "object");
+    open_only(&mut bench, &["Shadow"]);
+    painted(&mut bench, "inspector-shadow");
 
     // Taken away, and back by undo.
     bench.run(Command::Picture(PictureDo::Remove));
