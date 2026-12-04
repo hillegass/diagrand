@@ -517,7 +517,7 @@ pub fn fresh_in(brand: Option<&diagrand_engine::brand::Brand>) -> Loaded {
     let canvas = Arc::make_mut(&mut document.canvases[0]);
     canvas.name = "Canvas 1".to_owned();
     canvas.size = Some(Size::new(NEW_CANVAS.0, NEW_CANVAS.1));
-    canvas.sizing = CanvasSizing::Fixed;
+    canvas.set_sizing(CanvasSizing::Fixed);
     if let Some(rgb) = background {
         let mut session = diagrand_engine::session::Session::new(document);
         let _ = session.apply(&diagrand_engine::session::Command::SetCanvas {
@@ -859,7 +859,7 @@ mod tests {
         let mut document = Document::clone(&loaded.document);
         {
             let canvas = Arc::make_mut(&mut document.canvases[0]);
-            canvas.sizing = CanvasSizing::Flexible;
+            canvas.set_sizing(CanvasSizing::Flexible);
             canvas
                 .layers
                 .insert(0, Arc::new(diagrand_model::Layer::new("Empty")));

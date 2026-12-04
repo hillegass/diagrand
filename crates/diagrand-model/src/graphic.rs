@@ -43,13 +43,71 @@ pub struct Graphic {
     pub locked: bool,
     /// Whether lines may attach to this graphic.
     pub allows_connections: bool,
-    /// Where lines attach, each in a square from -1 to 1 across the bounds.
+    /// Where lines attach, each counted from the middle of the bounds with
+    /// their whole width and height as 1, so that a half is the frame.
     pub magnets: Vec<Point>,
     /// The note attached to the graphic, as RTF.
     pub notes: Option<String>,
     pub style: Style,
     pub font: FontInfo,
+    /// What Diagrand keeps of its own in the graphic's `UserInfo`.
+    own: OwnData,
     source: Source,
+}
+
+/// What Diagrand keeps of its own among a graphic's `UserInfo`, the
+/// dictionary in which OmniGraffle keeps a person's data for an object.
+/// OmniGraffle keeps a key it does not know there, and drops one anywhere
+/// else (`corpus/probes/dark2.graffle` and `turned2.graffle`, 4 December
+/// 2026), so what must survive it is kept here, as words, as its own data
+/// are. Whatever else is in the dictionary stays as it was read.
+#[derive(Debug, Clone, PartialEq)]
+struct OwnData {
+    /// A label's angle to its line as the file had it
+    /// ([`LabelAttachment::relative`], which is what is written).
+    angle_to_line: Option<f64>,
+    source: Source,
+}
+
+impl Node for OwnData {
+    fn parse(dict: &Dictionary) -> Self {
+        let angle = match dict.get(RELATIVE_ANGLE_KEY) {
+            Some(Value::String(words)) => words.trim().parse().ok(),
+            Some(_) => raw::number(dict, RELATIVE_ANGLE_KEY),
+            None => None,
+        };
+        Self {
+            angle_to_line: angle.filter(|angle: &f64| angle.is_finite()),
+            source: Source::read(dict, |_, _| false),
+        }
+    }
+
+    fn source_mut(&mut self) -> &mut Source {
+        &mut self.source
+    }
+}
+
+impl OwnData {
+    fn canonical(&self) -> Dictionary {
+        let mut fields = Fields::default();
+        let words = self.angle_to_line.map(|angle| format!("{angle}"));
+        fields.optional_string(RELATIVE_ANGLE_KEY, words.as_deref());
+        fields.finish()
+    }
+
+    /// The dictionary to write, saying this angle to the line.
+    fn write(&self, angle_to_line: Option<f64>) -> Option<Written> {
+        let now = Self {
+            angle_to_line,
+            source: Source::Absent,
+        };
+        raw::merge(
+            &self.source,
+            |dict| Self::parse(dict).canonical(),
+            now.canonical(),
+        )
+        .unless_empty(&self.source)
+    }
 }
 
 /// Which of the file's classes of solid a shape is.
@@ -482,13 +540,16 @@ pub struct LabelAttachment {
     /// line's direction and not from the page, in degrees, so that the
     /// label turns as its line does (the owner's design, 3 December 2026).
     /// OmniGraffle knows no such thing: the label's own `Rotation` is
-    /// written as the angle it has now, which is what it draws. Kept in the
-    /// key [`RELATIVE_ANGLE_KEY`] beside OmniGraffle's.
+    /// written as the angle it has now, which is what it draws. Kept under
+    /// the key [`RELATIVE_ANGLE_KEY`] in the label's `UserInfo`, where
+    /// OmniGraffle leaves it be: its graphic reads it into here and writes
+    /// it from here. (For a day it was among the `Line` keys, where
+    /// OmniGraffle dropped it; it is no longer read from there.)
     pub relative: Option<f64>,
     source: Source,
 }
 
-/// The key, among a label's `Line` keys, that keeps its angle from its line.
+/// The key, in a label's `UserInfo`, that keeps its angle from its line.
 pub const RELATIVE_ANGLE_KEY: &str = "DiagrandAngleToLine";
 
 impl LabelAttachment {
@@ -510,7 +571,6 @@ impl LabelAttachment {
         fields.real_unless("Position", self.position, 0.0);
         fields.real_unless("Offset", self.offset, 0.0);
         fields.integer("RotationType", self.orientation);
-        fields.optional_real(RELATIVE_ANGLE_KEY, self.relative);
         fields.finish()
     }
 
@@ -531,7 +591,7 @@ impl Node for LabelAttachment {
             position: raw::number(dict, "Position").unwrap_or(0.0),
             offset: raw::number(dict, "Offset").unwrap_or(0.0),
             orientation: raw::integer(dict, "RotationType").unwrap_or(0),
-            relative: raw::number(dict, RELATIVE_ANGLE_KEY).filter(|angle| angle.is_finite()),
+            relative: None,
             source: Source::read(dict, |_, _| false),
         }
     }
@@ -723,6 +783,7 @@ impl Graphic {
             notes: None,
             style,
             font: FontInfo::default(),
+            own: OwnData::with_source(Source::Absent),
             source: Source::New,
         }
     }
@@ -939,7 +1000,9 @@ impl Graphic {
         };
 
         let children: &[&str] = match &kind {
-            GraphicKind::Shape(_) => &["Style", "FontInfo", "Text", "Line", "ShapeData"],
+            GraphicKind::Shape(_) => {
+                &["Style", "FontInfo", "Text", "Line", "ShapeData", "UserInfo"]
+            }
             GraphicKind::Line(_) => &["Style", "FontInfo", "Tail", "Head"],
             GraphicKind::Group(_) | GraphicKind::Table(_) => &["Style", "FontInfo", "Graphics"],
             GraphicKind::Other(_) => &["Style", "FontInfo"],
@@ -952,6 +1015,17 @@ impl Graphic {
                     value.as_dictionary().is_some()
                 }
         });
+
+        let own = match &kind {
+            GraphicKind::Shape(_) => OwnData::parse_optional(raw::dictionary(dict, "UserInfo")),
+            _ => OwnData::with_source(Source::Absent),
+        };
+        let mut kind = kind;
+        if let GraphicKind::Shape(shape) = &mut kind
+            && let Some(label) = &mut shape.label_of
+        {
+            label.relative = own.angle_to_line;
+        }
 
         Self {
             id: raw::integer(dict, "ID").unwrap_or(0),
@@ -966,6 +1040,7 @@ impl Graphic {
             notes: raw::string(dict, "Notes"),
             style: Style::parse_optional(raw::dictionary(dict, "Style")),
             font: FontInfo::parse_optional(raw::dictionary(dict, "FontInfo")),
+            own,
             source,
         }
     }
@@ -1067,6 +1142,13 @@ impl Graphic {
                     "Line",
                     shape.label_of.as_ref().and_then(|label| label.write()),
                 );
+                // A label's angle to its line is the label's to say; what
+                // is no label is written with whatever it was read with.
+                let angle = match &shape.label_of {
+                    Some(label) => label.relative,
+                    None => self.own.angle_to_line,
+                };
+                written.child("UserInfo", self.own.write(angle));
             }
             GraphicKind::Line(line) => {
                 written.child("Tail", line.tail.as_ref().and_then(Connection::write));

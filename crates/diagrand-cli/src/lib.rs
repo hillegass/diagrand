@@ -906,8 +906,8 @@ struct DepthArgs {
 struct AddArgs {
     file: PathBuf,
     /// What to add: a shape, text that stands alone, a line attached to nothing, a label
-    /// on a line that is there (--on), or a magnet: given to an object (--on) at a place
-    /// (--at), or with no --on a stand-alone magnet there, a point lines attach to.
+    /// on a line that is there (--on), or a magnet, given to an object (--on) at a place
+    /// (--at).
     #[arg(value_enum)]
     kind: AddKind,
     /// For a shape, its outline, such as Rectangle or Diamond (Rectangle if not given).

@@ -106,21 +106,21 @@ pub(crate) fn set_canvas(
             if sizing == CanvasSizing::Fixed && canvas.size.is_none() {
                 canvas.size = Some(size_now(canvas));
             }
-            canvas.sizing = sizing;
+            canvas.set_sizing(sizing);
             ("canvas.sizing", before, sizing_name(sizing))
         }
         CanvasSetting::Width(width) => {
             let width = side(width)?;
             let size = size_now(canvas);
             canvas.size = Some(Size::new(width, size.height));
-            canvas.sizing = CanvasSizing::Fixed;
+            canvas.set_sizing(CanvasSizing::Fixed);
             ("canvas.width", number(size.width), number(width))
         }
         CanvasSetting::Height(height) => {
             let height = side(height)?;
             let size = size_now(canvas);
             canvas.size = Some(Size::new(size.width, height));
-            canvas.sizing = CanvasSizing::Fixed;
+            canvas.set_sizing(CanvasSizing::Fixed);
             ("canvas.height", number(size.height), number(height))
         }
         CanvasSetting::GridSpacing(spacing) => {
@@ -431,6 +431,7 @@ pub(crate) fn add_canvas(
     if let Some(model) = like.and_then(|like| document.canvases.get(like)) {
         canvas.size = model.size;
         canvas.sizing = model.sizing;
+        canvas.grows = model.grows;
         canvas.grid = model.grid.clone();
         canvas.display_scale.clone_from(&model.display_scale);
     }

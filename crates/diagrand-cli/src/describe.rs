@@ -234,17 +234,6 @@ impl Listing<'_> {
     }
 
     fn shape(&mut self, graphic: &Graphic, shape: &Shape, parts: &mut Vec<String>) {
-        // A stand-alone magnet: a point lines attach to, said by its middle.
-        if diagrand_engine::magnets::is_stand_alone(graphic) {
-            let middle = shape.bounds.center();
-            parts.push(format!(
-                "magnet  ({},{})",
-                number(middle.x),
-                number(middle.y)
-            ));
-            common(graphic, parts);
-            return;
-        }
         if let Some(label) = &shape.label_of {
             parts.push(format!("label on #{}", label.line));
         } else if let Some(image) = shape.image {

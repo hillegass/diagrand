@@ -87,12 +87,11 @@ pub enum Command {
     /// keys of [`diagrand_model::DOCUMENT_DATA`]: words, or for a list its
     /// items parted at commas; nothing takes the key away.
     SetDocumentData { key: String, words: String },
-    /// Gives a graphic a magnet at a place on the canvas, or with no
-    /// graphic makes a stand-alone magnet there ([`crate::magnets`]), which
-    /// the report names as created.
+    /// Gives a graphic a magnet at a place on the canvas
+    /// ([`crate::magnets`]).
     AddMagnet {
         canvas: usize,
-        graphic: Option<i64>,
+        graphic: i64,
         at: Point,
     },
     /// Moves a magnet of a graphic, counting from 1, to a place on the
@@ -981,16 +980,8 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
         } => {
             canvas_at(document, *canvas)?;
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
-            match graphic {
-                Some(id) => {
-                    let (done, followed) = crate::magnets::add(on, *canvas, *id, *at)?;
-                    record(&mut report, *canvas, done, followed);
-                }
-                None => {
-                    let id = crate::magnets::stand_alone(on, *canvas, *at)?;
-                    note(&mut report, *canvas, &[id], "created");
-                }
-            }
+            let (done, followed) = crate::magnets::add(on, *canvas, *graphic, *at)?;
+            record(&mut report, *canvas, done, followed);
         }
         Command::MoveMagnet {
             canvas,

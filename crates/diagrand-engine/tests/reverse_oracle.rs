@@ -845,6 +845,439 @@ fn omnigraffle_opens_what_diagrand_made_from_nothing() {
     }
 }
 
+/// `corpus/features/flowchart.graffle` is the flowchart the owner drew in
+/// Diagrand's window on Linux, from nothing, on 3 December 2026, and
+/// `flowchart2.graffle` what OmniGraffle saved of it on the Mac the next
+/// day: the flowchart test. Every shape, line and label is where it was
+/// drawn, and its picture is ours but for the font.
+///
+/// One thing did not come through: the canvas, which Diagrand had written
+/// as without edges (`CanvasSizingMode` 2, 800 by 600, and no background),
+/// OmniGraffle took for a fixed one a point across. What such a canvas
+/// needs is asked by `probes/canvases.graffle`.
+#[test]
+fn omnigraffle_keeps_a_flowchart_drawn_in_the_window() {
+    let (ours, _) = open("features/flowchart.graffle");
+    let (theirs, _) = open("features/flowchart2.graffle");
+    assert_eq!((ours.canvases.len(), theirs.canvases.len()), (1, 1));
+    let (mine, saved) = (&ours.canvases[0], &theirs.canvases[0]);
+    assert_eq!(mine.sizing, diagrand_model::CanvasSizing::Infinite);
+    assert_eq!(saved.sizing, diagrand_model::CanvasSizing::Fixed);
+    assert_eq!(
+        saved.size.map(|size| (size.width, size.height)),
+        Some((1.0, 1.0))
+    );
+
+    let (mine, saved) = (graphics(mine), graphics(saved));
+    assert_eq!(mine.len(), 14);
+    assert_eq!(mine.len(), saved.len());
+    for ((a, a_depth), (b, b_depth)) in mine.iter().zip(&saved) {
+        assert_eq!((a.id, a_depth, &a.name), (b.id, b_depth, &b.name));
+        assert_eq!(a.bounds(), b.bounds(), "#{}", a.id);
+        assert_eq!(a.rotation, b.rotation, "#{}", a.id);
+        match (&a.kind, &b.kind) {
+            (GraphicKind::Line(a_line), GraphicKind::Line(b_line)) => {
+                assert_eq!(a_line.points, b_line.points, "#{}", a.id);
+                assert_eq!(a_line.stored_path, b_line.stored_path, "#{}", a.id);
+                assert_eq!(
+                    (
+                        a_line.tail.as_ref().map(|end| end.target),
+                        a_line.head.as_ref().map(|end| end.target)
+                    ),
+                    (
+                        b_line.tail.as_ref().map(|end| end.target),
+                        b_line.head.as_ref().map(|end| end.target)
+                    )
+                );
+            }
+            (GraphicKind::Shape(a_shape), GraphicKind::Shape(b_shape)) => {
+                assert_eq!(a_shape.shape, b_shape.shape, "#{}", a.id);
+                assert_eq!(text_of(a), text_of(b));
+                assert_eq!(
+                    hex(&a.style.fill.color),
+                    hex(&b.style.fill.color),
+                    "#{}",
+                    a.id
+                );
+            }
+            _ => panic!("#{} changed its kind", a.id),
+        }
+    }
+}
+
+/// `corpus/probes/turned.graffle` has one slanting line with a label turned
+/// each of the six ways Diagrand knows, made by the script beside it.
+/// OmniGraffle opened it and drew each label as Diagrand does
+/// (`turned2.png`, its picture, 4 December 2026): upright reads upward,
+/// along the line the right way up, an angle from the page. Its first copy
+/// kept every label's place, kind of turn and angle exactly; that copy was
+/// then written over by the next, so the picture is what is left of it.
+///
+/// `turned3.graffle` is the copy after the owner dragged the line's head
+/// elsewhere in OmniGraffle, so that it had to work each turn out for
+/// itself. Diagrand, given the same drag, puts every label where
+/// OmniGraffle did and turns it the same: along the line and across it
+/// follow the line, upright and an angle from the page stay.
+///
+/// The sixth label is Diagrand's own kind, at an angle from the line. The
+/// probe was written when Diagrand kept that angle among the label's
+/// `Line` keys, where OmniGraffle dropped it, and so left the label at
+/// the angle it had. Diagrand has since kept it in the label's `UserInfo`,
+/// which OmniGraffle keeps, and no longer reads the old place: so it too
+/// takes that label for one at an angle from the page, and leaves it.
+#[test]
+fn omnigraffle_turns_labels_as_diagrand_does_when_their_line_moves() {
+    use diagrand_engine::session::{Command, EndPlace, Session};
+    let (ours, _) = open("probes/turned.graffle");
+    let (theirs, _) = open("probes/turned3.graffle");
+    let saved = graphics(&theirs.canvases[0]);
+    let head = *saved
+        .iter()
+        .find_map(|(graphic, _)| graphic.as_line())
+        .unwrap()
+        .points
+        .last()
+        .unwrap();
+    assert_eq!((head.x, head.y), (565.125, 326.0));
+
+    let mut session = Session::new(ours);
+    session
+        .apply(&Command::SetLineEnd {
+            canvas: 0,
+            line: 1,
+            head: true,
+            to: EndPlace::Free(head),
+        })
+        .unwrap();
+    let moved = session.document().canvases[0].clone();
+    let mine = graphics(&moved);
+    assert_eq!(mine.len(), 7);
+    assert_eq!(mine.len(), saved.len());
+
+    let on = |graphic: &Graphic| graphic.as_shape().and_then(|shape| shape.label_of.clone());
+    let mut turns = Vec::new();
+    for ((a, _), (b, _)) in mine.iter().zip(&saved) {
+        assert_eq!(a.id, b.id);
+        let (Some(a_on), Some(b_on)) = (on(a), on(b)) else {
+            assert!(on(a).is_none() && on(b).is_none(), "#{}", a.id);
+            continue;
+        };
+        assert_eq!(a_on.orientation, b_on.orientation, "#{}", a.id);
+        // It writes how far along as a single-precision number.
+        assert!((a_on.position - b_on.position).abs() < 1e-6, "#{}", a.id);
+        // The label is where OmniGraffle carried it.
+        let (ours, theirs) = (a.bounds().unwrap(), b.bounds().unwrap());
+        assert!(
+            (ours.x - theirs.x).abs() < 0.01 && (ours.y - theirs.y).abs() < 0.01,
+            "#{}: {ours:?} and {theirs:?}",
+            a.id
+        );
+        turns.push((a.id, a.rotation, b.rotation, a_on.relative, b_on.relative));
+    }
+    turns.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    // The line now rises 3.85 degrees.
+    let along = 356.149_225;
+    for (id, ours, theirs, relative, kept) in turns {
+        let expected = match id {
+            2 => 0.0,
+            3 => 270.0,
+            4 => along,
+            5 => along - 270.0,
+            6 => 30.0,
+            // Once 30 from the line; now an angle from the page to both.
+            7 => 3.43,
+            _ => panic!("#{id} is no label"),
+        };
+        assert_eq!((relative, kept), (None, None), "#{id}");
+        assert!((theirs - expected).abs() < 0.001, "#{id}: {theirs}");
+        assert!((ours - theirs).abs() < 0.01, "#{id}: {ours} and {theirs}");
+    }
+}
+
+/// `corpus/probes/canvases.graffle` has eight canvases, each named for what
+/// it states, and `canvases2.graffle` is OmniGraffle's copy (4 December
+/// 2026). It asked what a canvas without edges must state to be kept as
+/// one, and the answer was that nothing tried is enough: every canvas of
+/// `CanvasSizingMode` 2 came back fixed, and a point across where it had
+/// stated a size, with a `CanvasDimensionsOrigin` and a background or
+/// without. The fixed and the flexible ones were kept as they were.
+///
+/// What was wanting was none of those: it was `AutoAdjust`, which says
+/// which ways a canvas may grow (`a_canvas_without_edges_says_which_ways_it_grows`).
+/// This holds what a canvas that does not say it comes to.
+#[test]
+fn omnigraffle_does_not_keep_a_canvas_of_mode_two() {
+    use diagrand_model::CanvasSizing::{Fixed, Flexible, Infinite};
+    let (ours, _) = open("probes/canvases.graffle");
+    let (theirs, _) = open("probes/canvases2.graffle");
+    assert_eq!((ours.canvases.len(), theirs.canvases.len()), (8, 8));
+    let whole = Some((800.0, 600.0));
+    let speck = Some((1.0, 1.0));
+    let expected = [
+        ("infinite, size", Infinite, Fixed, speck),
+        ("infinite, no size", Infinite, Fixed, None),
+        ("infinite, size, origin", Infinite, Fixed, speck),
+        ("infinite, size, background", Infinite, Fixed, speck),
+        ("infinite, size, origin, background", Infinite, Fixed, speck),
+        ("fixed, size", Fixed, Fixed, whole),
+        ("fixed, size, background", Fixed, Fixed, whole),
+        ("flexible, size", Flexible, Flexible, whole),
+    ];
+    for ((mine, saved), (name, was, is, size)) in
+        ours.canvases.iter().zip(&theirs.canvases).zip(expected)
+    {
+        assert_eq!((mine.name.as_str(), saved.name.as_str()), (name, name));
+        assert_eq!((mine.sizing, saved.sizing), (was, is), "{name}");
+        assert_eq!(
+            saved.size.map(|size| (size.width, size.height)),
+            size,
+            "{name}"
+        );
+        // Nothing on a canvas moved, whatever became of the canvas.
+        let (mine, saved) = (graphics(mine), graphics(saved));
+        assert_eq!(mine.len(), 2);
+        for ((a, _), (b, _)) in mine.iter().zip(&saved) {
+            assert_eq!((a.id, a.bounds()), (b.id, b.bounds()), "{name}");
+        }
+    }
+}
+
+/// `corpus/probes/dark.graffle` states the brand a document was made in as
+/// Diagrand's window writes it, `Brand` in the document's `UserInfo`, and
+/// gives its one shape a `UserInfo` with a key of Diagrand's own.
+/// `dark2.graffle` is OmniGraffle's copy (4 December 2026): it kept both.
+/// So what Diagrand must have survive OmniGraffle can be kept in a
+/// `UserInfo`, the document's or a graphic's; a key of its own elsewhere
+/// (a label's `Line`) is dropped.
+#[test]
+fn omnigraffle_keeps_what_it_does_not_know_in_user_info() {
+    let (ours, ours_raw) = open("probes/dark.graffle");
+    let (theirs, theirs_raw) = open("probes/dark2.graffle");
+    assert_eq!(ours.brand(), Some("Dark"));
+    assert_eq!(theirs.brand(), Some("Dark"));
+    let of_shape = |raw: &Value| {
+        let sheet = raw.as_dictionary().unwrap()["Sheets"].as_array().unwrap()[0]
+            .as_dictionary()
+            .unwrap();
+        let shape = sheet["GraphicsList"].as_array().unwrap()[0]
+            .as_dictionary()
+            .unwrap();
+        shape["UserInfo"].as_dictionary().unwrap()["DiagrandProbe"]
+            .as_string()
+            .map(str::to_owned)
+    };
+    assert_eq!(of_shape(&ours_raw).as_deref(), Some("kept"));
+    assert_eq!(of_shape(&theirs_raw).as_deref(), Some("kept"));
+}
+
+/// `corpus/probes/sizing.graffle` the owner made by hand in OmniGraffle (4
+/// December 2026): a canvas of each kind its Canvas inspector offers, each
+/// named for what it is, with one shape on it. It is how OmniGraffle itself
+/// writes them, and the model reads each as what it is named.
+///
+/// What the file shows beyond that is in `Plan/research/reverse-oracle.md`
+/// (sixteenth run): a flexible canvas and one without edges both state
+/// `AutoAdjust` 15 and, as their size and `CanvasDimensionsOrigin`, the
+/// extent of what is on them; a fixed canvas sized in printer's pages
+/// states no size at all, only how many pages.
+#[test]
+fn the_model_reads_each_kind_of_canvas_omnigraffle_makes() {
+    use diagrand_model::CanvasSizing::{Fixed, Flexible, Infinite};
+    let (document, raw) = open("probes/sizing.graffle");
+    let sheets = raw.as_dictionary().unwrap()["Sheets"].as_array().unwrap();
+    let stated = |index: usize, key: &str| sheets[index].as_dictionary().unwrap().get(key).cloned();
+    let expected = [
+        ("Fixed", Fixed, Some((653.0, 655.0)), 0),
+        ("Flexible", Flexible, Some((269.0, 185.0)), 15),
+        ("Infinite", Infinite, Some((299.0, 265.0)), 15),
+        ("Fixed with \"Size uses printer pages\"", Fixed, None, 0),
+    ];
+    assert_eq!(document.canvases.len(), expected.len());
+    for (index, (canvas, (name, sizing, size, grows))) in
+        document.canvases.iter().zip(expected).enumerate()
+    {
+        assert_eq!(canvas.name, name);
+        assert_eq!(canvas.sizing, sizing, "{name}");
+        assert_eq!(
+            canvas.size.map(|size| (size.width, size.height)),
+            size,
+            "{name}"
+        );
+        assert_eq!(
+            stated(index, "AutoAdjust").and_then(|value| value.as_signed_integer()),
+            Some(grows),
+            "{name}"
+        );
+    }
+    // The size and origin of the two that grow are the extent of the one
+    // shape on each, its stroke counted.
+    let origin = |index| {
+        stated(index, "CanvasDimensionsOrigin")
+            .and_then(|value| value.as_string().map(str::to_owned))
+    };
+    assert_eq!(origin(1).as_deref(), Some("{130, 226}"));
+    assert_eq!(origin(2).as_deref(), Some("{224, 270}"));
+    assert_eq!(
+        graphics(&document.canvases[2])[0].0.bounds(),
+        Some(diagrand_model::Rect::new(224.5, 271.0, 298.0, 263.0))
+    );
+}
+
+/// `corpus/probes/byhand.graffle` the owner made by hand in OmniGraffle (4
+/// December 2026), filling in its Document Data: the five fields, and two
+/// authors. The model reads each under the key OmniGraffle wrote it with.
+/// (The owner's name was changed in it before it was kept.) The other
+/// lists, Organizations, Languages, Keywords and Projects, were left
+/// empty, and their keys are still Spotlight's names, unseen.
+///
+/// Its one shape has the four magnets OmniGraffle's corner preset gave it:
+/// half way out to each corner as the file counts, round from the top
+/// right.
+#[test]
+fn the_model_reads_document_data_as_omnigraffle_writes_it() {
+    let (document, raw) = open("probes/byhand.graffle");
+    for (name, words) in [
+        ("Subject", "Stock Analysis"),
+        ("Copyright", "A. N. Author, 2024"),
+        ("Version", "3.4"),
+        ("Description", "My best thoughts"),
+        ("Comments", "This is a comment!"),
+        ("Authors", "A. N. Author, Phil Woods"),
+    ] {
+        let (_, key, _) = diagrand_model::DOCUMENT_DATA
+            .iter()
+            .find(|(shown, _, _)| *shown == name)
+            .unwrap();
+        assert_eq!(document.data(key).as_deref(), Some(words), "{name}");
+    }
+    // It wrote nothing else there: the lists left empty have no key.
+    let info = raw.as_dictionary().unwrap()["UserInfo"]
+        .as_dictionary()
+        .unwrap();
+    assert_eq!(info.len(), 6);
+
+    let shape = graphics(&document.canvases[0])[0].0;
+    let magnets: Vec<(f64, f64)> = shape
+        .magnets
+        .iter()
+        .map(|magnet| {
+            (
+                (magnet.x * 2.0).round() / 2.0,
+                (magnet.y * 2.0).round() / 2.0,
+            )
+        })
+        .collect();
+    assert_eq!(
+        magnets,
+        [(0.5, -0.5), (0.5, 0.5), (-0.5, 0.5), (-0.5, -0.5)]
+    );
+}
+
+/// `corpus/probes/edgeless.graffle` asked again what a canvas without edges
+/// needs, after `sizing.graffle` had shown what OmniGraffle states for one:
+/// six canvases of `CanvasSizingMode` 2, each named for which of those it
+/// states. `edgeless2.graffle` is OmniGraffle's copy (4 December 2026).
+/// **Every one that states `AutoAdjust` 15 was kept as without edges, and
+/// the one that does not was taken for a fixed canvas a point across.**
+/// Nothing else is needed: not a count of pages, not the extent as its
+/// size, not a background.
+///
+/// So Diagrand says every way a canvas may grow whenever it makes one
+/// flexible or without edges, and this holds that it does.
+#[test]
+fn a_canvas_without_edges_says_which_ways_it_grows() {
+    use diagrand_engine::session::{CanvasSetting, Command, Session};
+    use diagrand_model::CanvasSizing::{Fixed, Flexible, Infinite};
+    let (ours, _) = open("probes/edgeless.graffle");
+    let (theirs, _) = open("probes/edgeless2.graffle");
+    assert_eq!((ours.canvases.len(), theirs.canvases.len()), (6, 6));
+    for (mine, saved) in ours.canvases.iter().zip(&theirs.canvases) {
+        assert_eq!(mine.name, saved.name);
+        assert_eq!(mine.sizing, Infinite, "{}", mine.name);
+        let kept = if mine.grows == 15 { Infinite } else { Fixed };
+        assert_eq!(saved.sizing, kept, "{}", mine.name);
+        assert_eq!(saved.grows, mine.grows.max(0), "{}", mine.name);
+    }
+    assert_eq!(
+        ours.canvases
+            .iter()
+            .filter(|canvas| canvas.grows == 15)
+            .count(),
+        5
+    );
+
+    // A canvas of Diagrand's made without edges, or flexible, says every
+    // way; made fixed again, it says none, and the key is gone.
+    let (document, _) = open("features/flow.graffle");
+    let mut session = Session::new(document);
+    let written = |session: &Session| {
+        let plist = session.document().to_plist();
+        let sheet = plist.as_dictionary().unwrap()["Sheets"].as_array().unwrap()[0]
+            .as_dictionary()
+            .unwrap()
+            .clone();
+        (
+            sheet["CanvasSizingMode"].as_signed_integer(),
+            sheet
+                .get("AutoAdjust")
+                .and_then(|value| value.as_signed_integer()),
+        )
+    };
+    assert_eq!(written(&session), (Some(0), None));
+    for (sizing, expected) in [
+        (Infinite, (Some(2), Some(15))),
+        (Flexible, (Some(1), Some(15))),
+        (Fixed, (Some(0), None)),
+    ] {
+        session
+            .apply(&Command::SetCanvas {
+                canvas: 0,
+                to: CanvasSetting::Sizing(sizing),
+            })
+            .unwrap();
+        assert_eq!(written(&session), expected, "{sizing:?}");
+    }
+}
+
+/// `corpus/probes/byhand3.graffle` is the owner's hand-made rectangle with
+/// OmniGraffle's four corner magnets and a fifth the owner put inside it
+/// with the Magnet tool, and a line drawn in OmniGraffle to the first and
+/// to the fifth (4 December 2026). Where it stored those ends is where
+/// Diagrand puts a line on each: at the corner, and inside the rectangle.
+/// It is what showed that a magnet's coordinates count the whole width and
+/// height as 1, the frame being at a half.
+#[test]
+fn omnigraffle_stores_a_line_on_a_magnet_where_diagrand_puts_it() {
+    let (document, _) = open("probes/byhand3.graffle");
+    let canvas = &document.canvases[0];
+    let mut seen = Vec::new();
+    for (graphic, _) in graphics(canvas) {
+        let Some(line) = graphic.as_line() else {
+            continue;
+        };
+        let head = line.head.as_ref().unwrap();
+        let target = canvas.find(head.target).unwrap();
+        let magnet = head.magnet.unwrap();
+        let place =
+            diagrand_geom::magnet_place(target, target.magnets[magnet as usize - 1], canvas)
+                .unwrap();
+        let stored = *line.points.last().unwrap();
+        assert!(
+            (place - stored).hypot() < 0.01,
+            "magnet {magnet}: {place:?} and {stored:?}"
+        );
+        seen.push(magnet);
+    }
+    seen.sort_unstable();
+    assert_eq!(seen, [1, 5]);
+    // The corner magnets read as the set they are.
+    let shape = canvas.find(2).unwrap();
+    assert_eq!(
+        diagrand_engine::magnets::describe(&shape.magnets[..4]),
+        "corners"
+    );
+}
+
 /// `corpus/probes/moved-routed.graffle` has the moved flow on two canvases.
 /// On the first the orthogonal line carries its route; on the second it
 /// does not. `moved-routed2.graffle` is OmniGraffle's copy. With the route,

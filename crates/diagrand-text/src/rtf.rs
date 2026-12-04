@@ -714,7 +714,13 @@ impl Reader {
     fn end_expanded_color(&mut self) {
         let entry = std::mem::take(&mut self.entry);
         if self.tables.expanded.len() < MAX_COLORS {
-            let unit = |index: usize| f64::from(entry.components[index]) / 100_000.0;
+            // A component is a share from 0 to 1 and is held to that:
+            // OmniGraffle's own documents say `\c100001` now and then (its
+            // German Mind Map does), a hair over from Cocoa's arithmetic,
+            // which would otherwise come back as 100000 from our writer
+            // and make a text read differently the second time.
+            let unit =
+                |index: usize| (f64::from(entry.components[index]) / 100_000.0).clamp(0.0, 1.0);
             // The last component is the alpha, where there is one more than
             // the space has channels.
             let color = match (entry.space, entry.count) {

@@ -59,11 +59,6 @@ fn covers(graphic: &Graphic, canvas: &Canvas, point: Point, reach: f64) -> bool 
             if !within(&frame.extent(), point, reach + graphic.style.stroke.width) {
                 return false;
             }
-            // A stand-alone magnet draws nothing, and is pointed at where
-            // it is.
-            if crate::magnets::is_stand_alone(graphic) {
-                return true;
-            }
             // The point as the shape sees it, before it was turned.
             let local = frame.to_canvas().inverse() * point;
             let style = &graphic.style;
@@ -135,10 +130,6 @@ pub fn hits(canvas: &Canvas, point: Point, reach: f64, locked: bool) -> Vec<i64>
             }
         }
     }
-    // A stand-alone magnet first, whatever is in front of it: the lines on
-    // it run through its point, and a press there is for it (the owner
-    // dragged one and moved a line, 3 December 2026).
-    found.sort_by_key(|id| !canvas.find(*id).is_some_and(crate::magnets::is_stand_alone));
     found
 }
 
@@ -222,12 +213,6 @@ fn touches(graphic: &Graphic, canvas: &Canvas, area: &Rect) -> bool {
             );
             if !overlap(&near, area) {
                 return false;
-            }
-            // A stand-alone magnet draws nothing: a box round where it is
-            // takes it, as OmniGraffle's does (the owner, 3 December 2026),
-            // so that it can be moved or deleted with what is round it.
-            if crate::magnets::is_stand_alone(graphic) {
-                return true;
             }
             // The outline as it is drawn, turned as the shape is.
             let drawn = outline(shape, style.stroke.corner_radius, Some(canvas));

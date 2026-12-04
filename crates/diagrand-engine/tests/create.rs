@@ -746,8 +746,7 @@ fn a_line_end_goes_on_a_particular_magnet() {
 }
 
 /// Magnets are added to a shape where it is pressed, moved, and taken
-/// away, the lines on them following; and a stand-alone magnet is a point
-/// on the canvas that lines attach to.
+/// away, the lines on them following.
 #[test]
 fn magnets_are_added_moved_and_taken_away() {
     use diagrand_engine::session::EndPlace;
@@ -759,13 +758,13 @@ fn magnets_are_added_moved_and_taken_away() {
     session
         .apply(&Command::AddMagnet {
             canvas: 0,
-            graphic: Some(3),
+            graphic: 3,
             at: Point::new(220.0, 360.0),
         })
         .unwrap();
     assert_eq!(
         graphic(&session, 3).unwrap().magnets,
-        [Point::new(1.0, 0.0)]
+        [Point::new(0.5, 0.0)]
     );
     // A line put on it is aimed there; the magnet moved to the foot, the
     // line follows.
@@ -800,7 +799,7 @@ fn magnets_are_added_moved_and_taken_away() {
         .unwrap();
     assert_eq!(
         graphic(&session, 3).unwrap().magnets,
-        [Point::new(0.0, 1.0)]
+        [Point::new(0.0, 0.5)]
     );
     assert_eq!(near(head(&session), Point::new(140.0, 390.0)), Some(1));
     // Taken away, the line is on the shape as a whole.
@@ -845,35 +844,6 @@ fn magnets_are_added_moved_and_taken_away() {
     };
     assert_eq!(magnet_of(&session, on_third), Some(2));
 
-    // A stand-alone magnet: a point lines attach to.
-    let report = session
-        .apply(&Command::AddMagnet {
-            canvas: 0,
-            graphic: None,
-            at: Point::new(600.0, 100.0),
-        })
-        .unwrap();
-    let alone = report.changes[0].graphic.unwrap();
-    let made = graphic(&session, alone).unwrap();
-    assert!(diagrand_engine::magnets::is_stand_alone(made));
-    assert_eq!(made.bounds(), Some(Rect::new(599.5, 99.5, 1.0, 1.0)));
-    let report = session
-        .apply(&Command::DrawLine {
-            canvas: 0,
-            tail: EndPlace::On(1),
-            via: Vec::new(),
-            head: EndPlace::Magnet(alone, 1),
-        })
-        .unwrap();
-    let to_it = report.changes[0].graphic.unwrap();
-    let end = *graphic(&session, to_it)
-        .unwrap()
-        .as_line()
-        .unwrap()
-        .points
-        .last()
-        .unwrap();
-    assert!((end - Point::new(600.0, 100.0)).hypot() < 0.01, "{end:?}");
     // What has no magnets, or is not there, is said.
     assert!(
         session
@@ -891,7 +861,7 @@ fn magnets_are_added_moved_and_taken_away() {
         session
             .apply(&Command::AddMagnet {
                 canvas: 0,
-                graphic: Some(5),
+                graphic: 5,
                 at: Point::new(0.0, 0.0),
             })
             .unwrap_err()
@@ -961,60 +931,29 @@ fn magnets_are_set_by_name_or_as_points() {
     assert!(property.parse("11-per-side").is_err());
 }
 
-/// A stand-alone magnet draws nothing, and is still taken by a box dragged
-/// round it and by a press on it, to be moved or deleted.
 #[test]
-fn a_stand_alone_magnet_is_chosen_by_a_box_or_a_press() {
-    use diagrand_model::Point;
-    let (document, _) = open("features/flow.graffle");
-    let mut session = Session::new(document);
-    let report = session
-        .apply(&Command::AddMagnet {
-            canvas: 0,
-            graphic: None,
-            at: Point::new(600.0, 500.0),
-        })
-        .unwrap();
-    let magnet = report.changes[0].graphic.unwrap();
-    let canvas = &session.document().canvases[0];
-    let boxed = diagrand_engine::hit::touched(canvas, &Rect::new(580.0, 480.0, 40.0, 40.0));
-    assert_eq!(boxed, [magnet]);
-    assert_eq!(
-        diagrand_engine::hit::hit(canvas, Point::new(601.0, 501.0), 3.0),
-        Some(magnet)
-    );
-    // Taken so, it is deleted like anything.
-    session
-        .apply(&Command::Delete {
-            canvas: 0,
-            graphics: boxed,
-            keep_lines: false,
-        })
-        .unwrap();
-    assert!(graphic(&session, magnet).is_none());
-}
-
-#[test]
-fn moving_a_magnet_with_lines_on_it_moves_only_their_ends_on_it() {
+fn moving_a_shape_with_lines_on_its_magnet_moves_only_their_ends_on_it() {
     use diagrand_engine::session::EndPlace;
     use diagrand_model::{Point, Vec2};
     let (document, _) = open("features/flow.graffle");
     let mut session = Session::new(document);
-    let report = session
+    // #3, at (60,330) 160×60, is given a magnet at the middle of its right
+    // edge.
+    let magnet = 3;
+    session
         .apply(&Command::AddMagnet {
             canvas: 0,
-            graphic: None,
-            at: Point::new(600.0, 300.0),
+            graphic: magnet,
+            at: Point::new(220.0, 360.0),
         })
         .unwrap();
-    let magnet = report.changes[0].graphic.unwrap();
     let mut lines = Vec::new();
     for (tail, head) in [
         (
             EndPlace::Free(Point::new(500.0, 200.0)),
             EndPlace::Magnet(magnet, 1),
         ),
-        (EndPlace::On(3), EndPlace::Magnet(magnet, 1)),
+        (EndPlace::On(1), EndPlace::Magnet(magnet, 1)),
         (
             EndPlace::Magnet(magnet, 1),
             EndPlace::Free(Point::new(700.0, 400.0)),
@@ -1051,44 +990,12 @@ fn moving_a_magnet_with_lines_on_it_moves_only_their_ends_on_it() {
     assert_eq!(after[0][0], before[0][0], "a free tail");
     assert_eq!(after[2][1], before[2][1], "a free head");
     // Each end on the magnet is where it went.
-    let at = Point::new(630.0, 320.0);
+    let at = Point::new(250.0, 380.0);
     for (index, end) in [(0, 1), (1, 1), (2, 0)] {
         assert!(
-            (after[index][end] - at).hypot() < 0.01,
+            (after[index][end] - at).hypot() < 0.05,
             "{index}: {:?}",
             after[index]
         );
     }
-}
-
-#[test]
-fn a_press_on_a_stand_alone_magnet_is_for_it_and_not_the_lines_on_it() {
-    use diagrand_engine::session::EndPlace;
-    use diagrand_model::Point;
-    let (document, _) = open("features/flow.graffle");
-    let mut session = Session::new(document);
-    let report = session
-        .apply(&Command::AddMagnet {
-            canvas: 0,
-            graphic: None,
-            at: Point::new(600.0, 300.0),
-        })
-        .unwrap();
-    let magnet = report.changes[0].graphic.unwrap();
-    for tail in [Point::new(500.0, 200.0), Point::new(700.0, 200.0)] {
-        session
-            .apply(&Command::DrawLine {
-                canvas: 0,
-                tail: EndPlace::Free(tail),
-                via: Vec::new(),
-                head: EndPlace::Magnet(magnet, 1),
-            })
-            .unwrap();
-    }
-    // The lines are in front of it and run through its point.
-    let canvas = &session.document().canvases[0];
-    assert_eq!(
-        diagrand_engine::hit::hit(canvas, Point::new(600.0, 300.0), 3.0),
-        Some(magnet)
-    );
 }

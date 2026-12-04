@@ -34,7 +34,7 @@ pub fn showcase() -> GraffleFile {
         let canvas = Arc::make_mut(&mut document.canvases[0]);
         canvas.name = "Shapes and styles".to_owned();
         canvas.size = Some(Size::new(1000.0, 760.0));
-        canvas.sizing = CanvasSizing::Fixed;
+        canvas.set_sizing(CanvasSizing::Fixed);
         canvas.grid.spacing = Some(10.0);
         canvas.grid.snaps = true;
         canvas.grid.visible = true;
@@ -62,7 +62,7 @@ pub fn showcase() -> GraffleFile {
     let mut document = Document::clone(make.session.document());
     {
         let canvas = Arc::make_mut(&mut document.canvases[2]);
-        canvas.sizing = CanvasSizing::Flexible;
+        canvas.set_sizing(CanvasSizing::Flexible);
         canvas.grid.visible = false;
     }
     file_for(&original, &document)

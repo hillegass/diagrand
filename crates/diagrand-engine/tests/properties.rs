@@ -626,10 +626,29 @@ fn a_label_is_turned_as_its_orientation_says() {
     set(&mut session, &[3], "x", "60");
     assert_eq!(turn(&session), 135.0, "the line down again, 45 from it");
     // Written for OmniGraffle as a custom angle, the one it has now, with
-    // Diagrand's own key beside it.
+    // Diagrand's own key in the label's UserInfo, as words, where
+    // OmniGraffle keeps what it does not know; and not among the label's
+    // Line keys, where it drops it.
     let root = session.document().to_plist();
-    let text = format!("{root:?}");
-    assert!(text.contains("DiagrandAngleToLine"), "kept");
+    let sheet = root.as_dictionary().unwrap()["Sheets"].as_array().unwrap()[0]
+        .as_dictionary()
+        .unwrap()
+        .clone();
+    let written = sheet["GraphicsList"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|graphic| graphic.as_dictionary())
+        .find(|graphic| graphic["ID"].as_signed_integer() == Some(9))
+        .unwrap()
+        .clone();
+    assert_eq!(
+        written["UserInfo"].as_dictionary().unwrap()["DiagrandAngleToLine"].as_string(),
+        Some("45")
+    );
+    let on = written["Line"].as_dictionary().unwrap();
+    assert!(!on.contains_key("DiagrandAngleToLine"));
+    assert_eq!(on["RotationType"].as_signed_integer(), Some(4));
     let label = graphic(&session, 9)
         .as_shape()
         .unwrap()
@@ -637,6 +656,16 @@ fn a_label_is_turned_as_its_orientation_says() {
         .clone()
         .unwrap();
     assert_eq!((label.orientation, label.relative), (4, Some(45.0)));
+    // Read again, it is the same; and made a plain angle, the key is gone.
+    let again = diagrand_model::Document::from_plist(&root)
+        .unwrap()
+        .document;
+    let read = again.canvases[0].find(9).unwrap().as_shape().unwrap();
+    assert_eq!(read.label_of.as_ref().unwrap().relative, Some(45.0));
+    assert_eq!(again.to_plist(), root, "and written the same again");
+    set(&mut session, &[9], "label.turn", "angle");
+    let text = format!("{:?}", session.document().to_plist());
+    assert!(!text.contains("DiagrandAngleToLine"), "{text}");
 }
 
 #[test]

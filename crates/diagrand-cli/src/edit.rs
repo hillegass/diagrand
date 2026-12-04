@@ -1043,55 +1043,42 @@ pub(crate) fn step_add_label(
     Ok(format!("added 1 label to #{line}"))
 }
 
-/// `add magnet`: a magnet given to an object at a place on the canvas, or
-/// with no object a stand-alone magnet there.
+/// `add magnet`: a magnet given to an object at a place on the canvas.
 pub(crate) fn step_add_magnet(
     edit: &mut Edit<'_>,
     on: Option<&str>,
     at: Option<&str>,
     name: Option<&str>,
 ) -> Result<String, Failure> {
-    let example = "diagrand add FILE magnet --at 600,100, or --on @check --at 200,220";
+    let example = "diagrand add FILE magnet --on @check --at 200,220";
+    let Some(on) = on else {
+        return Err(
+            Failure::new("say which object the magnet is given to, with --on").hint(example),
+        );
+    };
     let Some(at) = at else {
         return Err(Failure::new("say where the magnet goes, with --at").hint(example));
     };
     let (x, y) = pair(at, "a place")?;
-    let graphic = match on {
-        None => None,
-        Some(on) => match resolve(edit.canvas(), &[on.to_owned()])?.as_slice() {
-            [id] => Some(*id),
-            _ => {
-                return Err(
-                    Failure::new(format!("{} names more than one object", quote(on))).hint(example),
-                );
-            }
-        },
+    let graphic = match resolve(edit.canvas(), &[on.to_owned()])?.as_slice() {
+        [id] => *id,
+        _ => {
+            return Err(
+                Failure::new(format!("{} names more than one object", quote(on))).hint(example),
+            );
+        }
     };
-    if graphic.is_some() && name.is_some() {
-        return Err(
-            Failure::new("a magnet given to an object has no name of its own")
-                .hint("--name names a stand-alone magnet: leave out --on"),
-        );
+    if name.is_some() {
+        return Err(Failure::new("a magnet has no name of its own")
+            .hint("it is known by its number among its object's magnets, which show lists"));
     }
-    name_is_free(edit, name)?;
     edit.on_bad_value = "a magnet is given to a shape, a group or a table";
-    let before = edit.report.changes.len();
     edit.apply(&Command::AddMagnet {
         canvas: edit.canvas,
         graphic,
         at: Point::new(x, y),
     })?;
-    match graphic {
-        Some(id) => Ok(format!("gave #{id} a magnet")),
-        None => {
-            let made = created(&edit.report, before);
-            if let Some(name) = name {
-                apply_settings(edit, &made, &[format!("name={name}")])?;
-            }
-            only_what_was_made(&mut edit.report, &made);
-            Ok("added 1 stand-alone magnet".to_owned())
-        }
-    }
+    Ok(format!("gave #{graphic} a magnet"))
 }
 
 /// `add line`: a line through points, attached to nothing.

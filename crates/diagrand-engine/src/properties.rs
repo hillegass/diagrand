@@ -1424,7 +1424,7 @@ pub static PROPERTIES: &[Property] = &[
         kind: Kind::Magnets,
         applies: "shapes, groups and tables",
         help: "Where lines attach: a set of OmniGraffle's (compass, corners, 3-per-side and \
-               so on), or points in a square from -1 to 1 across the object. A line with no \
+               so on), or points counted from the object's middle, its width and height as 1, so that 0.5 is its edge. A line with no \
                magnet named goes to the nearest.",
         reach: Reach::Whole,
         access: Access::Field {
@@ -1529,7 +1529,7 @@ impl Kind {
             Self::ShapeName => "the name of a shape, such as Rectangle or Diamond".to_owned(),
             Self::ArrowName => "the name of an arrowhead, such as FilledArrow, or none".to_owned(),
             Self::Magnets => format!(
-                "one of: {}; or points as x,y;x,y in a square from -1 to 1 across the object",
+                "one of: {}; or points as x,y;x,y from the object's middle, its width and height as 1",
                 crate::magnets::PRESETS.join(", ")
             ),
         }

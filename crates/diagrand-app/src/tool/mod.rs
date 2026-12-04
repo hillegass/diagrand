@@ -72,9 +72,9 @@ pub enum Gesture {
     SlideLabel { label: i64, position: f64 },
     /// A shape was drawn: a box dragged out with the shape tool.
     AddShape { bounds: Rect },
-    /// The Magnet tool clicked: on a graphic, which is to have a magnet
-    /// there, or on nothing, where a stand-alone magnet is to be.
-    AddMagnet { on: Option<i64>, at: Point },
+    /// The Magnet tool clicked on a graphic, which is to have a magnet
+    /// there.
+    AddMagnet { on: i64, at: Point },
     /// A magnet of a graphic, counting from 1, was dragged to a place.
     MoveMagnet {
         graphic: i64,
@@ -148,8 +148,7 @@ pub enum Mode {
     /// Typing: into the shape that is pointed at, or where there is
     /// nothing, new words that stand alone.
     Text,
-    /// Adding, moving and taking away magnets, and placing stand-alone
-    /// ones.
+    /// Adding, moving and taking away the magnets of shapes and groups.
     Magnet,
 }
 

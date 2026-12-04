@@ -16,16 +16,18 @@ use crate::raw::{self, Fields, Source, Written};
 pub const CURRENT_VERSION: i64 = 16;
 
 /// What can be said of a document in its `UserInfo`, as OmniGraffle's
-/// Document Data inspector has it: the name it is shown by, its key (the
-/// Spotlight keys OmniGraffle uses; only `kMDItemSubject` and
-/// `kMDItemDescription` have been seen in its documents, and the rest
-/// follow Spotlight's names), and whether it is a list.
+/// Document Data inspector has it, in its order: the name it is shown by,
+/// its key, and whether it is a list. The keys of the five fields and of
+/// Authors are as OmniGraffle wrote them (`corpus/probes/byhand.graffle`, 4
+/// December 2026; Comments is `kMDItemComments`, with an s, where
+/// Spotlight's own is without). The other four lists follow Spotlight's
+/// names and have not been seen.
 pub const DOCUMENT_DATA: &[(&str, &str, bool)] = &[
     ("Subject", "kMDItemSubject", false),
-    ("Description", "kMDItemDescription", false),
-    ("Comments", "kMDItemComment", false),
-    ("Version", "kMDItemVersion", false),
     ("Copyright", "kMDItemCopyright", false),
+    ("Version", "kMDItemVersion", false),
+    ("Description", "kMDItemDescription", false),
+    ("Comments", "kMDItemComments", false),
     ("Authors", "kMDItemAuthors", true),
     ("Organizations", "kMDItemOrganizations", true),
     ("Languages", "kMDItemLanguages", true),

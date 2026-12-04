@@ -80,17 +80,27 @@ impl Frame {
 
 /// Where a magnet is on the canvas, as the file states it.
 ///
-/// The file gives a magnet as a pair from -1 to 1 across the frame, `{0, 0}`
-/// being the centre and `{0, 1}` the middle of the bottom edge. Magnets turn
-/// and mirror with their graphic. Values beyond 1 are allowed and put this
-/// point outside the frame; a line does not go out there, but to where the
-/// way to it crosses the outline: [`crate::magnet_place`] is where a line
-/// meets a magnet, and is what nearly everything wants.
+/// The file gives a magnet as a pair counted from the centre, the frame's
+/// whole width and height each being 1: `{0, 0}` is the centre, `{0, 0.5}`
+/// the middle of the bottom edge and `{0.5, -0.5}` the top right corner.
+/// Magnets turn and mirror with their graphic. Values beyond a half are
+/// allowed, and are what most documents have (`{0, 1}` for the bottom):
+/// they put this point outside the frame, and a line does not go out
+/// there, but to where the way to it crosses the outline.
+/// [`crate::magnet_place`] is where a line meets a magnet, and is what
+/// nearly everything wants.
+///
+/// Until 4 December 2026 this took the frame to be at 1, and nothing had
+/// shown otherwise, every magnet seen being on the frame or beyond, where
+/// it is met at the same place either way. The owner then put a magnet
+/// inside a rectangle in OmniGraffle and drew a line to it
+/// (`corpus/probes/byhand3.graffle`): its end is stored where this now
+/// puts it.
 pub fn magnet_point(frame: &Frame, magnet: Point) -> Point {
     let center = frame.bounds.center();
     let upright = Point::new(
-        center.x + magnet.x * frame.bounds.width / 2.0,
-        center.y + magnet.y * frame.bounds.height / 2.0,
+        center.x + magnet.x * frame.bounds.width,
+        center.y + magnet.y * frame.bounds.height,
     );
     frame.to_canvas() * upright
 }
@@ -144,11 +154,11 @@ mod tests {
     fn magnets_are_measured_from_the_centre() {
         let frame = Frame::upright(Rect::new(100.0, 100.0, 80.0, 40.0));
         assert_eq!(
-            magnet_point(&frame, Point::new(0.0, 1.0)),
+            magnet_point(&frame, Point::new(0.0, 0.5)),
             Point::new(140.0, 140.0)
         );
         assert_eq!(
-            magnet_point(&frame, Point::new(-1.0, 0.0)),
+            magnet_point(&frame, Point::new(-0.5, 0.0)),
             Point::new(100.0, 120.0)
         );
         let turned = Frame {
@@ -156,7 +166,7 @@ mod tests {
             ..frame
         };
         // A magnet on the left edge of a shape turned a quarter lies at the top.
-        let top = magnet_point(&turned, Point::new(-1.0, 0.0));
+        let top = magnet_point(&turned, Point::new(-0.5, 0.0));
         assert!(close(top, Point::new(140.0, 80.0)), "{top:?}");
     }
 }

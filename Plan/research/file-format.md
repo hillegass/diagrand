@@ -1028,7 +1028,7 @@ Computed over the 60 statistics files. A context is a dictionary position; any d
 | `NotesVisible` | string | 58 | 58 | "NO" ×57, "YES" ×1 |
 | `OriginVisible` | string | 58 | 58 | "NO" ×58 |
 | `PrintInfo` | dict | 58 | 58 |  |
-| `Modifier` | string | 57 | 57 | "Dan Walker" ×43, "Derek Motonaga" ×4, "Aaron Hillegass" ×3, "Liz Marley" ×2, "reidc" ×1, "Ryan Patrick" ×1, "Grayson West" ×1, "Joel Page" ×1, "Patrick Crowley" ×1 |
+| `Modifier` | string | 57 | 57 | "Dan Walker" ×43, "Derek Motonaga" ×4, the owner's name ×3, "Liz Marley" ×2, "reidc" ×1, "Ryan Patrick" ×1, "Grayson West" ×1, "Joel Page" ×1, "Patrick Crowley" ×1 |
 | `FileType` | string | 55 | 55 | "auto" ×47, "zipped" ×4, "flat" ×3, "package" ×1 |
 | `MovementHandleVisible` | string | 55 | 55 | "NO" ×53, "YES" ×2 |
 | `Sheets` | array | 55 | 55 | length 1..15 |

@@ -518,11 +518,296 @@ word bold, the red word red, the paragraphs centred and left, and its
 picture matches Diagrand's but for the font. It wrote the text back in its
 own form, as before.
 
+## Eleventh run: the flowchart test
+
+`corpus/features/flowchart.graffle` is the flowchart the owner drew from
+nothing in Diagrand's window on Linux on 3 December 2026. On 4 December, on
+the Mac, OmniGraffle opened it; the owner saved it as `flowchart2.graffle`
+and exported it as `flowchart2.png`.
+
+- **Everything drawn was kept**: all fourteen graphics with their places,
+  sizes, outlines, fills and words, every line's points, route and ends, and
+  both labels. OmniGraffle's picture is ours shape for shape; only the font
+  differs, ours having been drawn on a machine without Helvetica Neue. A
+  test holds the pair (`omnigraffle_keeps_a_flowchart_drawn_in_the_window`).
+- **Bold stated as `\b` over a plain font is read as bold.** Diagrand wrote
+  the diamond's words in `HelveticaNeue` with `\b`; OmniGraffle drew them
+  bold and wrote them back in `HelveticaNeue-Bold` with `\b`, as it writes
+  its own. It took `Font` out of the shape's `FontInfo`, keeping `Size` and
+  `Color`.
+- **The canvas did not come through.** Diagrand wrote it as without edges
+  (`CanvasSizingMode` 2, `CanvasSize` 800 by 600, no `BackgroundGraphic`,
+  no `CanvasDimensionsOrigin`). OmniGraffle saved it as fixed
+  (`CanvasSizingMode` 0), a point each way, with a background of that size,
+  and the owner had to export "All Objects" to have the whole picture. The
+  48 canvases of mode 2 among its installed documents all state
+  `CanvasSize`, `CanvasDimensionsOrigin` and a `BackgroundGraphic` with its
+  `Bounds`. A flexible canvas with none of those was kept (the eighth run's
+  `scratch`). Which of them a canvas without edges needs is asked by
+  `probes/canvases.graffle`: eight canvases, each named for what it states.
+
+## Twelfth run: labels turned
+
+`corpus/probes/turned.graffle` (made by `diagrand new` and the script beside
+it) has one slanting line and six labels on it, one for each way Diagrand
+turns a label: `RotationType` 0 to 4, and a custom angle with Diagrand's own
+key `DiagrandAngleToLine` beside it. Each label states the `Rotation`
+Diagrand worked out. `turned2.graffle` is OmniGraffle's copy and
+`turned2.png` its picture, 4 December 2026.
+
+- **It kept every label** where it was, with its `RotationType` and its
+  `Rotation`, and **its picture is ours**: horizontal level; vertical
+  reading upward (270); parallel along the line and the right way up;
+  perpendicular across it; a custom angle of 30 turned 30 from the page.
+- **It kept the `Rotation` it was given, to the same two decimals**, so it
+  believed what was stated and did not work the turn out again on opening.
+  What it works out for itself when the line is then moved is not seen:
+  `turned3.graffle` is to be `turned2` with the line's head dragged
+  elsewhere in OmniGraffle.
+- **It did not keep `DiagrandAngleToLine`.** A key it does not know among a
+  label's `Line` keys is dropped. So a label at an angle to its line comes
+  back from OmniGraffle as one at an angle from the page, drawn the same,
+  and no longer turns with its line. (Whether a key it does not know in
+  `UserInfo` is kept is a separate question, not yet asked.)
+- It writes `Position` in single precision (0.93 comes back as
+  0.9300000071525574).
+
+**Then the line was moved.** In OmniGraffle the owner dragged the line's
+head to (565.125, 326), so that it rose under four degrees where it had
+risen twenty-seven, and saved `turned3.graffle` with its picture
+`turned3.png`. (OmniGraffle wrote the change into `turned2.graffle` as
+well before the copy was made, so the two files are now the same and the
+first copy is gone; what it showed is above, and `turned2.png` is its
+picture.)
+
+- **OmniGraffle worked each turn out again as Diagrand does**: parallel to
+  356.149, the line's own direction; perpendicular to 86.149, a quarter
+  turn on; vertical still 270; the custom angle still 30, so it is from
+  the page and not from the line. Each label went along with the line at
+  its `Position`.
+- **Diagrand, given the same drag, puts every label within a hundredth of
+  a point of where OmniGraffle did, and turns each the same.** The one
+  that differs is Diagrand's own: the label at an angle to its line, whose
+  key OmniGraffle had dropped, it left at 3.43, where Diagrand turns it to
+  30 from the line as it now runs.
+
+A test holds this (`omnigraffle_turns_labels_as_diagrand_does_when_their_line_moves`).
+
+## Thirteenth run: shadows, and colors that name no space
+
+`corpus/probes/looks.graffle` (written by `make_fixtures.py`) has three
+rectangles with shadows (one stating nothing, so every default; one soft
+and blue, `Fuzziness` 12, offset 6 and 6, alpha 0.8; one sharp and black,
+`Fuzziness` 0, offset 8 and 8) and four swatches: 0.2, 0.6, 0.9 and
+0.5, 0.5, 0.5, each once with `space` `srgb` and once with no `space`.
+The owner exported it from OmniGraffle as `looks2.png`, at two pixels to
+the point, and saved it as `looks2.graffle`, on 4 December 2026.
+
+- **A shadow is drawn as Diagrand draws it.** Laid over ours, no pixel of
+  OmniGraffle's export differs by more than 10 levels of 255, and the mean
+  difference is 0.19: the default shadow, the soft one out to its edge, and
+  the sharp one to the pixel. OmniGraffle's soft shadow ends a little
+  sooner than ours, which trails off; nothing a person would see.
+- **A color that names no space is Generic RGB**, as Diagrand had assumed:
+  0.2, 0.6, 0.9 is drawn as #3DABEB where the same numbers in sRGB are
+  #3399E6, and 0.5 gray as 146 where sRGB's is 128. Ours are the same to
+  the level.
+- **Saving, OmniGraffle rewrites such a color**: as 0.2403, 0.6697, 0.9208
+  (and the gray as 0.5723) in a space named by a hash, whose profile it
+  keeps in the document's `ColorProfiles`. Diagrand reads that copy to the
+  same colors. (These notes once said it kept such a color unchanged.)
+- The export carries no color profile, and says 144 pixels to the inch.
+- The shadow that stated nothing came back stating nothing; the black one
+  lost its alpha of 1 and kept the rest.
+
+A test holds our picture to the export
+(`shadows_and_colors_of_no_space_look_like_omnigraffles`, in the render
+crate's `fidelity.rs`).
+
+## Fourteenth run: canvases without edges
+
+`corpus/probes/canvases.graffle` (written by `make_fixtures.py`) has eight
+canvases, each with the same two shapes and named for what it states: five
+of `CanvasSizingMode` 2 (with a size; with none; with a size and
+`CanvasDimensionsOrigin`; with a size and a background; with all three),
+two fixed (with and without a background) and one flexible. The owner saved
+it from OmniGraffle as `canvases2.graffle` and exported each canvas as a
+PDF, on 4 December 2026.
+
+- **No canvas of mode 2 was kept as one.** All five came back as mode 0,
+  fixed. Those that stated a size came back a point each way, and their
+  PDFs are a point each way; the one that stated none came back with no
+  `CanvasSize` and a background of 576 by 733, a printer's page. A
+  background of 800 by 600 was kept as a background and did not make the
+  canvas that size.
+- **The fixed and the flexible canvases were kept** at 800 by 600, and
+  given a background of that size where they had none.
+- So an origin and a background are not what a canvas of mode 2 wants.
+  OmniGraffle's Canvas inspector does offer Fixed, Flexible and Infinite
+  (the owner's screenshot), and beside them "Size uses printer pages". Its
+  48 installed canvases of mode 2 all state `AutoAdjust` 15 and `HPages`
+  and `VPages` (a count of pages each way) as well. Whether mode 2 is
+  "Infinite" at all, or a size counted in pages, is not known from this.
+  The owner is to make a canvas of each kind by hand
+  (`probes/sizing.graffle`).
+
+A test holds the pair (`omnigraffle_does_not_keep_a_canvas_of_mode_two`).
+
+## Fifteenth run: keys it does not know, in UserInfo
+
+`corpus/probes/dark.graffle` (written by `make_fixtures.py`) states `Brand`
+`Dark` in the document's `UserInfo`, as Diagrand's window writes the brand a
+document was made in, and gives its one shape a `UserInfo` of its own with
+the key `DiagrandProbe`. `dark2.graffle` is OmniGraffle's copy, 4 December
+2026.
+
+- **Both were kept**, each where it was and as it was. `diagrand info` says
+  the copy was made in Dark.
+- So a `UserInfo` is where Diagrand can keep what must survive OmniGraffle,
+  the document's or a graphic's. A key of Diagrand's own elsewhere does not
+  survive: the twelfth run's `DiagrandAngleToLine`, among a label's `Line`
+  keys, was dropped. Since this run Diagrand keeps that angle in the
+  label's `UserInfo`, as words. (A graphic's `UserInfo` is what OmniGraffle shows a
+  person as the object's data, so a key kept there is seen.)
+
+A test holds the pair
+(`omnigraffle_keeps_what_it_does_not_know_in_user_info`).
+
+## Sixteenth run: each kind of canvas, made by hand
+
+`corpus/probes/sizing.graffle` the owner made in OmniGraffle on 4 December
+2026: four canvases, one of each kind its Canvas inspector offers, each
+with one shape. (It wrote the owner's name as `Creator` and `Modifier`, and
+a bookmark to a template under the owner's home folder as each canvas's
+`OutlineStyleURL`; those were changed and taken out before it was kept.)
+
+| Canvas | `CanvasSizingMode` | `AutoAdjust` | `CanvasSize` | `CanvasDimensionsOrigin` | Background's `Bounds` |
+|---|---|---|---|---|---|
+| Fixed | 0 | 0 | 653 by 655 | 0, 0 | the canvas |
+| Flexible | 1 | 15 | 269 by 185 | 130, 226 | that same rectangle |
+| Infinite | 2 | 15 | 299 by 265 | 224, 270 | -1059, -868, 3161 by 2555 |
+| Fixed, "Size uses printer pages" | 0 | 0 | none | 0, 0 | 1152 by 734 |
+
+- **Mode 2 is Infinite**, as Diagrand had it.
+- **A canvas that grows states `AutoAdjust` 15**, flexible or without
+  edges, and **its `CanvasSize` and `CanvasDimensionsOrigin` are the
+  extent of what is on it**, strokes counted: the one shape on Infinite is
+  at 224.5, 271 and 298 by 263. They are not a page of the person's
+  choosing, as Diagrand's 800 by 600 was.
+- The background of a canvas without edges is far larger than what is on
+  it, and is not the canvas's size.
+- **A fixed canvas sized in printer's pages states no `CanvasSize`**, only
+  `HPages` (2 here; `VPages` is 1 on all four) with the paper in
+  `PrintInfo`: 1152 by 734 is two pages of 576 by 734, the paper less its
+  margins. Diagrand reads such a canvas as having no stated size.
+- What the fourteenth run's canvases lacked, then, was most likely
+  `AutoAdjust`: without it OmniGraffle took a canvas of mode 2 for fixed.
+  `probes/edgeless.graffle` asks: six canvases of mode 2, named for which
+  of `AutoAdjust`, the pages, the extent as size, `VisibleVoidKey` and a
+  large background each states.
+
+A test holds what the model reads of it
+(`the_model_reads_each_kind_of_canvas_omnigraffle_makes`).
+
+## Seventeenth run: Document Data and corner magnets, made by hand
+
+`corpus/probes/byhand.graffle` the owner made in OmniGraffle on 4 December
+2026: one rectangle given the corner magnets from the Connections
+inspector, and the Document Data inspector filled in. (The owner's name,
+which OmniGraffle wrote as `Creator` and `Modifier` and the owner typed as
+an author and in the copyright, was changed before it was kept, and each
+canvas's `OutlineStyleURL` taken out.)
+
+- **Document Data is in the document's `UserInfo`** under
+  `kMDItemSubject`, `kMDItemCopyright`, `kMDItemVersion`,
+  `kMDItemDescription`, **`kMDItemComments`** (with an s; Spotlight's own
+  key has none, and Diagrand had written that), and `kMDItemAuthors`, an
+  array of strings. The lists left empty have no key, so Organizations,
+  Languages, Keywords and Projects are still unseen.
+- Its inspector has the fields in the order Subject, Copyright, Version,
+  Description, then Comments as a box of several lines, then one list
+  under a pop-up that chooses which list it is.
+- **The corner magnets are written as (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5),
+  (-0.5, -0.5)**: top right, bottom right, bottom left, top left. The
+  documents installed with OmniGraffle have corners at (1, 1), (1, -1),
+  (-1, -1), (-1, 1) and middles at (0, 1), (0, -1), (1, 0), (-1, 0).
+- **So the scale of a magnet is in doubt.** Diagrand reads 1 as the frame.
+  But every magnet seen in a document with lines on it was on the frame or
+  beyond (the owner's own diagram has them at 4/3), and such a magnet is
+  met at the outline along the way from the middle, which comes to the
+  same place whether the frame is at 1 or at a half. Either the preset
+  puts its magnets half way to the corners, or the frame is at a half and
+  the older documents' magnets are all beyond it. A line drawn to one of
+  these magnets will say.
+
+A test holds what the model reads of it
+(`the_model_reads_document_data_as_omnigraffle_writes_it`).
+
+## Eighteenth run: what a canvas without edges needs
+
+`corpus/probes/edgeless.graffle` (written by `make_fixtures.py`) has six
+canvases of `CanvasSizingMode` 2, each named for which of the things
+OmniGraffle states for its own it states: `AutoAdjust` 15; `HPages` and
+`VPages` of 1; the extent of its contents as `CanvasSize` and
+`CanvasDimensionsOrigin`; `VisibleVoidKey`; a large background.
+`edgeless2.graffle` is OmniGraffle's copy, 4 December 2026.
+
+- **`AutoAdjust` 15 is what is needed, and all that is.** The five
+  canvases that state it came back of mode 2; the one that states only the
+  pages came back fixed and a point across, as in the fourteenth run.
+- The canvas that was showing when it was saved had its size and origin
+  worked out again as the extent of its contents (622 by 402 from 99, 99)
+  and a large background made for it. The others kept the size stated, 800
+  by 600 among them, and were given a background a point across, which
+  OmniGraffle makes again when a canvas is shown. So the size a canvas
+  without edges states does not matter to it.
+- `AutoAdjust` has a bit for each way a canvas may grow: its Canvas
+  inspector shows four arrows on such a canvas (the owner's screenshot). A
+  flexible canvas that states none was kept flexible with none (the
+  fourteenth run), which in OmniGraffle is one that grows no way.
+
+**Diagrand now says it**: `Canvas::grows` is `AutoAdjust`, and
+`Canvas::set_sizing` gives a canvas made flexible or without edges every
+way, and a fixed one none. A test holds the pair and what Diagrand writes
+(`a_canvas_without_edges_says_which_ways_it_grows`).
+
+## Nineteenth run: where the frame is, for a magnet
+
+Two more saves of the hand-made document, 4 December 2026.
+
+- `byhand2.graffle`: the owner drew a line to the rectangle's first
+  magnet, (0.5, -0.5). **Its end is stored at (498, 195.5), the top right
+  corner** of a rectangle at 133.5, 195.5 and 364.5 by 255. That fits a
+  frame at a half, and also a frame at 1 with every magnet carried out to
+  the outline.
+- `byhand3.graffle`: with the Magnet tool the owner then put a fifth magnet
+  well inside the rectangle, written as (-0.3214, -0.0127), and drew a
+  line to it. **Its end is stored at (198.598, 319.773), inside the
+  rectangle**: the middle plus the coordinates times the whole width and
+  height. With the frame at 1 it would have been at (257.17, 321.39).
+
+So **a magnet's coordinates count the shape's whole width and height as
+1, from its middle, and the frame is at a half**; a magnet inside is a
+place of its own, and one beyond is met at the outline, as before. The
+middles at 1 and corners at 1 of OmniGraffle's installed documents, and
+the 4/3 of the owner's diagram, are all beyond the frame, which is why
+nothing had shown Diagrand's reading wrong. `diagrand_geom::magnet_point`
+and the engine's `as_magnet` were changed, and the presets' corners.
+Tests hold the numbers (`a_magnet_beyond_the_outline_is_met_at_the_outline`
+in the geometry, `omnigraffle_stores_a_line_on_a_magnet_where_diagrand_puts_it`).
+
 ## Not yet learned
 
+- What the present build writes for the middles of the sides (its
+  installed documents, from older builds, have them at 1).
+- The keys of four of Document Data's lists: Organizations, Languages,
+  Keywords, Projects.
 
 
-- Whether unknown keys survive a pass through OmniGraffle. (None were in either document.)
+- The size of a fixed canvas that is sized in printer's pages: Diagrand
+  reads none.
+
+
+
 - The smallest document OmniGraffle will open.
-- What a shadow looks like: the saved pictures leave shadows out.
 - Label and line cuts for strokes between one and two points wide; the stubs of orthogonal lines where the ends are close.

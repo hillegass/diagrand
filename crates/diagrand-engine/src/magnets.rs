@@ -1,25 +1,24 @@
 //! Magnets: the points of a shape or a group where lines attach, kept in a
-//! square from -1 to 1 across its bounds (as the file keeps them, `Magnets`),
-//! and stand-alone magnets, points on the canvas for lines to attach to.
+//! pair counted from its middle, its whole width and height each being 1
+//! (as the file keeps them, `Magnets`): a half is its frame.
 //!
-//! A stand-alone magnet is made as the owner describes OmniGraffle's (3
-//! December 2026): something that acts like a transparent rectangle a pixel
-//! across. Here it is a 1×1 shape with no fill, stroke or shadow, and one
-//! magnet at its middle. How OmniGraffle itself saves one is not yet known
-//! (`Plan/17-roadmap.md`, saved up for OmniGraffle).
+//! There are no magnets that stand alone on the canvas. Diagrand had them
+//! for a day (3 December 2026), after an OmniGraffle of years ago, where
+//! they were how one line was joined to another; OmniGraffle has them no
+//! longer, a line being attached to a line outright, and the owner had
+//! them taken out (4 December 2026).
 
 use std::collections::BTreeSet;
 
 use diagrand_geom::Frame;
-use diagrand_model::{Canvas, Graphic, GraphicKind, Point, Rect, Shape};
+use diagrand_model::{Canvas, Graphic, GraphicKind, Point};
 
 use crate::arrange::{self, Effect};
-use crate::create::{active_layer, next_id, put};
 use crate::session::CommandError;
 
-/// A place on the canvas as a magnet of a graphic: where it lies in the
-/// square from -1 to 1 across the graphic's bounds, turned and mirrored
-/// with it.
+/// A place on the canvas as a magnet of a graphic: how far it is from the
+/// graphic's middle, its whole width and height each being 1, turned and
+/// mirrored with it.
 fn as_magnet(graphic: &Graphic, at: Point) -> Option<Point> {
     let frame = Frame::of(graphic)?;
     let bounds = frame.bounds;
@@ -28,12 +27,12 @@ fn as_magnet(graphic: &Graphic, at: Point) -> Option<Point> {
     }
     let upright = frame.to_canvas().inverse() * at;
     let center = bounds.center();
-    // Kept to thousandths of the half-width, so that a file says 0.25 and
-    // not 0.2500000000000001.
+    // Kept to thousandths of the width, so that a file says 0.25 and not
+    // 0.2500000000000001.
     let part = |value: f64| (value * 1000.0).round() / 1000.0;
     Some(Point::new(
-        part((upright.x - center.x) / (bounds.width / 2.0)),
-        part((upright.y - center.y) / (bounds.height / 2.0)),
+        part((upright.x - center.x) / bounds.width),
+        part((upright.y - center.y) / bounds.height),
     ))
 }
 
@@ -216,47 +215,6 @@ pub(crate) fn delete(
     ))
 }
 
-/// Makes a stand-alone magnet with its middle at a place: a 1×1 shape with
-/// no fill, stroke or shadow, and one magnet at its middle. Returns its ID.
-pub(crate) fn stand_alone(
-    canvas: &mut Canvas,
-    index: usize,
-    at: Point,
-) -> Result<i64, CommandError> {
-    if !(at.x.is_finite() && at.y.is_finite()) {
-        return Err(CommandError::BadValue("a place must be two numbers".into()));
-    }
-    let layer = active_layer(canvas, index)?;
-    let id = next_id(canvas);
-    let mut graphic = Graphic::new(
-        id,
-        GraphicKind::Shape(Shape {
-            bounds: Rect::new(at.x - 0.5, at.y - 0.5, 1.0, 1.0),
-            shape: "Rectangle".to_owned(),
-            ..Shape::default()
-        }),
-    );
-    graphic.style.fill.draws = false;
-    graphic.style.stroke.draws = false;
-    graphic.style.shadow.draws = false;
-    graphic.magnets = vec![Point::new(0.0, 0.0)];
-    put(canvas, layer, graphic);
-    Ok(id)
-}
-
-/// Whether a graphic is a stand-alone magnet, as Diagrand makes one: a
-/// shape a point or so across with nothing drawn and magnets.
-pub fn is_stand_alone(graphic: &Graphic) -> bool {
-    graphic.as_shape().is_some_and(|shape| {
-        shape.label_of.is_none()
-            && shape.bounds.width <= 1.0
-            && shape.bounds.height <= 1.0
-            && shape.text.rtf.is_none()
-    }) && !graphic.style.fill.draws
-        && !graphic.style.stroke.draws
-        && !graphic.magnets.is_empty()
-}
-
 /// The sets of magnets a shape may be given at once, after OmniGraffle's
 /// (the file-format notes list its "Magnet Positions"), by name: none; the
 /// middles of the top and bottom (`top-bottom`), of the sides (`sides`),
@@ -282,12 +240,16 @@ pub const PRESETS: &[&str] = &[
     "10-per-side",
 ];
 
-/// The magnets of a preset ([`PRESETS`]), in the order OmniGraffle gives
-/// them where that is known: the middles bottom, top, right, left, as most
-/// of its documents have them; so many to a side as it writes them, a third
-/// again as far out as the frame, round from the top left (measured from a
-/// diagram of the owner's: `diagrand_geom` holds its numbers), which lines
-/// meet at the outline.
+/// The magnets of a preset ([`PRESETS`]), as OmniGraffle writes them where
+/// that is known. The middles are bottom, top, right, left, each at 1,
+/// which is beyond the frame: so most of its documents have them, and a
+/// line meets such a magnet at the outline. The corners are on the frame,
+/// at a half, round from the top right, as its preset wrote them for the
+/// owner (`corpus/probes/byhand.graffle`, 4 December 2026). All eight are
+/// its documents' own set: the corners at 1, from the bottom right round
+/// by the top, then the middles. So many to a side are as it writes them,
+/// well beyond the frame, round from the top left (measured from a diagram
+/// of the owner's: `diagrand_geom` holds its numbers).
 pub fn preset(name: &str) -> Option<Vec<Point>> {
     let point = Point::new;
     let middles = || {
@@ -300,9 +262,17 @@ pub fn preset(name: &str) -> Option<Vec<Point>> {
     };
     let corners = || {
         vec![
+            point(0.5, -0.5),
+            point(0.5, 0.5),
+            point(-0.5, 0.5),
+            point(-0.5, -0.5),
+        ]
+    };
+    let far_corners = || {
+        vec![
+            point(1.0, 1.0),
             point(1.0, -1.0),
             point(-1.0, -1.0),
-            point(1.0, 1.0),
             point(-1.0, 1.0),
         ]
     };
@@ -312,7 +282,7 @@ pub fn preset(name: &str) -> Option<Vec<Point>> {
         "sides" => vec![point(1.0, 0.0), point(-1.0, 0.0)],
         "compass" => middles(),
         "corners" => corners(),
-        "eight" => middles().into_iter().chain(corners()).collect(),
+        "eight" => far_corners().into_iter().chain(middles()).collect(),
         other => {
             let count: usize = other.strip_suffix("-per-side")?.parse().ok()?;
             if !(1..=10).contains(&count) {
@@ -353,8 +323,8 @@ fn per_side(count: usize) -> Vec<Point> {
 }
 
 /// A graphic's magnets as the `magnets` property says them: the name of
-/// the preset they are, or else each as `x,y`, separated by `;`, in the
-/// square from -1 to 1 across its bounds.
+/// the preset they are, or else each as `x,y`, separated by `;`, counted
+/// from its middle with its whole width and height as 1.
 pub fn describe(magnets: &[Point]) -> String {
     if let Some(name) = PRESETS
         .iter()

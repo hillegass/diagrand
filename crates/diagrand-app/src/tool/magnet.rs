@@ -1,8 +1,8 @@
 //! The Magnet tool (`m`), after OmniGraffle's: a click on a shape (or a
-//! group) gives it a magnet there, and a click on nothing places a
-//! stand-alone magnet, a point lines attach to; a magnet is dragged to move
-//! it, and taken away by a click with Option held (Alt elsewhere). While it
-//! is in hand every magnet on the canvas shows.
+//! group) gives it a magnet there; a magnet is dragged to move it, and
+//! taken away by a click with Option held (Alt elsewhere). A click on
+//! nothing does nothing. While it is in hand every magnet on the canvas
+//! shows.
 
 use super::*;
 
@@ -68,8 +68,8 @@ pub(super) fn up(press: &Press, pointer: &Pointer) -> Option<Gesture> {
             graphic: *graphic,
             magnet: *magnet,
         }),
-        Press::Adding { on } => Some(Gesture::AddMagnet {
-            on: *on,
+        Press::Adding { on } => on.map(|on| Gesture::AddMagnet {
+            on,
             at: pointer.snapped(pointer.from),
         }),
     }

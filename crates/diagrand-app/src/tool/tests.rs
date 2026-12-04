@@ -1159,19 +1159,14 @@ fn the_magnet_tool_adds_moves_and_takes_away_magnets() {
     assert_eq!(
         tool.up(),
         Some(Gesture::AddMagnet {
-            on: Some(3),
+            on: 3,
             at: Point::new(200.0, 340.0)
         })
     );
-    // A click on nothing places a stand-alone magnet, on a whole point.
+    // A click on nothing does nothing: there are no magnets but a
+    // shape's or a group's.
     tool.down(canvas, Point::new(600.4, 500.2), 4.0, false, 1);
-    assert_eq!(
-        tool.up(),
-        Some(Gesture::AddMagnet {
-            on: None,
-            at: Point::new(600.0, 500.0)
-        })
-    );
+    assert_eq!(tool.up(), None);
     // A magnet of #4, the left one at (300,220), dragged: it moves, and
     // shows where it is going.
     tool.down(canvas, Point::new(301.0, 221.0), 4.0, false, 1);
@@ -1253,32 +1248,4 @@ fn points_of_a_line_are_chosen_by_pressing_them() {
         tool.up(),
         Some(Gesture::MovePoint { point: 2, .. })
     ));
-}
-
-#[test]
-fn a_stand_alone_magnet_is_chosen_by_a_box_and_has_no_handles() {
-    let mut session = Session::new(flow());
-    let report = session
-        .apply(&Command::AddMagnet {
-            canvas: 0,
-            graphic: None,
-            at: Point::new(600.0, 500.0),
-        })
-        .unwrap();
-    let magnet = report.changes[0].graphic.unwrap();
-    let canvas = &session.document().canvases[0];
-    let mut tool = Tool::default();
-    // A box dragged round it from nothing takes it.
-    tool.down(canvas, Point::new(570.0, 470.0), 4.0, false, 1);
-    tool.drag(Point::new(630.0, 530.0), false);
-    assert_eq!(tool.follow(canvas), Some(vec![magnet]));
-    tool.up();
-    // Chosen, it is a ring round where it is, with no handles to size it.
-    let overlay = tool.overlay(canvas);
-    assert_eq!(overlay.outlines.len(), 1);
-    assert_eq!(overlay.handles, None);
-    // And it is dragged like anything chosen.
-    tool.down(canvas, Point::new(600.5, 500.5), 4.0, false, 1);
-    tool.drag(Point::new(640.5, 520.5), false);
-    assert!(matches!(tool.up(), Some(Gesture::Move { .. })));
 }

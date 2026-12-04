@@ -836,6 +836,156 @@ def styled():
     write("features/styled.graffle", doc)
 
 
+def looks_probe():
+    """Asks what a shadow looks like, and a color that names no space.
+
+    OmniGraffle's saved pictures leave shadows out, so this one is to be
+    exported from it as a PNG and the export compared with ours.
+    """
+    def shadowed(id, x, name, shadow):
+        g = shape(id, (x, 40, 100, 60), name=name)
+        g["Style"]["shadow"] = shadow
+        return g
+
+    def swatch(id, x, name, c):
+        g = shape(id, (x, 160, 100, 60), name=name)
+        g["Style"]["fill"] = {"Color": c}
+        g["Style"]["stroke"] = dict(NO)
+        return g
+
+    def bare(r, g, b):
+        return {"r": float(r), "g": float(g), "b": float(b)}
+
+    graphics = [
+        # Every default: black at half strength, 2 down, blur 3.
+        shadowed(1, 40, "shadow default", {}),
+        shadowed(2, 200, "shadow soft", {
+            "Color": color(0.1, 0.3, 0.9, 0.8),
+            "Fuzziness": 12.0,
+            "ShadowVector": point(6, 6),
+        }),
+        shadowed(3, 360, "shadow sharp", {
+            "Color": color(0, 0, 0, 1),
+            "Fuzziness": 0.0,
+            "ShadowVector": point(8, 8),
+        }),
+        # The same numbers, with a space named and with none.
+        swatch(4, 40, "blue srgb", color(0.2, 0.6, 0.9)),
+        swatch(5, 150, "blue no space", bare(0.2, 0.6, 0.9)),
+        swatch(6, 260, "gray srgb", color(0.5, 0.5, 0.5)),
+        swatch(7, 370, "gray no space", bare(0.5, 0.5, 0.5)),
+    ]
+    canvas = sheet(1, "Looks", (510, 260), [layer("Layer 1")], graphics)
+    write("probes/looks.graffle", document([canvas]))
+
+
+def canvases_probe():
+    """Asks what a canvas needs to be kept as without edges.
+
+    Diagrand wrote one as CanvasSizingMode 2 with a size and no background,
+    and OmniGraffle made it a fixed canvas a point across
+    (features/flowchart2.graffle). Each canvas here has the same two shapes
+    and is named for what it states.
+    """
+    def canvas(id, title, mode, size=True, origin=False, background=False):
+        s = sheet(id, title, (800, 600), [layer("Layer 1")], [
+            shape(1, (100, 100, 120, 60), name="near"),
+            shape(2, (600, 440, 120, 60), name="far"),
+        ])
+        # As Diagrand writes a canvas of its own: very little.
+        for key in ("CanvasOrigin", "DisplayScale", "GridInfo", "BackgroundGraphic"):
+            del s[key]
+        s["CanvasSizingMode"] = mode
+        if not size:
+            del s["CanvasSize"]
+        if origin:
+            s["CanvasDimensionsOrigin"] = point(0, 0)
+        if background:
+            s["BackgroundGraphic"] = {
+                "Class": "GraffleShapes.CanvasBackgroundGraphic",
+                "ID": 0,
+                "Bounds": rect(0, 0, 800, 600),
+                "Style": {"shadow": dict(NO), "stroke": dict(NO)},
+            }
+        return s
+
+    write("probes/canvases.graffle", document([
+        canvas(1, "infinite, size", 2),
+        canvas(2, "infinite, no size", 2, size=False),
+        canvas(3, "infinite, size, origin", 2, origin=True),
+        canvas(4, "infinite, size, background", 2, background=True),
+        canvas(5, "infinite, size, origin, background", 2, origin=True, background=True),
+        canvas(6, "fixed, size", 0),
+        canvas(7, "fixed, size, background", 0, background=True),
+        canvas(8, "flexible, size", 1),
+    ]))
+
+
+def dark_probe():
+    """Asks whether OmniGraffle keeps what it does not know in UserInfo.
+
+    Diagrand writes the brand a document was made in as `Brand` in the
+    document's UserInfo, as here. The shape has a UserInfo of its own with
+    a key of ours, to see whether a graphic's is kept too.
+    """
+    box = shape(1, (80, 80, 160, 60), text="Made in Dark", fill="333333", name="box")
+    box["UserInfo"] = {"DiagrandProbe": "kept"}
+    canvas = sheet(1, "Dark", (320, 220), [layer("Layer 1")], [box])
+    canvas["BackgroundGraphic"]["Style"]["fill"] = {"Color": hex_color("000000")}
+    write("probes/dark.graffle", document([canvas], UserInfo={"Brand": "Dark"}))
+
+
+def edgeless_probe():
+    """Asks again what a canvas without edges needs, after canvases.graffle.
+
+    OmniGraffle's own (probes/sizing.graffle, made by hand) states
+    CanvasSizingMode 2 with AutoAdjust 15, HPages and VPages of 1, a
+    CanvasSize and a CanvasDimensionsOrigin that are the extent of what is
+    on it, and a background far larger. Each canvas here is of mode 2 with
+    the same two shapes, and is named for which of those it states.
+    """
+    def canvas(id, title, auto=False, pages=False, void=False, size="given",
+               background=False):
+        s = sheet(id, title, (800, 600), [layer("Layer 1")], [
+            shape(1, (100, 100, 120, 60), name="near"),
+            shape(2, (600, 440, 120, 60), name="far"),
+        ])
+        for key in ("CanvasOrigin", "DisplayScale", "GridInfo", "BackgroundGraphic"):
+            del s[key]
+        s["CanvasSizingMode"] = 2
+        if auto:
+            s["AutoAdjust"] = 15
+        if pages:
+            s["HPages"] = 1
+            s["VPages"] = 1
+        if void:
+            s["VisibleVoidKey"] = 1.0
+        if size == "none":
+            del s["CanvasSize"]
+        elif size == "extent":
+            # What is on it, with its strokes: as OmniGraffle states it.
+            s["CanvasSize"] = point(621, 401)
+            s["CanvasDimensionsOrigin"] = point(99.5, 99.5)
+        if background:
+            s["BackgroundGraphic"] = {
+                "Class": "GraffleShapes.CanvasBackgroundGraphic",
+                "ID": 0,
+                "Bounds": rect(-1000, -1000, 3000, 3000),
+                "Style": {"shadow": dict(NO), "stroke": dict(NO)},
+            }
+        return s
+
+    write("probes/edgeless.graffle", document([
+        canvas(1, "auto", auto=True),
+        canvas(2, "pages", pages=True),
+        canvas(3, "auto, pages", auto=True, pages=True),
+        canvas(4, "auto, no size", auto=True, size="none"),
+        canvas(5, "auto, extent", auto=True, size="extent"),
+        canvas(6, "auto, pages, void, extent, background", auto=True, pages=True,
+               void=True, size="extent", background=True),
+    ]))
+
+
 if __name__ == "__main__":
     flow()
     hostile()
@@ -848,3 +998,7 @@ if __name__ == "__main__":
     image_offsets_probe()
     moved_routed_probe()
     styled()
+    looks_probe()
+    canvases_probe()
+    dark_probe()
+    edgeless_probe()

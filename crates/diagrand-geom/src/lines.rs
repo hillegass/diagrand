@@ -987,12 +987,41 @@ mod tests {
             }
         }
 
-        // A magnet on the outline or within it is a place, and stays one.
+        {
+            // What settled where the frame is: a rectangle of the owner's with
+            // OmniGraffle's corner magnets and one the owner put inside it,
+            // and where OmniGraffle stored the ends of the lines drawn to the
+            // first and the fifth (`corpus/probes/byhand3.graffle`).
+            let mut target = shape(2, "Rectangle", Rect::new(133.5, 195.5, 364.5, 255.0));
+            target.magnets = vec![
+                Point::new(0.5, -0.5),
+                Point::new(0.5, 0.5),
+                Point::new(-0.5, 0.5),
+                Point::new(-0.5, -0.5),
+                Point::new(-0.321_405_606_995_884_7, -0.012_653_186_274_509_842),
+            ];
+            let page = canvas(vec![target]);
+            let target = page.find(2).unwrap();
+            let place = |index: usize| magnet_place(target, target.magnets[index], &page).unwrap();
+            assert!(
+                (place(0) - Point::new(498.0, 195.5)).hypot() < 0.01,
+                "{:?}",
+                place(0)
+            );
+            assert!(
+                (place(4) - Point::new(198.597_656_25, 319.773_437_5)).hypot() < 0.01,
+                "{:?}",
+                place(4)
+            );
+        }
+
+        // A magnet on the outline or within it is a place, and stays one:
+        // the frame is at a half.
         let mut target = shape(1, "Rectangle", Rect::new(0.0, 0.0, 100.0, 100.0));
         target.magnets = vec![
-            Point::new(1.0, 0.0),
-            Point::new(0.5, 0.5),
-            Point::new(2.0, 2.0),
+            Point::new(0.5, 0.0),
+            Point::new(0.25, 0.25),
+            Point::new(1.0, 1.0),
         ];
         let canvas = canvas(vec![target]);
         let target = canvas.find(1).unwrap();

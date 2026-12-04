@@ -158,10 +158,7 @@ fn sizable(graphic: &Graphic) -> bool {
     // frame, and would have to be carried with it.
     let upright = graphic.rotation == 0.0;
     match &graphic.kind {
-        // A stand-alone magnet is a point, with no size to give it.
-        GraphicKind::Shape(shape) => {
-            shape.label_of.is_none() && !diagrand_engine::magnets::is_stand_alone(graphic)
-        }
+        GraphicKind::Shape(shape) => shape.label_of.is_none(),
         GraphicKind::Group(_) | GraphicKind::Table(_) => upright,
         _ => false,
     }
@@ -650,15 +647,7 @@ pub(super) fn overlay(
                 }
             }
         } else {
-            // A stand-alone magnet, as a ring round where it is.
-            if diagrand_engine::magnets::is_stand_alone(graphic)
-                && let Some(bounds) = graphic.bounds()
-            {
-                let ring = kurbo::Circle::new(bounds.center(), 5.0);
-                overlay.outlines.push(kurbo::Shape::to_path(&ring, 0.1));
-            } else {
-                outlines(graphic, canvas, &mut overlay.outlines);
-            }
+            outlines(graphic, canvas, &mut overlay.outlines);
         }
     }
     if let Some(only) = only(selection, canvas) {

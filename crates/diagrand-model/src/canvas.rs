@@ -43,6 +43,13 @@ pub struct Canvas {
     /// The size in points. `None` in old files, which size a canvas by pages.
     pub size: Option<Size>,
     pub sizing: CanvasSizing,
+    /// Which ways the canvas may grow: OmniGraffle's `AutoAdjust`, a bit
+    /// for each of the four ways, 15 for all and 0 for none. Its own
+    /// flexible canvases and those without edges say 15, and **a canvas
+    /// without edges that says nothing here it takes for a fixed one a
+    /// point across** (`corpus/probes/edgeless2.graffle`, 4 December 2026).
+    /// [`Canvas::set_sizing`] keeps it in step with `sizing`.
+    pub grows: i64,
     /// The layers, front to back, as OmniGraffle's sidebar lists them. There
     /// is always at least one.
     pub layers: Vec<Arc<Layer>>,
@@ -103,6 +110,7 @@ impl Canvas {
         "SheetTitle",
         "CanvasSize",
         "CanvasSizingMode",
+        "AutoAdjust",
         "ActiveLayerIndex",
         "VerticalGuides",
         "HorizontalGuides",
@@ -246,6 +254,25 @@ impl Canvas {
         canvas
     }
 
+    /// Every way a canvas may grow, as [`Canvas::grows`] says it.
+    pub const GROWS_EVERY_WAY: i64 = 15;
+
+    /// Says how the canvas takes its size, and with it which ways it may
+    /// grow: a fixed one no way; a flexible one or one without edges every
+    /// way, unless it already says some ways, which are kept.
+    pub fn set_sizing(&mut self, sizing: CanvasSizing) {
+        self.sizing = sizing;
+        match sizing {
+            CanvasSizing::Fixed => self.grows = 0,
+            CanvasSizing::Flexible | CanvasSizing::Infinite => {
+                if self.grows == 0 {
+                    self.grows = Self::GROWS_EVERY_WAY;
+                }
+            }
+            CanvasSizing::Other(_) => {}
+        }
+    }
+
     /// Reads the canvas's own fields, leaving it with one empty layer.
     fn parse_shallow(dict: &Dictionary, source: Source) -> Self {
         Self {
@@ -258,6 +285,7 @@ impl Canvas {
                 Some(2) => CanvasSizing::Infinite,
                 Some(code) => CanvasSizing::Other(code),
             },
+            grows: raw::integer(dict, "AutoAdjust").unwrap_or(0),
             layers: vec![Arc::new(Layer::new(Layer::DEFAULT_NAME))],
             active_layer: raw::integer(dict, "ActiveLayerIndex")
                 .and_then(|index| usize::try_from(index).ok())
@@ -297,6 +325,11 @@ impl Canvas {
                 CanvasSizing::Other(code) => code,
             },
         );
+        // OmniGraffle writes a nought here too; one that was read stays as
+        // it was, and Diagrand writes none of its own.
+        if self.grows != 0 {
+            fields.integer("AutoAdjust", self.grows);
+        }
         fields.integer("ActiveLayerIndex", self.active_layer as i64);
         if !self.vertical_guides.is_empty() {
             fields.reals("VerticalGuides", &self.vertical_guides);

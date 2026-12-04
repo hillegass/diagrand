@@ -62,9 +62,9 @@ pub(crate) fn run(
     match size {
         Some(size) => {
             canvas.size = Some(size);
-            canvas.sizing = CanvasSizing::Fixed;
+            canvas.set_sizing(CanvasSizing::Fixed);
         }
-        None => canvas.sizing = CanvasSizing::Flexible,
+        None => canvas.set_sizing(CanvasSizing::Flexible),
     }
 
     // The document says which form it is in. OmniGraffle saved a flat

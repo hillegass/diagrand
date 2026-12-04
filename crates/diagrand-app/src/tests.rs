@@ -2771,7 +2771,7 @@ fn magnets_are_shown_and_a_line_is_put_on_one() {
 }
 
 #[test]
-fn the_magnet_tool_gives_magnets_and_places_stand_alone_ones() {
+fn the_magnet_tool_gives_a_shape_a_magnet() {
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "magnet-tool");
     assert!(enabled(&bench, Command::PlaceMagnets));
@@ -2781,7 +2781,7 @@ fn the_magnet_tool_gives_magnets_and_places_stand_alone_ones() {
     // A magnet given to #3: nothing new to select, and the tool is put
     // down, as every tool is after one use.
     bench.front_mut().pressed(Report::Done(Gesture::AddMagnet {
-        on: Some(3),
+        on: 3,
         at: diagrand_model::Point::new(220.0, 360.0),
     }));
     let canvas = |bench: &Bench| {
@@ -2797,19 +2797,7 @@ fn the_magnet_tool_gives_magnets_and_places_stand_alone_ones() {
     };
     assert_eq!(canvas(&bench).find(3).unwrap().magnets.len(), 1);
     assert_eq!(bench.front().tool, Mode::Select);
-    // A stand-alone magnet is made and selected.
-    bench.run(Command::PlaceMagnets);
-    bench.front_mut().pressed(Report::Done(Gesture::AddMagnet {
-        on: None,
-        at: diagrand_model::Point::new(600.0, 500.0),
-    }));
-    let selected = bench.front().open.as_ref().unwrap().selection.clone();
-    assert_eq!(selected.len(), 1);
-    assert!(diagrand_engine::magnets::is_stand_alone(
-        canvas(&bench).find(selected[0]).unwrap()
-    ));
-    // Each was one step.
-    bench.run(Command::Undo);
+    // It was one step.
     bench.run(Command::Undo);
     assert!(canvas(&bench).find(3).unwrap().magnets.is_empty());
 }

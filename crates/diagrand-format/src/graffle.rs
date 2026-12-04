@@ -1086,11 +1086,11 @@ mod tests {
     fn oversized_documents_are_rejected() {
         let bytes = fs::read(corpus(ZIPPED)).unwrap();
 
-        // The two entries expand to 12624 + 87104 = 99728 bytes.
-        assert!(read_stream(Cursor::new(&bytes), &mut Budget::new(99_728)).is_ok());
-        let error = read_stream(Cursor::new(&bytes), &mut Budget::new(99_727)).unwrap_err();
+        // The two entries expand to 11185 + 87104 = 98289 bytes.
+        assert!(read_stream(Cursor::new(&bytes), &mut Budget::new(98_289)).is_ok());
+        let error = read_stream(Cursor::new(&bytes), &mut Budget::new(98_288)).unwrap_err();
         assert!(
-            matches!(error, GraffleError::TooLarge { limit: 99_727 }),
+            matches!(error, GraffleError::TooLarge { limit: 98_288 }),
             "{error}"
         );
     }

@@ -3505,34 +3505,31 @@ fn connect_puts_an_end_on_a_particular_magnet() {
 }
 
 #[test]
-fn magnets_are_added_to_objects_and_stand_alone() {
+fn magnets_are_added_to_objects() {
     let directory = scratch("add-magnet");
     let copy = copy_of("features/flow.graffle", &directory);
     let path = copy.to_str().unwrap();
-    // A stand-alone magnet, named, described as what it is, and not taken
-    // by check for something invisible.
-    let said = listing(&["add", path, "magnet", "--at", "600,400", "--name", "dock"]);
-    assert!(said.contains("added 1 stand-alone magnet"), "{said}");
-    assert!(said.contains("@dock  magnet  (600,400)"), "{said}");
-    assert!(!said.contains("invisible"), "{said}");
-    let said = listing(&["connect", path, "@start", "@dock"]);
-    assert!(said.contains("#1 → #14"), "{said}");
     // A magnet given to a shape where it is said.
     let said = listing(&["add", path, "magnet", "--on", "@save", "--at", "220,360"]);
     assert!(said.contains("gave #3 a magnet"), "{said}");
     let shown = listing(&["show", path, "@save"]);
     assert!(shown.contains("magnets         1 (219.99,360)"), "{shown}");
-    // Without a place, or with a name for a magnet of an object, it says so.
+    // Without an object or a place, or with a name, it says so: there are
+    // no magnets but an object's.
     for (command, error) in [
         (
-            vec!["add", path, "magnet"],
+            vec!["add", path, "magnet", "--at", "600,400"],
+            "say which object the magnet is given to, with --on",
+        ),
+        (
+            vec!["add", path, "magnet", "--on", "@save"],
             "say where the magnet goes, with --at",
         ),
         (
             vec![
                 "add", path, "magnet", "--on", "@save", "--at", "1,1", "--name", "x",
             ],
-            "a magnet given to an object has no name of its own",
+            "a magnet has no name of its own",
         ),
     ] {
         let outcome = run(&command);

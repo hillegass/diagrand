@@ -266,3 +266,70 @@ fn strokes_and_fills_look_like_omnigraffles() {
     let scores = compare(&path, |graphic| graphic.style.stroke.width.max(1.0) + 2.0);
     hold(&scores, 0.9, 0.5);
 }
+
+/// `probes/looks.graffle` has three shadows (every default; soft and blue;
+/// sharp and black) and four swatches, a blue and a gray each with sRGB
+/// named and with no space named. The pictures OmniGraffle saves in a
+/// document leave shadows out, so `looks2.png` is what it exported of the
+/// probe, at two pixels to the point (4 December 2026).
+///
+/// Ours is that picture: no pixel differed by more than 8 levels of 255
+/// the day it was made, and the swatches not at all. So a shadow is drawn
+/// as OmniGraffle draws it, and a color that names no space is Generic RGB.
+#[test]
+fn shadows_and_colors_of_no_space_look_like_omnigraffles() {
+    let png = std::fs::read(repository_document("probes/looks2.png")).unwrap();
+    let theirs = diagrand_render::Bitmap::decode(&png).unwrap();
+    let file = read_graffle_file(repository_document("probes/looks.graffle")).unwrap();
+    let loaded = Document::from_plist(&file.data).unwrap();
+    let list = build(
+        &loaded.document.canvases[0],
+        &Options::default(),
+        &mut NoText,
+    );
+    let ours = paint(&list, 2.0).unwrap();
+    assert_eq!((ours.width(), ours.height()), (theirs.width, theirs.height));
+
+    // The background is opaque white in both, so the colors are as they look.
+    let (mut worst, mut sum) = (0_u8, 0_u64);
+    for (a, b) in ours
+        .premultiplied_rgba()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(theirs.rgba.as_chunks::<4>().0)
+    {
+        for channel in 0..3 {
+            let apart = a[channel].abs_diff(b[channel]);
+            worst = worst.max(apart);
+            sum += u64::from(apart);
+        }
+    }
+    let mean = sum as f64 / (f64::from(ours.width()) * f64::from(ours.height()) * 3.0);
+    eprintln!("shadows and colors: worst {worst} of 255, mean {mean:.3}");
+    assert!(worst <= 16, "worst {worst}");
+    assert!(mean < 0.5, "mean {mean}");
+
+    // The middle of each swatch, in pixels: the same numbers with sRGB
+    // named and with no space named.
+    let at = |x: u32| {
+        let pixel = ours.pixel(x, 380);
+        let their = &theirs.rgba[((380 * theirs.width + x) * 4) as usize..][..3];
+        (
+            [pixel[0], pixel[1], pixel[2]],
+            [their[0], their[1], their[2]],
+        )
+    };
+    for (x, color) in [
+        (180, [51, 153, 230]),
+        (400, [61, 171, 235]),
+        (620, [128, 128, 128]),
+        (840, [146, 146, 146]),
+    ] {
+        let (mine, their) = at(x);
+        assert_eq!(their, color, "OmniGraffle's, at {x}");
+        for channel in 0..3 {
+            assert!(mine[channel].abs_diff(color[channel]) <= 1, "ours, at {x}");
+        }
+    }
+}

@@ -1446,11 +1446,35 @@ fn a_family_is_listed_once_whatever_its_weights() {
         "Heavy",
         "UltraLight",
     ];
+    // A font that calls its own typographic family so is another matter:
+    // a Mac has Arial Black, a family of one face, beside Arial.
+    let mut doubtful = Vec::new();
     for name in &names {
         for weight in WEIGHTS {
-            if let Some(base) = name.strip_suffix(&format!(" {weight}")) {
-                assert!(!names.contains(&base), "{name} beside {base}");
+            if let Some(base) = name.strip_suffix(&format!(" {weight}"))
+                && names.contains(&base)
+            {
+                doubtful.push((*name).to_owned());
             }
+        }
+    }
+    let mut fonts = fonts();
+    for name in doubtful {
+        let family = fonts
+            .context
+            .collection
+            .family_by_name(&name)
+            .unwrap_or_else(|| panic!("{name} is listed and is no family"));
+        for font in family.fonts() {
+            let data = font
+                .load(Some(&mut fonts.context.source_cache))
+                .unwrap_or_else(|| panic!("a face of {name} cannot be read"));
+            let own = name_of(data.data(), font.index(), StringId::TYPOGRAPHIC_FAMILY_NAME)
+                .or_else(|| name_of(data.data(), font.index(), StringId::FAMILY_NAME));
+            assert!(
+                own.is_some_and(|own| own.eq_ignore_ascii_case(&name)),
+                "{name} is listed beside the family it is a weight of"
+            );
         }
     }
     // Each is set by the PostScript name of one of its faces.

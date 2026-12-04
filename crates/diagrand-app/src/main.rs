@@ -203,8 +203,7 @@ enum Command {
     DrawLine,
     /// Take the tool that types words.
     WriteText,
-    /// Take the tool that adds, moves and takes away magnets, and places
-    /// stand-alone ones.
+    /// Take the tool that adds, moves and takes away magnets.
     PlaceMagnets,
     /// Says the document was made in a brand, by its place among the
     /// brands: its windows draw in it from then on.

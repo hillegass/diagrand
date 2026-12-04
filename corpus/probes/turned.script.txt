@@ -1,0 +1,15 @@
+# What made turned.graffle, from nothing:
+#   diagrand new probes/turned.graffle --title "Labels turned" --size 620x420
+#   diagrand apply probes/turned.graffle probes/turned.script.txt
+# One slanting line with a label for each way a label may be turned. It asks
+# which way OmniGraffle's vertical reads, whether a label along the line is
+# kept the right way up, whether an angle is from the page or from the line,
+# and whether the key of Diagrand's own, DiagrandAngleToLine, is kept.
+# Each label is as big as the fonts of the machine that ran this made it.
+add line --from 60,360 --to 560,110 --name slant
+add label --on @slant --text "level" --along 0.08 label.turn=horizontal
+add label --on @slant --text "upright" --along 0.25 label.turn=vertical
+add label --on @slant --text "along" --along 0.42 label.turn=along
+add label --on @slant --text "across" --along 0.59 label.turn=across
+add label --on @slant --text "angle 30" --along 0.76 label.turn=angle label.angle=30
+add label --on @slant --text "to line 30" --along 0.93 label.turn=angle-to-line label.angle=30

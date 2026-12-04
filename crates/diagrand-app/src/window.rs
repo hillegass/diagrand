@@ -1452,7 +1452,7 @@ impl Win {
                 .graphics
                 .retain(|graphic| kept(graphic));
         }
-        canvas.sizing = diagrand_model::CanvasSizing::Flexible;
+        canvas.set_sizing(diagrand_model::CanvasSizing::Flexible);
         Arc::new(Loaded {
             document: Arc::new(document),
             ..Loaded::clone(&open.loaded)
