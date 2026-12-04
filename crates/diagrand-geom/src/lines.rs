@@ -589,11 +589,22 @@ fn aim(
     let leaves = nearest
         .and_then(|magnet| side_of(magnet - center, &extent))
         .unwrap_or_else(|| facing_side(&extent, toward));
+    // The middle of that side of the box round the shape. For an upright
+    // rectangle that is on its outline. For a shape that is turned it is
+    // out in the open, the box round it being larger than it is: the line
+    // then begins where the way out from the middle, level or upright,
+    // crosses the outline. (The owner drew an orthogonal line between two
+    // turned boxes, 4 December 2026, and it stopped short of both.)
+    let out = Point::new(
+        center.x + leaves.x * extent.width / 2.0,
+        center.y + leaves.y * extent.height / 2.0,
+    );
+    let way = path::segments(&polyline(&[center, out]));
+    let met = target_outline(target, canvas)
+        .and_then(|outline| path::crossings(&way, &outline).last().copied())
+        .map(|place| path::point_and_direction(&way, place).0);
     End {
-        point: Point::new(
-            center.x + leaves.x * extent.width / 2.0,
-            center.y + leaves.y * extent.height / 2.0,
-        ),
+        point: met.unwrap_or(out),
         leaves: Some(leaves),
     }
 }
@@ -883,6 +894,69 @@ mod tests {
         let (from, to) = ends(&routed.path);
         assert!(close(from, Point::new(100.0, 50.0)), "{from:?}");
         assert!((to - Point::new(200.0, 50.0)).hypot() < 0.01, "{to:?}");
+    }
+
+    #[test]
+    fn an_orthogonal_line_meets_a_turned_shape_at_its_outline() {
+        // Two boxes of a diagram of the owner's (4 December 2026), turned
+        // 326 and 23 degrees, with an orthogonal line between them. The
+        // line used to begin and end at the sides of the upright boxes
+        // round them, out in the open, and so stopped short of both.
+        let mut lost = shape(2, "Rectangle", Rect::new(106.0, 60.0, 158.0, 228.0));
+        lost.rotation = 326.0;
+        let mut found = shape(
+            3,
+            "Rectangle",
+            Rect::new(426.280_075_735, 272.0, 199.0, 199.0),
+        );
+        found.rotation = 23.0;
+        let mut joined = line(5, &[(0.0, 0.0), (1.0, 1.0)], Some(2), Some(3));
+        joined.style.stroke.routing = Routing::Orthogonal;
+        let diagram = canvas(vec![lost, found, joined]);
+        let routed = route(diagram.find(5).unwrap(), &diagram).unwrap();
+        let (start, end) = ends(&routed.logical);
+        // Level with the middle of each box, on the side of it that is
+        // turned toward the other: 79 / cos 34 and 99.5 / cos 23 from the
+        // middles.
+        let leaves = Point::new(185.0 + 79.0 / 34_f64.to_radians().cos(), 174.0);
+        let arrives = Point::new(525.780_075_735 - 99.5 / 23_f64.to_radians().cos(), 371.5);
+        assert!((start - leaves).hypot() < 0.05, "{start:?}");
+        assert!((end - arrives).hypot() < 0.05, "{end:?}");
+        // Each is on its box's outline, not short of it.
+        for (id, point) in [(2, start), (3, end)] {
+            let outline = target_outline(diagram.find(id).unwrap(), &diagram).unwrap();
+            let near = path::segments(&outline)
+                .iter()
+                .map(|piece| {
+                    use kurbo::ParamCurveNearest as _;
+                    piece.nearest(point, 1e-6).distance_sq
+                })
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                near.sqrt() < 0.05,
+                "#{id}: {} from its outline",
+                near.sqrt()
+            );
+        }
+        // The bar is half way between the two ends, as it always is.
+        let run = path::segments(&routed.logical);
+        use kurbo::ParamCurve as _;
+        let bar = run[1].start().x;
+        assert!((bar - (start.x + end.x) / 2.0).abs() < 0.05, "{bar}");
+        // An upright box is met where it always was: the middle of its side.
+        let mut upright = shape(2, "Rectangle", Rect::new(106.0, 60.0, 158.0, 228.0));
+        upright.rotation = 0.0;
+        let other = shape(3, "Rectangle", Rect::new(426.0, 272.0, 199.0, 199.0));
+        let mut joined = line(5, &[(0.0, 0.0), (1.0, 1.0)], Some(2), Some(3));
+        joined.style.stroke.routing = Routing::Orthogonal;
+        let diagram = canvas(vec![upright, other, joined]);
+        let routed = route(diagram.find(5).unwrap(), &diagram).unwrap();
+        let (start, end) = ends(&routed.logical);
+        assert!(
+            (start - Point::new(264.0, 174.0)).hypot() < 0.01,
+            "{start:?}"
+        );
+        assert!((end - Point::new(426.0, 371.5)).hypot() < 0.01, "{end:?}");
     }
 
     #[test]
