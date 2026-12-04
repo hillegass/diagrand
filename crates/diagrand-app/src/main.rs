@@ -255,6 +255,8 @@ enum Command {
     Inspector,
     /// Do something with the panel a color is chosen in.
     ColorPanel(PanelDo),
+    /// Do something with the panel an equation is edited in.
+    EquationPanel(EquationDo),
     /// A press on the menu of the second button (`inside`) or anywhere
     /// else, which closes it; or close it.
     ContextMenu {
@@ -511,6 +513,40 @@ enum PanelDo {
     Press { inside: bool },
 }
 
+/// What can be done with the panel an equation is edited in (Plan/20,
+/// section 6): its LaTeX typed above and the equation as it will look
+/// below. What is typed shows on the drawing at once, and is one step to
+/// undo when the panel closes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum EquationDo {
+    /// Open it for a shape whose words are an equation, beside the shape,
+    /// which is at this place in the window.
+    Open(i64, xilem::masonry::kurbo::Rect),
+    /// Close it, keeping what was typed: Done, Tab.
+    Done,
+    /// Close it, putting the words back as they were: Cancel, Escape.
+    Cancel,
+    /// A press on the panel (`inside`) or anywhere else, which keeps what
+    /// was typed and closes it.
+    Press { inside: bool },
+}
+
+/// The panel an equation is edited in, while it is open.
+#[derive(Debug, Clone, PartialEq)]
+struct EquationPanel {
+    /// The shape whose words it edits.
+    graphic: i64,
+    /// Where the shape is, in the window.
+    place: xilem::masonry::kurbo::Rect,
+    /// The words as they were when it opened.
+    was: String,
+    /// The words as they are typed.
+    latex: String,
+    /// As for the color panel: whether the press being heard began on the
+    /// panel itself.
+    pressed_inside: bool,
+}
+
 /// The panel a color is chosen in, while it is open.
 #[derive(Debug, Clone, PartialEq)]
 struct ColorPanel {
@@ -710,6 +746,8 @@ struct Win {
     keys: Keys,
     /// The panel a color is being chosen in, if it is open.
     color_panel: Option<ColorPanel>,
+    /// The panel an equation is edited in, if it is open.
+    equation_panel: Option<EquationPanel>,
     /// The menu of what can be done to what was pressed on with the
     /// second button, if it is open: where, in the window, and whether the
     /// press being heard began on it.

@@ -253,6 +253,7 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>]) -> impl WidgetView<App> +
         .gap(Length::const_px(0.0)),
         styles_panel(win),
         color_panel(win, open),
+        equation_panel(win),
         context_menu(win, open, menus),
         sheet,
         question,
@@ -617,6 +618,148 @@ fn color_title(name: &str) -> &'static str {
 
 /// How wide the panel a color is chosen in is, inside its padding.
 const COLOR_PANEL_WIDTH: f64 = 290.0;
+
+/// How wide the panel an equation is edited in is, and how tall its field
+/// and its picture: always the same, so that a panel held against the edge
+/// of the window does not jump as it is typed in.
+const EQUATION_PANEL_WIDTH: f64 = 340.0;
+const EQUATION_FIELD_HEIGHT: f64 = 86.0;
+const EQUATION_PICTURE_HEIGHT: f64 = 110.0;
+const EQUATION_MESSAGE_HEIGHT: f64 = 34.0;
+/// The size an equation is set at in the panel's picture, before it is
+/// made smaller to fit.
+const EQUATION_PICTURE_SIZE: f64 = 22.0;
+
+/// The panel an equation is edited in, beside its shape (Plan/20, section
+/// 6): the LaTeX to type in above, a new line at Return, and below, the
+/// equation as it will look, drawn again as it is typed; or, where the
+/// LaTeX cannot be read, what is wrong with it, the shape meanwhile showing
+/// its words. Tab or Done keeps what was typed, Escape or Cancel puts it
+/// back, and a press anywhere else keeps it, as with the color panel.
+fn equation_panel(win: &Win) -> Option<impl WidgetView<App> + use<>> {
+    use xilem::masonry::widgets::InsertNewline;
+    let panel = win.equation_panel.as_ref()?;
+    let id = win.id;
+    let set = diagrand_math::set(&panel.latex, EQUATION_PICTURE_SIZE, [0, 0, 0, 255]);
+    // What RaTeX says of LaTeX it cannot read may quote it: it is shown as
+    // anything from a file is.
+    let wrong = match &set {
+        Ok(_) if panel.latex.trim().is_empty() => "Type LaTeX, such as E = mc^2".to_owned(),
+        Ok(_) => String::new(),
+        Err(why) => diagrand_engine::shown::fit_to_show(&format!("Cannot be read: {why}"), 90),
+    };
+    let equation = set.ok().filter(|_| !panel.latex.trim().is_empty());
+    let readable = equation.is_some();
+    let picture = xilem::view::canvas(move |_: &mut App, _, scene, size| {
+        let mut painter = xilem::masonry::imaging::Painter::new(scene);
+        let whole = xilem::masonry::kurbo::Rect::from_origin_size((0.0, 0.0), size);
+        painter.fill_rect(whole, colors::BAR);
+        let Some(equation) = &equation else {
+            return;
+        };
+        // In the middle, made smaller to fit, never larger.
+        let room = (size.width - 16.0, size.height - 16.0);
+        let scale = (room.0 / equation.width)
+            .min(room.1 / equation.height())
+            .min(1.0);
+        if !(scale.is_finite() && scale > 0.0) {
+            return;
+        }
+        let place = xilem::masonry::kurbo::Affine::translate((
+            (size.width - equation.width * scale) / 2.0,
+            (size.height - equation.height() * scale) / 2.0,
+        )) * xilem::masonry::kurbo::Affine::scale(scale);
+        for part in &equation.parts {
+            let [red, green, blue, alpha] = part.color;
+            let color = xilem::Color::from_rgba8(red, green, blue, alpha);
+            let path = place * part.path.clone();
+            match part.stroke {
+                None => painter.fill(&path, color).draw(),
+                Some(width) => painter
+                    .stroke(
+                        &path,
+                        &xilem::masonry::kurbo::Stroke::new(width * scale),
+                        color,
+                    )
+                    .draw(),
+            }
+        }
+    })
+    .alt_text("The equation as it will look");
+    let typed = move |app: &mut App, latex: String| {
+        if let Some(win) = app.win(id) {
+            win.equation_typed(latex);
+        }
+    };
+    let focus = move |app: &mut App, inside: bool| {
+        if let Some(win) = app.win(id) {
+            win.field_focus(crate::editing::EQUATION_FIELD, inside);
+        }
+    };
+    let field = focus_watch(
+        text_input(panel.latex.clone(), typed)
+            .text_size(crate::rows::TEXT)
+            .insert_newline(InsertNewline::OnEnter)
+            .placeholder("LaTeX"),
+        focus,
+    )
+    .label(crate::editing::EQUATION_FIELD);
+    let whole = sized_box(
+        flex_col((
+            heading("Equation"),
+            sized_box(field).fixed_height(Length::const_px(EQUATION_FIELD_HEIGHT)),
+            sized_box(picture)
+                .fixed_height(Length::const_px(EQUATION_PICTURE_HEIGHT))
+                .border(colors::CONTROL_EDGE, Length::const_px(1.0)),
+            // Always there, and two lines high, so that the panel keeps
+            // its height.
+            sized_box(
+                label(wrong)
+                    .color(if readable {
+                        colors::DIM
+                    } else {
+                        xilem::Color::from_rgb8(0xB0, 0x24, 0x24)
+                    })
+                    .line_break_mode(xilem::masonry::properties::LineBreaking::WordWrap),
+            )
+            .fixed_height(Length::const_px(EQUATION_MESSAGE_HEIGHT)),
+            row((
+                xilem::view::FlexSpacer::Flex(1.0),
+                command_button(
+                    id,
+                    "Cancel (Esc)",
+                    Command::EquationPanel(EquationDo::Cancel),
+                ),
+                command_button(id, "Done (Tab)", Command::EquationPanel(EquationDo::Done)),
+            )),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(6.0)),
+    )
+    .fixed_width(Length::const_px(EQUATION_PANEL_WIDTH))
+    .padding(Length::const_px(10.0))
+    .background_color(colors::BAR)
+    .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+    .corner_radius(Length::const_px(8.0));
+    let whole = press_watch(whole, move |app: &mut App, _| {
+        app.run(
+            id,
+            Command::EquationPanel(EquationDo::Press { inside: true }),
+        );
+    });
+    // Beside the shape, to its right where there is room. A press
+    // anywhere on the layer but the panel keeps what was typed and closes
+    // it.
+    Some(press_watch(
+        beside(whole, panel.place).to_the_right(),
+        move |app: &mut App, _| {
+            app.run(
+                id,
+                Command::EquationPanel(EquationDo::Press { inside: false }),
+            );
+        },
+    ))
+}
 
 /// How wide the panel of styles is.
 const STYLES_WIDTH: f64 = 340.0;

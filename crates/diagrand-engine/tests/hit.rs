@@ -132,19 +132,31 @@ fn a_box_chooses_whatever_it_touches() {
     assert_eq!(touched(canvas, &Rect::new(90.0, 60.0, 20.0, 20.0)), [1]);
     assert_eq!(touched(canvas, &Rect::new(130.0, 70.0, 10.0, 10.0)), [1]);
     // The corner of the circle's own box is not the circle.
-    assert_eq!(touched(canvas, &Rect::new(95.0, 35.0, 10.0, 10.0)), []);
+    assert_eq!(
+        touched(canvas, &Rect::new(95.0, 35.0, 10.0, 10.0)),
+        Vec::<i64>::new()
+    );
     // A box across the line #5, which runs down at x = 140 from the
     // circle to the diamond, has the line and neither shape.
     assert_eq!(touched(canvas, &Rect::new(130.0, 140.0, 20.0, 10.0)), [5]);
     // And one beside the line has nothing.
-    assert_eq!(touched(canvas, &Rect::new(150.0, 140.0, 20.0, 10.0)), []);
+    assert_eq!(
+        touched(canvas, &Rect::new(150.0, 140.0, 20.0, 10.0)),
+        Vec::<i64>::new()
+    );
     // Reaching the group #12 at (300,190) by one member is reaching it.
     assert_eq!(touched(canvas, &Rect::new(465.0, 215.0, 30.0, 10.0)), [12]);
     // A box that is no box chooses nothing.
-    assert_eq!(touched(canvas, &Rect::new(0.0, 0.0, f64::NAN, 10.0)), []);
+    assert_eq!(
+        touched(canvas, &Rect::new(0.0, 0.0, f64::NAN, 10.0)),
+        Vec::<i64>::new()
+    );
 
     // What is on a locked layer is passed over, as it is when pointing:
     // the second canvas's only layer is locked.
     let everywhere = Rect::new(-1000.0, -1000.0, 3000.0, 3000.0);
-    assert_eq!(touched(&document.canvases[1], &everywhere), []);
+    assert_eq!(
+        touched(&document.canvases[1], &everywhere),
+        Vec::<i64>::new()
+    );
 }

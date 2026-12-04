@@ -45,3 +45,6 @@ pub mod session;
 pub mod shown;
 mod structure;
 pub mod styles;
+
+/// A shape's words set as the equation they are marked to be.
+pub use create::equation_of;

@@ -4,6 +4,10 @@
 
 use super::*;
 
+/// The name the field of the panel an equation is edited in goes by, to
+/// the window that hears whether it has the keys, and to a test.
+pub(crate) const EQUATION_FIELD: &str = "equation.latex";
+
 impl Win {
     /// What is selected, all but labels: a label goes where its line
     /// goes, and is not moved, copied or arranged by itself.
@@ -730,6 +734,111 @@ impl Win {
                     }
                 }
             }
+        }
+    }
+
+    /// Does something with the panel an equation is edited in (Plan/20,
+    /// section 6), as the color panel does with colors.
+    pub(crate) fn equation_panel(&mut self, what: EquationDo) {
+        match what {
+            EquationDo::Open(graphic, place) => {
+                self.finish_equation(true);
+                let Some(open) = &self.open else {
+                    return;
+                };
+                let canvas = &open.session.document().canvases[open.canvas];
+                // Only for words that are an equation: a press on the row's
+                // name, which ticks nothing, opens nothing.
+                let Some(shape) = canvas
+                    .find(graphic)
+                    .and_then(Graphic::as_shape)
+                    .filter(|shape| shape.equation)
+                else {
+                    return;
+                };
+                let was = shape
+                    .text
+                    .rtf
+                    .as_deref()
+                    .map(|rtf| diagrand_text::rtf::read_shared(rtf).attributed.text.clone())
+                    .unwrap_or_default();
+                self.equation_panel = Some(EquationPanel {
+                    graphic,
+                    place,
+                    latex: was.clone(),
+                    was,
+                    pressed_inside: false,
+                });
+            }
+            EquationDo::Done => self.finish_equation(true),
+            EquationDo::Cancel => self.finish_equation(false),
+            EquationDo::Press { inside } => {
+                if let Some(panel) = &mut self.equation_panel {
+                    if inside {
+                        panel.pressed_inside = true;
+                    } else if !std::mem::take(&mut panel.pressed_inside) {
+                        self.finish_equation(true);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Something was typed in the panel an equation is edited in: it is
+    /// tried on the drawing, as a color pointed at in its panel is.
+    pub(crate) fn equation_typed(&mut self, latex: String) {
+        let Some(panel) = &mut self.equation_panel else {
+            return;
+        };
+        panel.latex = latex;
+        let change = self.equation_change();
+        let Some(open) = &self.open else {
+            return;
+        };
+        let mut scratch = Session::new(Document::clone(open.session.document()));
+        let tried = change
+            .and_then(|change| scratch.apply(&change).ok())
+            .map(|_| scratch.document().clone());
+        self.show_tried(tried);
+    }
+
+    /// The change that gives the shape the words typed in the panel, if
+    /// they differ from what it has.
+    fn equation_change(&self) -> Option<Change> {
+        let panel = self.equation_panel.as_ref()?;
+        let open = self.open.as_ref()?;
+        (panel.latex != panel.was).then(|| Change::Set {
+            canvas: open.canvas,
+            graphics: vec![panel.graphic],
+            property: "text".to_owned(),
+            value: properties::Value::Text(panel.latex.clone()),
+        })
+    }
+
+    /// Closes the panel an equation is edited in, if it is open: keeping
+    /// what was typed, in one step, or putting back what there was.
+    pub(crate) fn finish_equation(&mut self, keep: bool) {
+        let change = self.equation_change().filter(|_| keep);
+        if self.equation_panel.take().is_none() {
+            return;
+        }
+        if self.keys
+            == Keys::Field(Field {
+                name: EQUATION_FIELD,
+                draft: None,
+            })
+        {
+            self.keys = Keys::Commands;
+        }
+        let tried = self.open.as_ref().is_some_and(|open| open.tried.is_some());
+        match change {
+            Some(change) => {
+                if self.carry_out(&change).is_none() && tried {
+                    self.show_tried(None);
+                }
+            }
+            None if tried => self.show_tried(None),
+            None => {}
         }
     }
 

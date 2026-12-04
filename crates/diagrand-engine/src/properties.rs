@@ -659,7 +659,13 @@ fn fit_words(shape: &mut Shape, text: &str, size: f64, measures_differently: boo
         && !shape.wraps
         && shape.label_of.is_none();
     if follows && measures_differently && !text.is_empty() {
-        let (width, height) = crate::create::text_size(text, size);
+        // An equation's box is the size of what is drawn, not of its
+        // LaTeX, which may be several times as long.
+        let (width, height) = shape
+            .equation
+            .then(|| crate::create::equation_size(text, size))
+            .flatten()
+            .unwrap_or_else(|| crate::create::text_size(text, size));
         if (width, height) != (shape.bounds.width, shape.bounds.height) {
             shape.bounds.width = width;
             shape.bounds.height = height;
@@ -1313,6 +1319,27 @@ pub static PROPERTIES: &[Property] = &[
                 shape.wraps = as_flag(value);
             }
             false
+        },
+    ),
+    field(
+        "equation",
+        Kind::Flag,
+        "shapes",
+        "Whether its words are an equation: LaTeX, such as $E = mc^2$, drawn as \
+         mathematics. The words stay as they are, and other programs show them.",
+        |graphic| shape(graphic).map(|shape| flag(shape.equation)),
+        |graphic, value| {
+            let Some(shape) = shape_mut(graphic) else {
+                return false;
+            };
+            let equation = as_flag(value);
+            if shape.equation == equation {
+                return false;
+            }
+            shape.equation = equation;
+            // Words that stand alone take the size of what is now drawn.
+            let (text, style) = text_of(shape);
+            fit_words(shape, &text, style.size, true)
         },
     ),
     field(

@@ -123,6 +123,10 @@ pub enum Report {
     /// what was pressed on, which has been chosen as a click chooses it:
     /// where, in the window.
     Context(Point),
+    /// A shape whose words are an equation was pressed twice: its words
+    /// are edited in a panel of their own, not typed over on the canvas
+    /// (Plan/20, section 6). Where the shape is, in the window.
+    Equation { graphic: i64, place: Rect },
 }
 
 /// Words being typed, in the editor that lies over the picture.
@@ -1276,8 +1280,27 @@ impl Widget for DiagramWidget {
                             Gesture::Select(selected),
                         )));
                     }
-                    if let Some(written) = written {
-                        self.begin_typing(ctx, written, &canvas);
+                    // An equation's words are edited in their panel.
+                    let equation = match written {
+                        Some(Written::Over(graphic)) => canvas
+                            .find(graphic)
+                            .filter(|found| found.as_shape().is_some_and(|shape| shape.equation))
+                            .and_then(diagrand_model::Graphic::bounds),
+                        _ => None,
+                    };
+                    match (written, equation) {
+                        (Some(Written::Over(graphic)), Some(bounds)) => {
+                            let on_widget = self.view().transform_rect_bbox(Rect::from(bounds));
+                            let place = Rect::from_points(
+                                ctx.to_window(on_widget.origin()),
+                                ctx.to_window(Point::new(on_widget.x1, on_widget.y1)),
+                            );
+                            ctx.submit_action::<CanvasAction>(CanvasAction::Press(
+                                Report::Equation { graphic, place },
+                            ));
+                        }
+                        (Some(written), _) => self.begin_typing(ctx, written, &canvas),
+                        (None, _) => {}
                     }
                     // A line drawn a point at a time that this press ended
                     // or gave up: what was shown of it goes, either for
@@ -1997,7 +2020,8 @@ mod tests {
                 Report::Trying(_)
                 | Report::Typing(_)
                 | Report::Words { .. }
-                | Report::Context(_) => None,
+                | Report::Context(_)
+                | Report::Equation { .. } => None,
             })
             .collect()
     }
@@ -2489,6 +2513,45 @@ mod tests {
                 "{graphic}: {reported:?}"
             );
         }
+    }
+
+    /// A double click on a shape whose words are an equation asks for the
+    /// panel it is edited in, with where the shape is, and types nothing
+    /// on the canvas (Plan/20, section 6).
+    #[test]
+    fn a_double_click_on_an_equation_asks_for_its_panel() {
+        let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+        let loaded = Document::from_plist(&file.data).unwrap();
+        let mut canvas = loaded.document.canvases[0].clone();
+        Arc::make_mut(&mut canvas).modify(1, |graphic| {
+            if let diagrand_model::GraphicKind::Shape(shape) = &mut graphic.kind {
+                shape.equation = true;
+            }
+        });
+        let list = build(&canvas, &Options::default(), &mut NoText);
+        let widget = DiagramWidget::new(Arc::new(list.with_shadows_as_images(3.0)))
+            .with_editing(canvas, Vec::new());
+        let mut harness = TestHarness::create_with(
+            DefaultProperties::default(),
+            widget.prepare().with_props(PropertySet::default()),
+            TestHarnessParams::default().with_size((400, 400)),
+        );
+        let (_, view) = view_of(&mut harness);
+        reports(&mut harness);
+        double_click(&mut harness, view * START_AT);
+        assert!(!typing(&mut harness));
+        let said = reports(&mut harness);
+        let asked = said.iter().find_map(|report| match report {
+            Report::Equation { graphic, place } => Some((*graphic, *place)),
+            _ => None,
+        });
+        let (graphic, place) = asked.unwrap_or_else(|| panic!("{said:?}"));
+        assert_eq!(graphic, 1);
+        // The circle is 80 points across, drawn at the view's scale.
+        let across = view.as_coeffs()[0] * 80.0;
+        assert!((place.width() - across).abs() < 1.0, "{place:?}");
+        assert!(place.contains(view * START_AT), "{place:?}");
+        assert!(!said.contains(&Report::Typing(true)), "{said:?}");
     }
 
     #[test]

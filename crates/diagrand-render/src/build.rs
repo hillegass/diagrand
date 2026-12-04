@@ -541,6 +541,20 @@ impl Builder<'_> {
             }
         }
 
+        // Words marked as an equation are drawn as one, whatever paints
+        // words; LaTeX that cannot be set is drawn as its words.
+        if self.options.text && !(silhouette && style.fill.draws) && shape.equation {
+            match crate::equation::draw(graphic, shape, &outline.text_area, &frame, &mut self.items)
+            {
+                crate::equation::Drawn::Equation { missing } => {
+                    if missing > 0 {
+                        self.omissions.texts.push(graphic.id);
+                    }
+                    return;
+                }
+                crate::equation::Drawn::Words => {}
+            }
+        }
         if self.options.text && !(silhouette && style.fill.draws) {
             let drawn = self.text.paint(
                 graphic,

@@ -10,6 +10,7 @@
 mod build;
 mod color;
 mod display;
+mod equation;
 mod image;
 mod lower;
 mod pdf;

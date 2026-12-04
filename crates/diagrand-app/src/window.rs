@@ -34,6 +34,7 @@ impl Win {
             can_paste: false,
             keys: Keys::Commands,
             color_panel: None,
+            equation_panel: None,
             context_menu: None,
             brand,
             exporting: None,
@@ -440,6 +441,32 @@ impl Win {
                     Gesture::MovePoint { line, point, .. } => Some((*line, *point)),
                     _ => None,
                 };
+                // The words of an equation are its LaTeX, which the editor
+                // measured as it was typed; its box is the engine's to
+                // size, by what is drawn.
+                let is_equation = |id: i64| {
+                    open.session.document().canvases[canvas]
+                        .find(id)
+                        .and_then(diagrand_model::Graphic::as_shape)
+                        .is_some_and(|shape| shape.equation)
+                };
+                let gesture = match gesture {
+                    Gesture::SetText { graphic, text, .. } if is_equation(graphic) => {
+                        Gesture::SetText {
+                            graphic,
+                            text,
+                            grown: None,
+                        }
+                    }
+                    Gesture::SetRich { graphic, text, .. } if is_equation(graphic) => {
+                        Gesture::SetRich {
+                            graphic,
+                            text,
+                            grown: None,
+                        }
+                    }
+                    gesture => gesture,
+                };
                 let report = Self::command_for(canvas, shape, gesture)
                     .map(|change| templates.styled(change))
                     .and_then(|change| self.carry_out(&change));
@@ -484,6 +511,9 @@ impl Win {
             // Words are being typed on the canvas, or no longer are. (If
             // the keys have gone on to a field meanwhile, they stay its.)
             Report::Context(at) => self.context_menu = Some((at, false)),
+            Report::Equation { graphic, place } => {
+                self.equation_panel(EquationDo::Open(graphic, place));
+            }
             Report::Typing(true) => self.keys = Keys::Canvas,
             Report::Typing(false) => {
                 self.words = None;
@@ -780,6 +810,10 @@ impl Win {
         if !matches!(command, Command::ColorPanel(_)) {
             self.finish_color(true);
         }
+        // So with the panel an equation is edited in, keeping the words.
+        if !matches!(command, Command::EquationPanel(_)) {
+            self.finish_equation(true);
+        }
         // Anything else done puts the panel of styles away.
         if !matches!(
             command,
@@ -1062,6 +1096,7 @@ impl Win {
             // Dealt with above.
             Command::ContextMenu { .. } => {}
             Command::ColorPanel(what) => self.color_panel(what),
+            Command::EquationPanel(what) => self.equation_panel(what),
             // The points chosen of a line are each stepped from where it is.
             Command::StepTyped(name @ ("point.x" | "point.y"), by) => {
                 let by = if name == "point.x" {

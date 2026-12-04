@@ -9,6 +9,7 @@ license.workspace = true
 diagrand-model.workspace = true
 diagrand-geom.workspace = true
 diagrand-text.workspace = true
+diagrand-math.workspace = true
 kurbo.workspace = true
 vello_cpu.workspace = true
 png.workspace = true

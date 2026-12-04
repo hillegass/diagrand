@@ -433,6 +433,21 @@ impl Win {
                 });
             }
         }
+        // While an equation is edited in its panel, Escape puts the words
+        // back and closes it, and Tab keeps them and closes it. Return is
+        // the field's: a new line, for an equation of several.
+        if self.equation_panel.is_some() {
+            for (key, what) in [
+                (KeyName::Escape, EquationDo::Cancel),
+                (KeyName::Tab, EquationDo::Done),
+            ] {
+                keys.push(Binding {
+                    shortcut: Shortcut::plain(key),
+                    command: Command::EquationPanel(what),
+                    enabled: true,
+                });
+            }
+        }
         if self.is_typing() {
             // The arrows and the keys that delete are the editor's.
             keys.extend(of_the_menus);

@@ -133,6 +133,40 @@ pub(crate) fn text_size(text: &str, size: f64) -> (f64, f64) {
     )
 }
 
+/// How large a box must be to hold an equation, padding and all, if it can
+/// be set: `None` for LaTeX that cannot, which is drawn as its words.
+pub fn equation_size(latex: &str, size: f64) -> Option<(f64, f64)> {
+    let equation = diagrand_math::set(latex, size, [0, 0, 0, 255]).ok()?;
+    let padding = Shape::default().text;
+    Some((
+        (equation.width + 2.0 * padding.side_padding).ceil(),
+        (equation.height() + 2.0 * padding.vertical_padding).ceil(),
+    ))
+}
+
+/// A shape's words set as the equation they are marked to be, as they are
+/// drawn: at the size of the first character, or the shape's. `None` where
+/// they are not marked, or cannot be set (and are drawn as words).
+pub fn equation_of(
+    graphic: &diagrand_model::Graphic,
+    shape: &Shape,
+) -> Option<std::sync::Arc<diagrand_math::Equation>> {
+    if !shape.equation {
+        return None;
+    }
+    let rich = diagrand_text::rtf::read_shared(shape.text.rtf.as_deref()?);
+    let words = &rich.attributed;
+    if words.text.trim().is_empty() {
+        return None;
+    }
+    let size = words
+        .runs
+        .first()
+        .and_then(|run| run.attributes.size)
+        .unwrap_or(graphic.font.effective_size());
+    diagrand_math::set(&words.text, size, [0, 0, 0, 255]).ok()
+}
+
 /// Makes text that stands alone: a shape with no fill and no stroke, as
 /// big as its text and no bigger, which does not wrap. `size` is how big
 /// the text is, if whoever asks has measured it. Returns its ID.

@@ -256,6 +256,11 @@ impl Listing<'_> {
         if let Some(source) = &shape.text.rtf {
             let plain = rtf::plain_text(source);
             if !plain.is_empty() {
+                // Words marked as an equation are its LaTeX, and are drawn
+                // as mathematics.
+                if shape.equation {
+                    parts.push("equation".into());
+                }
                 parts.push(self.text(&plain));
             }
         }

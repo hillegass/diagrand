@@ -1,0 +1,15 @@
+[package]
+name = "diagrand-math"
+description = "Equations: LaTeX mathematics set with RaTeX and turned into outlines"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kurbo.workspace = true
+skrifa.workspace = true
+ratex-parser.workspace = true
+ratex-layout.workspace = true
+ratex-types.workspace = true
+ratex-font.workspace = true
+ratex-katex-fonts.workspace = true

@@ -10,6 +10,7 @@ diagrand-format.workspace = true
 diagrand-model.workspace = true
 diagrand-engine.workspace = true
 diagrand-geom.workspace = true
+diagrand-math.workspace = true
 diagrand-render.workspace = true
 diagrand-text.workspace = true
 diagrand-ui-kit.workspace = true

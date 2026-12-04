@@ -311,6 +311,34 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 .fixed_width(Length::const_px(FONT_CHOICE))),
                 number("Size", "font.size", 1.0),
                 colors("text.color"),
+                // Whether the words are an equation, LaTeX drawn as
+                // mathematics (Plan/20, section 6). Over things with and
+                // without, it is not ticked, and ticking it marks them all.
+                has("equation").then(|| {
+                    let on = read("equation").as_deref() == Some("yes");
+                    // Ticked for one shape, it opens the panel the equation
+                    // is edited in, beside the tick: what is wanted next
+                    // nearly every time (the owner's wish, 4 December 2026).
+                    // The press is heard after the tick has marked it.
+                    let one = match selected.as_slice() {
+                        [graphic] if !template && graphic.as_shape().is_some() => Some(graphic.id),
+                        _ => None,
+                    };
+                    let tick = xilem::view::checkbox("", on, move |app: &mut App, on: bool| {
+                        let to = if on { "yes" } else { "no" };
+                        app.run(id, Command::Set("equation", Setting::To(to)));
+                    });
+                    // Heard over the whole row, so that the panel hangs
+                    // beside the inspector, over the drawing.
+                    press_watch(named("Equation", tick), move |app: &mut App, pressed| {
+                        if !on && let Some(graphic) = one {
+                            app.run(
+                                id,
+                                Command::EquationPanel(EquationDo::Open(graphic, pressed.place)),
+                            );
+                        }
+                    })
+                }),
             ),
         )
     });

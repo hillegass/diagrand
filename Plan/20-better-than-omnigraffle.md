@@ -190,13 +190,28 @@ it is small.
 - A text form of a document that can be kept in version control and merged.
 - Copy and Paste through the system's clipboard in OmniGraffle's own form, so that shapes pass between the two programs, with a picture and plain text beside it for every other program. Diagrand's clipboard is its own for now (`App::clipboard`), and nothing leaves the program.
 
-## 6. Equations (thought over with the owner, not built)
+## 6. Equations (thought over with the owner; most of it built)
 
 The owner draws diagrams with a good deal of mathematics in them, and asked
 on 4 December 2026 for this. OmniGraffle has nothing of the kind: an equation
 there is a picture pasted in, or LaTeX left as it was typed. What follows is
-the design as the two of us left it that day. Nothing of it is written, and
-the first step, a trial of the engine, waits for the owner's word.
+the design as the two of us left it that day. The trial of the engine was
+made the same day, at the owner's word, and RaTeX passed it (below, "The
+trial"); and the owner said to build it.
+
+**Built on 4 December 2026**: the mark (`Shape::equation`, `DiagrandEquation`
+in the `UserInfo`), the property `equation`, the drawing (`diagrand-math`, a
+crate of its own that sets LaTeX with RaTeX and turns it into outlines; the
+renderer's `equation.rs`), boxes that fit their words sized by the equation
+(the engine's `fit_words`, the command line's `text_box`, the window after
+typing), `check` measuring it, `describe` saying `equation`, the skill, and a
+tick in the inspector's Font part; and the same day, at the owner's word, the
+panel it is edited in, opened by a double click, as designed below, but for
+one thing: its picture is drawn in the window and not by the worker, setting
+an equation being so quick (`Plan/notes/window.md`). **Not yet built**: words
+in scripts KaTeX's fonts lack, which are left blank (and said to be by
+`render`). Whether OmniGraffle keeps the mark is asked at the
+next sitting at the Mac (`17-roadmap.md`).
 
 ### What it is
 
@@ -253,6 +268,25 @@ here; their names and what they say of themselves is all that was read.
 see how much of LaTeX it reads, how the result looks, and whether it can be
 held to a limit, so that an equation from a hostile document cannot hang the
 program or exhaust it (macros that expand without end are the usual way).
+
+### The trial (4 December 2026)
+
+`spikes/equations/`, a crate of its own outside the workspace, so that
+nothing of it reaches Diagrand's crates: `cargo run --release --
+../../Plan/equations.txt OUT` sets each equation with RaTeX 0.1.16, turns
+what RaTeX places into Diagrand's own display list, each glyph an outline
+from KaTeX's fonts read with `skrifa`, and paints it with Diagrand's
+renderer; `-- --limits` tries what a hostile document might hold. This is
+the path the plan wanted (LaTeX to placed glyphs and rules, to outlines, to
+the display list), and it is about 150 lines.
+
+- **Every one of the twenty examples was set, and correctly**, each in under half a millisecond: they look as TeX sets them. So did a dozen more of what a diagram uses: `aligned`, `cases`, `pmatrix` and `vmatrix`, `\mathbb`, `\mathcal`, `\mathfrak`, `\operatorname`, `\text`, `\lim`, braces over and under with words on them, arrows with labels (`\xrightarrow`), relations and negated ones, `\color`, `\textcolor`, `\boxed`, accents wide and narrow, and even chemistry (`\ce{2H2 + O2 -> 2H2O}`).
+- **Words in other scripts are left blank**: KaTeX's fonts have the Latin letters and no others, so `\text{сила}` and `\text{距離}` drew nothing. RaTeX takes other fonts' measurements for such characters (`layout_with_fallback_metrics`), and Diagrand would draw them from the machine's fonts as it does ordinary words.
+- **It holds itself to limits**, and every hostile case was refused or set, none hung and none crashed: macros that call themselves or double (1,000 expansions at most), braces 10,000 deep and fractions 500 deep (32 levels), 400,000 characters (65,536 pieces of layout work, refused in 150 ms), `\input` (an unknown command: nothing is read), braces left open. `\href` draws its words and does nothing else.
+- **What it does not limit is size**: `\rule{1000000em}{1000000em}` and `\hspace{1000000em}` are set, in half a millisecond, as pictures millions of points across. Diagrand must fit an equation into its shape's room for words, and refuse one past a size, as it does pictures.
+- **It sets in display style**, large fractions and limits above and below, though the examples are in single dollar signs. That suits a diagram. `LayoutOptions::style` says otherwise if wanted; so does `\textstyle` in the LaTeX.
+- **What it adds**: nine RaTeX crates and six others (`regex`, `regex-lite`, `fancy-regex`, `serde_json`, `unicode-normalization` and two small ones), MIT and the like; KaTeX's fonts, 552 KB, under the OFL, built in. It does not touch a window system, so it may go below the front ends.
+- **How it is kept**: 24 versions since March 2026, the last on 16 November, by one author (`github.com/erweixin/RaTeX`). Young and busy; to be pinned, and its limits held by tests of ours.
 
 ### How much work
 

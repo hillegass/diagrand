@@ -904,10 +904,17 @@ fn name_is_free(edit: &Edit<'_>, name: Option<&str>) -> Result<(), Failure> {
 }
 
 /// How big text that stands alone is, with the room it keeps round it: as
-/// this machine's fonts set it.
+/// this machine's fonts set it, or for an equation as it is drawn.
 fn text_box(edit: &Edit<'_>, id: i64, fonts: &mut Fonts) -> Option<(f64, f64)> {
     let graphic = edit.canvas().find(id)?;
     let shape = graphic.as_shape()?;
+    // Words that are an equation are as big as it is drawn.
+    if let Some(equation) = diagrand_engine::equation_of(graphic, shape) {
+        return Some((
+            (equation.width + 2.0 * shape.text.side_padding.max(0.0)).ceil(),
+            (equation.height() + 2.0 * shape.text.vertical_padding.max(0.0)).ceil(),
+        ));
+    }
     let rich = rtf::read_attributed(shape.text.rtf.as_deref()?);
     let options = setting(graphic, shape, &shape.bounds).options;
     let set = fonts.layout(&rich.attributed, &options);

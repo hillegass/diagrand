@@ -24,9 +24,9 @@ pub use color::{Color, Components};
 pub use document::{BRAND_KEY, CURRENT_VERSION, DOCUMENT_DATA, Document, Loaded, ModelError};
 pub use geometry::{BezPath, Point, Rect, Size, Vec2};
 pub use graphic::{
-    Alignment, Connection, FontInfo, Graphic, GraphicKind, Group, ImageSizing, LabelAttachment,
-    Line, MAX_NESTING, RouteState, Shape, ShapeClass, ShapeData, TextBlock, TextFit,
-    VerticalPlacement,
+    Alignment, Connection, EQUATION_KEY, FontInfo, Graphic, GraphicKind, Group, ImageSizing,
+    LabelAttachment, Line, MAX_NESTING, RouteState, Shape, ShapeClass, ShapeData, TextBlock,
+    TextFit, VerticalPlacement,
 };
 pub use issue::{Issue, IssueKind};
 pub use style::{Cap, Fill, FillKind, Join, Routing, Shadow, Stroke, Style};

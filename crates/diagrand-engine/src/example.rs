@@ -22,8 +22,9 @@ use crate::properties;
 use crate::save::file_for;
 use crate::session::{Axis, Command, EndPlace, LayerSetting, Session};
 
-/// The example document, as the file it would be written as: flat XML,
-/// four canvases.
+/// The example document, as the file it would be written as: zipped, as
+/// OmniGraffle writes one, so that it can carry a photograph (the owner's
+/// wish, 4 December 2026); five canvases.
 pub fn showcase() -> GraffleFile {
     // One canvas to begin with: a page with a grid that shows and that
     // things snap to.
@@ -41,12 +42,14 @@ pub fn showcase() -> GraffleFile {
     }
     let mut data = document.to_plist();
     if let Some(root) = data.as_dictionary_mut() {
-        root.insert("FileType".into(), "flat".into());
+        root.insert("FileType".into(), "zipped".into());
     }
+    // The one image, carried beside the document as OmniGraffle carries
+    // one: a shape names it by number, and image 1 is `image1.jpg`.
     let original = GraffleFile {
         data,
-        resources: Default::default(),
-        form: Form::FLAT_XML,
+        resources: [(PHOTOGRAPH_FILE.to_owned(), PHOTOGRAPH.to_vec())].into(),
+        form: Form::ZIPPED,
     };
     let mut make = Maker {
         session: Session::new(document),
@@ -56,6 +59,7 @@ pub fn showcase() -> GraffleFile {
     lines_and_connections(&mut make);
     layers(&mut make);
     words_and_arranging(&mut make);
+    let earth = equations_and_a_group(&mut make);
 
     // The third canvas has no page of its own: it is as large as what is
     // on it. No command says so yet, so it is said here.
@@ -65,8 +69,26 @@ pub fn showcase() -> GraffleFile {
         canvas.set_sizing(CanvasSizing::Flexible);
         canvas.grid.visible = false;
     }
+    // The canvas of equations and a group is made last, from the commands
+    // the others are made of, and shown first (the owner's wish, 4 December
+    // 2026). No command moves a canvas yet, so it is moved here.
+    let made_last = document.canvases.remove(4);
+    document.canvases.insert(0, made_last);
+    // And a photograph in a heart: no command gives a shape an image
+    // yet, so it is given here.
+    document.images = vec![PHOTOGRAPH_FILE.to_owned()];
+    Arc::make_mut(&mut document.canvases[0]).modify(earth, |graphic| {
+        if let diagrand_model::GraphicKind::Shape(shape) = &mut graphic.kind {
+            shape.image = Some(1);
+        }
+    });
     file_for(&original, &document)
 }
+
+/// The photograph on the first canvas, in a heart: the Earth from Apollo 17, a work of
+/// NASA in the public domain (`assets/README.md`).
+const PHOTOGRAPH: &[u8] = include_bytes!("../assets/earth.jpg");
+const PHOTOGRAPH_FILE: &str = "image1.jpg";
 
 /// A session, and short ways of saying the commands the document is made
 /// of. A command that cannot be carried out stops the program: this is a
@@ -137,6 +159,20 @@ impl Maker {
             tail_magnet: None,
             head_magnet: None,
         })[0]
+    }
+
+    /// The label a line was made with.
+    fn label_of(&self, canvas: usize, line: i64) -> i64 {
+        self.session.document().canvases[canvas]
+            .graphics()
+            .find(|graphic| {
+                graphic
+                    .as_shape()
+                    .and_then(|shape| shape.label_of.as_ref())
+                    .is_some_and(|label| label.line == line)
+            })
+            .map(|label| label.id)
+            .unwrap_or_else(|| panic!("#{line} has no label"))
     }
 
     fn layer(&mut self, canvas: usize, name: &str) {
@@ -755,6 +791,176 @@ fn words_and_arranging(make: &mut Maker) {
     );
 }
 
+/// The fifth canvas, a small diagram (the owner's wishes, 4 December 2026):
+/// shapes whose words are equations, an integral among them and one shape
+/// turned 45°, beside one with ordinary words, joined by a line of each
+/// kind, straight, curved and square; and a group of squares with words in
+/// them; and a heart that a photograph is to fill, whose ID it returns.
+fn equations_and_a_group(make: &mut Maker) -> i64 {
+    const C: usize = 4;
+    make.run(Command::AddCanvas {
+        name: Some("Equations and a group".to_owned()),
+        like: Some(0),
+    });
+    make.treat_layer(C, 0, LayerSetting::Name("Diagram".to_owned()));
+    let title = make.words(C, (40.0, 14.0), "Equations and a group");
+    // Every size on this canvas is 1.3 times what it was first (the
+    // owner's wish, 4 December 2026), to the nearest half point, which is
+    // as finely as RTF says a size.
+    make.set(C, &[title], &[("font.size", "36.5")]);
+
+    // Three shapes whose words are LaTeX, drawn as mathematics.
+    let equation = |make: &mut Maker, kind: &str, at, latex: &str, fill: &str| {
+        let shape = make.shape(C, kind, at, latex);
+        make.set(
+            C,
+            &[shape],
+            &[
+                ("font.size", "23.5"),
+                ("fill.color", fill),
+                ("equation", "yes"),
+            ],
+        );
+        shape
+    };
+    let sides = equation(
+        make,
+        "RoundRect",
+        (60.0, 110.0, 250.0, 90.0),
+        r"$a^2 + b^2 = c^2$",
+        "#D9EAD3",
+    );
+    let hypotenuse = equation(
+        make,
+        "RoundRect",
+        (480.0, 110.0, 250.0, 90.0),
+        r"$c = \sqrt{a^2 + b^2}$",
+        "#CFE2F3",
+    );
+    // Ordinary words, beside the equations, some of them bold, italic and
+    // underlined (the owner's wish, 4 December 2026).
+    let angle = make.shape(
+        C,
+        "Rectangle",
+        (480.0, 320.0, 300.0, 130.0),
+        "Ordinary words in a shape: some bold, some italic, and some underlined",
+    );
+    make.set(
+        C,
+        &[angle],
+        &[("font.size", "21"), ("fill.color", "#FFF2CC")],
+    );
+    make.style(C, angle, "some bold", |a| a.bold = true);
+    make.style(C, angle, "some italic", |a| a.italic = true);
+    make.style(C, angle, "some underlined", |a| a.underline = true);
+    // An integral, in a shape turned 45°: the equation turns with it.
+    let area = equation(
+        make,
+        "Circle",
+        (180.0, 330.0, 250.0, 110.0),
+        r"$\int_0^a x\,dx = \frac{a^2}{2}$",
+        "#FCE5CD",
+    );
+    make.set(C, &[area], &[("rotation", "45")]);
+
+    // A line of each kind between them.
+    let straight = make.join(C, sides, hypotenuse, Some("straight"));
+    let curved = make.join(C, hypotenuse, angle, Some("curved"));
+    make.set(C, &[curved], &[("line.type", "curved")]);
+    make.run(Command::SetLineVia {
+        canvas: C,
+        line: curved,
+        via: vec![Point::new(800.0, 270.0)],
+    });
+    let square = make.join(C, sides, area, Some("square"));
+    make.set(C, &[square], &[("line.type", "orthogonal")]);
+    make.set(
+        C,
+        &[straight, curved, square],
+        &[("stroke.width", "2"), ("stroke.color", "#434343")],
+    );
+    // So that the lines do not run through their words (the owner's wish,
+    // 4 December 2026): one label on a white ground, which hides the line
+    // under it; the others moved off their lines, to the left of the way
+    // each runs (the square line's bar runs to the right, so above it; the
+    // curved one runs down, so to the right of it, outside its bend).
+    let labels = [straight, square, curved].map(|line| make.label_of(C, line));
+    make.set(C, &labels, &[("font.size", "15.5")]);
+    let on_white = make.label_of(C, straight);
+    make.set(
+        C,
+        &[on_white],
+        &[("fill", "solid"), ("fill.color", "#FFFFFF")],
+    );
+    let above = make.label_of(C, square);
+    make.set(C, &[above], &[("label.offset", "14")]);
+    let beside = make.label_of(C, curved);
+    make.set(C, &[beside], &[("label.offset", "36")]);
+
+    // Four squares with words in them, an alignment chart (the owner's
+    // words, 4 December 2026), made one group, and the diagram joined to it.
+    let mut squares = Vec::new();
+    for (index, (words, fill)) in [
+        ("Lawful-Good", "#B6D7A8"),
+        ("Chaotic-Good", "#F9CB9C"),
+        ("Lawful-Evil", "#A4C2F4"),
+        ("Chaotic-Evil", "#EA9999"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (column, row) = ((index % 2) as f64, (index / 2) as f64);
+        let square = make.shape(
+            C,
+            "Rectangle",
+            // Touching, with no gap between them (the owner's wish).
+            (195.0 + column * 110.0, 515.0 + row * 110.0, 110.0, 110.0),
+            words,
+        );
+        make.set(C, &[square], &[("fill.color", fill), ("font.size", "18")]);
+        squares.push(square);
+    }
+    let group = make.run(Command::Group {
+        canvas: C,
+        graphics: squares,
+        name: Some("compass".to_owned()),
+    })[0];
+    let joined = make.join(C, area, group, None);
+    make.set(
+        C,
+        &[joined],
+        &[("stroke.dash", "1"), ("stroke.color", "#666666")],
+    );
+
+    // A small photograph in a heart (the owner's wishes, 4 December 2026),
+    // given in `showcase`, with what it is under it, and a red line with a
+    // head at each end from the ordinary words to it.
+    let earth = make.shape(C, "Heart", (760.0, 500.0, 170.0, 170.0), "");
+    make.set(
+        C,
+        &[earth],
+        &[("stroke.width", "2"), ("stroke.color", "#434343")],
+    );
+    let both_ways = make.join(C, angle, earth, None);
+    make.set(
+        C,
+        &[both_ways],
+        &[
+            ("stroke.color", "#CC0000"),
+            ("stroke.width", "2"),
+            ("head", "FilledArrow"),
+            ("tail", "FilledArrow"),
+        ],
+    );
+    let caption = make.words(C, (745.0, 680.0), "The Earth, from Apollo 17");
+    make.set(
+        C,
+        &[caption],
+        &[("font.size", "15.5"), ("text.color", "#666666")],
+    );
+    earth
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -772,11 +978,42 @@ mod tests {
         assert_eq!(
             names,
             [
+                "Equations and a group",
                 "Shapes and styles",
                 "Lines and connections",
                 "Layers",
-                "Words and arranging"
+                "Words and arranging",
             ]
+        );
+        // The first, made last: equations in shapes, a line of each kind, and a group
+        // of four squares with words in them.
+        let fifth = &read.document.canvases[0];
+        let equations = fifth
+            .graphics()
+            .filter(|graphic| graphic.as_shape().is_some_and(|shape| shape.equation))
+            .count();
+        assert_eq!(equations, 3);
+        assert!(
+            fifth
+                .graphics()
+                .any(|graphic| (graphic.rotation - 45.0).abs() < 1e-9),
+            "a shape turned 45°"
+        );
+        let kinds: std::collections::BTreeSet<String> = fifth
+            .graphics()
+            .filter(|graphic| graphic.as_line().is_some())
+            .filter_map(|graphic| properties::find("line.type")?.read(graphic))
+            .collect();
+        assert_eq!(
+            kinds.into_iter().collect::<Vec<_>>(),
+            ["curved", "orthogonal", "straight"]
+        );
+        let group = fifth
+            .graphics()
+            .find(|graphic| graphic.name.as_deref() == Some("compass"))
+            .expect("the group");
+        assert!(
+            matches!(&group.kind, diagrand_model::GraphicKind::Group(group) if group.members.len() == 4)
         );
         assert!(
             read.document

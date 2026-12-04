@@ -88,7 +88,7 @@ decisions below:
 - **Spelling is American: color and colors** (the owner's rule, 2 December 2026), in code, in what the program says, in the notes and the plan. The British spelling is left only where it is a name that must not exist (tests that `fill.colour` and `colour` are refused and suggestions offered) and in the corpus, where a shape is named "linear no end colour" in documents that must stay as OmniGraffle saved them.
 - The owner's name, address and home folder are private: they go to no outside service, and the address and home folder in no document that is committed. **Of the name in the repository the owner said, on 4 December 2026, "I don't care about my name showing up"**, when asked whether to rewrite the history that has it (`test.graffle` and `moved-routed2.graffle` before that day): the history is left as it is, and a copy OmniGraffle saved need not be held back for the name alone. The home folder's path is still taken out (a canvas's `OutlineStyleURL`).
 
-**Equations** were thought over with the owner on 4 December 2026 and are not begun: a shape marked "Equation" has its words taken as LaTeX and drawn as an equation, edited in a panel with a preview. The design, the owner's five decisions and the engines looked at are in `Plan/20-better-than-omnigraffle.md`, section 6. **The owner put the trial of the engine off ("Let's wait on doing the spike for now"): do not start it unasked.**
+**Equations** were thought over with the owner on 4 December 2026: a shape marked "Equation" has its words taken as LaTeX and drawn as an equation, edited in a panel with a preview. The design, the owner's five decisions and the engines looked at are in `Plan/20-better-than-omnigraffle.md`, section 6. **The trial of the engine was made the same day, at the owner's word, and RaTeX passed it** (`spikes/equations/`, outside the workspace; what it found is in that section, "The trial"; the examples are `Plan/equations.txt`), **and most of it was built** (`diagrand-math`; `equation=yes`; a tick in the inspector's Font part). What is built and what is not is at the head of that section; the panel to edit one in was built the same day, at the owner's word, and nobody has yet tried it with a mouse.
 
 Offered to the owner and not yet asked for (do not build them unasked):
 the Document tab's Comments as a box of several lines, and its lists as one
@@ -161,6 +161,7 @@ The short of it; `Plan/notes/layout.md` says what is in each, module by module.
 | `crates/diagrand-model` | The typed document. `raw.rs` is the heart. |
 | `crates/diagrand-text` | RTF read and written, text with its styles, layout with Parley. |
 | `crates/diagrand-geom` | Outlines of shapes and arrowheads, lines (aim, route, cut), frames, magnets. |
+| `crates/diagrand-math` | Equations: LaTeX set by RaTeX, with KaTeX's fonts built in, turned into outlines. |
 | `crates/diagrand-render` | A canvas to a display list; SVG, PNG, PDF; images; colors. |
 | `crates/diagrand-engine` | Commands on a session, with undo: arranging, making, layout, brands, properties, `check`, `diff`, what is at a point, saving. |
 | `crates/diagrand-cli` | The `diagrand` binary. `run()` in `lib.rs` is the whole program. |
@@ -173,7 +174,7 @@ The short of it; `Plan/notes/layout.md` says what is in each, module by module.
 | `packaging/macos/make_app.py`, `Icon/` | Makes `Diagrand.app` on a Mac. |
 | `Plan/` | The plan, kept in step with the code, and the notes (`Plan/notes/`). |
 
-Dependencies point downward only: format, model, then text and geom, then
+Dependencies point downward only: format, model, then text, geom and math, then
 render and engine, then cli; masonry-extras, then ui-kit, then app. Nothing below a front end may depend on a window
 system, a GPU, or Xilem.
 
@@ -240,6 +241,6 @@ As things stood on 4 December 2026, when the owner went back to Linux:
 
 - **Nothing is owed.** Every question that was saved up for OmniGraffle and could be asked was asked and answered that day, and what Diagrand writes differently for it was sent back through OmniGraffle and kept (`corpus/probes/written2.graffle`). The owner says what is next.
 - **The window, as use directs**, is the standing work (the roadmap's 7): the owner tries things and says what is wrong in a sentence. Much of what was built on 3 December is still untried with a mouse ("Where things stand").
-- **Waiting for the owner's word, and not to be started unasked**: the trial of an engine for equations (`Plan/20-better-than-omnigraffle.md`, section 6); a run of the evaluation tasks; CI.
+- **Waiting for the owner's word, and not to be started unasked**: equations in scripts KaTeX's fonts lack (`Plan/20-better-than-omnigraffle.md`, section 6); a run of the evaluation tasks; CI.
 - **Small things that could be done on Linux without asking much**: the two gaps in `Plan/notes/machines.md` ("Coming back to Linux after a day at the Mac"). Say what is proposed first; they were not asked for.
 - **For the next sitting at the Mac** (`Plan/17-roadmap.md`, "Saved up for OmniGraffle"): whether OmniGraffle opens a package Diagrand wrote, which wants a package of OmniGraffle's own to begin from; whether it keeps a drawing tool's style with the document; what its present build writes for magnets at the middles of the sides. None is pressing.

@@ -156,6 +156,17 @@ the state through a callback. Perhaps a name that says more than
 `RequestRebuild`. **Where:** `told` in `crates/diagrand-app/src/tests.rs`
 holds every view of ours to it. **State:** to check.
 
+### `canvas` paints only when the view is built again
+
+| | |
+|---|---|
+| **Seen at** | Xilem at the pin, on Linux, 4 December 2026 |
+| **What happens** | `xilem::view::canvas` calls its drawing closure in `rebuild` and not in `build`, so what it shows the first time it is built is nothing; it asks to be built again when it learns its size (`CanvasSizeChanged`, answered `MessageResult::RequestRebuild`), and in the running program that comes at once. A test that builds a view and renders it sees an empty canvas, and a test that passes the widgets' actions to the views gets an answer that is not an action. |
+| **What we do** | The tests' `painted` builds the window once more after laying it out, and `driven` lets that answer pass (`crates/diagrand-app/src/tests.rs`). |
+| **Suggestion** | Draw in `build` too, with whatever size is known, or say in the view's documentation that the first picture comes with the first rebuild. |
+| **Where** | The equation panel's picture, `equation_panel` in `crates/diagrand-app/src/view.rs` |
+| **State** | to check |
+
 ### A pointer event in a child reaches the parent afterwards
 
 A press inside a `TextArea` that is the child of our canvas widget also

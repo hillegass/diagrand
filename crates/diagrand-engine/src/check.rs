@@ -624,14 +624,29 @@ fn text(scene: &Scene<'_>, fonts: &mut Fonts, all: &mut Vec<Finding>) -> Vec<Fin
             )
             .text_area;
             let Setting { mut options, .. } = setting(graphic, shape, &area);
-            let layout = fonts.layout(&rich.attributed, &options);
-            for substitution in &layout.substitutions {
-                lacking
-                    .entry(substitution.requested.clone())
-                    .or_insert_with(|| (substitution.family.clone(), Vec::new()))
-                    .1
-                    .push(graphic.id);
-            }
+            // An equation is measured as it is drawn, and does not wrap;
+            // the font its words name is not used.
+            let (width, height, substituted) = match crate::create::equation_of(graphic, shape) {
+                Some(equation) => {
+                    options.max_width = None;
+                    (equation.width, equation.height(), false)
+                }
+                None => {
+                    let layout = fonts.layout(&rich.attributed, &options);
+                    for substitution in &layout.substitutions {
+                        lacking
+                            .entry(substitution.requested.clone())
+                            .or_insert_with(|| (substitution.family.clone(), Vec::new()))
+                            .1
+                            .push(graphic.id);
+                    }
+                    (
+                        layout.width,
+                        layout.height,
+                        !layout.substitutions.is_empty(),
+                    )
+                }
+            };
 
             let edged = graphic.style.fill.draws || graphic.style.stroke.draws;
             let sized_by_hand = matches!(
@@ -663,8 +678,8 @@ fn text(scene: &Scene<'_>, fonts: &mut Fonts, all: &mut Vec<Finding>) -> Vec<Fin
             } else {
                 area.height - shape.text.vertical_padding.max(0.0)
             };
-            let wide = layout.width - room_across;
-            let tall = layout.height - room_down;
+            let wide = width - room_across;
+            let tall = height - room_down;
             if wide <= SLACK && tall <= SLACK {
                 continue;
             }
@@ -718,11 +733,11 @@ fn text(scene: &Scene<'_>, fonts: &mut Fonts, all: &mut Vec<Finding>) -> Vec<Fin
             } else {
                 // Text that does not wrap needs what it needs, each way.
                 if wide > SLACK {
-                    let width = ((layout.width + padding_across) / across + 0.5).ceil();
+                    let width = ((width + padding_across) / across + 0.5).ceil();
                     words.push(format!("width={}", number(width)));
                 }
                 if tall > SLACK {
-                    let height = ((layout.height + padding_down) / down + 0.5).ceil();
+                    let height = ((height + padding_down) / down + 0.5).ceil();
                     words.push(format!("height={}", number(height)));
                 }
             }
@@ -730,15 +745,15 @@ fn text(scene: &Scene<'_>, fonts: &mut Fonts, all: &mut Vec<Finding>) -> Vec<Fin
             let mut message = format!(
                 "the text of #{} needs {}×{}, and its shape has room for {}×{}",
                 graphic.id,
-                number(layout.width),
-                number(layout.height),
+                number(width),
+                number(height),
                 number(room_across.max(0.0)),
                 number(room_down.max(0.0))
             );
             if shape.text_fit == TextFit::Clip {
                 message.push_str("; what does not fit is cut off");
             }
-            if !layout.substitutions.is_empty() {
+            if substituted {
                 message.push_str("; measured in a font other than the one it asks for");
             }
             found.add(vec![graphic.id], message, Some(words));

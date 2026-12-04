@@ -66,6 +66,9 @@ struct OwnData {
     /// A label's angle to its line as the file had it
     /// ([`LabelAttachment::relative`], which is what is written).
     angle_to_line: Option<f64>,
+    /// Whether the shape's words are an equation as the file had it
+    /// ([`Shape::equation`], which is what is written).
+    equation: bool,
     source: Source,
 }
 
@@ -76,8 +79,16 @@ impl Node for OwnData {
             Some(_) => raw::number(dict, RELATIVE_ANGLE_KEY),
             None => None,
         };
+        // The word that OmniGraffle has been seen to keep; a true
+        // boolean is taken too, should anything write one.
+        let equation = match dict.get(EQUATION_KEY) {
+            Some(Value::String(words)) => words.trim().eq_ignore_ascii_case("yes"),
+            Some(Value::Boolean(yes)) => *yes,
+            _ => false,
+        };
         Self {
             angle_to_line: angle.filter(|angle: &f64| angle.is_finite()),
+            equation,
             source: Source::read(dict, |_, _| false),
         }
     }
@@ -92,13 +103,16 @@ impl OwnData {
         let mut fields = Fields::default();
         let words = self.angle_to_line.map(|angle| format!("{angle}"));
         fields.optional_string(RELATIVE_ANGLE_KEY, words.as_deref());
+        fields.optional_string(EQUATION_KEY, self.equation.then_some("YES"));
         fields.finish()
     }
 
-    /// The dictionary to write, saying this angle to the line.
-    fn write(&self, angle_to_line: Option<f64>) -> Option<Written> {
+    /// The dictionary to write, saying this angle to the line and whether
+    /// the words are an equation.
+    fn write(&self, angle_to_line: Option<f64>, equation: bool) -> Option<Written> {
         let now = Self {
             angle_to_line,
+            equation,
             source: Source::Absent,
         };
         raw::merge(
@@ -172,6 +186,11 @@ pub struct Shape {
     pub image_offset: Option<Point>,
     /// Set when this shape is the label of a line.
     pub label_of: Option<LabelAttachment>,
+    /// Whether its words are an equation: LaTeX, drawn as mathematics and
+    /// not as words (Plan/20, section 6). Diagrand's own, kept in the
+    /// graphic's `UserInfo` under [`EQUATION_KEY`] so that OmniGraffle
+    /// keeps it; the words stay the shape's ordinary text.
+    pub equation: bool,
 }
 
 impl Default for Shape {
@@ -192,6 +211,7 @@ impl Default for Shape {
             image_scale: None,
             image_offset: None,
             label_of: None,
+            equation: false,
         }
     }
 }
@@ -551,6 +571,10 @@ pub struct LabelAttachment {
 
 /// The key, in a label's `UserInfo`, that keeps its angle from its line.
 pub const RELATIVE_ANGLE_KEY: &str = "DiagrandAngleToLine";
+
+/// The key, in a shape's `UserInfo`, that says its words are an equation:
+/// the word `YES` ([`Shape::equation`]).
+pub const EQUATION_KEY: &str = "DiagrandEquation";
 
 impl LabelAttachment {
     /// A horizontal label at the middle of a line.
@@ -976,6 +1000,8 @@ impl Graphic {
                 image_scale: ImageSizing::scale(dict),
                 image_offset: raw::point(dict, "Offset"),
                 label_of: raw::dictionary(dict, "Line").map(LabelAttachment::parse),
+                // From the `UserInfo`, below.
+                equation: false,
             }),
             "LineGraphic" => GraphicKind::Line(Line {
                 points: raw::list(dict, "Points", raw::as_point).unwrap_or_default(),
@@ -1021,10 +1047,11 @@ impl Graphic {
             _ => OwnData::with_source(Source::Absent),
         };
         let mut kind = kind;
-        if let GraphicKind::Shape(shape) = &mut kind
-            && let Some(label) = &mut shape.label_of
-        {
-            label.relative = own.angle_to_line;
+        if let GraphicKind::Shape(shape) = &mut kind {
+            if let Some(label) = &mut shape.label_of {
+                label.relative = own.angle_to_line;
+            }
+            shape.equation = own.equation;
         }
 
         Self {
@@ -1148,7 +1175,7 @@ impl Graphic {
                     Some(label) => label.relative,
                     None => self.own.angle_to_line,
                 };
-                written.child("UserInfo", self.own.write(angle));
+                written.child("UserInfo", self.own.write(angle, shape.equation));
             }
             GraphicKind::Line(line) => {
                 written.child("Tail", line.tail.as_ref().and_then(Connection::write));
@@ -1262,6 +1289,54 @@ mod tests {
                 Value::Array(vec![Value::Dictionary(line()), Value::Dictionary(circle())]),
             ),
         ])
+    }
+
+    /// The mark that a shape's words are an equation is kept as a word in
+    /// its `UserInfo`, beside whatever else is there, and is written only
+    /// where it is said (Plan/20, section 6).
+    #[test]
+    fn an_equation_is_marked_in_the_user_info_and_nowhere_else() {
+        // Read, with a person's own data beside it.
+        let mut marked = circle();
+        marked.insert(
+            "UserInfo".to_owned(),
+            Value::Dictionary(dict(&[
+                (EQUATION_KEY, "YES".into()),
+                ("Owner", "someone".into()),
+            ])),
+        );
+        let graphic = read(&marked);
+        assert!(graphic.as_shape().unwrap().equation);
+        // Untouched, it is written back as it was.
+        assert_eq!(graphic.write().dict, marked);
+
+        // Unmarked, the key goes and the person's data stays.
+        let mut graphic = graphic;
+        if let GraphicKind::Shape(shape) = &mut graphic.kind {
+            shape.equation = false;
+        }
+        let written = graphic.write().dict;
+        let user = written
+            .get("UserInfo")
+            .and_then(Value::as_dictionary)
+            .unwrap();
+        assert!(!user.contains_key(EQUATION_KEY));
+        assert_eq!(user.get("Owner"), Some(&Value::from("someone")));
+
+        // Marked where there was no `UserInfo`: one is made, with the word.
+        let mut plain = read(&circle());
+        assert!(!plain.as_shape().unwrap().equation);
+        assert!(!plain.write().dict.contains_key("UserInfo"));
+        if let GraphicKind::Shape(shape) = &mut plain.kind {
+            shape.equation = true;
+        }
+        let written = plain.write().dict;
+        let user = written
+            .get("UserInfo")
+            .and_then(Value::as_dictionary)
+            .unwrap();
+        assert_eq!(user.get(EQUATION_KEY), Some(&Value::from("YES")));
+        assert!(read(&written).as_shape().unwrap().equation);
     }
 
     fn read(dict: &Dictionary) -> Graphic {
