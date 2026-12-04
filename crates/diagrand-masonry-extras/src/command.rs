@@ -6,6 +6,14 @@
 //! table of keyboard shortcuts. So a command has one name, one shortcut and
 //! one answer to "can it be done now".
 
+use std::borrow::Cow;
+
+/// The words of a menu or of a line in one. Most are fixed, and are kept
+/// without copying: the menus are described again for every drawing of a
+/// window, a drag's included, and a copy of every name each time was most
+/// of what a drag allocated (4 December 2026).
+pub type Words = Cow<'static, str>;
+
 /// Which kind of system the program is running on, as far as menus and
 /// shortcuts go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,7 +168,7 @@ impl Shortcut {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry<C> {
     pub command: C,
-    pub label: String,
+    pub label: Words,
     pub shortcut: Option<Shortcut>,
     /// Whether the command can be run now. One that cannot is shown dimmed,
     /// and its shortcut does nothing.
@@ -171,7 +179,7 @@ pub struct Entry<C> {
 }
 
 impl<C> Entry<C> {
-    pub fn new(command: C, label: impl Into<String>) -> Self {
+    pub fn new(command: C, label: impl Into<Words>) -> Self {
         Self {
             command,
             label: label.into(),
@@ -213,12 +221,12 @@ impl<C> From<Entry<C>> for Item<C> {
 /// One menu of the menu bar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Menu<C> {
-    pub title: String,
+    pub title: Words,
     pub items: Vec<Item<C>>,
 }
 
 impl<C> Menu<C> {
-    pub fn new(title: impl Into<String>, items: Vec<Item<C>>) -> Self {
+    pub fn new(title: impl Into<Words>, items: Vec<Item<C>>) -> Self {
         Self {
             title: title.into(),
             items,
@@ -259,7 +267,7 @@ pub fn bindings<C: Clone>(menus: &[Menu<C>]) -> Vec<Binding<C>> {
 pub enum Row {
     Entry {
         index: usize,
-        label: String,
+        label: Words,
         shortcut: Option<Shortcut>,
         enabled: bool,
         checked: Option<bool>,
@@ -270,7 +278,7 @@ pub enum Row {
 /// A menu as a widget shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowMenu {
-    pub title: String,
+    pub title: Words,
     pub rows: Vec<Row>,
 }
 

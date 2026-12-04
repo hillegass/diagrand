@@ -18,7 +18,7 @@ use diagrand_model::{
     VerticalPlacement,
 };
 use diagrand_text::attributed::{Alignment as ParagraphAlignment, AttributedText};
-use diagrand_text::rtf::read_attributed;
+use diagrand_text::rtf::{read_attributed, read_shared};
 use diagrand_text::rtf_write::{PlainStyle, write_attributed, write_plain};
 
 use crate::arrange::{self, Effect};
@@ -170,7 +170,8 @@ fn text_of(shape: &Shape) -> (String, PlainStyle) {
     let Some(rtf) = &shape.text.rtf else {
         return (String::new(), style);
     };
-    let rich = read_attributed(rtf).attributed;
+    let read = read_shared(rtf);
+    let rich = &read.attributed;
     if let Some(run) = rich.runs.first() {
         if let Some(font) = &run.attributes.font {
             style.font = font.clone();
@@ -197,7 +198,7 @@ fn text_of(shape: &Shape) -> (String, PlainStyle) {
             stated => stated,
         };
     }
-    (rich.text, style)
+    (rich.text.clone(), style)
 }
 
 /// Whether a text has more than one style: runs of several kinds, or
@@ -207,7 +208,8 @@ pub fn has_several_styles(graphic: &Graphic) -> bool {
     let Some(rtf) = shape(graphic).and_then(|shape| shape.text.rtf.as_deref()) else {
         return false;
     };
-    let rich = read_attributed(rtf).attributed;
+    let read = read_shared(rtf);
+    let rich = &read.attributed;
     rich.runs.len() > 1
         || rich
             .paragraphs
@@ -423,9 +425,10 @@ pub fn read_over(name: &str, graphic: &Graphic) -> Option<Reading> {
     if OF_WORDS.contains(&name)
         && let Some(rtf) = shape(graphic).and_then(|shape| shape.text.rtf.as_deref())
     {
-        let rich = read_attributed(rtf).attributed;
+        let read = read_shared(rtf);
+        let rich = &read.attributed;
         if !rich.text.is_empty() {
-            return read_words(name, &rich, 0..rich.text.len(), graphic);
+            return read_words(name, rich, 0..rich.text.len(), graphic);
         }
     }
     find(name)?.read(graphic).map(Reading::One)

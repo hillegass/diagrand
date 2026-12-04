@@ -102,6 +102,42 @@ pub fn read_attributed(rtf: &str) -> Rich {
     }
 }
 
+/// How many documents [`read_shared`] remembers on each thread before it
+/// forgets them all and begins again.
+const REMEMBERED: usize = 1024;
+
+/// Reads as [`read_attributed`] does, but what was read is shared with
+/// whoever on the same thread reads the same document again. The window
+/// reads the words of the shapes over and over, for the inspector, for the
+/// fonts in use and for every drawing, a drag's included, and the words
+/// themselves seldom change: reading them each time was most of what a
+/// drag allocated (4 December 2026).
+///
+/// The same text gives the same result, so nothing remembered can be
+/// stale. Past [`REMEMBERED`] documents it is all forgotten, which keeps
+/// the memory bounded; a canvas with more words than that reads them as
+/// before.
+pub fn read_shared(rtf: &str) -> std::sync::Arc<Rich> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    thread_local! {
+        static READ: RefCell<HashMap<Box<str>, Arc<Rich>>> = RefCell::new(HashMap::new());
+    }
+    READ.with(|read| {
+        if let Some(rich) = read.borrow().get(rtf) {
+            return rich.clone();
+        }
+        let rich = Arc::new(read_attributed(rtf));
+        let mut read = read.borrow_mut();
+        if read.len() >= REMEMBERED {
+            read.clear();
+        }
+        read.insert(rtf.into(), rich.clone());
+        rich
+    })
+}
+
 /// What the reader is doing with the text of the current group.
 #[derive(Clone, Copy, PartialEq)]
 enum Destination {
@@ -1532,5 +1568,17 @@ mod tests {
         }
         // The scrambling is not so thorough that nothing survives it.
         assert!(styled > 500, "{styled}");
+    }
+
+    #[test]
+    fn a_document_read_again_is_shared_and_another_is_not() {
+        let one = r"{\rtf1\ansi{\fonttbl\f0 Helvetica;}\f0\fs24 One}";
+        let two = r"{\rtf1\ansi{\fonttbl\f0 Helvetica;}\f0\fs24 Two}";
+        let first = read_shared(one);
+        assert!(std::sync::Arc::ptr_eq(&first, &read_shared(one)));
+        assert_eq!(*first, read_attributed(one));
+        let other = read_shared(two);
+        assert!(!std::sync::Arc::ptr_eq(&first, &other));
+        assert_eq!(other.attributed.text, "Two");
     }
 }

@@ -44,12 +44,12 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             .and_then(|reading| reading.one().map(str::to_owned))
     };
     let has = |name: &str| win.reading(name, canvas).is_some();
-    let one_of = |name: &'static str, options: &[(&str, &'static str)]| {
+    let one_of = |name: &'static str, options: &[(&'static str, &'static str)]| {
         choice(id, name, read(name).as_deref(), options)
     };
     // The kind of something, chosen from a pop-up beside its part's title,
     // there with the part folded too (the owner's wish, 3 December 2026).
-    let kind = |name: &'static str, options: &[(&str, &'static str)], width: f64| {
+    let kind = |name: &'static str, options: &[(&'static str, &'static str)], width: f64| {
         sized_box(one_of(name, options)).fixed_width(Length::const_px(width))
     };
     // A field for a number of what is selected, as wide as its room,

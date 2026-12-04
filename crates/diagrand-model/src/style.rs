@@ -184,9 +184,15 @@ impl Node for Fill {
 }
 
 impl Fill {
-    /// The color the fill paints with, the default included.
-    pub fn effective_color(&self) -> Color {
-        self.color.clone().unwrap_or_else(Color::white)
+    /// The color the fill paints with, the default included: lent, not
+    /// copied, where the fill has one, since a color copied brings the
+    /// dictionary it was read from (every drawing asks this of every
+    /// graphic).
+    pub fn effective_color(&self) -> std::borrow::Cow<'_, Color> {
+        match &self.color {
+            Some(color) => std::borrow::Cow::Borrowed(color),
+            None => std::borrow::Cow::Owned(Color::white()),
+        }
     }
 
     fn canonical(&self) -> Dictionary {
@@ -390,9 +396,15 @@ fn arrow(dict: &Dictionary, key: &str) -> Option<String> {
 }
 
 impl Stroke {
-    /// The color the stroke paints with, the default included.
-    pub fn effective_color(&self) -> Color {
-        self.color.clone().unwrap_or_else(Color::black)
+    /// The color the stroke paints with, the default included: lent, not
+    /// copied, where the stroke has one, since a color copied brings the
+    /// dictionary it was read from (every drawing asks this of every
+    /// graphic).
+    pub fn effective_color(&self) -> std::borrow::Cow<'_, Color> {
+        match &self.color {
+            Some(color) => std::borrow::Cow::Borrowed(color),
+            None => std::borrow::Cow::Owned(Color::black()),
+        }
     }
 
     fn canonical(&self) -> Dictionary {

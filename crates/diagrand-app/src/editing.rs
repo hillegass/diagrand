@@ -48,8 +48,7 @@ impl Win {
             }
             return properties::read_words(name, &words.text, words.selection.clone(), graphic);
         }
-        self.inspected(canvas)
-            .into_iter()
+        self.each_inspected(canvas)
             .filter_map(|graphic| properties::read_over(name, graphic))
             .reduce(properties::Reading::and)
     }
@@ -188,18 +187,23 @@ impl Win {
     /// What the inspector is about: the tool's template while a drawing
     /// tool is in hand, and otherwise what is selected, on a canvas.
     pub(crate) fn inspected<'a>(&'a self, canvas: &'a diagrand_model::Canvas) -> Vec<&'a Graphic> {
-        if let Some(template) = self.template() {
-            return vec![template];
-        }
-        self.open
-            .as_ref()
-            .map(|open| {
-                open.selection
-                    .iter()
-                    .filter_map(|id| canvas.find(*id))
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.each_inspected(canvas).collect()
+    }
+
+    /// The same, one at a time, with nothing collected: each property
+    /// the inspector shows reads them, for every drawing.
+    pub(crate) fn each_inspected<'a>(
+        &'a self,
+        canvas: &'a diagrand_model::Canvas,
+    ) -> impl Iterator<Item = &'a Graphic> + 'a {
+        let template = self.template().map(|template| &**template);
+        let selection = match (template, &self.open) {
+            (None, Some(open)) => &open.selection[..],
+            _ => &[],
+        };
+        template
+            .into_iter()
+            .chain(selection.iter().filter_map(|id| canvas.find(*id)))
     }
 
     pub(crate) fn chosen(&self) -> Vec<i64> {

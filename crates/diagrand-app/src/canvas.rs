@@ -703,7 +703,12 @@ impl DiagramWidget {
     /// A number, or the name of a unit, set in the small type of the
     /// rulers. Each is set once and kept.
     fn number(&mut self, ctx: &mut PaintCtx<'_>, text: &str) -> &Layout<BrushIndex> {
-        if self.numbers.len() >= MOST_KEPT_NUMBERS && !self.numbers.contains_key(text) {
+        // Looked for before a key is made, which would be a copy of the
+        // words at every paint.
+        if self.numbers.contains_key(text) {
+            return &self.numbers[text];
+        }
+        if self.numbers.len() >= MOST_KEPT_NUMBERS {
             self.numbers.clear();
         }
         self.numbers.entry(text.to_owned()).or_insert_with(|| {

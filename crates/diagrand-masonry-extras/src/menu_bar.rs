@@ -507,7 +507,7 @@ impl Widget for MenuBarWidget {
         _props: &PropertiesRef<'_>,
         node: &mut Node,
     ) {
-        let titles: Vec<&str> = self.menus.iter().map(|menu| menu.title.as_str()).collect();
+        let titles: Vec<&str> = self.menus.iter().map(|menu| &*menu.title).collect();
         node.set_description(titles.join(", "));
     }
 

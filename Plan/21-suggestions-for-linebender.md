@@ -279,6 +279,45 @@ inspector.rs`, `parts_of`). Nothing warns as a view's type grows toward
 that; a note in the docs that deep static views cost stack in debug builds,
 and that `boxed()` is the remedy, would have saved the search.
 
+## What a drag allocates (4 December 2026)
+
+Seen at Xilem `0703de2` and `imaging` `f3f932a`, on Linux, in a debug
+build, counted with valgrind's DHAT and with a counting allocator in a test
+that drove the whole window through `masonry_testing` (a press on a shape,
+thirty moves; each move: the event, the messages, the views built again,
+`redraw`, and again when the worker's drawing came back). Once our own
+waste was taken out (from about 7,250 allocations a move to 2,890), about
+1,100 of what was left happened with none of our code on the stack. State:
+to check, all three.
+
+- **The painter copies every path it is lent.** `Painter::stroke` and
+  `fill` take a borrowed shape, and the recording makes it owned
+  (`GeometryRef::to_owned`, `StrokeRef::to_owned`, `FillRef::to_owned` in
+  `imaging/src/paint.rs`); a glyph run is collected into a new `Vec` the
+  same way (`record.rs`, `glyph_run`). A widget that paints a whole drawing
+  copies every path of it at every paint: about 470 of the 670 allocations
+  of a paint of our canvas, which draws a dozen shapes, their lines and
+  rulers. `replay` of a scene recorded once does not help, since replaying
+  copies the same way. **Suggestion:** paths shared by reference count in
+  the recording, or a way to append a retained scene by reference, so that
+  a picture that has not changed costs nothing to paint again. **Where:**
+  `paint` in `crates/diagrand-app/src/canvas.rs` and `replay` in
+  `crates/diagrand-app/src/replay.rs`.
+- **Finding a widget allocates.** `tree_arena` is built with its
+  `safe_tree` feature, whose `get_id_path` makes a `Vec` each time a widget
+  is found by id; Masonry's passes find widgets often (`parent_of` in
+  `merge_state_up` and the mutate pass, `is_child_stashed` in the
+  accessibility pass): about 280 allocations a move, in a window of a few
+  hundred widgets. **Suggestion:** a path kept or walked without
+  collecting, or the faster tree as the default.
+- **The accessibility tree is cloned whole** in the harness
+  (`TreeUpdate::clone`, `accesskit::Node::clone`): about 60 a move. This
+  may be the harness only.
+
+What worked well: Xilem's diffing itself was cheap (`rebuild` of the whole
+window was 40 to 60 allocations); everything that was dear in building the
+views was what our own code did to make them.
+
 ## Sent, and what came of it
 
 Nothing has been sent yet.

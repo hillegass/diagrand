@@ -349,7 +349,7 @@ impl TextPainter for ShapeText {
         let Some(source) = shape.text.rtf.as_deref() else {
             return true;
         };
-        let rich = rtf::read_attributed(source);
+        let rich = rtf::read_shared(source);
         if rich.attributed.text.is_empty() {
             return true;
         }

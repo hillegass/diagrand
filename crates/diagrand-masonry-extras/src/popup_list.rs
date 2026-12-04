@@ -39,6 +39,7 @@ use masonry::kurbo::{Affine, Axis, BezPath, Line, Point, Rect, Shape as _, Size,
 use masonry::layout::{AsUnit, LenReq, Length};
 use masonry::parley::{FontContext, Layout, LayoutContext};
 
+use crate::command::Words;
 use crate::icon::{Glyph, paint_glyph};
 use crate::menu_bar::{MenuColors, set_text};
 
@@ -67,7 +68,7 @@ const STILL: f64 = 3.0;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Choice {
     Item {
-        label: String,
+        label: Words,
         /// A small picture beside the words.
         picture: Option<Arc<Glyph>>,
         /// Whether it can be chosen now.
@@ -78,7 +79,7 @@ pub enum Choice {
 
 impl Choice {
     /// A row with words, which can be chosen.
-    pub fn item(label: impl Into<String>) -> Self {
+    pub fn item(label: impl Into<Words>) -> Self {
         Self::Item {
             label: label.into(),
             picture: None,

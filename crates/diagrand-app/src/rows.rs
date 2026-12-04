@@ -12,6 +12,7 @@ use xilem::view::FlexSequence;
 
 use super::*;
 use diagrand_ui_kit::Choice;
+use diagrand_ui_kit::command::Words;
 
 /// The room between the things in a row, and between rows that belong
 /// together, in pixels.
@@ -42,6 +43,13 @@ pub(crate) fn label(text: impl Into<ArcStr>) -> xilem::view::Label {
 /// The title of a part of a panel: its words in bold.
 pub(crate) fn heading(text: &str) -> xilem::view::Label {
     label(text.to_owned()).weight(xilem::FontWeight::BOLD)
+}
+
+/// No words, shared: a button with none, of which a panel of colors has
+/// dozens made again for every drawing, then allocates nothing for them.
+fn no_words() -> ArcStr {
+    static NONE: std::sync::LazyLock<ArcStr> = std::sync::LazyLock::new(|| "".into());
+    NONE.clone()
 }
 
 /// A button with words on it, at the window's size.
@@ -315,12 +323,12 @@ pub(crate) fn choice(
     id: WindowId,
     name: &'static str,
     now: Option<&str>,
-    options: &[(&str, &'static str)],
+    options: &[(&'static str, &'static str)],
 ) -> impl WidgetView<App> + use<> {
     let chosen = options.iter().position(|(_, value)| now == Some(*value));
     let choices = options
         .iter()
-        .map(|(title, value)| ((*title).to_owned(), Command::Set(name, Setting::To(value))))
+        .map(|(title, value)| (*title, Command::Set(name, Setting::To(value))))
         .collect();
     pick(id, choices, chosen).label(name)
 }
@@ -330,14 +338,13 @@ pub(crate) fn choice(
 /// width of the panel; a list takes no more than its words.
 pub(crate) fn pick(
     id: WindowId,
-    options: Vec<(String, Command)>,
+    options: Vec<(impl Into<Words>, Command)>,
     chosen: Option<usize>,
 ) -> diagrand_ui_kit::PopupView<App, impl Fn(&mut App, usize) + Send + Sync + 'static> {
-    let choices = options
-        .iter()
-        .map(|(title, _)| Choice::item(title.clone()))
-        .collect();
-    let commands: Vec<Command> = options.into_iter().map(|(_, command)| command).collect();
+    let (choices, commands): (Vec<Choice>, Vec<Command>) = options
+        .into_iter()
+        .map(|(title, command)| (Choice::item(title), command))
+        .unzip();
     popup_list(choices, chosen, move |app: &mut App, index| {
         if let Some(command) = commands.get(index) {
             app.run(id, *command);
@@ -367,7 +374,7 @@ pub(crate) fn squares(
                     );
                     tooltip(
                         sized_box(
-                            text_button(String::new(), move |app: &mut App| {
+                            text_button(no_words(), move |app: &mut App| {
                                 app.run(id, to([red, green, blue, alpha]));
                             })
                             .background_color(xilem::Color::from_rgba8(red, green, blue, alpha)),

@@ -2125,7 +2125,7 @@ fn a_tool_draws_once_and_what_it_drew_is_selected() {
             .items
             .iter()
             .filter_map(|item| match item {
-                Item::Entry(entry) if entry.checked == Some(true) => Some(entry.label.clone()),
+                Item::Entry(entry) if entry.checked == Some(true) => Some(entry.label.to_string()),
                 _ => None,
             })
             .collect()
@@ -2210,7 +2210,7 @@ fn words_typed_on_the_canvas_become_the_shapes_text() {
         entries
             .filter_map(|item| match item {
                 Item::Entry(entry) if entry.shortcut.is_some_and(|key| !key.primary) => {
-                    Some(entry.label.clone())
+                    Some(entry.label.to_string())
                 }
                 _ => None,
             })

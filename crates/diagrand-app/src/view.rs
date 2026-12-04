@@ -2,8 +2,9 @@
 
 use super::*;
 
-/// Everything in a window below the menus.
-pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
+/// Everything in a window below the menus, which are what `menus` says
+/// (`Win::menus`, made once for each drawing: they are not cheap).
+pub(crate) fn body(win: &Win, menus: &[Menu<Command>]) -> impl WidgetView<App> + use<> {
     let id = win.id;
     let button = move |title: &str, command: Command| {
         text_button(title.to_owned(), move |app: &mut App| app.run(id, command))
@@ -51,8 +52,7 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
     // commonest of the arranging commands. What opens and saves is in the menus.
     // Each says what it does, and the key that does the same if there is
     // one, as the menus have it now.
-    let menus = win.menus();
-    let pictured = move |glyph: &Arc<Glyph>, says: &str, chosen: bool, command: Command| {
+    let pictured = |glyph: &Arc<Glyph>, says: &str, chosen: bool, command: Command| {
         let key = menus
             .iter()
             .flat_map(|menu| menu.items.iter())
@@ -253,7 +253,7 @@ pub(crate) fn body(win: &Win) -> impl WidgetView<App> + use<> {
         .gap(Length::const_px(0.0)),
         styles_panel(win),
         color_panel(win, open),
-        context_menu(win, open),
+        context_menu(win, open, menus),
         sheet,
         question,
         new_sheet,
@@ -469,10 +469,13 @@ fn color_panel(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> {
 /// button, where it was pressed: each row a command of the window's menus,
 /// with its name, its key, and whether it can be done now, as the menus
 /// have them (3 December 2026).
-fn context_menu(win: &Win, open: &Open) -> Option<impl WidgetView<App> + use<>> {
+fn context_menu(
+    win: &Win,
+    open: &Open,
+    menus: &[Menu<Command>],
+) -> Option<impl WidgetView<App> + use<>> {
     let (at, _) = win.context_menu?;
     let id = win.id;
-    let menus = win.menus();
     let entry = |command: Command| {
         menus
             .iter()
@@ -970,12 +973,12 @@ pub(crate) fn view(style: MenuStyle, win: &Win) -> impl WidgetView<App> + use<> 
         MenuStyle::InWindow => Either::A(
             flex_col((
                 menu_bar(&menus, run).colors(MenuColors::LIGHT),
-                body(win).flex(1.0),
+                body(win, &menus).flex(1.0),
             ))
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .gap(Length::const_px(0.0)),
         ),
-        MenuStyle::System => Either::B(body(win)),
+        MenuStyle::System => Either::B(body(win, &menus)),
     };
     let background = (
         worker(

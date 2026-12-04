@@ -8,6 +8,13 @@ use kurbo::{Affine, BezPath, Line, Shape as _};
 
 use super::*;
 
+/// Words kept for as long as the program runs, for a list that is made
+/// once: the inspector hands its lists to a view for every drawing, a
+/// drag's included, and words borrowed are not copied each time.
+fn kept(words: String) -> &'static str {
+    Box::leak(words.into_boxed_str())
+}
+
 /// The arrowheads a line can have at one end, "None" first, each with a
 /// picture of it at that end of a short line; and the name each is set by.
 pub(crate) fn arrowheads(at_tail: bool) -> &'static (Vec<Choice>, Vec<&'static str>) {
@@ -21,8 +28,9 @@ pub(crate) fn arrowheads(at_tail: bool) -> &'static (Vec<Choice>, Vec<&'static s
             let Some(head) = diagrand_geom::arrowhead(name) else {
                 continue;
             };
-            choices
-                .push(Choice::item(spaced(name)).with_picture(Arc::new(picture(&head, at_tail))));
+            choices.push(
+                Choice::item(kept(spaced(name))).with_picture(Arc::new(picture(&head, at_tail))),
+            );
             names.push(name);
         }
         (choices, names)
@@ -55,7 +63,7 @@ pub(crate) fn outlines() -> &'static (Vec<Choice>, Vec<&'static str>) {
             let glyph = Glyph::new(GRID)
                 .weight(1.5)
                 .stroke(&outline.stroke.to_svg());
-            choices.push(Choice::item(outline_words(name)).with_picture(Arc::new(glyph)));
+            choices.push(Choice::item(kept(outline_words(name))).with_picture(Arc::new(glyph)));
             names.push(name);
         }
         (choices, names)
@@ -151,12 +159,26 @@ fn installed() -> &'static Vec<(String, &'static str)> {
 /// no spaces, before any `-` and without the endings of PostScript names,
 /// in small letters.
 fn family_key(name: &str) -> String {
+    key_chars(name).collect()
+}
+
+/// The letters of a font's [`family_key`], one at a time.
+fn key_chars(name: &str) -> impl Iterator<Item = char> + '_ {
     let family = name.split('-').next().unwrap_or(name);
     let family = family
         .strip_suffix("PSMT")
         .or_else(|| family.strip_suffix("MT"))
         .unwrap_or(family);
-    family.replace(' ', "").to_lowercase()
+    family
+        .chars()
+        .filter(|c| *c != ' ')
+        .flat_map(char::to_lowercase)
+}
+
+/// Whether two fonts' names are of the same family, by [`family_key`],
+/// with no key made: the font list compares many each time it is made.
+fn same_family(a: &str, b: &str) -> bool {
+    key_chars(a).eq(key_chars(b))
 }
 
 /// The name a font of a family is set by: the PostScript name of the
@@ -209,22 +231,32 @@ pub(crate) fn used_on(canvas: &diagrand_model::Canvas) -> Vec<String> {
         let Some(shape) = graphic.as_shape() else {
             return;
         };
-        let words = shape
+        // Read through the words' shared reading, and each font kept
+        // once: this is asked for every drawing, a drag's included.
+        let read = shape
             .text
             .rtf
             .as_deref()
-            .map(|rtf| diagrand_text::rtf::read_attributed(rtf).attributed)
-            .unwrap_or_default();
-        if words.text.is_empty() {
-            used.push(graphic.font.effective_font().to_owned());
-        }
-        for run in &words.runs {
-            let font = run
-                .attributes
+            .map(diagrand_text::rtf::read_shared);
+        let runs = read
+            .as_ref()
+            .map_or(&[][..], |read| &read.attributed.runs[..]);
+        let empty = read
+            .as_ref()
+            .is_none_or(|read| read.attributed.text.is_empty());
+        let fonts = runs.iter().map(|run| {
+            run.attributes
                 .font
-                .clone()
-                .unwrap_or_else(|| graphic.font.effective_font().to_owned());
-            used.push(font);
+                .as_deref()
+                .unwrap_or(graphic.font.effective_font())
+        });
+        for font in std::iter::once(graphic.font.effective_font())
+            .filter(|_| empty)
+            .chain(fonts)
+        {
+            if !used.iter().any(|seen| seen == font) {
+                used.push(font.to_owned());
+            }
         }
     });
     used
@@ -256,10 +288,7 @@ pub(crate) fn fonts(
             Some((family, postscript)) => (family.clone(), *postscript),
             None => (format!("{family} (not installed)"), set_name(family)),
         };
-        if !branded
-            .iter()
-            .any(|(_, set)| family_key(set) == family_key(entry.1))
-        {
+        if !branded.iter().any(|(_, set)| same_family(set, entry.1)) {
             branded.push(entry);
         }
     }
@@ -287,7 +316,7 @@ pub(crate) fn fonts(
         if !top
             .iter()
             .chain(&branded)
-            .any(|(_, set)| family_key(set) == family_key(entry.1))
+            .any(|(_, set)| same_family(set, entry.1))
         {
             top.push(entry);
         }
@@ -301,14 +330,16 @@ pub(crate) fn fonts(
         choices.push(Choice::Separator);
         names.push("");
     }
+    // Every family this machine has, borrowed, not copied: the inspector
+    // makes this list for every drawing, a drag's included.
     for (family, postscript) in installed() {
-        choices.push(Choice::item(family.clone()));
+        choices.push(Choice::item(family.as_str()));
         names.push(*postscript);
     }
     let chosen = now.and_then(|now| {
         names
             .iter()
-            .position(|name| !name.is_empty() && family_key(name) == family_key(now))
+            .position(|name| !name.is_empty() && same_family(name, now))
     });
     (choices, names, chosen)
 }
@@ -385,7 +416,7 @@ mod tests {
         let shown: Vec<&str> = choices
             .iter()
             .map(|choice| match choice {
-                Choice::Item { label, .. } => label.as_str(),
+                Choice::Item { label, .. } => &**label,
                 Choice::Separator => "--",
             })
             .collect();

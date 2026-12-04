@@ -12,7 +12,7 @@ impl Win {
         let chosen_points = open.map_or(0, |open| open.points.len());
         let canvas_at = open.map_or(0, |open| open.canvas);
         let canvas_count = open.map_or(0, |open| open.drawn.len());
-        let view = |command, label: &str, key: char| -> Item<Command> {
+        let view = |command, label: &'static str, key: char| -> Item<Command> {
             Entry::new(command, label)
                 .shortcut(Shortcut::primary(key))
                 .enabled(has_document)
@@ -53,7 +53,7 @@ impl Win {
         }
         // Arranging: what needs one thing selected, or two, or three.
         let chosen = self.chosen().len();
-        let arranging = |command, label: &str, needs: usize| -> Entry<Command> {
+        let arranging = |command, label: &'static str, needs: usize| -> Entry<Command> {
             Entry::new(command, label).enabled(chosen >= needs)
         };
         // Spacing out counts what is selected that is not a line.
@@ -68,7 +68,7 @@ impl Win {
                 })
                 .count()
         });
-        let spacing = |command, label: &str| -> Entry<Command> {
+        let spacing = |command, label: &'static str| -> Entry<Command> {
             Entry::new(command, label).enabled(not_lines >= 3)
         };
         // Turning is for shapes; a line has no turn of its own.
@@ -268,14 +268,15 @@ impl Win {
                 // While words are typed on the canvas, for those selected;
                 // otherwise for all the words of what is selected.
                 let can = self.words.is_some() || self.has_words_chosen();
-                let format = |format, label: &str, key: Option<Shortcut>| -> Item<Command> {
-                    let entry = Entry::new(Command::Format(format), label).enabled(can);
-                    match key {
-                        Some(key) => entry.shortcut(key),
-                        None => entry,
-                    }
-                    .into()
-                };
+                let format =
+                    |format, label: &'static str, key: Option<Shortcut>| -> Item<Command> {
+                        let entry = Entry::new(Command::Format(format), label).enabled(can);
+                        match key {
+                            Some(key) => entry.shortcut(key),
+                            None => entry,
+                        }
+                        .into()
+                    };
                 vec![
                     format(TextFormat::Bold, "Bold", Some(Shortcut::primary('b'))),
                     format(TextFormat::Italic, "Italic", Some(Shortcut::primary('i'))),
