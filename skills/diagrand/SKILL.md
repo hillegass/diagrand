@@ -198,8 +198,9 @@ Changing:
 | `duplicate FILE OBJECTS [--by DX,DY]` | copies |
 | `layer FILE add [NAME]`, `layer FILE delete LAYER`, `rename LAYER NAME`, `show`, `hide`, `lock`, `unlock`, `print`, `no-print`, `activate LAYER` | a canvas's layers |
 | `layer FILE move LAYER --front` (or `--back`, `--to N`) | which layer is in front of which |
-| `relayer FILE OBJECTS --to LAYER` | objects to another layer |
-| `canvas FILE add [NAME] [--like CANVAS]`, `canvas FILE delete CANVAS`, `canvas FILE rename CANVAS NAME` | a document's canvases |
+| `relayer FILE OBJECTS --to LAYER` | objects to another layer, in front of what is on it; with `--in-front-of OBJECT` just in front of that object there, with `--back` behind everything there |
+| `relayer FILE OBJECTS --to-canvas CANVAS` | objects to another canvas, onto its layer in hand, as cutting and pasting would: lines attached to what stays go, and what is made there has new IDs |
+| `canvas FILE add [NAME] [--like CANVAS]`, `canvas FILE delete CANVAS`, `canvas FILE rename CANVAS NAME`, `canvas FILE move CANVAS POSITION` | a document's canvases |
 | `canvas FILE size CANVAS W H` (or `fit`, `infinite`), `canvas FILE grid CANVAS [SPACING] [snap\|no-snap] [show\|hide]` | a canvas's page and grid |
 | `layout FILE [OBJECTS]` | shapes placed in ranks by the lines between them |
 | `build GRAPH.dot -o FILE` | a new document from a graph in DOT, laid out |

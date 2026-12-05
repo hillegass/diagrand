@@ -241,6 +241,15 @@ impl Win {
             .chain(selection.iter().filter_map(|id| canvas.find(*id)))
     }
 
+    /// Everything selected, labels too: what the sidebar marks as chosen
+    /// (a label chosen from its row was selected and not marked, 4
+    /// December 2026).
+    pub(crate) fn selected(&self) -> &[i64] {
+        self.open
+            .as_ref()
+            .map_or(&[], |open| open.selection.as_slice())
+    }
+
     pub(crate) fn chosen(&self) -> Vec<i64> {
         let Some(open) = &self.open else {
             return Vec::new();
@@ -408,6 +417,17 @@ impl Win {
             });
             return;
         }
+        // A ruler guide moved by typing where it is.
+        if let Some((upright, index)) = guide_field(name) {
+            match text.trim().parse::<f64>() {
+                Ok(at) if at.is_finite() && at.abs() < 1e7 => {
+                    self.message = None;
+                    self.change_guide(upright, index, Some(at));
+                }
+                _ => self.message = Some("a guide is at a number of points".to_owned()),
+            }
+            return;
+        }
         // Nor are these: the size and the grid of the canvas showing, and
         // the gaps a layout leaves, which are the window's to remember.
         if let "canvas.width" | "canvas.height" | "grid.spacing" | "layout.rank" | "layout.gap" =
@@ -508,7 +528,14 @@ impl Win {
             "grid.spacing" => Some(canvas.grid.spacing.unwrap_or(0.0)),
             "layout.rank" => Some(self.layout.rank_gap),
             "layout.gap" => Some(self.layout.gap),
-            _ => None,
+            _ => guide_field(name).and_then(|(upright, index)| {
+                let guides = if upright {
+                    &canvas.vertical_guides
+                } else {
+                    &canvas.horizontal_guides
+                };
+                guides.get(index).copied()
+            }),
         }
     }
 
@@ -854,6 +881,200 @@ impl Win {
         if chosen_now && let Some(extent) = extent {
             self.ask(ViewCommand::Reveal(kurbo::Rect::from(extent)));
         }
+    }
+
+    /// Adds a ruler guide to the canvas showing, in its middle, or a step
+    /// past the last guide that way if one is there already. One step.
+    pub(crate) fn add_guide(&mut self, upright: bool) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let (mut vertical, mut horizontal) = (
+            canvas.vertical_guides.clone(),
+            canvas.horizontal_guides.clone(),
+        );
+        let middle = canvas
+            .size
+            .map_or(diagrand_model::Point::new(100.0, 100.0), |size| {
+                diagrand_model::Point::new((size.width / 2.0).round(), (size.height / 2.0).round())
+            });
+        let (guides, at) = if upright {
+            (&mut vertical, middle.x)
+        } else {
+            (&mut horizontal, middle.y)
+        };
+        let mut at = at;
+        while guides.iter().any(|guide| (guide - at).abs() < 1.0) {
+            at += GUIDE_STEP;
+        }
+        guides.push(at);
+        let change = Change::SetGuides {
+            canvas: open.canvas,
+            vertical,
+            horizontal,
+        };
+        self.change(&change);
+    }
+
+    /// Moves a ruler guide of the canvas showing to `to`, or with `None`
+    /// takes it away. One step.
+    pub(crate) fn change_guide(&mut self, upright: bool, index: usize, to: Option<f64>) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let (mut vertical, mut horizontal) = (
+            canvas.vertical_guides.clone(),
+            canvas.horizontal_guides.clone(),
+        );
+        let guides = if upright {
+            &mut vertical
+        } else {
+            &mut horizontal
+        };
+        if index >= guides.len() {
+            return;
+        }
+        match to {
+            Some(at) => guides[index] = at,
+            None => {
+                guides.remove(index);
+            }
+        }
+        let change = Change::SetGuides {
+            canvas: open.canvas,
+            vertical,
+            horizontal,
+        };
+        self.change(&change);
+    }
+
+    /// Carries out a row of the sidebar dragged and let go by another, in
+    /// one step: a canvas or a layer put in another place among its kind,
+    /// what is selected (or the object dragged, if it is not) restacked
+    /// in front of or behind another object or at the front of a layer,
+    /// or moved to another canvas (4 December 2026).
+    pub(crate) fn drop_row(&mut self, dropped: diagrand_ui_kit::Dropped) {
+        use crate::sidebar::SideRow;
+        use diagrand_ui_kit::DropPlace;
+        let Some(open) = &self.open else {
+            return;
+        };
+        let showing = open.canvas;
+        let canvas = &open.loaded.document.canvases[showing];
+        let before = dropped.place == DropPlace::Before;
+        // The place among its kind a thing at `from` goes to, let go by
+        // the one at `onto`.
+        let to = |from: usize, onto: usize| match (before, from < onto) {
+            (true, true) => onto - 1,
+            (true, false) => onto,
+            (false, true) => onto,
+            (false, false) => onto + 1,
+        };
+        // What goes: what is selected if the object dragged is among it,
+        // and otherwise that object alone; only what stands on a layer.
+        let going = |from: i64| -> Vec<i64> {
+            let selection = &open.selection;
+            let on_top = |id: &i64| {
+                canvas
+                    .layers
+                    .iter()
+                    .any(|layer| layer.graphics.iter().any(|top| top.id == *id))
+            };
+            if selection.contains(&from) {
+                selection.iter().copied().filter(on_top).collect()
+            } else {
+                vec![from]
+            }
+        };
+        // The frontmost graphic of a layer behind `place` (an index of its
+        // graphics, kept back to front) that is not going.
+        let behind = |layer: usize, place: usize, going: &[i64]| -> Option<i64> {
+            canvas.layers[layer].graphics[..place]
+                .iter()
+                .rev()
+                .map(|graphic| graphic.id)
+                .find(|id| !going.contains(id))
+        };
+        let layer_of = |id: i64| {
+            canvas.layers.iter().enumerate().find_map(|(at, layer)| {
+                layer
+                    .graphics
+                    .iter()
+                    .position(|graphic| graphic.id == id)
+                    .map(|place| (at, place))
+            })
+        };
+        let change = match (SideRow::of(dropped.from), SideRow::of(dropped.onto)) {
+            (SideRow::Canvas(from), SideRow::Canvas(onto)) => {
+                let to = to(from, onto);
+                if to == from {
+                    return;
+                }
+                // The canvas showing stays showing, wherever it now is.
+                let now = if showing == from {
+                    to
+                } else if from < showing && to >= showing {
+                    showing - 1
+                } else if from > showing && to <= showing {
+                    showing + 1
+                } else {
+                    showing
+                };
+                if self.change(&Change::MoveCanvas { from, to }) {
+                    if let Some(open) = &mut self.open {
+                        let canvases = open.loaded.document.canvases.len();
+                        open.drawn = vec![None; canvases];
+                        open.asked = vec![0; canvases];
+                        open.canvas = now;
+                    }
+                    self.unfolded_layers.clear();
+                    self.unfolded_groups.clear();
+                    self.want_drawing();
+                }
+                return;
+            }
+            (SideRow::Layer(from), SideRow::Layer(onto)) => Change::MoveLayer {
+                canvas: showing,
+                layer: from,
+                to: to(from, onto),
+            },
+            (SideRow::Object(from), SideRow::Object(onto)) => {
+                let graphics = going(from);
+                let Some((layer, place)) = layer_of(onto) else {
+                    return;
+                };
+                let in_front_of = if before {
+                    Some(onto)
+                } else {
+                    behind(layer, place, &graphics)
+                };
+                Change::Restack {
+                    canvas: showing,
+                    graphics,
+                    layer,
+                    in_front_of,
+                }
+            }
+            (SideRow::Object(from), SideRow::Layer(layer)) => {
+                let graphics = going(from);
+                let in_front_of = behind(layer, canvas.layers[layer].graphics.len(), &graphics);
+                Change::Restack {
+                    canvas: showing,
+                    graphics,
+                    layer,
+                    in_front_of,
+                }
+            }
+            (SideRow::Object(from), SideRow::Canvas(to)) => Change::MoveToCanvas {
+                canvas: showing,
+                graphics: going(from),
+                to,
+            },
+            _ => return,
+        };
+        self.change(&change);
     }
 
     /// The shapes selected that have a picture.
@@ -1549,4 +1770,51 @@ impl Win {
 /// A color as the engine's table of properties takes it.
 fn color_value(rgba: [u8; 4]) -> properties::Value {
     properties::Value::Color(rgba.map(|part| f64::from(part) / 255.0))
+}
+
+/// How far apart guides added one after another are, in points.
+const GUIDE_STEP: f64 = 20.0;
+
+/// The fields of the ruler guides in the Canvas tab, upright and level,
+/// by their places: a field's name is fixed, so there are as many as a
+/// canvas is likely to have, and any more are counted and not listed.
+pub(crate) const GUIDE_FIELDS: [[&str; 12]; 2] = [
+    [
+        "guide.upright.0",
+        "guide.upright.1",
+        "guide.upright.2",
+        "guide.upright.3",
+        "guide.upright.4",
+        "guide.upright.5",
+        "guide.upright.6",
+        "guide.upright.7",
+        "guide.upright.8",
+        "guide.upright.9",
+        "guide.upright.10",
+        "guide.upright.11",
+    ],
+    [
+        "guide.level.0",
+        "guide.level.1",
+        "guide.level.2",
+        "guide.level.3",
+        "guide.level.4",
+        "guide.level.5",
+        "guide.level.6",
+        "guide.level.7",
+        "guide.level.8",
+        "guide.level.9",
+        "guide.level.10",
+        "guide.level.11",
+    ],
+];
+
+/// The guide a field is of: whether it is upright, and its place.
+pub(crate) fn guide_field(name: &str) -> Option<(bool, usize)> {
+    GUIDE_FIELDS.iter().enumerate().find_map(|(way, names)| {
+        names
+            .iter()
+            .position(|field| *field == name)
+            .map(|index| (way == 0, index))
+    })
 }

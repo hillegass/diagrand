@@ -332,6 +332,90 @@ pub(crate) fn move_layer(
     )])
 }
 
+/// Puts graphics on a layer just in front of `in_front_of`, a graphic on
+/// it, or with `None` behind everything on it, keeping the order they are
+/// in among themselves: those from layers further back further back. The
+/// labels of a line go with it. Returns the IDs moved.
+pub(crate) fn restack(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+    layer: usize,
+    in_front_of: Option<i64>,
+) -> Result<Vec<i64>, CommandError> {
+    let target = layer_at(canvas, index, layer)?;
+    if target.locked {
+        return Err(CommandError::LayerLocked {
+            canvas: index,
+            layer: target.name.clone(),
+        });
+    }
+    let mut wanted = BTreeSet::new();
+    for &id in ids {
+        arrange::movable(canvas, index, id)?;
+        let top = canvas
+            .layers
+            .iter()
+            .any(|layer| layer.graphics.iter().any(|graphic| graphic.id == id));
+        if !top {
+            return Err(CommandError::BadValue(format!(
+                "graphic #{id} is inside a group, and goes where its group goes"
+            )));
+        }
+        wanted.insert(id);
+    }
+    if let Some(anchor) = in_front_of {
+        if wanted.contains(&anchor) {
+            return Err(CommandError::BadValue(format!(
+                "graphic #{anchor} cannot go in front of itself"
+            )));
+        }
+        if !target.graphics.iter().any(|graphic| graphic.id == anchor) {
+            return Err(CommandError::BadValue(format!(
+                "graphic #{anchor} is not on layer {}",
+                layer + 1
+            )));
+        }
+    }
+    // The labels of the lines among them.
+    let mut labels = Vec::new();
+    canvas.walk(|graphic: &Graphic, _| {
+        if let Some(label) = graphic.as_shape().and_then(|shape| shape.label_of.as_ref())
+            && wanted.contains(&label.line)
+            && in_front_of != Some(graphic.id)
+        {
+            labels.push(graphic.id);
+        }
+    });
+    wanted.extend(labels);
+    // Taken out where they are, the layers furthest back first, each
+    // layer's from the back: so they keep their order among themselves.
+    let mut taken: Vec<Arc<Graphic>> = Vec::new();
+    for from in canvas.layers.iter_mut().rev() {
+        if !from
+            .graphics
+            .iter()
+            .any(|graphic| wanted.contains(&graphic.id))
+        {
+            continue;
+        }
+        let from = Arc::make_mut(from);
+        let (going, staying) = std::mem::take(&mut from.graphics)
+            .into_iter()
+            .partition(|graphic| wanted.contains(&graphic.id));
+        from.graphics = staying;
+        taken.extend::<Vec<_>>(going);
+    }
+    let moved: Vec<i64> = taken.iter().map(|graphic| graphic.id).collect();
+    let on = Arc::make_mut(&mut canvas.layers[layer]);
+    // Kept back to front: just in front of the one named is just after it.
+    let at = in_front_of
+        .and_then(|anchor| on.graphics.iter().position(|graphic| graphic.id == anchor))
+        .map_or(0, |at| at + 1);
+    on.graphics.splice(at..at, taken);
+    Ok(moved)
+}
+
 /// Moves graphics to a layer, in front of what is on it, keeping the order
 /// they are in among themselves. The labels of a line go with it. Returns
 /// the IDs moved; none for those already there.

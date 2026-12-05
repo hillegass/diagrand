@@ -5,7 +5,7 @@ use super::*;
 
 /// The titles of the inspector's parts, every one that folds: those of
 /// the Object tab in their order, then those of the Canvas tab.
-pub(crate) const PARTS: [&str; 19] = [
+pub(crate) const PARTS: [&str; 20] = [
     "Brand",
     "Document Data",
     "Point",
@@ -24,6 +24,7 @@ pub(crate) const PARTS: [&str; 19] = [
     "Canvas Size",
     "Background",
     "Grid",
+    "Guides",
     "Diagram Layout",
 ];
 
@@ -890,7 +891,62 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 row(command_button(id, "Lay Out Now", Command::LayOut)),
             ),
         );
-        (canvas_size, background, grid, laid_out)
+        // Its ruler guides: each where it is, to type or step, and to take
+        // away; and buttons to add one each way (Plan/10, the Guides tab).
+        let guide_rows = |upright: bool| {
+            let guides = if upright {
+                &canvas.vertical_guides
+            } else {
+                &canvas.horizontal_guides
+            };
+            let names = &crate::editing::GUIDE_FIELDS[usize::from(!upright)];
+            guides
+                .iter()
+                .zip(names.iter())
+                .enumerate()
+                .map(|(index, (at, name))| {
+                    flex_row((
+                        sized_box(
+                            label(if upright { "x" } else { "y" })
+                                .text_alignment(xilem::TextAlign::End),
+                        )
+                        .fixed_width(Length::const_px(12.0)),
+                        stepped(name, whole(*at), 1.0).flex(1.0),
+                        text_button("Remove", move |app: &mut App| {
+                            app.run(id, Command::DeleteGuide { upright, index });
+                        }),
+                    ))
+                    .gap(Length::const_px(crate::rows::GAP))
+                })
+                .collect::<Vec<_>>()
+        };
+        let unlisted = (canvas.vertical_guides.len() + canvas.horizontal_guides.len())
+            .saturating_sub(
+                canvas.vertical_guides.len().min(12) + canvas.horizontal_guides.len().min(12),
+            );
+        let guides = folding(
+            win,
+            "Guides",
+            (
+                (!canvas.vertical_guides.is_empty()).then(|| label("Upright").color(colors::DIM)),
+                group(guide_rows(true)),
+                (!canvas.horizontal_guides.is_empty()).then(|| label("Level").color(colors::DIM)),
+                group(guide_rows(false)),
+                (unlisted > 0).then(|| label(format!("and {unlisted} more")).color(colors::DIM)),
+                (canvas.vertical_guides.is_empty() && canvas.horizontal_guides.is_empty()).then(
+                    || label("None. Drag one out of a ruler, or add one here.").color(colors::DIM),
+                ),
+                row((
+                    text_button("Add Upright", move |app: &mut App| {
+                        app.run(id, Command::AddGuide { upright: true });
+                    }),
+                    text_button("Add Level", move |app: &mut App| {
+                        app.run(id, Command::AddGuide { upright: false });
+                    }),
+                )),
+            ),
+        );
+        (canvas_size, background, grid, guides, laid_out)
     });
 
     // The document itself: the brand it was made in, and what is said of

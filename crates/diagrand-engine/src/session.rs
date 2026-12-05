@@ -268,6 +268,28 @@ pub enum Command {
         layer: usize,
         to: usize,
     },
+    /// Puts graphics on a layer of their canvas just in front of a graphic
+    /// on it, or with `None` behind everything on it: what is in the
+    /// sidebar's list just above that graphic, or at the foot of the
+    /// layer. Their order among themselves is kept, and the labels of a
+    /// line go with it.
+    Restack {
+        canvas: usize,
+        graphics: Vec<i64>,
+        layer: usize,
+        in_front_of: Option<i64>,
+    },
+    /// Moves a canvas to another place among the canvases.
+    MoveCanvas { from: usize, to: usize },
+    /// Moves graphics to another canvas, onto its layer in hand, where they
+    /// were on theirs: as cutting them and pasting them there would, lines
+    /// attached to what stays being taken away. What is made there is new,
+    /// with IDs of that canvas.
+    MoveToCanvas {
+        canvas: usize,
+        graphics: Vec<i64>,
+        to: usize,
+    },
     /// Moves graphics to another layer of their canvas, in front of what
     /// is on it. The labels of a line go with it.
     Relayer {
@@ -1234,6 +1256,78 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
                 *canvas,
                 layers::move_layer(on, *canvas, *layer, *to)?,
             );
+        }
+        Command::Restack {
+            canvas,
+            graphics,
+            layer,
+            in_front_of,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let moved = layers::restack(on, *canvas, graphics, *layer, *in_front_of)?;
+            for id in moved {
+                report.changes.push(Change {
+                    canvas: *canvas,
+                    graphic: Some(id),
+                    property: "stacking",
+                    before: None,
+                    after: Some(format!("on layer {}", layer + 1)),
+                });
+            }
+        }
+        Command::MoveCanvas { from, to } => {
+            canvas_at(document, *from)?;
+            let last = document.canvases.len() - 1;
+            let to = (*to).min(last);
+            if to != *from {
+                let moved = document.canvases.remove(*from);
+                document.canvases.insert(to, moved);
+                report.changes.push(Change {
+                    canvas: to,
+                    graphic: None,
+                    property: "canvas.place",
+                    before: Some((from + 1).to_string()),
+                    after: Some((to + 1).to_string()),
+                });
+            }
+        }
+        Command::MoveToCanvas {
+            canvas,
+            graphics,
+            to,
+        } => {
+            canvas_at(document, *canvas)?;
+            canvas_at(document, *to)?;
+            if canvas == to {
+                return Err(CommandError::BadValue(
+                    "they are on that canvas already".into(),
+                ));
+            }
+            let clip = Arc::new(structure::copy(
+                &document.canvases[*canvas],
+                *canvas,
+                graphics,
+                &document.images,
+            )?);
+            let mut made = run(
+                document,
+                &Command::Paste {
+                    canvas: *to,
+                    clip,
+                    by: Vec2::ZERO,
+                },
+            )?;
+            let removed = run(
+                document,
+                &Command::Delete {
+                    canvas: *canvas,
+                    graphics: graphics.clone(),
+                    keep_lines: false,
+                },
+            )?;
+            report.changes.append(&mut made.changes);
+            report.changes.extend(removed.changes);
         }
         Command::Relayer {
             canvas,

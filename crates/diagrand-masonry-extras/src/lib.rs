@@ -21,6 +21,7 @@
 mod beside;
 mod color_picker;
 pub mod command;
+mod drag_list;
 mod elided_label;
 mod focus_watch;
 mod icon;
@@ -35,6 +36,7 @@ mod tooltip;
 pub use beside::Beside;
 pub use color_picker::{ColorPicker, Picked};
 pub use command::{Binding, Entry, Held, Item, KeyName, Menu, Platform, Shortcut, bindings};
+pub use drag_list::{Accepts, DragList, DragRow, DropPlace, Dropped, RowKey, RowPlaces};
 pub use elided_label::ElidedLabel;
 pub use focus_watch::{FocusWatch, FocusWithin};
 pub use icon::{Glyph, Icon};

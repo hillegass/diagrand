@@ -29,7 +29,7 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
     let active = canvas
         .active_layer
         .min(canvas.layers.len().saturating_sub(1));
-    let chosen = win.chosen();
+    let chosen = win.selected().to_vec();
     // A mark that is pressed to do something to a layer.
     let toggle = move |glyph: &Arc<Glyph>, says: &str, on: bool, command: Command| {
         icon_toggle(glyph, says, on, move |app: &mut App| app.run(id, command))
@@ -142,6 +142,7 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                 ),
             ))
             .gap(Length::const_px(3.0));
+            let row = drag_row(row, SideRow::Layer(index).key(), win.row_places.clone());
             list((row, objects))
         })
         .collect();
@@ -164,32 +165,36 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
             list((
                 // Its name, and a + beside it that gives it a new layer
                 // (the owner's wish, 3 December 2026).
-                flex_row((
-                    if showing && win.renaming == Some(Renaming::Canvas) {
-                        Either::A(flex_row((
-                            icon(mark.clone(), colors::DIM, "").side(11.0),
-                            name_field(win, Renaming::Canvas, canvas.name.clone()).flex(1.0),
-                        )))
-                    } else {
-                        Either::B(renamed_by_double_click(
-                            id,
-                            tree_row(
-                                Some(mark),
-                                canvas_title(index, &canvas.name),
-                                showing,
-                                showing,
-                                move |app: &mut App| app.run(id, command),
-                            ),
-                            Renaming::Canvas,
-                            Some(index),
-                        ))
-                    }
-                    .flex(1.0),
-                    small_icon_button(&icons::ADD, "New Layer", move |app: &mut App| {
-                        app.run(id, Command::AddLayer(index))
-                    }),
-                ))
-                .gap(Length::const_px(3.0)),
+                drag_row(
+                    flex_row((
+                        if showing && win.renaming == Some(Renaming::Canvas) {
+                            Either::A(flex_row((
+                                icon(mark.clone(), colors::DIM, "").side(11.0),
+                                name_field(win, Renaming::Canvas, canvas.name.clone()).flex(1.0),
+                            )))
+                        } else {
+                            Either::B(renamed_by_double_click(
+                                id,
+                                tree_row(
+                                    Some(mark),
+                                    canvas_title(index, &canvas.name),
+                                    showing,
+                                    showing,
+                                    move |app: &mut App| app.run(id, command),
+                                ),
+                                Renaming::Canvas,
+                                Some(index),
+                            ))
+                        }
+                        .flex(1.0),
+                        small_icon_button(&icons::ADD, "New Layer", move |app: &mut App| {
+                            app.run(id, Command::AddLayer(index))
+                        }),
+                    ))
+                    .gap(Length::const_px(3.0)),
+                    SideRow::Canvas(index).key(),
+                    win.row_places.clone(),
+                ),
                 showing.then(|| layers.take()).flatten().map(list),
             ))
         })
@@ -200,7 +205,15 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
     // 2026).
     panel_within(
         (
-            list(canvases),
+            // Rows dragged to another place in it (4 December 2026).
+            drag_list(
+                list(canvases),
+                win.row_places.clone(),
+                row_keys(win, open),
+                accepts(open),
+                colors::STRONG,
+                move |app: &mut App, dropped| app.run(id, Command::DropRow(dropped)),
+            ),
             edge_across(),
             // The layer in hand: its place among the others, and the means
             // to be rid of it.
@@ -314,7 +327,16 @@ fn object_rows(
     choosable: bool,
     rows: &mut Vec<Box<xilem::AnyWidgetView<App, ()>>>,
 ) {
-    rows.push(Box::new(object_row(win, graphic, depth, choosable)));
+    // What is in a group is not dragged: it goes where its group goes.
+    if depth == 0 {
+        rows.push(Box::new(drag_row(
+            object_row(win, graphic, depth, choosable),
+            SideRow::Object(graphic.id).key(),
+            win.row_places.clone(),
+        )));
+    } else {
+        rows.push(Box::new(object_row(win, graphic, depth, choosable)));
+    }
     let members = graphic.members();
     if !members.is_empty() && win.unfolded_groups.contains(&graphic.id) {
         for member in members.iter().rev() {
@@ -336,7 +358,7 @@ fn object_row(
 ) -> impl WidgetView<App> + use<> {
     let id = win.id;
     let graphic_id = graphic.id;
-    let chosen = win.chosen().contains(&graphic_id);
+    let chosen = win.selected().contains(&graphic_id);
     let renaming = win.renaming == Some(Renaming::Object(graphic_id));
     let name = if renaming {
         Either::A(name_field(
@@ -446,3 +468,92 @@ const SIDEBAR_LEFT: f64 = 4.0;
 /// The room at the right of the sidebar's list: the scroll bar's, and a
 /// few pixels more.
 const SIDEBAR_RIGHT: f64 = 16.0;
+
+/// What a row of the sidebar's list stands for, as the list that drags
+/// them knows it: a key with its kind in its top bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SideRow {
+    /// A canvas, by its place.
+    Canvas(usize),
+    /// A layer of the canvas showing, by its place.
+    Layer(usize),
+    /// An object on a layer of the canvas showing.
+    Object(i64),
+}
+
+impl SideRow {
+    const KIND: u64 = 1 << 62;
+    const MASK: u64 = (1 << 62) - 1;
+
+    pub(crate) fn key(self) -> RowKey {
+        match self {
+            Self::Canvas(at) => at as u64,
+            Self::Layer(at) => Self::KIND | at as u64,
+            Self::Object(id) => (2 * Self::KIND) | (id as u64 & Self::MASK),
+        }
+    }
+
+    pub(crate) fn of(key: RowKey) -> Self {
+        let value = key & Self::MASK;
+        match key >> 62 {
+            0 => Self::Canvas(value as usize),
+            1 => Self::Layer(value as usize),
+            _ => Self::Object(value as i64),
+        }
+    }
+}
+
+/// The keys of the rows that can be dragged, from the top.
+fn row_keys(win: &Win, open: &Open) -> Vec<RowKey> {
+    let document = &open.loaded.document;
+    let mut keys = Vec::new();
+    for (index, _) in document.canvases.iter().enumerate() {
+        keys.push(SideRow::Canvas(index).key());
+        if index != open.canvas {
+            continue;
+        }
+        for (at, layer) in document.canvases[index].layers.iter().enumerate() {
+            keys.push(SideRow::Layer(at).key());
+            if win.unfolded_layers.contains(&at) {
+                keys.extend(
+                    layer
+                        .graphics
+                        .iter()
+                        .rev()
+                        .map(|graphic| SideRow::Object(graphic.id).key()),
+                );
+            }
+        }
+    }
+    keys
+}
+
+/// Where a row may be let go: a canvas among the canvases, a layer among
+/// the layers, an object among the objects of a layer that is not locked,
+/// onto such a layer's row, or onto another canvas's row (4 December
+/// 2026). Not yet: into a group, or a layer onto another canvas.
+fn accepts(open: &Open) -> Accepts {
+    let showing = open.canvas;
+    let canvas = &open.loaded.document.canvases[showing];
+    let locked: Vec<bool> = canvas.layers.iter().map(|layer| layer.locked).collect();
+    let layer_of: std::collections::BTreeMap<i64, usize> = canvas
+        .layers
+        .iter()
+        .enumerate()
+        .flat_map(|(at, layer)| layer.graphics.iter().map(move |graphic| (graphic.id, at)))
+        .collect();
+    Arc::new(move |from, onto, place| {
+        use DropPlace::{After, Before, Into};
+        let open_layer = |at: usize| !locked.get(at).copied().unwrap_or(true);
+        match (SideRow::of(from), SideRow::of(onto), place) {
+            (SideRow::Canvas(_), SideRow::Canvas(_), Before | After) => true,
+            (SideRow::Layer(_), SideRow::Layer(_), Before | After) => true,
+            (SideRow::Object(_), SideRow::Object(id), Before | After) => {
+                layer_of.get(&id).is_some_and(|at| open_layer(*at))
+            }
+            (SideRow::Object(_), SideRow::Layer(at), Into) => open_layer(at),
+            (SideRow::Object(_), SideRow::Canvas(at), Into) => at != showing,
+            _ => false,
+        }
+    })
+}

@@ -359,9 +359,14 @@ enum Command {
     ///
     /// Example: diagrand layer FILE add Notes
     Layer(Box<LayerArgs>),
-    /// Move objects to another layer of their canvas, in front of what is on it.
+    /// Move objects to another layer of their canvas, in front of what is on it; or to
+    /// another place among what is on a layer; or to another canvas.
     ///
     /// The labels of a line go with it. What is inside a group goes where its group goes.
+    /// --in-front-of puts them just in front of an object on the layer, and --back behind
+    /// everything on it. --to-canvas moves them to another canvas, onto its layer in hand,
+    /// as cutting and pasting would: lines attached to what stays are taken away, and what is
+    /// made there has new IDs.
     ///
     /// Example: diagrand relayer FILE @note --to Notes
     Relayer(Box<RelayerArgs>),
@@ -874,8 +879,17 @@ struct RelayerArgs {
     #[arg(required = true, value_name = "OBJECTS")]
     objects: Vec<String>,
     /// The layer to move them to, by number (1 is in front) or by name.
-    #[arg(long, value_name = "LAYER")]
-    to: String,
+    #[arg(long, value_name = "LAYER", required_unless_present = "to_canvas")]
+    to: Option<String>,
+    /// Just in front of this object on that layer.
+    #[arg(long, value_name = "OBJECT", requires = "to", conflicts_with = "back")]
+    in_front_of: Option<String>,
+    /// Behind everything on that layer.
+    #[arg(long, requires = "to")]
+    back: bool,
+    /// The canvas to move them to, by position (1 is the first) or by title.
+    #[arg(long, value_name = "CANVAS", conflicts_with = "to")]
+    to_canvas: Option<String>,
     #[command(flatten)]
     write: WriteOptions,
 }
@@ -888,19 +902,20 @@ pub(crate) enum CanvasAction {
     Rename,
     Size,
     Grid,
+    Move,
 }
 
 /// What `canvas` is told.
 #[derive(clap::Args)]
 struct CanvasArgs {
     file: PathBuf,
-    /// What to do: add, delete, rename, size or grid.
+    /// What to do: add, delete, rename, size, grid or move.
     action: CanvasAction,
     /// The canvas, by position (1 is the first) or by title; for rename, the new title
     /// after it; for add, the new canvas's title, if it is to have one. For size, after it
     /// the width and height in points, or fit (as large as what is on it) or infinite (no
     /// edges). For grid, after it any of: the spacing in points, snap or no-snap, show or
-    /// hide.
+    /// hide. For move, after it the position it is to have.
     #[arg(value_name = "CANVAS")]
     words: Vec<String>,
     /// For add: a canvas whose size and grid the new one is to have.
@@ -1345,7 +1360,14 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             };
             edit::step_layer(edit, told.action, &told.words, &place)
         }
-        Command::Relayer(told) => edit::step_relayer(edit, &told.objects, &told.to),
+        Command::Relayer(told) => match (&told.to, &told.to_canvas) {
+            (_, Some(canvas)) => edit::step_to_canvas(edit, &told.objects, canvas),
+            (Some(to), None) if told.back || told.in_front_of.is_some() => {
+                edit::step_restack(edit, &told.objects, to, told.in_front_of.as_deref())
+            }
+            (Some(to), None) => edit::step_relayer(edit, &told.objects, to),
+            (None, None) => unreachable!("clap asks for --to or --to-canvas"),
+        },
         Command::Canvas(told) => {
             edit::step_canvas(edit, told.action, &told.words, told.like.as_deref())
         }

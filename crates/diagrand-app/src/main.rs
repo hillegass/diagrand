@@ -45,9 +45,9 @@ use diagrand_engine::session::{
 use diagrand_model::{Document, Graphic, GraphicKind, RulerScale};
 use diagrand_ui_kit::theme::{self, colors};
 use diagrand_ui_kit::{
-    Binding, Entry, Glyph, Item, KeyName, Menu, MenuColors, Platform, Pressed, Shortcut,
-    TooltipColors, beside, bindings, color_picker, focus_watch, icon, menu_bar, popup_list,
-    press_watch, shortcuts, slider, stepper, tooltip,
+    Accepts, Binding, DropPlace, Entry, Glyph, Item, KeyName, Menu, MenuColors, Platform, Pressed,
+    RowKey, Shortcut, TooltipColors, beside, bindings, color_picker, drag_list, drag_row,
+    focus_watch, icon, menu_bar, popup_list, press_watch, shortcuts, slider, stepper, tooltip,
 };
 use kurbo::Vec2;
 use xilem::core::one_of::Either;
@@ -288,9 +288,22 @@ enum Command {
     /// Move what is selected to a layer of the canvas showing, by its
     /// place: from the menu of the second button.
     MoveToLayer(usize),
+    /// Add a ruler guide to the canvas showing, upright (at an x) or
+    /// level (at a y), in the middle of it.
+    AddGuide {
+        upright: bool,
+    },
+    /// Take a ruler guide away from the canvas showing, by its place
+    /// among those that run the same way.
+    DeleteGuide {
+        upright: bool,
+        index: usize,
+    },
     /// Show or hide the members of a group or table under it in the
     /// sidebar.
     FoldGroup(i64),
+    /// A row of the sidebar dragged and let go by another.
+    DropRow(diagrand_ui_kit::Dropped),
     /// Show or hide the objects of a layer of the canvas showing under it
     /// in the sidebar.
     FoldLayer(usize),
@@ -853,6 +866,8 @@ struct Win {
     /// The groups and tables whose members are listed under them in the
     /// sidebar.
     unfolded_groups: std::collections::BTreeSet<i64>,
+    /// Where each row of the sidebar's list is, for dragging them.
+    row_places: diagrand_ui_kit::RowPlaces,
     /// The panel an equation is edited in, if it is open.
     equation_panel: Option<EquationPanel>,
     /// The menu of what can be done to what was pressed on with the

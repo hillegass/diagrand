@@ -37,6 +37,7 @@ impl Win {
             renaming: None,
             unfolded_layers: std::collections::BTreeSet::new(),
             unfolded_groups: std::collections::BTreeSet::new(),
+            row_places: diagrand_ui_kit::RowPlaces::default(),
             equation_panel: None,
             context_menu: None,
             brand,
@@ -1155,13 +1156,16 @@ impl Win {
             // As the second button on the canvas: what was chosen already
             // stays so, and anything else is chosen in its place.
             Command::ObjectMenu { graphic, at } => {
-                if !self.chosen().contains(&graphic) {
+                if !self.selected().contains(&graphic) {
                     self.pick(graphic, false);
                 }
-                if self.chosen().contains(&graphic) {
+                if self.selected().contains(&graphic) {
                     self.context_menu = Some((at, false, ContextOf::Drawing));
                 }
             }
+            Command::AddGuide { upright } => self.add_guide(upright),
+            Command::DeleteGuide { upright, index } => self.change_guide(upright, index, None),
+            Command::DropRow(dropped) => self.drop_row(dropped),
             Command::FoldGroup(group) => {
                 if !self.unfolded_groups.remove(&group) {
                     self.unfolded_groups.insert(group);

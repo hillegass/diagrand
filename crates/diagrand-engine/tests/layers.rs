@@ -360,3 +360,111 @@ fn a_canvas_is_sized_and_its_grid_set() {
     assert_eq!(again.canvases[0].grid.spacing, Some(25.0));
     assert_eq!(again.canvases[1].sizing(), CanvasSizing::Fixed);
 }
+
+#[test]
+fn graphics_are_restacked_on_a_layer_and_onto_another() {
+    let mut session = session();
+    let flow = on_layer(&session, 1);
+    let restack = |graphics: Vec<i64>, layer, in_front_of| Command::Restack {
+        canvas: 0,
+        graphics,
+        layer,
+        in_front_of,
+    };
+    // On its own layer: the circle #1, the backmost, to just in front of
+    // the frontmost.
+    assert_eq!(flow[0], 1);
+    let frontmost = *flow.last().unwrap();
+    session
+        .apply(&restack(vec![1], 1, Some(frontmost)))
+        .unwrap();
+    let now = on_layer(&session, 1);
+    assert_eq!(&now[now.len() - 2..], [frontmost, 1]);
+    assert_eq!(now.len(), flow.len());
+    // To the back of it: behind everything.
+    session.apply(&restack(vec![1], 1, None)).unwrap();
+    assert_eq!(on_layer(&session, 1)[0], 1);
+    // Onto the layer in front, just in front of the note #11, with the
+    // line #6 and its label #9 going with it, in the order they had.
+    let report = session.apply(&restack(vec![6, 1], 0, Some(11))).unwrap();
+    assert_eq!(on_layer(&session, 0), [11, 1, 6, 9]);
+    assert!(
+        report
+            .changes
+            .iter()
+            .all(|change| change.property == "stacking")
+    );
+    // Behind the note.
+    session.apply(&restack(vec![1], 0, None)).unwrap();
+    assert_eq!(on_layer(&session, 0)[..2], [1, 11]);
+    // Not in front of itself, nor of what is on another layer, nor what is
+    // in a group, nor onto a locked layer.
+    assert!(session.apply(&restack(vec![1], 0, Some(1))).is_err());
+    assert!(session.apply(&restack(vec![1], 0, Some(2))).is_err());
+    assert!(session.apply(&restack(vec![4], 0, None)).is_err());
+    session
+        .apply(&Command::SetLayer {
+            canvas: 0,
+            layer: 0,
+            to: LayerSetting::Locked(true),
+        })
+        .unwrap();
+    assert!(session.apply(&restack(vec![2], 0, None)).is_err());
+}
+
+#[test]
+fn canvases_are_moved_and_graphics_moved_between_them() {
+    let mut session = session();
+    let names = |session: &Session| -> Vec<String> {
+        session
+            .document()
+            .canvases
+            .iter()
+            .map(|canvas| canvas.name.clone())
+            .collect()
+    };
+    let before = names(&session);
+    assert!(before.len() >= 2);
+    session
+        .apply(&Command::MoveCanvas { from: 0, to: 1 })
+        .unwrap();
+    let after = names(&session);
+    assert_eq!((&after[0], &after[1]), (&before[1], &before[0]));
+    assert!(session.undo());
+    assert_eq!(names(&session), before);
+
+    // The circle #1 to the second canvas, whose one layer is unlocked
+    // first: it is made there, new, and the line attached to it here goes.
+    session
+        .apply(&Command::SetLayer {
+            canvas: 1,
+            layer: 0,
+            to: LayerSetting::Locked(false),
+        })
+        .unwrap();
+    let there = session.document().canvases[1].graphics().count();
+    let report = session
+        .apply(&Command::MoveToCanvas {
+            canvas: 0,
+            graphics: vec![1],
+            to: 1,
+        })
+        .unwrap();
+    assert!(canvas(&session).find(1).is_none());
+    assert!(canvas(&session).find(5).is_none(), "the line to it stayed");
+    assert_eq!(session.document().canvases[1].graphics().count(), there + 1);
+    assert!(report.changes.iter().any(|change| change.canvas == 1));
+    // One step to undo.
+    assert!(session.undo());
+    assert!(canvas(&session).find(1).is_some());
+    // Not to the canvas it is on.
+    assert!(
+        session
+            .apply(&Command::MoveToCanvas {
+                canvas: 0,
+                graphics: vec![1],
+                to: 0,
+            })
+            .is_err()
+    );
+}

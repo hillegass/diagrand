@@ -5285,6 +5285,219 @@ fn a_layers_objects_are_listed_under_it_and_chosen_there() {
     assert!(bench.front().unfolded_layers.is_empty());
 }
 
+/// Rows of the sidebar dragged and let go: an object restacked or moved
+/// to another layer or canvas, a layer or a canvas put in another place,
+/// each in one step (the owner's design, 4 December 2026).
+#[test]
+fn rows_of_the_sidebar_are_dragged_to_other_places() {
+    use crate::sidebar::SideRow;
+    use diagrand_ui_kit::{DropPlace, Dropped};
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "drag-rows");
+    let front = bench.app.front;
+    bench.run(Command::Sidebar);
+    let drop = |from: SideRow, onto: SideRow, place: DropPlace| {
+        Command::DropRow(Dropped {
+            from: from.key(),
+            onto: onto.key(),
+            place,
+        })
+    };
+    let document = |bench: &Bench| bench.front().open.as_ref().unwrap().loaded.document.clone();
+    let on = |bench: &Bench, layer: usize| -> Vec<i64> {
+        document(bench).canvases[bench.front().open.as_ref().unwrap().canvas].layers[layer]
+            .graphics
+            .iter()
+            .map(|graphic| graphic.id)
+            .collect()
+    };
+    // "Notes" is layer 0, with #11; "Flow" layer 1, with #1 at its back.
+    assert_eq!(on(&bench, 0), [11]);
+    assert_eq!(on(&bench, 1)[0], 1);
+    // #1 let go above #2 in the list: just in front of it.
+    bench.run(drop(
+        SideRow::Object(1),
+        SideRow::Object(2),
+        DropPlace::Before,
+    ));
+    let flow = on(&bench, 1);
+    let at = |id: i64| flow.iter().position(|graphic| *graphic == id).unwrap();
+    assert_eq!(at(1), at(2) + 1, "{flow:?}");
+    // Below #2: just behind it.
+    bench.run(drop(
+        SideRow::Object(1),
+        SideRow::Object(2),
+        DropPlace::After,
+    ));
+    let flow = on(&bench, 1);
+    let at = |id: i64| flow.iter().position(|graphic| *graphic == id).unwrap();
+    assert_eq!(at(1) + 1, at(2), "{flow:?}");
+    // Onto the layer "Notes": at its front.
+    bench.run(drop(SideRow::Object(1), SideRow::Layer(0), DropPlace::Into));
+    assert_eq!(on(&bench, 0), [11, 1]);
+    bench.run(Command::Undo);
+    assert_eq!(on(&bench, 0), [11]);
+    // A layer below another.
+    bench.run(drop(SideRow::Layer(0), SideRow::Layer(1), DropPlace::After));
+    assert_eq!(on(&bench, 1), [11]);
+    bench.run(Command::Undo);
+    // A canvas above the first: the canvas showing stays showing.
+    let names = |bench: &Bench| -> Vec<String> {
+        document(bench)
+            .canvases
+            .iter()
+            .map(|canvas| canvas.name.clone())
+            .collect()
+    };
+    let before = names(&bench);
+    bench.run(drop(
+        SideRow::Canvas(1),
+        SideRow::Canvas(0),
+        DropPlace::Before,
+    ));
+    let after = names(&bench);
+    assert_eq!((&after[0], &after[1]), (&before[1], &before[0]));
+    assert_eq!(bench.front().open.as_ref().unwrap().canvas, 1);
+    bench.run(Command::Undo);
+    bench.front_mut().turn_to(0);
+    // An object onto another canvas's row, its one layer unlocked first:
+    // moved there.
+    bench.run(Command::Canvas(1));
+    bench.run(Command::Layer(0, LayerDo::Lock(false)));
+    bench.run(Command::Canvas(0));
+    bench.run(drop(
+        SideRow::Object(11),
+        SideRow::Canvas(1),
+        DropPlace::Into,
+    ));
+    assert!(on(&bench, 0).is_empty());
+    assert!(
+        document(&bench).canvases[1]
+            .graphics()
+            .any(|graphic| graphic.as_shape().is_some())
+    );
+    bench.run(Command::Undo);
+    assert_eq!(on(&bench, 0), [11]);
+
+    // And a whole drag with the pointer: the layer "Flow" unfolded, the
+    // row of #1 ("start") pressed and let go on the top of #2's ("check"):
+    // in front of it.
+    bench.run(Command::FoldLayer(1));
+    painted(&mut bench, "sidebar-before-drag");
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(|harness| {
+            use xilem::masonry::core::PointerButton;
+            let mut rows = std::collections::BTreeMap::new();
+            harness.inspect_widgets(|widget| {
+                if let Some(label) = widget.downcast::<diagrand_ui_kit::ElidedLabel>() {
+                    rows.entry(label.inner().text().to_owned())
+                        .or_insert(widget.ctx().bounding_box());
+                }
+            });
+            let from = rows["start"].center();
+            let onto = rows["check"].center() + kurbo::Vec2::new(0.0, -4.0);
+            harness.mouse_move(from);
+            harness.mouse_button_press(Some(PointerButton::Primary));
+            harness.mouse_move(from + kurbo::Vec2::new(0.0, 10.0));
+            harness.mouse_move(onto);
+            // Mid-drag: the row pale, its ghost at the pointer, and a line
+            // where it would go (the owner saw nothing, 4 December 2026).
+            let mid = harness.render();
+            if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+                mid.save(Path::new(&directory).join("sidebar-mid-drag.png"))
+                    .unwrap();
+            }
+            harness.mouse_button_release(Some(PointerButton::Primary));
+        })],
+    );
+    let flow = on(&bench, 1);
+    let at = |id: i64| flow.iter().position(|graphic| *graphic == id).unwrap();
+    assert_eq!(at(1), at(2) + 1, "{flow:?}");
+}
+
+#[test]
+fn a_label_is_chosen_from_its_row() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "label-row");
+    bench.run(Command::Sidebar);
+    let flow = bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0]
+        .layers
+        .iter()
+        .position(|layer| layer.graphics.iter().any(|graphic| graphic.id == 9))
+        .unwrap();
+    bench.run(Command::FoldLayer(flow));
+    bench.run(Command::Pick {
+        graphic: 9,
+        adding: false,
+    });
+    // Selected, and marked so in its row (the owner found a label's row
+    // could not be chosen, 4 December 2026: it was, and was not marked).
+    assert_eq!(bench.front().selected(), [9]);
+    painted(&mut bench, "sidebar-label-chosen");
+}
+
+/// The Canvas tab lists the ruler guides, each moved by typing or
+/// stepping its place and taken away by its button, and adds one each way
+/// (Plan/10, the Guides tab; 4 December 2026). Each is one step.
+#[test]
+fn the_canvas_tab_lists_adds_moves_and_removes_guides() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "guides-part");
+    let guides = |bench: &Bench| {
+        let canvas = &bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0];
+        (
+            canvas.vertical_guides.clone(),
+            canvas.horizontal_guides.clone(),
+        )
+    };
+    let (vertical, horizontal) = guides(&bench);
+    bench.run(Command::InspectorTab(Tab::Canvas));
+    bench.run(Command::AddGuide { upright: true });
+    bench.run(Command::AddGuide { upright: true });
+    bench.run(Command::AddGuide { upright: false });
+    let (now_vertical, now_horizontal) = guides(&bench);
+    assert_eq!(now_vertical.len(), vertical.len() + 2);
+    assert_eq!(now_horizontal.len(), horizontal.len() + 1);
+    // The second added a step past the first, not on it.
+    let last = now_vertical[now_vertical.len() - 1];
+    let before = now_vertical[now_vertical.len() - 2];
+    assert!((last - before).abs() >= 1.0, "{now_vertical:?}");
+    open_only(&mut bench, &["Guides"]);
+    painted(&mut bench, "inspector-guides");
+    // Typed, stepped, taken away, and back by undo.
+    let first = vertical.len();
+    let name = crate::editing::GUIDE_FIELDS[0][first];
+    bench.front_mut().set_as_typed(name, "123");
+    assert_eq!(guides(&bench).0[first], 123.0);
+    bench.run(Command::StepTyped(name, 1.0));
+    assert_eq!(guides(&bench).0[first], 124.0);
+    bench.front_mut().set_as_typed(name, "far");
+    assert_eq!(guides(&bench).0[first], 124.0);
+    bench.run(Command::DeleteGuide {
+        upright: true,
+        index: first,
+    });
+    assert_eq!(guides(&bench).0.len(), vertical.len() + 1);
+    bench.run(Command::Undo);
+    assert_eq!(guides(&bench).0[first], 124.0);
+}
+
 /// The menu of the second button offers to move what is selected to each
 /// other layer of the canvas, a locked one greyed (the owner's word, 4
 /// December 2026).

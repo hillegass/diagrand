@@ -2197,6 +2197,69 @@ pub(crate) fn step_relayer(
     ))
 }
 
+/// `relayer --in-front-of` or `--back`: objects to another place among
+/// what is on a layer.
+pub(crate) fn step_restack(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    to: &str,
+    in_front_of: Option<&str>,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    let layer = layer_named(edit.canvas(), to)?;
+    let anchor = match in_front_of {
+        Some(object) => {
+            let found = resolve(edit.canvas(), &[object.to_owned()])?;
+            match found.as_slice() {
+                [one] => Some(*one),
+                _ => {
+                    return Err(Failure::new("--in-front-of names one object")
+                        .hint("diagrand relayer FILE @start --to Flow --in-front-of @check"));
+                }
+            }
+        }
+        None => None,
+    };
+    edit.on_bad_value =
+        "name objects that stand on a layer themselves, and one on that layer to go in front of";
+    edit.apply(&Command::Restack {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        layer,
+        in_front_of: anchor,
+    })?;
+    let place = match anchor {
+        Some(anchor) => format!("just in front of #{anchor}"),
+        None => "behind everything".to_owned(),
+    };
+    Ok(format!(
+        "put {} {place} on {}",
+        count(ids.len(), "object", "objects"),
+        layer_called(edit.canvas(), layer)
+    ))
+}
+
+/// `relayer --to-canvas`: objects to another canvas.
+pub(crate) fn step_to_canvas(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    canvas: &str,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    let to = choose_canvas(edit.session.document(), Some(canvas))?;
+    edit.on_bad_value = "name objects on the canvas worked on, and another canvas whose layer in hand is not locked";
+    edit.apply(&Command::MoveToCanvas {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        to,
+    })?;
+    Ok(format!(
+        "moved {} to canvas {}",
+        count(ids.len(), "object", "objects"),
+        to + 1
+    ))
+}
+
 /// `canvas`: add, delete, rename.
 pub(crate) fn step_canvas(
     edit: &mut Edit<'_>,
@@ -2309,6 +2372,36 @@ pub(crate) fn step_canvas(
             }
             Ok(format!("sized {called}"))
         }
+        (CanvasAction::Move, [which, place]) => {
+            let canvas = choose_canvas(edit.session.document(), Some(which))?;
+            let count = edit.session.document().canvases.len();
+            let to = place
+                .parse::<usize>()
+                .ok()
+                .filter(|to| (1..=count).contains(to))
+                .ok_or_else(|| {
+                    usage(
+                        &format!("a canvas goes to a position from 1 to {count}"),
+                        "move 3 1",
+                    )
+                })?
+                - 1;
+            let called = titled(edit, canvas);
+            edit.apply(&Command::MoveCanvas { from: canvas, to })?;
+            // The canvas the rest of a script works on is the one it was.
+            if edit.canvas == canvas {
+                edit.canvas = to;
+            } else if canvas < edit.canvas && to >= edit.canvas {
+                edit.canvas -= 1;
+            } else if canvas > edit.canvas && to <= edit.canvas {
+                edit.canvas += 1;
+            }
+            Ok(format!("moved {called} to position {}", to + 1))
+        }
+        (CanvasAction::Move, _) => Err(usage(
+            "say which canvas, and the position it is to have",
+            "move 3 1",
+        )),
         (CanvasAction::Grid, [which, rest @ ..]) if !rest.is_empty() => {
             use diagrand_engine::session::CanvasSetting;
             let canvas = choose_canvas(edit.session.document(), Some(which))?;

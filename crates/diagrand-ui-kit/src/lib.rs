@@ -10,6 +10,7 @@
 
 mod beside;
 mod color_picker;
+mod drag_list;
 mod elided_label;
 mod focus_watch;
 mod icon;
@@ -29,6 +30,9 @@ pub use color_picker::{Picker, color_picker};
 pub use diagrand_masonry_extras::ElidedLabel;
 pub use diagrand_masonry_extras::command;
 pub use diagrand_masonry_extras::{
+    Accepts, DragList, DragRow, DropPlace, Dropped, RowKey, RowPlaces,
+};
+pub use diagrand_masonry_extras::{
     BAR_HEIGHT, Binding, Chosen, ColorPicker, Entry, FocusWatch, FocusWithin, Glyph, Held, Icon,
     Item, KeyName, Menu, MenuBarWidget, MenuColors, MenuPopup, Picked, Platform, PressWatch,
     Pressed, RootEvent, Shortcut, ShortcutsWidget, a_menu_is_open, bindings,
@@ -37,6 +41,7 @@ pub use diagrand_masonry_extras::{Choice, PopupButton, PopupChosen, PopupList};
 pub use diagrand_masonry_extras::{Slid, Slider, SliderColors};
 pub use diagrand_masonry_extras::{Stepped, Stepper, StepperColors};
 pub use diagrand_masonry_extras::{TOOLTIP_DELAY, TooltipBox, TooltipColors, Tooltipped};
+pub use drag_list::{DragListView, DragRowView, drag_list, drag_row};
 pub use elided_label::{ElidedLabelView, elided_label};
 pub use focus_watch::{Watched, focus_watch};
 pub use icon::{IconView, icon};

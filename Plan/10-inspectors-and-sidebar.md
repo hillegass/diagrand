@@ -123,9 +123,9 @@ expandable.
 
 | Element | Behaviour |
 |---|---|
-| Canvas row | Thumbnail and name. Click to show the canvas. Drag to reorder. |
+| Canvas row | Thumbnail and name. Click to show the canvas. Drag to reorder (*built, 4 December 2026*). |
 | Layer row | Thumbnail, name, and toggles for visible, prints and locked. A marker shows the active layer, which receives new and pasted objects. Drag to reorder or to another canvas. |
-| Object row | Name (the shape type by default). Click to select (*built, 4 December 2026, with the layer folding over its objects; Shift adds*). Drag to restack, to another layer, or into a group. |
+| Object row | Name (the shape type by default). Click to select (*built, 4 December 2026, with the layer folding over its objects; Shift adds*). Drag to restack, to another layer (*built, 4 December 2026, with dragging onto another canvas*), or into a group. |
 | Editing | Double-click to rename (*built for canvases, layers and objects, 4 December 2026*). Delete key removes. Context menu for new, duplicate, delete and merge. |
 | Search | Filters by name, note, data or text. |
 
@@ -133,7 +133,7 @@ Thumbnails are rendered off the main thread and cached per layer snapshot.
 
 ### Guides tab (tier 2)
 
-Ruler guides per canvas: add, select, delete, recolor.
+Ruler guides per canvas: add, select, delete, recolor. (*Add, move by typing and delete are built, 4 December 2026, as a Guides part of the inspector's Canvas tab.*)
 
 ### Outline tab (tier 3)
 

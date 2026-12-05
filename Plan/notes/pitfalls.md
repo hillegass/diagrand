@@ -21,3 +21,4 @@ These notes were a section of `CLAUDE.md` until 4 December 2026, when that file 
 - After the project's folder is moved or renamed, tests that open `corpus/` fail with missing files: the path is baked into the test crates and cargo does not notice. `cargo clean -p` each `diagrand-*` crate and build again.
 - In clap, `allow_hyphen_values` on a positional that takes several values swallows the options after it (`--dry-run` became an object's name). Use it only on options.
 - `env!("CARGO_TARGET_TMPDIR")` exists only in integration tests (`tests/*.rs`), not in unit tests inside a binary crate.
+- **Masonry: `request_paint_only` does not run `post_paint`.** A widget that draws over its children asks `request_post_paint` (4 December 2026, `DragList`).

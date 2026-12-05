@@ -190,6 +190,16 @@ rather have used. Those marked *ours to offer* are written to be given
 | **Suggestion** | An ellipsis as a fourth `LineBreaking`, or as an option of `Clip`; and for wrapped text, a most number of lines after which the last ends in one. |
 | **State** | to check |
 
+### A widget cannot see where the widgets inside it are
+
+| | |
+|---|---|
+| **Seen at** | Masonry at the pin, 4 December 2026 |
+| **What happens** | A list whose rows are dragged must know where every row is, to tell where one is let go; but its rows lie at several depths inside it (Xilem's flex columns within flex columns), and a widget can reach only its own children, and those only as raw pods. Nor can a widget paint over a child except in its own `post_paint`, which was enough here. |
+| **What we do** | Each row is wrapped in a widget that notes its own place in the window (`bounding_box` in `compose` and `paint`) under a key, in a table shared with the list round them all (`DragRow`, `DragList`, `RowPlaces` in `crates/diagrand-masonry-extras/src/drag_list.rs`). The list hears the presses and moves as they bubble up from the row's button, which holds the pointer. |
+| **Suggestion** | A way for a widget to look up its descendants' places from an event (a `QueryCtx` over the subtree), or a list widget that takes drags as a matter of course. |
+| **State** | to check |
+
 ## Parts of the interface that led us astray
 
 ### `MessageResult::RequestRebuild` looks like the right answer and is not
