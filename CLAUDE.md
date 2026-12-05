@@ -195,6 +195,8 @@ DIAGRAND_BLESS=1 cargo test -p diagrand-cli   # rewrite the CLI snapshots, then 
 target/debug/diagrand-evals list            # the evaluation tasks; prepare, prompt, score (evals/README.md)
 cargo run -p diagrand-cli --example showcase -- examples/showcase.graffle
                                             # a document with a bit of everything, for the owner to play with
+target/debug/diagrand render examples/showcase.graffle --canvas 1 -o docs/showcase.png
+                                            # the README's picture: make it again when the showcase's first canvas changes
 python3 corpus/make_fixtures.py             # rewrite the documents OmniGraffle did not write
 python3 corpus/clean_copy.py FILE...        # take the home folder's path out of a copy OmniGraffle saved
 python3 packaging/macos/make_app.py         # on a Mac: target/app/Diagrand.app, built, with its icon, signed for that Mac
