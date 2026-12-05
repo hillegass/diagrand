@@ -151,6 +151,14 @@ impl Stencil {
 
     /// Its canvases, each with its pieces. The label of a line is no
     /// piece, going with its line; nor is anything with no place.
+    ///
+    /// **Nor is anything on a layer that does not print.** OmniGraffle's
+    /// own stencils keep their headings and the words under their pieces
+    /// on such a layer ("Annotations", "Labels"), and its manual has a
+    /// setting of the stencil browser to show what is on non-printing
+    /// layers, so that left alone it shows only what prints. Found on
+    /// 5 December 2026, when its stencils were first read here and their
+    /// headings were offered as pieces.
     pub fn sections(&self) -> Vec<Section> {
         self.document
             .canvases
@@ -159,7 +167,11 @@ impl Stencil {
             .map(|(index, canvas)| Section {
                 title: canvas.name.clone(),
                 pieces: canvas
-                    .graphics()
+                    .layers
+                    .iter()
+                    .rev()
+                    .filter(|layer| layer.prints)
+                    .flat_map(|layer| &layer.graphics)
                     .filter(|graphic| {
                         !graphic
                             .as_shape()
@@ -1071,6 +1083,98 @@ mod tests {
         assert_eq!(session.document().canvases[0].graphics().count(), 2);
         session.undo();
         assert_eq!(session.document().canvases[0].graphics().count(), 1);
+    }
+
+    #[test]
+    fn what_is_on_a_layer_that_does_not_print_is_no_piece() {
+        use crate::session::{LayerSetting, Session};
+        // A stencil as OmniGraffle's are made: its pieces on one layer,
+        // and a heading on a layer in front that does not print.
+        let mut session = Session::new(Document::clone(&standard()[1].document));
+        let pieces = standard()[1].pieces();
+        session
+            .apply(&Command::AddLayer {
+                canvas: 0,
+                name: Some("Annotations".to_owned()),
+            })
+            .unwrap();
+        session
+            .apply(&Command::AddShape {
+                canvas: 0,
+                shape: "Rectangle".to_owned(),
+                bounds: diagrand_model::Rect::new(0.0, 0.0, 200.0, 20.0),
+                name: Some("Heading".to_owned()),
+                text: Some("Flowchart".to_owned()),
+            })
+            .unwrap();
+        let as_stencil = |session: &Session| Stencil {
+            document: session.document().clone(),
+            ..standard().remove(1)
+        };
+        // While its layer prints, the heading is a piece like any other.
+        assert!(as_stencil(&session).piece("Heading").is_some());
+        session
+            .apply(&Command::SetLayer {
+                canvas: 0,
+                layer: 0,
+                to: LayerSetting::Prints(false),
+            })
+            .unwrap();
+        let read = as_stencil(&session);
+        assert_eq!(read.piece("Heading"), None);
+        assert_eq!(read.pieces(), pieces);
+        assert!(search(&[read], "heading").is_empty());
+    }
+
+    /// OmniGraffle's own stencils, read where it is installed: every one
+    /// is read, has pieces, and offers nothing from a layer that does not
+    /// print. Nothing of them is kept here; where OmniGraffle is not
+    /// installed this holds nothing.
+    #[test]
+    fn omnigraffles_own_stencils_are_read_and_their_annotations_are_no_pieces() {
+        let stencils: Vec<PathBuf> = diagrand_corpus::installed_documents()
+            .into_iter()
+            .filter(|path| is_stencil(path))
+            .collect();
+        for path in &stencils {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let read = read(path, LOOSE).unwrap_or_else(|why| panic!("{name}: {why}"));
+            let pieces = read.pieces();
+            for piece in &pieces {
+                let canvas = &read.document.canvases[piece.canvas];
+                let layer = canvas
+                    .layers
+                    .iter()
+                    .find(|layer| layer.graphics.iter().any(|top| top.id == piece.id))
+                    .unwrap_or_else(|| panic!("{name}: #{} is on no layer", piece.id));
+                assert!(layer.prints, "{name}: #{} is on {:?}", piece.id, layer.name);
+                assert!(read.clip(piece).is_ok(), "{name}: #{}", piece.id);
+            }
+            // Fewer pieces than objects, wherever something does not print.
+            let on_top: usize = read
+                .document
+                .canvases
+                .iter()
+                .map(|canvas| {
+                    canvas
+                        .graphics()
+                        .filter(|graphic| {
+                            graphic.bounds().is_some()
+                                && !graphic
+                                    .as_shape()
+                                    .is_some_and(|shape| shape.label_of.is_some())
+                        })
+                        .count()
+                })
+                .sum();
+            let annotated = read
+                .document
+                .canvases
+                .iter()
+                .flat_map(|canvas| &canvas.layers)
+                .any(|layer| !layer.prints && !layer.graphics.is_empty());
+            assert_eq!(annotated, pieces.len() < on_top, "{name}");
+        }
     }
 
     #[test]

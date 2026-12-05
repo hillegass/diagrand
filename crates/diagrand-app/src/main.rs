@@ -778,8 +778,10 @@ enum Tab {
 /// What is done in the stencil library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StencilDo {
-    /// Show a stencil's pieces, by its place in the library.
-    Choose(usize),
+    /// Open a stencil in the outline, by its place in the library, so
+    /// that its pieces show under it; whichever was open is closed, and
+    /// the one that is open is closed by this.
+    Open(usize),
     /// Fold a category's stencils away, by its place among the
     /// categories, or show them again.
     FoldCategory(usize),
@@ -789,10 +791,10 @@ enum StencilDo {
     /// next let go or pressed there: the stencil's place in the library,
     /// the piece's canvas in it and its ID there.
     Take(usize, usize, i64),
-    /// Open the stencil showing in a window, to be edited as any document
-    /// is (the owner's word, 5 December 2026).
+    /// Open the file of the stencil open in the outline in a window, to
+    /// be edited as any document is (the owner's word, 5 December 2026).
     Edit,
-    /// Open a copy of the stencil showing, which has no file yet.
+    /// Open a copy of that stencil, which has no file yet.
     EditCopy,
     /// Ask for a stencil's file, to add to a person's own: a copy of it
     /// is put in their folder, and is there from then on (the owner's
@@ -811,8 +813,10 @@ struct StencilsPanel {
     library: Arc<Vec<diagrand_engine::stencil::Stencil>>,
     /// How many files in the folder could not be read as stencils.
     unread: usize,
-    /// Which stencil's pieces show, by its place in the library.
-    chosen: usize,
+    /// Which stencil is open in the outline, its pieces showing under
+    /// it, by its place in the library: one at most (the owner's design,
+    /// 5 December 2026).
+    opened: Option<usize>,
     /// The categories whose stencils are folded away, by their places.
     folded: std::collections::BTreeSet<usize>,
     /// The canvases of the stencil showing that are folded away.

@@ -46,3 +46,5 @@ a test (`crates/diagrand-engine/tests/reverse_oracle.rs`).
 `flow2.graffle` is OmniGraffle's save of `flow.graffle`. If the function that
 writes `flow.graffle` changes, the pair must be made again by hand; a test
 fails until it is.
+
+**Its own stencils, read in place on 5 December 2026** (`…/Resources/en.lproj/InternalStencils`, seventeen in six folders, the folders being its categories): every one is a package; a stencil's canvases are its sections; **headings and the words beside pieces are on a layer marked not to print**, named "Annotations" or "Labels", and are no stencils (`Plan/notes/window.md`, "The stencil library"); most pieces are groups, and many have no name; the package holds a `.strings` file to a language, by which it says its names in that language; and one of them, `Recents.gstencil`, is the stencil its browser's Recents begins as. Nothing of them is copied or kept: the tests that read them say only what must hold of any stencil.

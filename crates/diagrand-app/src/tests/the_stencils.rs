@@ -260,21 +260,39 @@ fn a_press_on_a_tile_takes_its_piece_and_a_release_on_the_canvas_puts_it_down() 
 }
 
 #[test]
-fn a_stencil_is_chosen_folded_and_searched() {
+fn one_stencil_at_most_is_open_and_it_is_folded_and_searched() {
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "stencils-choose");
     bench.run(Command::InspectorTab(Tab::Stencils));
     bench.work();
-    bench.run(Command::Stencils(StencilDo::Choose(2)));
+    // The first is open to begin with. Opening another closes it; the
+    // one open, pressed, is closed, and then none is and no pieces show.
+    assert_eq!(bench.front().stencils.opened, Some(0));
+    bench.run(Command::Stencils(StencilDo::Open(3)));
+    assert_eq!(bench.front().stencils.opened, Some(3));
+    assert_eq!(showing(&bench)[0].0, "Network");
+    bench.run(Command::Stencils(StencilDo::Open(3)));
+    assert_eq!(bench.front().stencils.opened, None);
+    assert!(showing(&bench).is_empty());
+    bench.run(Command::Stencils(StencilDo::Open(99)));
+    assert_eq!(bench.front().stencils.opened, None);
+    // With none open there is none to edit, nor to copy.
+    bench.run(Command::Stencils(StencilDo::EditCopy));
+    bench.run(Command::Stencils(StencilDo::Edit));
+    bench.app.settle();
+    assert_eq!(bench.app.windows.len(), 1);
+    painted(&mut bench, "stencils-none-open");
+    bench.work();
+    bench.run(Command::Stencils(StencilDo::Open(2)));
     assert_eq!(bench.work(), 1, "the pictures of the stencil now showing");
     let groups = showing(&bench);
     let titles: Vec<&str> = groups.iter().map(|(title, _)| title.as_str()).collect();
     assert_eq!(titles, ["Classes", "Use cases", "States", "Relations"]);
     assert!(groups[1].1.contains(&"Actor".to_owned()));
     // Chosen again, nothing more is asked for.
-    bench.run(Command::Stencils(StencilDo::Choose(0)));
+    bench.run(Command::Stencils(StencilDo::Open(0)));
     bench.work();
-    bench.run(Command::Stencils(StencilDo::Choose(2)));
+    bench.run(Command::Stencils(StencilDo::Open(2)));
     assert_eq!(bench.work(), 0);
 
     // A canvas of it is folded away, and shown again.
@@ -318,7 +336,7 @@ fn a_stencil_is_chosen_folded_and_searched() {
         at: diagrand_model::Point::new(300.0, 300.0),
     }));
     assert_eq!(on_canvas(&bench).len(), before + 1);
-    // With nothing typed, the stencil chosen shows again.
+    // With nothing typed, the stencil open shows again.
     bench.front_mut().field_entered(field, "");
     assert_eq!(showing(&bench).len(), 4);
 }
@@ -343,7 +361,7 @@ fn a_persons_own_stencils_are_read_from_their_folder_and_edited_as_documents() {
     assert_eq!(panel.unread, 1);
     let own = panel.library.len() - 1;
     assert_eq!(panel.library[own].name, "Boxes");
-    bench.run(Command::Stencils(StencilDo::Choose(own)));
+    bench.run(Command::Stencils(StencilDo::Open(own)));
     bench.work();
     assert_eq!(showing(&bench)[0].1[1], "Process");
     painted(&mut bench, "stencils-own");
@@ -354,7 +372,7 @@ fn a_persons_own_stencils_are_read_from_their_folder_and_edited_as_documents() {
     bench.run(Command::InspectorTab(Tab::Stencils));
     assert_eq!(bench.work(), 1, "only the reading");
     assert_eq!(bench.front().stencils.pictures.len(), drawn);
-    assert_eq!(bench.front().stencils.chosen, own);
+    assert_eq!(bench.front().stencils.opened, Some(own));
 
     // The mark beside its name opens a menu; Edit Stencil opens its file
     // in a window of its own, as any document.
@@ -376,9 +394,7 @@ fn a_persons_own_stencils_are_read_from_their_folder_and_edited_as_documents() {
     // Edit a Copy opens one with no file, named as a stencil; of one that
     // comes with the program too, which has no file to edit.
     let first = bench.app.windows[0].id;
-    bench
-        .app
-        .run(first, Command::Stencils(StencilDo::Choose(0)));
+    bench.app.run(first, Command::Stencils(StencilDo::Open(0)));
     bench.app.run(first, Command::Stencils(StencilDo::Edit));
     bench.work();
     bench.app.settle();
@@ -431,9 +447,9 @@ fn a_stencil_from_a_file_is_added_to_a_persons_own_and_shown() {
     let panel = &bench.front().stencils;
     assert_eq!(panel.library.len(), 5);
     assert_eq!(panel.categories(), ["Diagrand", "Miscellaneous"]);
-    assert_eq!(panel.library[panel.chosen].name, "Machines");
+    assert_eq!(panel.library[panel.opened.unwrap()].name, "Machines");
     assert_eq!(
-        panel.library[panel.chosen].path.as_deref(),
+        panel.library[panel.opened.unwrap()].path.as_deref(),
         Some(added.as_path())
     );
     assert_eq!(panel.search, "");
@@ -449,12 +465,12 @@ fn a_stencil_from_a_file_is_added_to_a_persons_own_and_shown() {
     painted(&mut bench, "stencils-added");
 
     // Added again, it is there already and nothing more is written.
-    bench.run(Command::Stencils(StencilDo::Choose(0)));
+    bench.run(Command::Stencils(StencilDo::Open(0)));
     bench.heard(Reply::Chosen(Purpose::AddStencil, Some(sent.clone())));
     bench.work();
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
     let panel = &bench.front().stencils;
-    assert_eq!(panel.library[panel.chosen].name, "Machines");
+    assert_eq!(panel.library[panel.opened.unwrap()].name, "Machines");
     assert_eq!(
         bench.front().news.as_deref(),
         Some("Machines is among your stencils already")
@@ -476,4 +492,69 @@ fn a_stencil_from_a_file_is_added_to_a_persons_own_and_shown() {
     assert_eq!(bench.front().stencils.library.len(), 5);
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
     std::fs::remove_dir_all(&scratch).unwrap();
+}
+
+/// OmniGraffle's own stencils in the panel, read where it is installed
+/// (and nothing held where it is not): every one is listed under its
+/// folder's name, every piece shown has its picture, and a stencil with
+/// more pieces than are shown at once says how many are left out.
+#[test]
+fn omnigraffles_own_stencils_show_in_the_panel() {
+    let installed = diagrand_corpus::installed_documents();
+    let Some(folder) = installed
+        .iter()
+        .filter(|path| path.extension().is_some_and(|kind| kind == "gstencil"))
+        .filter_map(|path| path.parent()?.parent())
+        .find(|folder| {
+            folder
+                .file_name()
+                .is_some_and(|name| name == "InternalStencils")
+        })
+    else {
+        return;
+    };
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "stencils-omnigraffle");
+    bench.front_mut().stencils.folder = Some(folder.to_owned());
+    bench.run(Command::InspectorTab(Tab::Stencils));
+    bench.work();
+    let count = bench.front().stencils.library.len();
+    assert!(count > 4 + 10, "{count}");
+    assert_eq!(bench.front().stencils.unread, 0);
+    assert!(bench.front().stencils.categories().len() > 3);
+    for index in 4..count {
+        bench.run(Command::Stencils(StencilDo::Open(index)));
+        bench.work();
+        let panel = &bench.front().stencils;
+        let name = panel.library[index].name.clone();
+        let all = panel.library[index].pieces().len();
+        let shown = bench.front().stencil_pieces();
+        let showing: usize = shown.iter().map(|group| group.pieces.len()).sum();
+        let more: usize = shown.iter().map(|group| group.more).sum();
+        assert!(showing > 0, "{name}");
+        assert_eq!(showing, all.min(crate::stencils::MOST_SHOWN), "{name}");
+        assert_eq!(showing + more, all, "{name}");
+        for group in &shown {
+            for (key, piece) in &group.pieces {
+                assert!(
+                    panel.pictures.get(key).is_some_and(Option::is_some),
+                    "{name}: no picture of #{} ({})",
+                    piece.id,
+                    piece.name
+                );
+            }
+        }
+        // Never into the repository: only where pictures are asked for.
+        // With the categories folded, so that the pieces are in sight.
+        if std::env::var_os("DIAGRAND_APP_DUMP").is_some() && index % 5 == 0 {
+            let categories = bench.front().stencils.categories().len();
+            for place in 0..categories {
+                bench.run(Command::Stencils(StencilDo::FoldCategory(place)));
+            }
+            painted(&mut bench, &format!("stencils-omnigraffle-{index}"));
+            for place in 0..categories {
+                bench.run(Command::Stencils(StencilDo::FoldCategory(place)));
+            }
+        }
+    }
 }

@@ -681,22 +681,22 @@ fn context_menu(
     // On a layer's name: that layer, which need not be the one in hand (the
     // owner's wish, 4 December 2026, in place of the buttons under the
     // list). A canvas keeps one layer at least.
-    // On the mark beside a stencil's name: the stencil showing. It is
-    // edited as any document is, in a window (the owner's word, 5 December
-    // 2026); one that comes with the program has no file, and only a copy
-    // of it can be.
+    // On the mark beside the panel's heading: the stencil open in the
+    // outline, if one is. It is edited as any document is, in a window
+    // (the owner's word, 5 December 2026); one that comes with the program
+    // has no file, and only a copy of it can be.
     if about == ContextOf::Stencil {
-        let has_file = win
+        let open_one = win
             .stencils
-            .library
-            .get(win.stencils.chosen)
-            .is_some_and(|stencil| stencil.path.is_some());
+            .opened
+            .and_then(|index| win.stencils.library.get(index));
+        let has_file = open_one.is_some_and(|stencil| stencil.path.is_some());
         entries = vec![
             Some(Entry::new(Command::Stencils(StencilDo::Edit), "Edit Stencil").enabled(has_file)),
-            Some(Entry::new(
-                Command::Stencils(StencilDo::EditCopy),
-                "Edit a Copy",
-            )),
+            Some(
+                Entry::new(Command::Stencils(StencilDo::EditCopy), "Edit a Copy")
+                    .enabled(open_one.is_some()),
+            ),
             None,
             // A stencil from a file, copied into the folder a person's
             // own are kept in (the owner's wish, 5 December 2026); where
