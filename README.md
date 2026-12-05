@@ -6,9 +6,9 @@ with a command-line tool that does everything the window does to a document,
 designed so that a person or an AI agent can read, build and check a diagram
 without seeing it.
 
-![A diagram drawn by Diagrand: shapes holding equations, joined by straight, curved and square lines, a group of four squares, and a photograph in a heart](docs/showcase.png)
+![The Diagrand window: a canvas holding shapes with equations, joined by straight, curved and square lines, a group of four squares and a photograph in a heart, with the selected shape's fill, stroke and shape settings in the inspector on the right](docs/screenshot.png)
 
-*Drawn by `diagrand render` from the example document the program makes.*
+*The Diagrand window, showing the example document the program makes.*
 
 ## Where it stands
 
