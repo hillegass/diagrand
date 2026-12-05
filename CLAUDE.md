@@ -20,9 +20,12 @@ asked for, on 2 December 2026: what Xilem, Masonry, Vello, Parley and their
 neighbours have taught us that their authors might want to hear. **Add to it
 the day a thing is met**: a fault worked round, something missing that had to
 be built, a part of the interface that misled, and also what worked well.
-Say which version it was seen at and where our code shows it. Nothing in it
-has been checked against the projects' `main` or their issue trackers, and
-nothing is sent to them without the owner saying so.
+Say which version it was seen at and where our code shows it. It was checked against
+Xilem 0.5.0 and the projects' issue trackers on 5 December 2026 (its section
+"Checked on 5 December 2026"), when the owner meant to share it:
+`Plan/21a-for-linebender-summary.md` is the page to send and
+`Plan/21b-for-linebender-issues.md` the same as issues to enter. Nothing is
+sent to them without the owner saying so.
 
 `Plan/22-suggestions-for-ratex.md` is a third, begun on 4 December 2026 at the
 owner's request: the same for RaTeX, which sets Diagrand's equations, kept
@@ -218,6 +221,8 @@ Commit and push only when asked, and then directly on `master`; there are no
 feature branches or pull requests here. Commit messages end with the
 co-author line the session gives.
 
+**History was rewritten on 5 December 2026**, at the owner's word, before the repository was made public: every commit's author and committer address is now the owner's GitHub no-reply address (`188895+hillegass@users.noreply.github.com`), where it had been a real one. Nothing else changed, but every commit has a new ID, so an ID written down before that day names nothing; the three the notes cited were changed to the new ones. **Commits are made with the no-reply address from now on**: this clone's own `user.email` says so (`git config user.email`, set in the repository, the machine's own setting left alone), and a clone anywhere else must be given the same before anything is committed there. **The clone on the Linux machine has the old history**: clone it again, do not pull into it and never push from it. The owner chose that day to leave the home folder's path in the history of `Plan/research/file-format.md`.
+
 `corpus/features/imagetest.graffle` is the owner's own test document, with a
 personal photograph in it. It is left untracked on purpose: do not add it to
 a commit unless the owner says to. (`git add -A` picks it up; take it back
@@ -231,7 +236,7 @@ showed how magnets beyond a shape's outline are met; the test that holds
 that has its numbers and does not need the file. Take it back out of a
 `git add -A` the same way.
 
-**A copy OmniGraffle saved was committed with the owner's name in it**: `corpus/probes/moved-routed2.graffle` had it as `Modifier` from commit `11e9cf6` until it was found and changed on 4 December 2026. It is still in that file's history, and in `test.graffle`'s, which the owner chose to leave ("Working with the owner"). The check that found it: `git ls-files | while read f; do grep -a -l -i NAME "$f"; done`, with the owner's surname for NAME; run it before every commit that adds a document.
+**A copy OmniGraffle saved was committed with the owner's name in it**: `corpus/probes/moved-routed2.graffle` had it as `Modifier` from commit `0ddf5e9` until it was found and changed on 4 December 2026. It is still in that file's history, and in `test.graffle`'s, which the owner chose to leave ("Working with the owner"). The check that found it: `git ls-files | while read f; do grep -a -l -i NAME "$f"; done`, with the owner's surname for NAME; run it before every commit that adds a document.
 
 Before committing a document OmniGraffle saved, run `corpus/clean_copy.py`
 over it, which takes out the home folder's path, and check it for the owner's name
@@ -245,7 +250,7 @@ As things stood late on 4 December 2026, on Linux:
 - **Everything of 4 December is committed and pushed.** What was built that day, and that the owner has tried with a mouse almost none of what came after the error band, is in `Plan/notes/standing.md`, its two paragraphs for that evening.
 - **On 5 December 2026, on the Mac, the inspector's Text Position, Geometry and Alignment were laid out as OmniGraffle's are** (`Plan/notes/window.md`, "The inspector"), **and the sidebar's search made to read all of an object's words**; 842 tests then. Committed and pushed that day, and tried by nobody with a mouse.
 - **The line tool marks what it is over** (the owner's design, 5 December 2026; `Plan/notes/window.md`, under Magnets): what a line could be drawn from, and then what it could end on, outlined in the magnets' color with its magnets shown. 844 tests then. Committed and pushed that day, and tried by nobody with a mouse.
-- **Brands are edited as text on a sheet, beside a specimen of the brand** (File ▸ Edit Brands…; the owner's design, 5 December 2026; `Plan/notes/window.md`, "Colors and brands"; `brand_sheet.rs`). The owner tried it ("It looks great"); renaming and deleting a brand there, and a press on a remark or on the specimen selecting its lines, were added after, and the owner tried the sheet again ("It worked great"). 855 tests pass. Committed and pushed that day.
+- **Brands are edited as text on a sheet, beside a specimen of the brand** (File ▸ Edit Brands…; the owner's design, 5 December 2026; `Plan/notes/window.md`, "Colors and brands"; `brand_sheet.rs`). The owner tried it ("It looks great"); renaming and deleting a brand there, and a press on a remark or on the specimen selecting its lines, were added after, and the owner tried the sheet again ("It worked great"). Committed and pushed that day. **Add to brand in the color panel keeps the comments in a brand's file** (the same day, after): 857 tests pass; committed and pushed that day, and not tried with a mouse.
 - **Quit hung for up to a minute after a change, and is mended** (5 December 2026; `Plan/notes/pitfalls.md`: never put a thread to sleep on the toolkit's runtime). The owner quit again afterwards and reported only the toolkit's two warnings about the closed window, which are harmless.
 - **The window, as use directs**, is the standing work (the roadmap's 7): the owner tries things and says what is wrong in a sentence. A session at the mouse is owed: Check Diagram, the style buttons while typing, the layer's menu, autosave after a crash (change something, wait a minute, `pkill diagrand-app`, start it again).
 - **`Plan/23-what-diagrand-could-become.md`** is the owner's list of where Diagrand might go; 1 (the command line kept whole), 3 (Check Diagram) and 6 (autosave) are built, and nothing else in it is agreed. Do not build from it unasked.

@@ -471,6 +471,29 @@ fn written(text: &str) -> (Vec<(String, usize)>, Vec<Written>) {
     (top, tables)
 }
 
+/// The tables of a brand's text as they are written, and those of them
+/// that are its colors, where the text can be read and as many colors are
+/// written under headings of their own as TOML reads: so that the one at
+/// a place among those written is the one at that place among those read.
+fn written_colors(text: &str) -> Option<(Vec<Written>, Vec<Written>)> {
+    if text.trim_start().starts_with("GIMP Palette") {
+        return None;
+    }
+    let table = text.parse::<toml::Table>().ok()?;
+    let (_, tables) = written(text);
+    let colors: Vec<Written> = tables
+        .iter()
+        .filter(|table| table.kind == "color")
+        .map(|table| Written {
+            kind: table.kind.clone(),
+            first: table.first,
+            last: table.last,
+            keys: table.keys.clone(),
+        })
+        .collect();
+    (colors.len() == tables_of(&table, "color").len()).then_some((tables, colors))
+}
+
 /// The tables a brand's text has under a name, as TOML reads them.
 fn tables_of<'a>(table: &'a toml::Table, key: &str) -> Vec<&'a toml::Table> {
     table
@@ -752,6 +775,74 @@ impl Brand {
         let had = self.colors.len();
         self.colors.retain(|swatch| swatch.rgb != rgb);
         self.colors.len() != had
+    }
+
+    /// A brand's text with a color added after the colors it has, and all
+    /// the rest left as it is written, comments and all (the owner's wish,
+    /// 5 December 2026: a color added from the color panel wrote the brand
+    /// out afresh, and what a person had written beside it was lost).
+    /// `None` where the text is not written as brand files are, a table to
+    /// each color under a heading of its own, or cannot be read.
+    pub fn text_with_color(text: &str, swatch: &Swatch) -> Option<String> {
+        let (tables, colors) = written_colors(text)?;
+        let mut added = vec!["[[color]]".to_owned()];
+        if !swatch.name.is_empty() {
+            added.push(format!(
+                "name = {}",
+                toml::Value::String(swatch.name.clone())
+            ));
+        }
+        added.push(format!("hex = {}", toml::Value::String(swatch.hex())));
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        match colors.last() {
+            // After the last color, parted from it by a line.
+            Some(last) => {
+                added.insert(0, String::new());
+                lines.splice(last.last + 1..last.last + 1, added);
+            }
+            // Before whatever table comes first, or at the end.
+            None => match tables.first() {
+                Some(first) => {
+                    added.push(String::new());
+                    lines.splice(first.first..first.first, added);
+                }
+                None => {
+                    if lines.last().is_some_and(|line| !line.trim().is_empty()) {
+                        lines.push(String::new());
+                    }
+                    lines.extend(added);
+                }
+            },
+        }
+        Some(lines.join("\n") + "\n")
+    }
+
+    /// A brand's text with a color taken out: every table that gives it,
+    /// with the empty line that parted it from the next, and all the rest
+    /// left as it is written. `None` as for
+    /// [`text_with_color`](Self::text_with_color).
+    pub fn text_without_color(text: &str, rgb: [u8; 3]) -> Option<String> {
+        let (_, colors) = written_colors(text)?;
+        let table = text.parse::<toml::Table>().ok()?;
+        let read = tables_of(&table, "color");
+        let mut lines: Vec<&str> = text.lines().collect();
+        // From the foot up, so that the lines above keep their places.
+        for (wrote, color) in colors.iter().zip(&read).rev() {
+            if color.get("hex").and_then(toml::Value::as_str).and_then(hex) != Some(rgb) {
+                continue;
+            }
+            let (mut first, mut last) = (wrote.first, wrote.last);
+            if lines
+                .get(last + 1)
+                .is_some_and(|line| line.trim().is_empty())
+            {
+                last += 1;
+            } else if first > 0 && lines[first - 1].trim().is_empty() {
+                first -= 1;
+            }
+            lines.drain(first..=last);
+        }
+        Some(lines.join("\n") + "\n")
     }
 
     /// Reads a brand from what a file holds: TOML, or a GIMP palette.
@@ -2167,6 +2258,73 @@ font = "Nowhere-Bold"
         assert_eq!(
             Brand::remarks("name = ", &mut |_| true),
             Vec::<Remark>::new()
+        );
+    }
+    /// A color is added to a brand's text, or taken out of it, with the
+    /// rest left as it is written: the text then reads as the brand does
+    /// with the color added or taken out.
+    #[test]
+    fn a_color_is_added_to_a_brands_text_and_taken_out_with_the_rest_kept() {
+        let text = Brand::standard_text("Light").unwrap();
+        let mut brand = Brand::light();
+        let teal = [0x12, 0x9A, 0x8C];
+        assert!(brand.add(teal));
+        let added = Brand::text_with_color(text, brand.colors.last().unwrap()).unwrap();
+        assert_eq!(Brand::parse(&added, "x").unwrap(), brand);
+        // Nothing else is touched: but for the new table, the same lines.
+        assert!(added.contains("\n[[color]]\nhex = \"#129A8C\"\n\n[[font]]\n"));
+        assert_eq!(added.replace("[[color]]\nhex = \"#129A8C\"\n\n", ""), text);
+        // Taken out again, it is the text it was.
+        assert_eq!(Brand::text_without_color(&added, teal).unwrap(), text);
+        // One in the middle, with a comment over the next, which stays.
+        let noted = text.replace(
+            "[[color]]\nname = \"Black\"",
+            "# Darkest.\n[[color]]\nname = \"Black\"",
+        );
+        let without = Brand::text_without_color(&noted, [0x66, 0x66, 0x66]).unwrap();
+        assert!(!without.contains("Dark gray"));
+        assert!(without.contains("hex = \"#E6E6E6\"\n\n# Darkest.\n[[color]]\nname = \"Black\""));
+        brand = Brand::light();
+        brand.remove([0x66, 0x66, 0x66]);
+        assert_eq!(Brand::parse(&without, "x").unwrap(), brand);
+        // A color written twice goes both times, or the second would show.
+        let twice = format!("{text}\n[[color]]\nhex = \"#ffffff\"\n");
+        let gone = Brand::text_without_color(&twice, [255, 255, 255]).unwrap();
+        assert!(!Brand::parse(&gone, "x").unwrap().has([255, 255, 255]));
+        // With a name, and into text with no colors yet, or nothing at all.
+        let named = Swatch {
+            name: "Sea \"green\"".to_owned(),
+            rgb: teal,
+        };
+        let bare = "# Mine.\nname = \"Bare\"\n\n[[font]]\nfamily = \"Georgia\"\n";
+        let first = Brand::text_with_color(bare, &named).unwrap();
+        assert!(
+            first.starts_with("# Mine.\nname = \"Bare\"\n\n[[color]]\nname = "),
+            "{first}"
+        );
+        assert!(
+            first.contains("\nhex = \"#129A8C\"\n\n[[font]]\n"),
+            "{first}"
+        );
+        assert_eq!(
+            Brand::parse(&first, "x").unwrap().colors,
+            std::slice::from_ref(&named)
+        );
+        let only = Brand::text_with_color("name = \"Only\"\n", &named).unwrap();
+        assert_eq!(
+            Brand::parse(&only, "x").unwrap().colors,
+            std::slice::from_ref(&named)
+        );
+        // Written another way, or not to be read, or a palette: not done
+        // here, and whoever asked writes the brand out instead.
+        assert_eq!(
+            Brand::text_with_color("color = [{ hex = \"#010203\" }]\n", &named),
+            None
+        );
+        assert_eq!(Brand::text_with_color("[[color", &named), None);
+        assert_eq!(
+            Brand::text_without_color("GIMP Palette\n1 2 3 a\n", teal),
+            None
         );
     }
 }

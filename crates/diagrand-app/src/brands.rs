@@ -521,6 +521,12 @@ impl Brands {
 
     /// The same, in a brand by its place among them.
     pub(crate) fn toggle_in(&mut self, index: usize, rgb: [u8; 3]) -> Result<bool, String> {
+        // Its text as it is kept, before anything changes: the color is
+        // put into that, or taken out of it, so that what a person wrote
+        // in the brand's file beside its colors stays (the owner's wish,
+        // 5 December 2026; the brand was written out afresh before, and
+        // its comments went).
+        let text = self.text_of(index);
         let Some(brand) = self.all.get_mut(index) else {
             return Ok(false);
         };
@@ -536,8 +542,18 @@ impl Brands {
         } else {
             return Err("the brand has as many colors as it may".into());
         };
+        let brand = brand.clone();
         self.show();
-        self.keep_brand(index)?;
+        let edited = text.and_then(|text| match brand.colors.last() {
+            Some(added) if there => Brand::text_with_color(&text, added),
+            _ => Brand::text_without_color(&text, rgb),
+        });
+        // Only if the text then says the brand as it now is; where it is
+        // written some other way, the brand is written out as before.
+        match edited.filter(|text| Brand::parse(text, &brand.name).ok().as_ref() == Some(&brand)) {
+            Some(text) => self.keep_text(&brand, &text)?,
+            None => self.keep_brand(index)?,
+        }
         Ok(there)
     }
 
@@ -892,6 +908,67 @@ mod tests {
         assert_eq!(brands.shown().names, ["Light", "Dark"]);
         assert_eq!(brands.current().name, "Dark");
         assert_eq!(Brands::at(folder.clone()).shown().names, ["Light", "Dark"]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+    /// A color added to a brand from the color panel, or taken out, leaves
+    /// what a person wrote in the brand's file as it was (the owner's
+    /// wish, 5 December 2026): only the color's own lines come or go.
+    #[test]
+    fn a_color_added_or_taken_out_keeps_what_was_written_in_the_file() {
+        let folder = folder("comments-kept");
+        let mut brands = Brands::at(folder.clone());
+        let light = brands.text_of(0).unwrap();
+        let noted = light.replace(
+            "[[font]]\nname = \"Body\"",
+            "# Ours.\n[[font]]\nname = \"Body\"",
+        );
+        let (at, kept) = brands
+            .save_new("Ours", &format!("# A note at the top.\n{noted}"))
+            .unwrap();
+        let file = folder.join("Ours.toml");
+        // Added: the file is as it was but for one table more.
+        let teal = [0x12, 0x9A, 0x8C];
+        assert!(brands.toggle_in(at, teal).unwrap());
+        let added = std::fs::read_to_string(&file).unwrap();
+        assert!(added.starts_with("# A note at the top.\n# Light, a brand"));
+        assert!(added.contains("[[color]]\nhex = \"#129A8C\"\n\n# Ours.\n[[font]]"));
+        assert_eq!(added.replace("[[color]]\nhex = \"#129A8C\"\n\n", ""), kept);
+        assert!(brands.get(at).unwrap().has(teal));
+        assert_eq!(brands.text_of(at).unwrap(), added);
+        // Read again by a program started afterwards, it is that brand.
+        assert_eq!(Brands::at(folder.clone()).get(at), brands.get(at));
+        // Taken out: the file as it was first kept.
+        assert!(!brands.toggle_in(at, teal).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), kept);
+        // One it had from the start, taken out: its table goes, the notes stay.
+        assert!(!brands.toggle_in(at, [0xE6, 0xE6, 0xE6]).unwrap());
+        let less = std::fs::read_to_string(&file).unwrap();
+        assert!(!less.contains("Light gray"));
+        assert!(less.starts_with("# A note at the top.\n") && less.contains("# Ours.\n[[font]]"));
+        // One that comes with the program keeps the words it came with.
+        assert!(brands.toggle_in(0, teal).unwrap());
+        let ours = std::fs::read_to_string(folder.join("Light.toml")).unwrap();
+        assert!(ours.starts_with("# Light, a brand that comes with Diagrand"));
+        assert!(ours.contains("hex = \"#129A8C\""));
+        assert!(!brands.toggle_in(0, teal).unwrap());
+        assert!(!folder.join("Light.toml").exists(), "as it came again");
+        // Written another way, the brand is written out, as it always was.
+        std::fs::write(
+            folder.join("Inline.toml"),
+            "# Lost.\nname = \"Inline\"\ncolor = [{ hex = \"#010203\" }]\n",
+        )
+        .unwrap();
+        let mut again = Brands::at(folder.clone());
+        let inline = again
+            .shown()
+            .names
+            .iter()
+            .position(|name| name == "Inline")
+            .unwrap();
+        assert!(again.toggle_in(inline, teal).unwrap());
+        let written = std::fs::read_to_string(folder.join("Inline.toml")).unwrap();
+        assert!(!written.contains("# Lost.") && written.contains("#129A8C"));
+        assert!(again.get(inline).unwrap().has(teal));
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

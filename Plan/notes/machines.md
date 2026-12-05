@@ -34,6 +34,10 @@ How to work on the window there:
 - **A fault found and worked round goes in `Plan/21-suggestions-for-linebender.md` that day.**
 - In this file, `sips`, `/Applications/OmniGraffle.app`, the stand-in `pkg-config` and `DIAGRAND_MENUS=window` are the Mac's. On Linux the menu bar in the window is the only one there is. A shell command copied from the Mac's habits may need changing (`sed -i` takes no empty argument on Linux).
 
+### After 5 December 2026: clone again on Linux
+
+History was rewritten on the Mac that day (`CLAUDE.md`, "Git"): every commit has a new ID. The clone on the Linux machine has the old ones. **Do not pull into it and never push from it**: move what is not in git out of it (`examples/`, `corpus/local/`, the owner's two untracked documents), clone the repository afresh, put those back, and in the new clone `git config user.email 188895+hillegass@users.noreply.github.com` before anything is committed.
+
 ### Coming back to Linux after a day at the Mac
 
 Written on 4 December 2026, at the end of a sitting on the Mac with

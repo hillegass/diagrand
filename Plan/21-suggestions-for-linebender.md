@@ -11,7 +11,7 @@ still exact. A suggestion is not ready to send just because it is here.
 ## How to read an entry
 
 - **Seen at** says which version: for Xilem, Masonry, `masonry_winit` and `masonry_testing`, the commit pinned in the workspace `Cargo.toml` (`0703de27`, pinned 30 November 2026); for the others, the released version named.
-- **None of these has been checked against the projects' `main` branches or their issue trackers.** Each may be mended, planned or reported already. Check before sending one: against `main`, and against the open issues.
+- **Until 5 December 2026 none of these had been checked against the projects' `main` branches or their issue trackers.** What a first check found is under "Checked on 5 December 2026", below; an entry's own state still says **to check** unless that section speaks of it. Check again before sending one: against `main`, and against the open issues.
 - Everything here was seen **on macOS**, unless it says otherwise. Linux adds its own from 2 December 2026, when the work moved there; those say **on Linux**.
 - **Where** points at our code or our test, which is the evidence and usually the smallest thing that shows it.
 - We are one application, built in a hurry by people new to the toolkit. Some of these are surely our misunderstanding; they are still worth sending, as a report that the documentation let us misunderstand.
@@ -19,6 +19,58 @@ still exact. A suggestion is not ready to send just because it is here.
 Each has a state: **to check** (not yet looked for upstream), **ready** (checked,
 still stands, written up), **sent** (with where), **settled** (mended or
 answered, with how).
+
+## Checked on 5 December 2026
+
+The owner means to share this list, and asked what in it was doubtful. It
+was read against Xilem's `main` (`0762143`, 2 December 2026, which is nine
+commits after our pin and is the commit that made **Xilem and Masonry
+0.5.0**), by reading the source, and against the issue trackers of Xilem,
+Parley, Kurbo and Vello, by searching them. Nothing was run. Parley and
+Fontique have since released 0.14.0; what is said here of 0.13.0 was not
+read again there.
+
+**Wrong or doubtful as written** (mended below where a sentence was simply
+wrong):
+
+- *A stepper*: Masonry has `StepInput`, a number's field with buttons to step it and dragging, which was there at the pin; it has no Xilem view (Xilem's #1710). What it lacks for us is a stepper by itself, beside a field of our own.
+- *Two versions at once*: Masonry does re-export the Parley it uses (`masonry::parley`, which our own code uses). That we build 0.13 beside its 0.12 is our choice. Not worth sending.
+- *A pointer event in a child reaches the parent afterwards*: this is written down (`masonry_core/src/doc/pass_system.md`, "event bubbling", and the documentation of `on_pointer_event`). What we did not find is how a parent tells an event meant for a child (`ctx.target()`).
+- *Lines of different widths*: we already break a line at a time with Parley's own `BreakLines`, so a width for each line can be had; Parley's #99 (floated boxes, closed) and #325 (custom line positioning, open) are about this. To be read again at 0.14 before it is sent, and said as what is still awkward (a line's height is not known until it is broken).
+- *An attached subwindow replaced by another of the same type*: no cause found and nothing small that shows it. Not ready until there is.
+- *With two GPUs*: not a fault, and `main` has since changed how devices are chosen (#1886). Not worth sending.
+- *The drop-shadow filter*: "ten to forty times" does not say which build it was measured in. Vello tracks blurs and filters in #476.
+- *Kurbo: no path offset*: Kurbo 0.13.1 has `expand_path` and `expand_path_signed` (`expand.rs`), which expand a filled path with joins; we did not know of them and have not tried them for the two sides of a double line. Not to be sent until that is tried.
+- *What a drag allocates*: counted in a debug build, in the test harness, at an `imaging` that `main` has since moved on from (#1893). To be counted again before it is sent.
+
+**Changed on `main` since our pin:**
+
+- *Tooltips*: `main` has tooltip events now (#1889: `Widget::accepts_tooltips`, `Update::TooltipRequested`, `Button::with_tooltip`). Our entry describes what was there two days before.
+- *Keys nothing wanted*: `main` has a hook for them in the driver (#1895: `RenderRootSignal::UnhandledTextEvent`, `AppDriver::on_root_text_event`). Xilem does not use it yet, and the focus fallback is still set only in `on_start`, for the windows there are then, so the fault stands at 0.5.0. Fonts an application registers are given to windows in the same place, and so, it would seem, not to a window made later: read, not met.
+
+**Reported or tracked upstream already** (ours would be a comment there, not a new report):
+
+- The clipboard under Wayland: Xilem's #1419, open.
+- Menus, tooltips, dialogs that keep the rest of the window off, popovers: #1343, "Tracking issue for layers and menus", open, whose plan (a menu layer, a tooltip layer, a dialog layer) covers most of what we built by hand.
+- Masonry widgets with no Xilem view (`Selector`, `StepInput`): #1710, open. Missing widgets: #1109.
+- A light theme, and the size and font of text set once for the whole program: #1765 and #1768, open (#1535 and #1819 closed).
+- A window not painted until it is resized: #1463 (closed, January 2026) was this on a Wayland compositor. On `main` a frame skipped as occluded still asks for no other, as far as the source reads.
+
+**Stands at 0.5.0, by the source, and not found in the tracker:** a window made later gets no focus fallback; the program ends only after a window's event; `log` is not bridged; the paste key is taken before Masonry sees it; a store to the clipboard is unwrapped; a checkbox has no getter; a slider says nothing when let go; `ButtonPress` has no count or modifiers; no ellipsis in `LineBreaking`; `canvas` draws only on rebuild; the harness's `inspect_widgets` visits only the first subwindow; text size is not a property; `tree_arena` defaults to `safe_tree`; a text area in a portal does not ask for its caret to be shown; no way from a view to give a field the focus, to select in it, or to scroll a portal.
+
+**Not in the list, and perhaps worth a line:** closing a window logs two
+warnings every time, on macOS and on Linux ("Got a signal for an unknown
+window … RequestRedraw", "Got window event for unknown window …
+Destroyed"), which look like faults and are not. And the test harness sets
+all text in one font of its own (`use_system_fonts: false`), which is
+right for tests and is not said where a person painting a window to look
+at it would find it.
+
+**Two versions made to be sent** (the owner's word, 5 December 2026): `21a-for-linebender-summary.md`, one page, and `21b-for-linebender-issues.md`, each fault and gap as an issue for Xilem's tracker with its lines in the source at 0.5.0, the comments to add to issues that exist, and what is held back. They are written in the projects' own words (focus, Ctrl+V, subwindow) and not in ours. This file stays the working record. Nothing has been sent.
+
+**What a reader outside cannot use:** every **Where** points into our
+repository, which is private; and the list is in the order we met things,
+not the order that matters to them.
 
 ## Faults
 
@@ -147,7 +199,7 @@ rather have used. Those marked *ours to offer* are written to be given
 | **Showing a place in what scrolls, and selecting in a field, from a view** | Masonry's `Portal` can be asked to show a rectangle (`pan_viewport_to`) and its `TextArea` to select a range (`select_byte_range`), but only by whoever holds the widget; Xilem's `portal` and `text_input` views offer neither, and a widget can ask to be scrolled to only while it handles an event or an action (`request_scroll_to` is not on `MutateCtx`), so a view cannot have it done on a rebuild. To select the lines of a long text that an error is about and bring them into sight we wrote `portal` again with the asking added (`scrolling` in `crates/diagrand-ui-kit/src/scrolling.rs`) and reached the text area through the widget wrapped round the field (`FocusWatch::select`). Seen on a Mac, 5 December 2026, at the pinned commit. | to check |
 | **A pop-up list for an inspector** | Masonry has `Selector`, a combo box of words that drops a list below itself. An inspector wants more: a picture beside each choice (arrowheads, kinds of line), separators and rows that cannot be chosen, the list opened with the choice in force over the button (Cocoa's way, so the eye does not move), a press dragged to a row to choose it, the keys and type-ahead, scrolling for a long list, and a way to show that no one choice is in force ("Mixed"). We built `PopupButton` and `PopupList` on the pattern of our menu bar's pop-up (`crates/diagrand-masonry-extras/src/popup_list.rs`). `inspect_widgets` in the test harness does not reach subwindows, which a test of such a list wants. Seen on Linux, 2 December 2026. *Ours to offer.* | to check |
 | **A slider that says when it is let go** | Masonry's `Slider` reports `SliderMoved` as it moves and nothing when the pointer is let go, so a value tried on the drawing as it is dragged cannot be kept as one step at the end. We wrote `Slider` (`crates/diagrand-masonry-extras/src/slider.rs`), which reports each value with whether it is done, as our color picker does. A `done` in `SliderMoved`, or an action on release, would serve. Seen at the pin, on Linux, 3 December 2026. *Ours to offer.* | to check |
-| **A stepper** | Masonry has no stepper, the narrow control beside a number whose upper half makes it more and lower half less; a pair of buttons does the work in twice the room, which a narrow inspector cannot spare. We wrote `Stepper` (`crates/diagrand-masonry-extras/src/stepper.rs`): a square cut from corner to corner, + in the upper right and − in the lower left (the owner's design, since each triangle has more room round its middle than a half cut across), its marks drawn as lines so as not to depend on a font. It does not yet repeat while held. Seen at the pin, on Linux, 3 December 2026. *Ours to offer.* | to check |
+| **A stepper** | Masonry has `StepInput`, a whole field for a number with buttons to step it and dragging (and no Xilem view for it), but no stepper by itself, the narrow control beside a field of one's own whose upper half makes the number more and lower half less; a pair of buttons does the work in twice the room, which a narrow inspector cannot spare. We wrote `Stepper` (`crates/diagrand-masonry-extras/src/stepper.rs`): a square cut from corner to corner, + in the upper right and − in the lower left (the owner's design, since each triangle has more room round its middle than a half cut across), its marks drawn as lines so as not to depend on a font. It does not yet repeat while held. Seen at the pin, on Linux, 3 December 2026. *Ours to offer.* | to check |
 | **Putting a popover beside a control, inside the window** | A widget cannot ask how big its window is, so a panel opened from a control in the inspector could not tell whether it would run off the bottom. We wrote `Beside` (`crates/diagrand-masonry-extras/src/beside.rs`), a layer over the whole window that lays its child out at the size it wants and puts it beside a rectangle, moved to stay inside; `PressWatch` now says where its widget is in the window so that the rectangle can be had. A popover in Masonry anchored to a widget, or the window's size in the contexts, would have done. Seen at the pin, on Linux, 3 December 2026. *Ours to offer.* | to check |
 | **Tabs, a tree view, context menus, submenus, popovers, drag and drop, cursors of our own** | Not built yet; done without. | to check |
 | **Xilem views for Masonry widgets that have none** (number field with stepper, dropdown, tooltip, when we looked on 30 November 2026) | Done without. | to check |
@@ -245,7 +297,9 @@ holds every view of ours to it. **State:** to check.
 A press inside a `TextArea` that is the child of our canvas widget also
 arrived at the canvas, which took it for a press on the canvas and ended the
 typing. The parent has to compare `ctx.target()` with its own id. This is
-reasonable once known, and we did not find it written down.
+reasonable once known. That events bubble is written down
+(`masonry_core/src/doc/pass_system.md`); how a parent tells an event meant
+for a child is what we did not find.
 
 **Suggestion:** document the order in which a pointer event visits widgets
 and how a parent tells an event meant for a child, in the `Widget` trait's
@@ -335,9 +389,9 @@ a picture or in columns of unequal width all need. **Seen at:** Parley
 
 Xilem at the pin uses Parley 0.12 and we use 0.13. Both are built. Glyph
 runs pass between them only because the font data type they share happens
-to be the same. Nothing to suggest but that the toolkit re-export the
-version it uses, if it does not, so an application can match it.
-**State:** to check.
+to be the same. The toolkit does re-export the version it uses (`masonry::parley`), so
+this is ours to mend and nothing to send. **State:** settled, 5 December
+2026: not theirs.
 
 ### Fontique: finding a family by name loads every font in it
 
