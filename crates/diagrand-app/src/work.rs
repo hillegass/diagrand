@@ -700,6 +700,8 @@ pub enum Purpose {
     Picture,
     /// A picture for the canvas showing, behind everything on it.
     Background,
+    /// A stencil's file to add to a person's own.
+    AddStencil,
 }
 
 /// A file dialog that is open: it ends with the file chosen, or with none.
@@ -766,6 +768,8 @@ pub enum Request {
         folder: Option<PathBuf>,
         reading: u64,
     },
+    /// Add a stencil's file to a person's own, in their folder.
+    AddStencil { from: PathBuf, folder: PathBuf },
     /// Make a small picture of each of some pieces of stencils, each
     /// drawn alone as its own stencil's colors and images are drawn.
     /// `reading` and each piece's key come back with them.
@@ -845,6 +849,8 @@ pub enum Reply {
         stencils: Vec<diagrand_engine::stencil::Stencil>,
         unread: usize,
     },
+    /// A stencil was added to a person's own, or could not be.
+    StencilAdded(Result<diagrand_engine::stencil::Added, String>),
     /// A small picture of each piece asked about, by its key.
     StencilPictures {
         reading: u64,
@@ -899,6 +905,7 @@ impl fmt::Debug for Reply {
             Self::StencilPictures { reading, pictures } => {
                 write!(formatter, "StencilPictures({reading}, {})", pictures.len())
             }
+            Self::StencilAdded(result) => write!(formatter, "StencilAdded({result:?})"),
             Self::Recovered(result, left) => {
                 write!(formatter, "Recovered({}, {:?})", result.is_ok(), left.copy)
             }
@@ -1010,6 +1017,19 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
                 unread: unread.len(),
             }
         }
+        Request::AddStencil { from, folder } => Reply::StencilAdded(
+            diagrand_engine::stencil::install(&from, &folder).map_err(|why| {
+                let name = from
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                format!(
+                    "cannot add {} to your stencils: {}",
+                    diagrand_engine::shown::fit_to_show(&name, 60),
+                    diagrand_engine::shown::fit_to_show(&why, 200)
+                )
+            }),
+        ),
         Request::StencilPictures { pieces, reading } => Reply::StencilPictures {
             reading,
             pictures: text.with(|text| {

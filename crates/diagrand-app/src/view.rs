@@ -694,6 +694,14 @@ fn context_menu(
                 Command::Stencils(StencilDo::EditCopy),
                 "Edit a Copy",
             )),
+            None,
+            // A stencil from a file, copied into the folder a person's
+            // own are kept in (the owner's wish, 5 December 2026); where
+            // there is no such folder, there is nowhere to add it.
+            Some(
+                Entry::new(Command::Stencils(StencilDo::Add), "Add Stencil…")
+                    .enabled(win.stencils.folder.is_some()),
+            ),
         ];
     }
     if let ContextOf::Layer(layer) = about {

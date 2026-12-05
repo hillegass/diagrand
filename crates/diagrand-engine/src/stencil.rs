@@ -298,6 +298,90 @@ pub fn read(path: &Path, category: &str) -> Result<Stencil, String> {
         .ok_or_else(|| "it is not a document".to_owned())
 }
 
+/// A stencil added to a person's own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Added {
+    /// Where it now is, in their folder.
+    pub path: PathBuf,
+    /// Whether it was there already, the same in every byte, so that
+    /// nothing was written.
+    pub already: bool,
+}
+
+/// Adds a stencil's file to a person's own: a copy of it at the top of
+/// their folder, which is made if it is not there. The file must read as
+/// a document, and its name is made to end in `.gstencil`, whatever it
+/// ended in. Nothing there is written over: where a file of that name is
+/// there already and is not the same, the copy is called "NAME 2", or 3
+/// and so on. A stencil that is a folder (a package) is written anew
+/// from what was read of it, as a zip archive anywhere but on a Mac,
+/// where alone a folder is taken for one document.
+pub fn install(from: &Path, folder: &Path) -> Result<Added, String> {
+    let file = read_graffle_file(from).map_err(|error| error.to_string())?;
+    if Document::from_plist(&file.data).is_err() {
+        return Err("it is not a document".to_owned());
+    }
+    let name = from
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "it has no name".to_owned())?;
+    // Already among them: the file itself, or one the same as it.
+    let whole = |path: &Path| std::fs::canonicalize(path).ok();
+    let package = from.is_dir();
+    let same = |there: &Path| {
+        if whole(there).is_some() && whole(there) == whole(from) {
+            return true;
+        }
+        if package || there.is_dir() {
+            return read_graffle_file(there).is_ok_and(|other| other == file);
+        }
+        match (std::fs::read(there), std::fs::read(from)) {
+            (Ok(one), Ok(other)) => one == other,
+            _ => false,
+        }
+    };
+    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    let mut to = folder.join(format!("{name}.{KIND}"));
+    let mut count = 1;
+    while to.exists() {
+        if same(&to) {
+            return Ok(Added {
+                path: to,
+                already: true,
+            });
+        }
+        count += 1;
+        if count > 1000 {
+            return Err("there are too many stencils of that name".to_owned());
+        }
+        to = folder.join(format!("{name} {count}.{KIND}"));
+    }
+    if package {
+        let mut file = file;
+        if !cfg!(target_os = "macos") {
+            crate::save::in_form(&mut file, Form::ZIPPED);
+        }
+        diagrand_format::graffle::write_graffle_file(&file, &to)
+            .map_err(|error| error.to_string())?;
+    } else {
+        // Whole under another name, then moved into place, so that half
+        // a stencil is never found there.
+        let partial = folder.join(format!(".{name}.{}.partial", std::process::id()));
+        let copied = std::fs::copy(from, &partial)
+            .and_then(|_| std::fs::rename(&partial, &to))
+            .map_err(|error| error.to_string());
+        if copied.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+        copied?;
+    }
+    Ok(Added {
+        path: to,
+        already: false,
+    })
+}
+
 /// The paths in a folder, in the order of their names. A folder that is
 /// not there, or cannot be read, has none.
 fn listed(folder: &Path) -> Vec<PathBuf> {
@@ -1061,5 +1145,62 @@ mod tests {
         );
         assert!(search(&stencils, "   ").is_empty());
         assert!(search(&stencils, "zebra").is_empty());
+    }
+
+    #[test]
+    fn a_stencil_is_added_to_a_persons_own_and_nothing_is_written_over() {
+        let scratch = std::env::temp_dir().join(format!("diagrand-install-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        // The folder is made when the first is added.
+        let folder = scratch.join("library/stencils");
+        let stencils = standard();
+        let write = |stencil: &Stencil, name: &str| {
+            let path = scratch.join(name);
+            diagrand_format::graffle::write_graffle_file(&stencil.file, &path).unwrap();
+            path
+        };
+        // Whatever its name ends in, it is a stencil there.
+        let sent = write(&stencils[1], "Circuits.graffle");
+        let added = install(&sent, &folder).unwrap();
+        assert_eq!(added.path, folder.join("Circuits.gstencil"));
+        assert!(!added.already);
+        assert_eq!(
+            std::fs::read(&added.path).unwrap(),
+            std::fs::read(&sent).unwrap()
+        );
+        let (found, unread) = in_folder(&folder);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].category.as_str(), found[0].name.as_str()),
+            (LOOSE, "Circuits")
+        );
+        assert!(unread.is_empty());
+
+        // The same again is there already; another of that name is put
+        // beside it; and one added from the folder itself is itself.
+        assert_eq!(
+            install(&sent, &folder).unwrap(),
+            Added {
+                path: folder.join("Circuits.gstencil"),
+                already: true
+            }
+        );
+        std::fs::remove_file(&sent).unwrap();
+        let other = write(&stencils[3], "Circuits.gstencil");
+        let second = install(&other, &folder).unwrap();
+        assert_eq!(second.path, folder.join("Circuits 2.gstencil"));
+        assert!(!second.already);
+        assert!(install(&other, &folder).unwrap().already);
+        assert!(install(&second.path, &folder).unwrap().already);
+        assert_eq!(in_folder(&folder).0.len(), 2);
+
+        // What is no document is not added, and leaves nothing behind.
+        let not = scratch.join("Letter.gstencil");
+        std::fs::write(&not, b"Dear friend").unwrap();
+        assert!(install(&not, &folder).is_err());
+        assert!(install(&scratch.join("nowhere.gstencil"), &folder).is_err());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+        std::fs::remove_dir_all(&scratch).unwrap();
     }
 }

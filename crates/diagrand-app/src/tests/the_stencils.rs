@@ -272,3 +272,87 @@ fn a_persons_own_stencils_are_read_from_their_folder_and_edited_as_documents() {
     assert_eq!(copy.loaded.document.canvases[1].name, "Lines");
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn a_stencil_from_a_file_is_added_to_a_persons_own_and_shown() {
+    let scratch =
+        std::env::temp_dir().join(format!("diagrand-app-add-stencil-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    // A stencil as a friend might send it, and a folder not yet made.
+    let network = diagrand_engine::stencil::standard().remove(3);
+    let sent = scratch.join("Machines.gstencil");
+    diagrand_format::graffle::write_graffle_file(&network.file, &sent).unwrap();
+    let folder = scratch.join("stencils");
+
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "stencils-add");
+    bench.front_mut().stencils.folder = Some(folder.clone());
+    bench.run(Command::InspectorTab(Tab::Stencils));
+    bench.work();
+    assert_eq!(bench.front().stencils.library.len(), 4);
+    // Searching and with its category folded, so that it would not show.
+    bench.run(Command::Stencils(StencilDo::FoldCategory(0)));
+    let field = WindowSetting::StencilSearch.name();
+    bench.front_mut().field_focus(field, true);
+    bench.front_mut().field_entered(field, "arrow");
+    bench.front_mut().field_focus(field, false);
+
+    // The dialog's answer: the file is copied into the folder, the
+    // library read again, and the new stencil is the one showing.
+    bench.heard(Reply::Chosen(Purpose::AddStencil, Some(sent.clone())));
+    bench.work();
+    let added = folder.join("Machines.gstencil");
+    assert_eq!(
+        std::fs::read(&added).unwrap(),
+        std::fs::read(&sent).unwrap()
+    );
+    let panel = &bench.front().stencils;
+    assert_eq!(panel.library.len(), 5);
+    assert_eq!(panel.categories(), ["Diagrand", "Miscellaneous"]);
+    assert_eq!(panel.library[panel.chosen].name, "Machines");
+    assert_eq!(
+        panel.library[panel.chosen].path.as_deref(),
+        Some(added.as_path())
+    );
+    assert_eq!(panel.search, "");
+    assert!(!panel.folded.contains(&1));
+    assert_eq!(
+        bench.front().news.as_deref(),
+        Some("Added Machines to your stencils")
+    );
+    assert_eq!(showing(&bench)[0].1[0], "Server");
+    // Its pieces have their pictures.
+    let (key, _) = bench.front().stencil_pieces()[0].pieces[0].clone();
+    assert!(bench.front().stencils.pictures[&key].is_some());
+    painted(&mut bench, "stencils-added");
+
+    // Added again, it is there already and nothing more is written.
+    bench.run(Command::Stencils(StencilDo::Choose(0)));
+    bench.heard(Reply::Chosen(Purpose::AddStencil, Some(sent.clone())));
+    bench.work();
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    let panel = &bench.front().stencils;
+    assert_eq!(panel.library[panel.chosen].name, "Machines");
+    assert_eq!(
+        bench.front().news.as_deref(),
+        Some("Machines is among your stencils already")
+    );
+
+    // What is no stencil says so, and nothing is added. A dialog put
+    // away does nothing.
+    let letter = scratch.join("Letter.gstencil");
+    std::fs::write(&letter, b"Dear friend").unwrap();
+    bench.heard(Reply::Chosen(Purpose::AddStencil, Some(letter)));
+    bench.work();
+    let message = bench.front().message.clone().unwrap();
+    assert!(
+        message.starts_with("cannot add Letter.gstencil to your stencils: "),
+        "{message}"
+    );
+    bench.heard(Reply::Chosen(Purpose::AddStencil, None));
+    assert_eq!(bench.work(), 0);
+    assert_eq!(bench.front().stencils.library.len(), 5);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    std::fs::remove_dir_all(&scratch).unwrap();
+}

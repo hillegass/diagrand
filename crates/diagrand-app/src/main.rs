@@ -793,6 +793,10 @@ enum StencilDo {
     Edit,
     /// Open a copy of the stencil showing, which has no file yet.
     EditCopy,
+    /// Ask for a stencil's file, to add to a person's own: a copy of it
+    /// is put in their folder, and is there from then on (the owner's
+    /// wish, 5 December 2026, for a stencil a friend sends).
+    Add,
 }
 
 /// The stencil library as a window shows it. The library is read again
@@ -826,6 +830,9 @@ struct StencilsPanel {
     /// How many pieces have been placed, which is how many steps aside
     /// the next is put so as not to lie on the last.
     placed: usize,
+    /// A stencil just added, by its file, to be the one showing once the
+    /// library has been read again.
+    to_show: Option<PathBuf>,
 }
 
 /// What can be done with the brands, which are the program's and not a

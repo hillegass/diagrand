@@ -1658,6 +1658,14 @@ impl Win {
             Reply::StencilPictures { reading, pictures } => {
                 self.stencil_pictures_drawn(reading, pictures);
             }
+            // A stencil's file chosen to be added: copied away from the
+            // window, into the folder a person's own are kept in.
+            Reply::Chosen(Purpose::AddStencil, Some(from)) => {
+                if let Some(folder) = self.stencils.folder.clone() {
+                    self.send(Request::AddStencil { from, folder });
+                }
+            }
+            Reply::StencilAdded(added) => self.stencil_added(added),
             Reply::Waited => self.autosave_now(),
             Reply::Checked { serial, findings } => {
                 let canvas = self.open.as_ref().map_or(0, |open| open.canvas);

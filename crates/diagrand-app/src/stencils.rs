@@ -62,6 +62,7 @@ impl StencilsPanel {
             asked: std::collections::HashSet::new(),
             reading: 0,
             placed: 0,
+            to_show: None,
         }
     }
 
@@ -202,20 +203,58 @@ impl Win {
                     || old.path == new.path && old.file == new.file
             });
         panel.unread = unread;
-        if same {
-            return;
+        if !same {
+            panel.chosen = was
+                .and_then(|(category, name)| {
+                    stencils
+                        .iter()
+                        .position(|stencil| stencil.category == category && stencil.name == name)
+                })
+                .unwrap_or(0);
+            panel.library = Arc::new(stencils);
+            panel.pictures.clear();
+            panel.asked.clear();
         }
-        panel.chosen = was
-            .and_then(|(category, name)| {
-                stencils
-                    .iter()
-                    .position(|stencil| stencil.category == category && stencil.name == name)
-            })
-            .unwrap_or(0);
-        panel.library = Arc::new(stencils);
-        panel.pictures.clear();
-        panel.asked.clear();
+        // One just added is the one showing, its category unfolded and
+        // nothing searched for, so that it is seen to be there.
+        if let Some(added) = panel.to_show.take()
+            && let Some(index) = panel
+                .library
+                .iter()
+                .position(|stencil| stencil.path.as_deref() == Some(added.as_path()))
+        {
+            panel.chosen = index;
+            panel.folded_sections.clear();
+            panel.search.clear();
+            let category = panel.library[index].category.clone();
+            if let Some(place) = panel.categories().iter().position(|one| *one == category) {
+                panel.folded.remove(&place);
+            }
+        }
         self.want_stencil_pictures();
+    }
+
+    /// A stencil was added to a person's own, or could not be: the
+    /// library is read again and the new one shown, or what was wrong is
+    /// said.
+    pub(crate) fn stencil_added(&mut self, added: Result<stencil::Added, String>) {
+        match added {
+            Ok(added) => {
+                let name = added
+                    .path
+                    .file_stem()
+                    .map(|name| fit_to_show(&name.to_string_lossy(), 60))
+                    .unwrap_or_default();
+                self.news = Some(if added.already {
+                    format!("{name} is among your stencils already")
+                } else {
+                    format!("Added {name} to your stencils")
+                });
+                self.stencils.to_show = Some(added.path);
+                self.read_stencils();
+            }
+            Err(message) => self.message = Some(message),
+        }
     }
 
     /// Takes in pictures of pieces.
@@ -295,6 +334,21 @@ impl Win {
                 if let Some(path) = path {
                     self.busy = Some("opening");
                     self.send(Request::Open(path));
+                }
+            }
+            // The system's dialog asks, and the answer comes back as a
+            // file chosen (`heard`). A stencil OmniGraffle wrote may be
+            // called a document, so both endings are offered.
+            StencilDo::Add => {
+                if self.stencils.folder.is_some() {
+                    let dialog = rfd::AsyncFileDialog::new()
+                        .set_title("Add a stencil")
+                        .add_filter("OmniGraffle stencil", &[stencil::KIND, "graffle"])
+                        .pick_file();
+                    self.send(Request::Choose(
+                        Purpose::AddStencil,
+                        Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
+                    ));
                 }
             }
             StencilDo::EditCopy => {
