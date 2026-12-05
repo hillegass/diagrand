@@ -88,8 +88,8 @@ Adding a property to the model means adding a row; the inspector field, the
 | Inspector | Controls | Tier |
 |---|---|---|
 | **Canvas Size** | Fixed, flexible (four sides) or infinite; width and height; page options | 2 |
-| **Canvas Fill** | The fill controls, applied to the background | 2 |
-| **Background Image** | Image, sizing, offset, scale, opacity | 3 |
+| **Canvas Fill** | The fill controls, applied to the background (*a solid color built, from the panel a shape's is chosen in, with the brand's by a button, 4 December 2026*) | 2 |
+| **Background Image** | Image, sizing, offset, scale, opacity (*the image and its fit built, 4 December 2026, in the Background part; how OmniGraffle keeps one is a question for the Mac*) | 3 |
 | **Units** | Ruler units; scale, such as `1 cm = 1 m` (*both built, 4 December 2026*); origin | 3 |
 | **Grid** | Spacing, major steps, colors, snap, show, in front, print | 2 |
 | **Diagram Layout and Style** | Layout type and its parameters; auto layout; diagram style, enforce, restyle | 3 |

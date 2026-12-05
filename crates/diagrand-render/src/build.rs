@@ -121,6 +121,46 @@ pub fn build_with(
                 transform: Affine::IDENTITY,
             });
         }
+        // Its picture, over its color and fitted to the whole of it, as a
+        // shape's is fitted to its bounds.
+        let pictured = canvas
+            .background
+            .as_ref()
+            .and_then(|graphic| Some((graphic.id, graphic.as_shape()?)))
+            .and_then(|(id, shape)| Some((id, shape, shape.image?)));
+        if let Some((id, shape, image)) = pictured {
+            match builder.images.image(image) {
+                Some(image) => {
+                    let over = diagrand_model::Shape {
+                        bounds: diagrand_model::Rect::new(
+                            area.x0,
+                            area.y0,
+                            area.width(),
+                            area.height(),
+                        ),
+                        ..shape.clone()
+                    };
+                    let (image, rect) = placed(image, &over);
+                    builder.items.push(Item::PushClip {
+                        path: area.to_path(0.1),
+                        transform: Affine::IDENTITY,
+                    });
+                    let opacity = shape.image_opacity;
+                    builder.items.push(Item::Image {
+                        image,
+                        rect,
+                        opacity: if opacity.is_nan() {
+                            1.0
+                        } else {
+                            opacity.clamp(0.0, 1.0) as f32
+                        },
+                        transform: Affine::IDENTITY,
+                    });
+                    builder.items.push(Item::Pop);
+                }
+                None => builder.omissions.images.push(id),
+            }
+        }
     }
 
     let grid = if options.grid && canvas.grid.visible {

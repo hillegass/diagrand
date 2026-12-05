@@ -7497,3 +7497,64 @@ fn alignment_buttons_that_would_not_work_are_dimmed() {
     assert!(!dimmed(&mut bench, "Left"));
     assert!(dimmed(&mut bench, "Space Down"), "two, to space out");
 }
+
+/// The Canvas tab's Background gives the canvas a color from the panel a
+/// shape's is chosen in, tried as it is pointed at and given in one step,
+/// and a picture behind everything, fitted as it says (the owner's wish,
+/// 4 December 2026).
+#[test]
+fn the_canvas_background_is_a_color_or_a_picture() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "canvas-background");
+    bench.run(Command::InspectorTab(Tab::Canvas));
+    let background = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        crate::inspector::background_of(&open.loaded.document.canvases[0])
+    };
+    let shown = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        crate::inspector::background_of(&open.shown().canvases[0])
+    };
+    let was = background(&bench);
+    let name = crate::editing::CANVAS_BACKGROUND;
+    bench.run(open_panel(name));
+    assert_eq!(panel_of(&bench), Some(name));
+    bench.run(Command::ColorPanel(PanelDo::Try([0x20, 0x30, 0x40, 255])));
+    assert_eq!(shown(&bench), Some([0x20, 0x30, 0x40]), "tried");
+    assert_eq!(background(&bench), was, "not yet given");
+    bench.run(Command::ColorPanel(PanelDo::Done));
+    assert_eq!(background(&bench), Some([0x20, 0x30, 0x40]));
+    bench.run(Command::Undo);
+    assert_eq!(background(&bench), was, "one step");
+    bench.run(Command::Redo);
+
+    let picture = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[0]
+            .background
+            .as_ref()
+            .and_then(|graphic| graphic.as_shape().cloned())
+            .filter(|shape| shape.image.is_some())
+    };
+    let earth = Path::new(env!("CARGO_MANIFEST_DIR")).join("../diagrand-engine/assets/earth.jpg");
+    bench.heard(Reply::Chosen(Purpose::Background, Some(earth)));
+    bench.work();
+    assert!(picture(&bench).is_some());
+    assert_eq!(
+        background(&bench),
+        Some([0x20, 0x30, 0x40]),
+        "its color kept"
+    );
+    bench.run(Command::SetCanvas(CanvasSetting::BackgroundSizing(
+        diagrand_model::ImageSizing::Manual,
+    )));
+    assert_eq!(
+        picture(&bench).unwrap().image_sizing,
+        diagrand_model::ImageSizing::Manual
+    );
+    open_only(&mut bench, &["Background"]);
+    bench.work();
+    painted(&mut bench, "canvas-background");
+    bench.run(Command::Picture(PictureDo::RemoveBackground));
+    assert!(picture(&bench).is_none());
+}

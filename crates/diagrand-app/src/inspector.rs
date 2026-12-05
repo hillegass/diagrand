@@ -864,25 +864,62 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 size,
             ),
         );
-        // Its background, and a button to give it the brand's (the owner's
-        // design, 3 December 2026): a brand never repaints a canvas by
-        // itself.
+        // Its background: a color chosen as a shape's is, or the brand's
+        // by a button (the owner's design, 3 December 2026: a brand never
+        // repaints a canvas by itself), and a picture over it (the owner's
+        // wish, 4 December 2026).
         let now = background_of(canvas);
         let brand = win.brand.brand.background;
+        let [red, green, blue] = now.unwrap_or([255, 255, 255]);
+        let pictured = canvas
+            .background
+            .as_ref()
+            .and_then(|graphic| graphic.as_shape())
+            .filter(|shape| shape.image.is_some());
+        let sizings = [
+            ("Stretch", diagrand_model::ImageSizing::Stretched),
+            ("Tile", diagrand_model::ImageSizing::Tiled),
+            ("Natural", diagrand_model::ImageSizing::Manual),
+        ];
+        let sizing = pictured.map(|shape| {
+            let chosen = sizings
+                .iter()
+                .position(|(_, sizing)| *sizing == shape.image_sizing);
+            named(
+                "Fit",
+                pick(
+                    id,
+                    sizings
+                        .iter()
+                        .map(|(title, sizing)| {
+                            (
+                                title.to_string(),
+                                Command::SetCanvas(CanvasSetting::BackgroundSizing(*sizing)),
+                            )
+                        })
+                        .collect(),
+                    chosen,
+                ),
+            )
+        });
         let background = folding(
             win,
             "Background",
             (
-                row(label(match now {
-                    Some(rgb) => format!(
-                        "{} (#{:02X}{:02X}{:02X})",
-                        diagrand_engine::colors::color_name(rgb),
-                        rgb[0],
-                        rgb[1],
-                        rgb[2]
-                    ),
-                    None => "None".to_owned(),
-                })),
+                named(
+                    "Color",
+                    row((
+                        color_well(
+                            id,
+                            crate::editing::CANVAS_BACKGROUND,
+                            Some([red, green, blue, 255]),
+                        ),
+                        label(match now {
+                            Some(rgb) => diagrand_engine::colors::color_name(rgb).to_string(),
+                            None => "None".to_owned(),
+                        }),
+                    )),
+                ),
                 brand.map(|rgb| {
                     row(xilem::view::button(
                         label(format!("Use {}'s Background", win.brand.brand.name)),
@@ -892,6 +929,16 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                     )
                     .disabled(now == Some(rgb)))
                 }),
+                row((
+                    xilem::view::button(label("Choose Picture…"), move |app: &mut App| {
+                        app.run(id, Command::Picture(PictureDo::ChooseBackground));
+                    }),
+                    xilem::view::button(label("Remove"), move |app: &mut App| {
+                        app.run(id, Command::Picture(PictureDo::RemoveBackground));
+                    })
+                    .disabled(pictured.is_none()),
+                )),
+                sizing,
             ),
         );
         let grid = &canvas.grid;
@@ -1281,11 +1328,10 @@ pub(crate) fn colors_of(document: &Document) -> Vec<[u8; 4]> {
         .collect()
 }
 
-/// The row a color is set with in the inspector: a swatch that opens the
-/// panel a color is chosen in, and says when the pointer rests on it what
-/// the color is called; a slider for how much of it shows; and that share
-/// in words. `now` is `None` where what is selected has several colors.
-pub(crate) fn color_row(
+/// A swatch that opens the panel a color is chosen in, and says when the
+/// pointer rests on it what the color is called. `now` is `None` where
+/// what is selected has several colors.
+pub(crate) fn color_well(
     id: WindowId,
     name: &'static str,
     now: Option<[u8; 4]>,
@@ -1317,7 +1363,18 @@ pub(crate) fn color_row(
     let swatch = press_watch(swatch, move |app: &mut App, pressed| {
         app.run(id, Command::ColorPanel(PanelDo::Open(name, pressed.place)));
     });
-    let swatch = tooltip(swatch, says).colors(TooltipColors::LIGHT);
+    tooltip(swatch, says).colors(TooltipColors::LIGHT)
+}
+
+/// The row a color is set with in the inspector: its well, a slider for
+/// how much of it shows, and that share in words. `now` is `None` where
+/// what is selected has several colors.
+pub(crate) fn color_row(
+    id: WindowId,
+    name: &'static str,
+    now: Option<[u8; 4]>,
+) -> impl WidgetView<App> + use<> {
+    let swatch = color_well(id, name, now);
     let share = now.map(|[.., alpha]| f64::from(alpha) / 255.0);
     let slider = sized_box(slider(share, move |app: &mut App, share, done| {
         if let Some(win) = app.win(id) {

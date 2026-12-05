@@ -675,6 +675,8 @@ pub enum Purpose {
     SaveBrand,
     /// A picture to fill the shapes selected.
     Picture,
+    /// A picture for the canvas showing, behind everything on it.
+    Background,
 }
 
 /// A file dialog that is open: it ends with the file chosen, or with none.
@@ -725,7 +727,7 @@ pub enum Request {
         serial: u64,
     },
     /// Read a picture from a file, and see that it can be drawn.
-    ReadPicture(PathBuf),
+    ReadPicture(Purpose, PathBuf),
     /// Find the size each of some shapes' pictures has of itself, in
     /// points, for Natural Size.
     PictureSizes {
@@ -759,7 +761,7 @@ pub enum Reply {
     },
     /// A picture read from a file, to fill the shapes selected; or what is
     /// wrong with the file.
-    Picture(Result<diagrand_engine::session::NewImage, String>),
+    Picture(Purpose, Result<diagrand_engine::session::NewImage, String>),
     /// The size of each picture asked about that could be read, by the
     /// shape it fills, in points.
     PictureSizes(Vec<(i64, (f64, f64))>),
@@ -783,8 +785,8 @@ impl fmt::Debug for Reply {
             Self::Swatches { serial, pictures } => {
                 write!(formatter, "Swatches({serial}, {})", pictures.len())
             }
-            Self::Picture(Ok(image)) => write!(formatter, "Picture({})", image.extension),
-            Self::Picture(Err(message)) => write!(formatter, "Picture(Err({message:?}))"),
+            Self::Picture(_, Ok(image)) => write!(formatter, "Picture({})", image.extension),
+            Self::Picture(_, Err(message)) => write!(formatter, "Picture(Err({message:?}))"),
             Self::PictureSizes(sizes) => write!(formatter, "PictureSizes({sizes:?})"),
         }
     }
@@ -846,7 +848,7 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
         Request::Save { document } => {
             Reply::Saved(save(&document).map(|()| document.document.clone()))
         }
-        Request::ReadPicture(path) => Reply::Picture(read_picture(&path)),
+        Request::ReadPicture(purpose, path) => Reply::Picture(purpose, read_picture(&path)),
         Request::PictureSizes {
             document,
             canvas,

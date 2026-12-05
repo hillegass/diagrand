@@ -1072,3 +1072,58 @@ fn a_pdf_in_a_shape_is_painted_as_an_image() {
     huge.resize(33 << 20, b' ');
     assert_eq!(Bitmap::decode(&huge), Err(ImageError::TooLarge));
 }
+
+/// A canvas's background may have a picture, over its color and under
+/// everything else, fitted to the whole canvas as a shape's is to its
+/// bounds (4 December 2026).
+#[test]
+fn a_background_picture_covers_the_canvas_over_its_color() {
+    let image = Arc::new(Bitmap::new(1, 1, vec![255, 0, 0, 255]));
+    let mut canvas = canvas(
+        Some((40.0, 30.0)),
+        vec![(
+            "only",
+            vec![filled(1, Rect::new(5.0, 5.0, 10.0, 10.0), [0.0, 0.0, 1.0])],
+        )],
+    );
+    let mut background = pictured(
+        0,
+        Rect::new(0.0, 0.0, 40.0, 30.0),
+        ImageSizing::Stretched,
+        1.0,
+    );
+    background.style.fill.draws = true;
+    canvas.background = Some(Arc::new(background));
+    let list = build_with(
+        &canvas,
+        &Options::default(),
+        &mut NoText,
+        &mut OneImage(image.clone()),
+    );
+    assert!(list.omissions.is_empty());
+    let kinds: Vec<usize> = list
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| matches!(item, Item::Image { .. } | Item::Fill { .. }))
+        .map(|(at, _)| at)
+        .collect();
+    let image_at = list
+        .items
+        .iter()
+        .position(|item| matches!(item, Item::Image { .. }))
+        .unwrap();
+    // The background's color first, then its picture, then the shape.
+    assert_eq!(kinds[1], image_at, "{:?}", list.items);
+    match &list.items[image_at] {
+        Item::Image { rect, .. } => assert_eq!(*rect, kurbo::Rect::new(0.0, 0.0, 40.0, 30.0)),
+        _ => unreachable!(),
+    }
+    let painted = paint(&list, 1.0).unwrap();
+    assert_eq!(painted.pixel(35, 25)[..3], [255, 0, 0], "the picture");
+    assert_eq!(painted.pixel(10, 10)[..3], [0, 0, 255], "the shape over it");
+
+    // Without a source of images it is left out and reported.
+    let bare = build(&canvas, &Options::default(), &mut NoText);
+    assert_eq!(bare.omissions.images, [0]);
+}

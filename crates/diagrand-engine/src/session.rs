@@ -312,6 +312,14 @@ pub enum Command {
     /// Sets the note kept with a canvas (its Canvas Data), or with `None`
     /// takes it away. Plain words, of several lines if need be.
     SetCanvasNote { canvas: usize, note: Option<String> },
+    /// Gives a canvas a picture behind everything on it, or with `None`
+    /// takes its picture away. It is kept as a shape's is, by the graphic
+    /// OmniGraffle keeps a canvas's background in, which is made if the
+    /// canvas has none; how it is fitted is `CanvasSetting::BackgroundSizing`.
+    SetCanvasImage {
+        canvas: usize,
+        image: Option<NewImage>,
+    },
     /// Moves graphics to another canvas, onto its layer in hand, where they
     /// were on theirs: as cutting them and pasting them there would, lines
     /// attached to what stays being taken away. What is made there is new,
@@ -1350,6 +1358,45 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             layers::restack(on, *canvas, &on_top, *layer, *in_front_of)?;
             note(&mut report, *canvas, &made, "created");
             record(&mut report, *canvas, Vec::new(), followed);
+        }
+        Command::SetCanvasImage { canvas, image } => {
+            canvas_at(document, *canvas)?;
+            if let Some(new) = image {
+                let extension = new.extension.to_ascii_lowercase();
+                if !IMAGE_EXTENSIONS.contains(&extension.as_str()) {
+                    return Err(CommandError::BadValue(format!(
+                        "a picture is one of: {}",
+                        IMAGE_EXTENSIONS.join(", ")
+                    )));
+                }
+            }
+            let before = document.canvases[*canvas]
+                .background
+                .as_ref()
+                .and_then(|graphic| graphic.as_shape())
+                .and_then(|shape| shape.image);
+            // Taking away what is not there changes nothing.
+            if image.is_none() && before.is_none() {
+                return Ok(report);
+            }
+            let number = image.as_ref().map(|new| {
+                document.add_image(&new.extension.to_ascii_lowercase(), new.bytes.clone())
+            });
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let background = layers::background_mut(on);
+            if let diagrand_model::GraphicKind::Shape(shape) = &mut background.kind {
+                shape.image = number;
+            }
+            if before != number {
+                let said = |number: Option<i64>| number.map(|number| format!("image {number}"));
+                report.changes.push(Change {
+                    canvas: *canvas,
+                    graphic: None,
+                    property: "background.image",
+                    before: said(before).or(Some("none".to_owned())),
+                    after: said(number).or(Some("none".to_owned())),
+                });
+            }
         }
         Command::SetCanvasNote { canvas, note } => {
             canvas_at(document, *canvas)?;

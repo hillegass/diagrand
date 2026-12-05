@@ -712,6 +712,7 @@ fn color_title(name: &str) -> &'static str {
         "stroke.color" => "Stroke color",
         "shadow.color" => "Shadow color",
         "text.color" => "Text color",
+        "canvas.background" => "Background color",
         _ => "Color",
     }
 }

@@ -629,6 +629,10 @@ enum PictureDo {
     Choose,
     /// Take theirs away.
     Remove,
+    /// Choose one for the canvas showing, behind everything on it.
+    ChooseBackground,
+    /// Take the canvas's away.
+    RemoveBackground,
 }
 
 /// What can be done with the panel an equation is edited in (Plan/20,

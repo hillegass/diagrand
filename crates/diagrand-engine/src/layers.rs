@@ -53,9 +53,40 @@ pub enum CanvasSetting {
     /// (3 December 2026). A canvas with no background of its own is given
     /// one, the graphic OmniGraffle keeps a canvas's background in.
     Background([u8; 3]),
+    /// How its background's picture is fitted to it: stretched over it,
+    /// tiled, or at its own size in the middle. It has no picture to fit
+    /// unless `SetCanvasImage` gave it one.
+    BackgroundSizing(diagrand_model::ImageSizing),
     /// What it is measured in, and to what scale: what its rulers say
     /// (OmniGraffle's Units inspector). It changes no geometry.
     Scale(diagrand_model::Scale),
+}
+
+/// The graphic a canvas keeps its background in, made if it has none:
+/// filled white, as a canvas without one is drawn, and as large as the
+/// canvas.
+pub(crate) fn background_mut(canvas: &mut Canvas) -> &mut Graphic {
+    let id = crate::create::next_id(canvas);
+    let size = canvas.size.unwrap_or(Size::new(800.0, 600.0));
+    let made = canvas.background.is_none();
+    let background = canvas.background.get_or_insert_with(|| {
+        Arc::new(Graphic::new(
+            id,
+            diagrand_model::GraphicKind::Shape(diagrand_model::Shape {
+                class: diagrand_model::ShapeClass::CanvasBackground,
+                bounds: diagrand_model::Rect::new(0.0, 0.0, size.width, size.height),
+                ..Default::default()
+            }),
+        ))
+    });
+    let graphic = Arc::make_mut(background);
+    if made {
+        let fill = crate::properties::find("fill.color").expect("a property");
+        graphic.style.fill.draws = true;
+        let white = fill.parse("#FFFFFF").expect("a color");
+        crate::properties::set_on(graphic, fill, &white);
+    }
+    graphic
 }
 
 /// A number as a report gives it: at most two decimals.
@@ -174,24 +205,33 @@ pub(crate) fn set_canvas(
                 None => "#FFFFFF".to_owned(),
             };
             if before != hex {
-                let id = crate::create::next_id(canvas);
-                let size = canvas.size.unwrap_or(Size::new(800.0, 600.0));
-                let background = canvas.background.get_or_insert_with(|| {
-                    Arc::new(Graphic::new(
-                        id,
-                        diagrand_model::GraphicKind::Shape(diagrand_model::Shape {
-                            class: diagrand_model::ShapeClass::CanvasBackground,
-                            bounds: diagrand_model::Rect::new(0.0, 0.0, size.width, size.height),
-                            ..Default::default()
-                        }),
-                    ))
-                });
-                let graphic = Arc::make_mut(background);
+                let graphic = background_mut(canvas);
                 graphic.style.fill.draws = true;
                 let value = fill.parse(&hex).expect("a color");
                 crate::properties::set_on(graphic, fill, &value);
             }
             ("background", before, hex)
+        }
+        CanvasSetting::BackgroundSizing(sizing) => {
+            let property = crate::properties::find("image.sizing").expect("a property");
+            let read = |canvas: &Canvas| {
+                canvas
+                    .background
+                    .as_ref()
+                    .and_then(|graphic| property.read(graphic))
+                    .unwrap_or_else(|| "stretched".to_owned())
+            };
+            let before = read(canvas);
+            let word = match sizing {
+                diagrand_model::ImageSizing::Stretched => "stretched",
+                diagrand_model::ImageSizing::Tiled => "tiled",
+                diagrand_model::ImageSizing::Manual => "natural",
+            };
+            if before != word {
+                let value = property.parse(word).expect("a sizing");
+                crate::properties::set_on(background_mut(canvas), property, &value);
+            }
+            ("background.sizing", before, read(canvas))
         }
     };
     Ok(if did.1 == did.2 {

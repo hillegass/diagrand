@@ -1411,11 +1411,14 @@ impl Win {
             // the window (`App::heard`).
             Reply::Chosen(_, None) | Reply::Chosen(Purpose::LoadBrand | Purpose::SaveBrand, _) => {}
             // A picture chosen: read away from the window, then given.
-            Reply::Chosen(Purpose::Picture, Some(path)) => {
-                self.send(Request::ReadPicture(path));
+            Reply::Chosen(purpose @ (Purpose::Picture | Purpose::Background), Some(path)) => {
+                self.send(Request::ReadPicture(purpose, path));
             }
-            Reply::Picture(Ok(image)) => self.give_picture(Some(image)),
-            Reply::Picture(Err(message)) => self.message = Some(message),
+            Reply::Picture(Purpose::Background, Ok(image)) => {
+                self.give_canvas_picture(Some(image));
+            }
+            Reply::Picture(_, Ok(image)) => self.give_picture(Some(image)),
+            Reply::Picture(_, Err(message)) => self.message = Some(message),
             Reply::PictureSizes(sizes) => self.give_natural_sizes(&sizes),
             Reply::Chosen(Purpose::Open, Some(path)) => {
                 self.busy = Some("opening");

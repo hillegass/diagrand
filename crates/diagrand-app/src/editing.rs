@@ -8,6 +8,10 @@ use super::*;
 /// the window that hears whether it has the keys, and to a test.
 pub(crate) const EQUATION_FIELD: &str = "equation.latex";
 
+/// The name the color panel knows the canvas's background by. It is not
+/// a property of graphics, and is set by `CanvasSetting::Background`.
+pub(crate) const CANVAS_BACKGROUND: &str = "canvas.background";
+
 impl Win {
     /// What is selected, all but labels: a label goes where its line
     /// goes, and is not moved, copied or arranged by itself.
@@ -732,6 +736,12 @@ impl Win {
     pub(crate) fn color_now(&self, name: &str) -> Option<[u8; 4]> {
         let open = self.open.as_ref()?;
         let canvas = &open.shown().canvases[open.canvas];
+        // The canvas's background: white where it has none of its own.
+        if name == CANVAS_BACKGROUND {
+            let [red, green, blue] =
+                crate::inspector::background_of(canvas).unwrap_or([255, 255, 255]);
+            return Some([red, green, blue, 255]);
+        }
         // Where it is Mixed, there is no one color: the picker begins at
         // that of the first thing selected.
         match self.reading(name, canvas)? {
@@ -751,6 +761,32 @@ impl Win {
     /// it would be, as a shape is while it is dragged. Let go, the color
     /// is given, in one step.
     pub(crate) fn picked(&mut self, name: &'static str, rgba: [u8; 4], done: bool) {
+        // The canvas's background is the canvas's, whatever is selected:
+        // tried as it is pointed at, given in one step when let go.
+        if name == CANVAS_BACKGROUND {
+            let Some(open) = &self.open else {
+                return;
+            };
+            let [red, green, blue, _] = rgba;
+            let change = Change::SetCanvas {
+                canvas: open.canvas,
+                to: CanvasSetting::Background([red, green, blue]),
+            };
+            if done {
+                self.change(&change);
+                if self.open.as_ref().is_some_and(|open| open.tried.is_some()) {
+                    self.show_tried(None);
+                }
+            } else {
+                let mut scratch = Session::new(Document::clone(open.session.document()));
+                let tried = scratch
+                    .apply_all(std::slice::from_ref(&change))
+                    .is_ok()
+                    .then(|| scratch.document().clone());
+                self.show_tried(tried);
+            }
+            return;
+        }
         let value = color_value(rgba);
         // A tool's style is set as the color is pointed at: nothing is
         // drawn with it until the tool draws.
@@ -834,18 +870,40 @@ impl Win {
     /// here and waited on by the worker, as Open's is.
     pub(crate) fn picture(&mut self, what: PictureDo) {
         match what {
-            PictureDo::Choose => {
+            PictureDo::Choose | PictureDo::ChooseBackground => {
+                let purpose = if what == PictureDo::Choose {
+                    Purpose::Picture
+                } else {
+                    Purpose::Background
+                };
                 let dialog = rfd::AsyncFileDialog::new()
                     .set_title("Choose a picture")
                     .add_filter("Picture", &diagrand_engine::session::IMAGE_EXTENSIONS)
                     .pick_file();
                 self.send(Request::Choose(
-                    Purpose::Picture,
+                    purpose,
                     Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
                 ));
             }
             PictureDo::Remove => self.give_picture(None),
+            PictureDo::RemoveBackground => self.give_canvas_picture(None),
         }
+    }
+
+    /// Gives the canvas showing a picture behind everything on it, or with
+    /// `None` takes its picture away, in one step.
+    pub(crate) fn give_canvas_picture(
+        &mut self,
+        image: Option<diagrand_engine::session::NewImage>,
+    ) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let change = Change::SetCanvasImage {
+            canvas: open.canvas,
+            image,
+        };
+        self.change(&change);
     }
 
     /// Gives the shapes selected a picture, or with `None` takes theirs
@@ -1350,7 +1408,9 @@ impl Win {
     /// Whether a property's color can only be given, not tried on the
     /// drawing: a drawing tool's style, and the words being typed.
     fn given_not_tried(&self, name: &str) -> bool {
-        self.template().is_some() || (self.words.is_some() && properties::OF_WORDS.contains(&name))
+        name != CANVAS_BACKGROUND
+            && (self.template().is_some()
+                || (self.words.is_some() && properties::OF_WORDS.contains(&name)))
     }
 
     /// Shows a color chosen in the panel on the drawing, without giving

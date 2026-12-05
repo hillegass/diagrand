@@ -601,3 +601,99 @@ fn a_layer_is_moved_or_copied_to_another_canvas() {
             .is_err()
     );
 }
+
+/// A canvas is given a picture behind everything on it, fitted as a
+/// shape's is; it is written and read back, undone, and taken away (4
+/// December 2026). Its color stays as it was.
+#[test]
+fn a_canvas_is_given_a_picture_behind_everything() {
+    use diagrand_engine::session::CanvasSetting;
+    use diagrand_engine::session::NewImage;
+    use diagrand_model::ImageSizing;
+    let mut session = session();
+    let before = canvas(&session).background.clone();
+    let color = diagrand_engine::brand::background_of(canvas(&session));
+    let earth = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/earth.jpg")).unwrap();
+    session
+        .apply(&Command::SetCanvasImage {
+            canvas: 0,
+            image: Some(NewImage {
+                extension: "JPG".to_owned(),
+                bytes: std::sync::Arc::new(earth),
+            }),
+        })
+        .unwrap();
+    let shape = |session: &Session| {
+        canvas(session)
+            .background
+            .as_ref()
+            .and_then(|graphic| graphic.as_shape().cloned())
+    };
+    let given = shape(&session).unwrap();
+    assert!(given.image.is_some());
+    assert_eq!(
+        diagrand_engine::brand::background_of(canvas(&session)),
+        color,
+        "its color as it was"
+    );
+    session
+        .apply(&Command::SetCanvas {
+            canvas: 0,
+            to: CanvasSetting::BackgroundSizing(ImageSizing::Tiled),
+        })
+        .unwrap();
+    assert_eq!(shape(&session).unwrap().image_sizing, ImageSizing::Tiled);
+
+    // Written and read back, the picture and its fit are kept.
+    let written = session.document().to_plist();
+    let reread = Document::from_plist(&written).unwrap().document;
+    let back = reread.canvases[0]
+        .background
+        .as_ref()
+        .and_then(|graphic| graphic.as_shape().cloned())
+        .unwrap();
+    assert_eq!(back.image, given.image);
+    assert_eq!(back.image_sizing, ImageSizing::Tiled);
+
+    // Taken away, and taking away what is not there changes nothing.
+    session
+        .apply(&Command::SetCanvasImage {
+            canvas: 0,
+            image: None,
+        })
+        .unwrap();
+    assert_eq!(shape(&session).unwrap().image, None);
+    let again = session
+        .apply(&Command::SetCanvasImage {
+            canvas: 0,
+            image: None,
+        })
+        .unwrap();
+    assert!(again.changes.is_empty());
+
+    // Undone three times, the canvas is as it was.
+    for _ in 0..3 {
+        assert!(session.undo());
+    }
+    assert_eq!(canvas(&session).background, before);
+
+    // A canvas without a background graphic is given one, white as it was
+    // drawn.
+    let mut document = Document::clone(self::session().document());
+    std::sync::Arc::make_mut(&mut document.canvases[0]).background = None;
+    let mut session = Session::new(document);
+    session
+        .apply(&Command::SetCanvasImage {
+            canvas: 0,
+            image: Some(NewImage {
+                extension: "jpg".to_owned(),
+                bytes: std::sync::Arc::new(vec![1, 2, 3]),
+            }),
+        })
+        .unwrap();
+    assert!(shape(&session).unwrap().image.is_some());
+    assert_eq!(
+        diagrand_engine::brand::background_of(canvas(&session)),
+        Some([255, 255, 255])
+    );
+}
