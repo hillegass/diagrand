@@ -5420,6 +5420,29 @@ fn rows_of_the_sidebar_are_dragged_to_other_places() {
     assert_eq!(on(&bench, 0), [11]);
     bench.run(Command::Undo);
     bench.run(Command::Undo);
+    // Into a group: the note #11 into the group @fail, #12.
+    bench.run(drop(
+        SideRow::Object(11),
+        SideRow::Object(12),
+        DropPlace::Into,
+    ));
+    assert!(on(&bench, 0).is_empty());
+    assert!(
+        document(&bench).canvases[0]
+            .find(12)
+            .unwrap()
+            .members()
+            .iter()
+            .any(|member| member.id == 11)
+    );
+    bench.run(Command::Undo);
+    // A layer onto the other canvas: moved there, in front of its layers.
+    let layers_there = document(&bench).canvases[1].layers.len();
+    bench.run(drop(SideRow::Layer(0), SideRow::Canvas(1), DropPlace::Into));
+    assert_eq!(document(&bench).canvases[1].layers.len(), layers_there + 1);
+    assert_eq!(document(&bench).canvases[0].layers.len(), 1);
+    bench.run(Command::Undo);
+    assert_eq!(on(&bench, 0), [11]);
     // A layer below another.
     bench.run(drop(SideRow::Layer(0), SideRow::Layer(1), DropPlace::After));
     assert_eq!(on(&bench, 1), [11]);
@@ -5534,6 +5557,58 @@ fn the_alignment_part_lines_up_with_the_first_or_the_canvas() {
     painted(&mut bench, "inspector-alignment");
     bench.run(Command::Undo);
     assert_eq!(where_is(&bench, 2).x, left);
+}
+
+/// The Canvas tab's Canvas Data keeps a note with the canvas, in a box of
+/// several lines (the owner's wish, 4 December 2026).
+#[test]
+fn the_canvas_is_given_a_note() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "canvas-note");
+    bench.run(Command::InspectorTab(Tab::Canvas));
+    bench
+        .front_mut()
+        .set_as_typed("canvas.note", "Drawn for the review\nsecond line");
+    let note = |bench: &Bench| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .note
+            .clone()
+    };
+    assert_eq!(
+        note(&bench).as_deref(),
+        Some("Drawn for the review\nsecond line")
+    );
+    open_only(&mut bench, &["Canvas Data"]);
+    painted(&mut bench, "inspector-canvas-note");
+    bench.run(Command::Undo);
+    assert_eq!(note(&bench), None);
+}
+
+/// What went wrong is said in a band of its own over the bar along the
+/// bottom, its words wrapped, and put away by its Close; news stays in the
+/// bar, cut short where it is long (the owner's wishes, 4 December 2026:
+/// a long message once made the whole window wider).
+#[test]
+fn what_went_wrong_is_said_in_a_band_of_its_own() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "message-band");
+    bench.front_mut().set_as_typed("canvas.scale", "big");
+    assert!(bench.front().message.is_some());
+    assert!(!bench.front().said().contains("scale"), "not in the bar");
+    painted(&mut bench, "message-band");
+    bench.run(Command::DismissMessage);
+    assert!(bench.front().message.is_none());
+    // News, however long, is the bar's, which it does not widen.
+    bench.front_mut().news = Some("exported ".to_owned() + &"to a very long place ".repeat(20));
+    assert!(bench.front().said().contains("exported"));
+    painted(&mut bench, "message-long-news");
 }
 
 /// The Canvas tab's Units says what the canvas is measured in and to what
@@ -7368,4 +7443,12 @@ fn the_font_part_sets_the_space_between_letters_and_lines() {
     assert_eq!(read_property(&bench, id, "font.kerning"), "2");
     assert_eq!(read_property(&bench, id, "text.leading"), "6");
     assert_eq!(styles(&bench), before, "its other styles kept");
+}
+
+#[test]
+fn what_went_wrong_is_said_after_error_in_the_band() {
+    assert_eq!(
+        crate::view::as_error("spacing evenly takes three or more"),
+        "Error: spacing evenly takes three or more"
+    );
 }

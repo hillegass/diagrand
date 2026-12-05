@@ -908,20 +908,22 @@ pub(crate) enum CanvasAction {
     Grid,
     Move,
     Scale,
+    Note,
 }
 
 /// What `canvas` is told.
 #[derive(clap::Args)]
 struct CanvasArgs {
     file: PathBuf,
-    /// What to do: add, delete, rename, size, grid, move or scale.
+    /// What to do: add, delete, rename, size, grid, move, scale or note.
     action: CanvasAction,
     /// The canvas, by position (1 is the first) or by title; for rename, the new title
     /// after it; for add, the new canvas's title, if it is to have one. For size, after it
     /// the width and height in points, or fit (as large as what is on it) or infinite (no
     /// edges). For grid, after it any of: the spacing in points, snap or no-snap, show or
     /// hide. For move, after it the position it is to have. For scale, after it what its
-    /// rulers are to say, as "1 in = 1 ft" or "1 cm = 1 cm" (its units and scale).
+    /// rulers are to say, as "1 in = 1 ft" or "1 cm = 1 cm" (its units and scale). For
+    /// note, after it the note kept with it, words drawn nowhere; "" takes it away.
     #[arg(value_name = "CANVAS")]
     words: Vec<String>,
     /// For add: a canvas whose size and grid the new one is to have.

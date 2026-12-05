@@ -501,3 +501,103 @@ fn graphics_are_copied_to_a_place_on_a_layer() {
     assert!(session.undo());
     assert_eq!(on_layer(&session, 0), [11]);
 }
+
+#[test]
+fn a_canvas_is_given_a_note_that_is_written_and_read_again() {
+    let mut session = session();
+    let note = "Drawn for the review\nsecond line";
+    session
+        .apply(&Command::SetCanvasNote {
+            canvas: 0,
+            note: Some(note.to_owned()),
+        })
+        .unwrap();
+    assert_eq!(canvas(&session).note.as_deref(), Some(note));
+    // Written, and read again: kept in its UserInfo, as OmniGraffle keeps
+    // a key it does not know.
+    let file = read_graffle_file(repository_document("features/flow.graffle")).unwrap();
+    let written = file_for(&file, session.document());
+    let again = Document::from_plist(&written.data).unwrap().document;
+    assert_eq!(again.canvases[0].note.as_deref(), Some(note));
+    // The same again is no change; empty takes it away.
+    let same = session
+        .apply(&Command::SetCanvasNote {
+            canvas: 0,
+            note: Some(note.to_owned()),
+        })
+        .unwrap();
+    assert!(same.changes.is_empty());
+    session
+        .apply(&Command::SetCanvasNote {
+            canvas: 0,
+            note: Some("  ".to_owned()),
+        })
+        .unwrap();
+    assert_eq!(canvas(&session).note, None);
+}
+
+#[test]
+fn graphics_are_put_into_a_group() {
+    let mut session = session();
+    let into = |graphics: Vec<i64>, group| Command::IntoGroup {
+        canvas: 0,
+        graphics,
+        group,
+    };
+    // The note #11, on the layer in front, into the group #12, at its
+    // front.
+    session.apply(&into(vec![11], 12)).unwrap();
+    assert!(on_layer(&session, 0).is_empty());
+    let members: Vec<i64> = canvas(&session)
+        .find(12)
+        .unwrap()
+        .members()
+        .iter()
+        .map(|member| member.id)
+        .collect();
+    assert_eq!(members.last(), Some(&11), "{members:?}");
+    assert!(session.undo());
+    assert_eq!(on_layer(&session, 0), [11]);
+    // Not into itself, nor what is in a group already, nor into what is no
+    // group.
+    assert!(session.apply(&into(vec![12], 12)).is_err());
+    assert!(session.apply(&into(vec![4], 12)).is_err());
+    assert!(session.apply(&into(vec![11], 1)).is_err());
+}
+
+#[test]
+fn a_layer_is_moved_or_copied_to_another_canvas() {
+    let mut session = session();
+    let second = |session: &Session| session.document().canvases[1].clone();
+    let layers_there = second(&session).layers.len();
+    let move_it = |keep| Command::LayerToCanvas {
+        canvas: 0,
+        layer: 0,
+        to: 1,
+        keep,
+    };
+    // "Notes", with the note #11 on it, to the second canvas, in front.
+    session.apply(&move_it(false)).unwrap();
+    let there = second(&session);
+    assert_eq!(there.layers.len(), layers_there + 1);
+    assert_eq!(there.layers[0].name, "Notes");
+    assert_eq!(there.layers[0].graphics.len(), 1);
+    assert_eq!(names(&session), ["Flow"]);
+    assert!(session.undo());
+    assert_eq!(names(&session), ["Notes", "Flow"]);
+    // Copied: it stays here too.
+    session.apply(&move_it(true)).unwrap();
+    assert_eq!(names(&session), ["Notes", "Flow"]);
+    assert_eq!(second(&session).layers[0].name, "Notes");
+    // Not to the canvas it is on.
+    assert!(
+        session
+            .apply(&Command::LayerToCanvas {
+                canvas: 0,
+                layer: 0,
+                to: 0,
+                keep: false,
+            })
+            .is_err()
+    );
+}

@@ -19,6 +19,8 @@ pub fn elided_label<State, Action>(
         size,
         color,
         bold: false,
+        wraps: false,
+        centered: false,
         phantom: PhantomData,
     }
 }
@@ -29,6 +31,8 @@ pub struct ElidedLabelView<State, Action> {
     size: f32,
     color: Color,
     bold: bool,
+    wraps: bool,
+    centered: bool,
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
@@ -36,6 +40,18 @@ impl<State, Action> ElidedLabelView<State, Action> {
     /// In bold.
     pub fn bold(mut self, bold: bool) -> Self {
         self.bold = bold;
+        self
+    }
+
+    /// Drawn in the middle of its room.
+    pub fn centered(mut self, centered: bool) -> Self {
+        self.centered = centered;
+        self
+    }
+
+    /// Broken into lines to fit its room, as a paragraph, not cut short.
+    pub fn wraps(mut self, wraps: bool) -> Self {
+        self.wraps = wraps;
         self
     }
 }
@@ -51,8 +67,10 @@ where
     type ViewState = ();
 
     fn build(&self, ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
-        let widget =
-            ElidedLabel::new(self.text.clone(), self.size, self.color).with_bold(self.bold);
+        let widget = ElidedLabel::new(self.text.clone(), self.size, self.color)
+            .with_bold(self.bold)
+            .with_wrapping(self.wraps)
+            .with_centering(self.centered);
         (ctx.create_pod(widget), ())
     }
 
@@ -69,6 +87,12 @@ where
         }
         if prev.size != self.size {
             ElidedLabel::set_size(&mut element, self.size);
+        }
+        if prev.centered != self.centered {
+            ElidedLabel::set_centering(&mut element, self.centered);
+        }
+        if prev.wraps != self.wraps {
+            ElidedLabel::set_wrapping(&mut element, self.wraps);
         }
         if prev.bold != self.bold {
             ElidedLabel::set_bold(&mut element, self.bold);

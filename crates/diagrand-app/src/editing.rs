@@ -422,6 +422,17 @@ impl Win {
             self.search = text.to_owned();
             return;
         }
+        // The note kept with the canvas showing.
+        if name == "canvas.note" {
+            if let Some(open) = &self.open {
+                let change = Change::SetCanvasNote {
+                    canvas: open.canvas,
+                    note: Some(text.to_owned()),
+                };
+                self.change(&change);
+            }
+            return;
+        }
         // What the canvas showing is measured in, and to what scale.
         if name == "canvas.scale" {
             match diagrand_model::Scale::parse(text) {
@@ -1056,11 +1067,37 @@ impl Win {
                 }
                 return;
             }
+            // A layer onto another canvas: moved there, or with Option held
+            // copied there, in front of its layers.
+            (SideRow::Layer(layer), SideRow::Canvas(to)) => {
+                let change = Change::LayerToCanvas {
+                    canvas: showing,
+                    layer,
+                    to,
+                    keep: dropped.copy,
+                };
+                if self.change(&change) {
+                    self.unfolded_layers.clear();
+                }
+                return;
+            }
             (SideRow::Layer(from), SideRow::Layer(onto)) => Change::MoveLayer {
                 canvas: showing,
                 layer: from,
                 to: to(from, onto),
             },
+            // Into a group: what is selected, or the object dragged, at the
+            // front of what is in it. (With Option held, it is moved all
+            // the same: a copy's IDs are not known until it is made.)
+            (SideRow::Object(from), SideRow::Object(group)) if dropped.place == DropPlace::Into => {
+                let graphics: Vec<i64> =
+                    going(from).into_iter().filter(|id| *id != group).collect();
+                Change::IntoGroup {
+                    canvas: showing,
+                    graphics,
+                    group,
+                }
+            }
             // With Option held, a copy goes there and the original stays,
             // as on the canvas (the owner's word, 4 December 2026).
             (SideRow::Object(from), SideRow::Object(onto)) => {

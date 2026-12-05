@@ -28,6 +28,12 @@ pub struct ElidedLabel {
     size: f32,
     bold: bool,
     color: Color,
+    /// Whether the words are broken into lines to fit their room, rather
+    /// than cut short.
+    wraps: bool,
+    /// Whether the words are drawn in the middle of their room, not at its
+    /// left.
+    centered: bool,
     /// The words as drawn, and the room they were set for.
     layout: Layout<BrushIndex>,
     set_for: Option<f64>,
@@ -42,6 +48,8 @@ impl ElidedLabel {
             size,
             bold: false,
             color,
+            wraps: false,
+            centered: false,
             layout: Layout::new(),
             set_for: None,
             elided: false,
@@ -51,6 +59,24 @@ impl ElidedLabel {
     /// In bold.
     pub fn with_bold(mut self, bold: bool) -> Self {
         self.bold = bold;
+        self
+    }
+
+    /// Drawn in the middle of its room.
+    pub fn with_centering(mut self, centered: bool) -> Self {
+        self.centered = centered;
+        self
+    }
+
+    pub fn set_centering(this: &mut WidgetMut<'_, Self>, centered: bool) {
+        this.widget.centered = centered;
+        this.ctx.request_paint_only();
+    }
+
+    /// Broken into lines to fit its room, as a paragraph is, rather than
+    /// cut short.
+    pub fn with_wrapping(mut self, wraps: bool) -> Self {
+        self.wraps = wraps;
         self
     }
 
@@ -71,6 +97,12 @@ impl ElidedLabel {
         this.ctx.request_accessibility_update();
     }
 
+    pub fn set_wrapping(this: &mut WidgetMut<'_, Self>, wraps: bool) {
+        this.widget.wraps = wraps;
+        this.widget.set_for = None;
+        this.ctx.request_layout();
+    }
+
     pub fn set_bold(this: &mut WidgetMut<'_, Self>, bold: bool) {
         this.widget.bold = bold;
         this.widget.set_for = None;
@@ -88,13 +120,24 @@ impl ElidedLabel {
         this.ctx.request_paint_only();
     }
 
-    /// Sets `text` in one line into `layout`.
+    /// Sets `text` into `layout`: in one line, or broken to `width`.
     fn set(
         &self,
         font: &mut FontContext,
         lay: &mut LayoutContext<BrushIndex>,
         text: &str,
         layout: &mut Layout<BrushIndex>,
+    ) {
+        self.set_within(font, lay, text, layout, None);
+    }
+
+    fn set_within(
+        &self,
+        font: &mut FontContext,
+        lay: &mut LayoutContext<BrushIndex>,
+        text: &str,
+        layout: &mut Layout<BrushIndex>,
+        width: Option<f32>,
     ) {
         let mut styles = StyleSet::new(self.size);
         masonry::theme::default_text_styles(&mut styles);
@@ -106,7 +149,7 @@ impl ElidedLabel {
             builder.push_default(style.to_owned());
         }
         builder.build_into(layout, text);
-        layout.break_all_lines(None);
+        layout.break_all_lines(width);
     }
 
     /// The words set whole, for how much room they would like.
@@ -132,9 +175,16 @@ impl Widget for ElidedLabel {
         _props: &PropertiesRef<'_>,
         axis: Axis,
         len_req: LenReq,
-        _cross_length: Option<Length>,
+        cross_length: Option<Length>,
     ) -> Length {
         let (font, lay) = ctx.text_contexts();
+        // A paragraph as tall as its lines are at the width it is given.
+        if self.wraps && axis == Axis::Vertical {
+            let mut layout = Layout::new();
+            let width = cross_length.map(|width| width.get() as f32);
+            self.set_within(font, lay, &self.text, &mut layout, width);
+            return Length::px(f64::from(layout.height()));
+        }
         let whole = self.whole(font, lay);
         match axis {
             // As wide as its words, unless it is given less; at the least,
@@ -153,6 +203,14 @@ impl Widget for ElidedLabel {
 
     fn layout(&mut self, ctx: &mut LayoutCtx<'_>, _props: &PropertiesRef<'_>, size: Size) {
         let room = size.width;
+        if self.wraps && self.set_for != Some(room) {
+            let (font, lay) = ctx.text_contexts();
+            let mut layout = Layout::new();
+            self.set_within(font, lay, &self.text, &mut layout, Some(room as f32));
+            self.layout = layout;
+            self.elided = false;
+            self.set_for = Some(room);
+        }
         if self.set_for != Some(room) {
             let (font, lay) = ctx.text_contexts();
             let whole = self.whole(font, lay);
@@ -200,9 +258,13 @@ impl Widget for ElidedLabel {
         _props: &PropertiesRef<'_>,
         painter: &mut Painter<'_>,
     ) {
+        let across = match self.set_for.filter(|_| self.centered) {
+            Some(room) => ((room - f64::from(self.layout.width())) / 2.0).max(0.0),
+            None => 0.0,
+        };
         render_text(
             painter,
-            Affine::IDENTITY,
+            Affine::translate((across, 0.0)),
             &self.layout,
             &[self.color.into()],
             true,
@@ -270,5 +332,35 @@ mod tests {
         assert!(cut);
         assert!(set <= 40.5, "{set}");
         assert!(set > 15.0, "as many words as fit: {set}");
+    }
+
+    #[test]
+    fn words_that_wrap_are_broken_into_lines_and_not_cut() {
+        let label = ElidedLabel::new(
+            "one two three four five six seven eight",
+            13.0,
+            Color::BLACK,
+        )
+        .with_wrapping(true);
+        let boxed = SizedBox::new(NewWidget::new(label)).width(Length::px(60.0));
+        let row = masonry::widgets::Flex::row().with_fixed(NewWidget::new(boxed));
+        let mut harness = TestHarness::create_with(
+            DefaultProperties::default(),
+            NewWidget::new(row).with_props(PropertySet::default()),
+            TestHarnessParams::default().with_size((400, 200)),
+        );
+        let mut found = None;
+        harness.inspect_widgets(|widget| {
+            if let Some(label) = widget.downcast::<ElidedLabel>() {
+                found = Some((label.inner().is_elided(), label.inner().layout.len()));
+            }
+        });
+        let (cut, lines) = found.unwrap();
+        if lines == 0 {
+            eprintln!("this machine has no font to set words in");
+            return;
+        }
+        assert!(!cut);
+        assert!(lines > 2, "{lines} lines");
     }
 }

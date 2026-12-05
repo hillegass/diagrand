@@ -166,6 +166,72 @@ pub(crate) fn order(
 /// Makes one group of graphics that are on one layer and in no group. The
 /// labels of lines among them go in with their lines. The group takes the
 /// place, front to back, of the frontmost of them. Returns its ID.
+/// Puts graphics into a group already there, in front of what is in it,
+/// keeping their order among themselves; the labels of a line go with it.
+/// What goes in must stand on a layer of its own, not be the group, and
+/// the group stand on a layer too. Returns what went in.
+pub(crate) fn into_group(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+    group: i64,
+) -> Result<Vec<i64>, CommandError> {
+    let target = arrange::movable(canvas, index, group)?;
+    if !matches!(target.kind, GraphicKind::Group(_)) {
+        return Err(CommandError::BadValue(format!(
+            "graphic #{group} is no group"
+        )));
+    }
+    let on_top = |canvas: &Canvas, id: i64| {
+        canvas
+            .layers
+            .iter()
+            .any(|layer| layer.graphics.iter().any(|top| top.id == id))
+    };
+    if !on_top(canvas, group) {
+        return Err(CommandError::BadValue(format!(
+            "the group #{group} is inside another: put them in that"
+        )));
+    }
+    let mut chosen: BTreeSet<i64> = BTreeSet::new();
+    for &id in ids {
+        arrange::movable(canvas, index, id)?;
+        if id == group {
+            return Err(CommandError::BadValue(format!(
+                "the group #{group} cannot go into itself"
+            )));
+        }
+        if !on_top(canvas, id) {
+            return Err(CommandError::BadValue(format!(
+                "graphic #{id} is inside a group already"
+            )));
+        }
+        chosen.insert(id);
+    }
+    chosen.extend(labels_of(canvas, &chosen));
+    // Taken off their layers, the layers furthest back first, each from
+    // the back: so they keep their order among themselves.
+    let mut taken: Vec<Arc<Graphic>> = Vec::new();
+    for layer in canvas.layers.iter_mut().rev() {
+        if !layer.graphics.iter().any(|top| chosen.contains(&top.id)) {
+            continue;
+        }
+        let layer = Arc::make_mut(layer);
+        let (going, staying): (Vec<_>, Vec<_>) = std::mem::take(&mut layer.graphics)
+            .into_iter()
+            .partition(|top| chosen.contains(&top.id));
+        layer.graphics = staying;
+        taken.extend(going);
+    }
+    let went: Vec<i64> = taken.iter().map(|graphic| graphic.id).collect();
+    canvas.modify(group, |graphic| {
+        if let GraphicKind::Group(group) = &mut graphic.kind {
+            group.members.extend(taken);
+        }
+    });
+    Ok(went)
+}
+
 pub(crate) fn group(
     canvas: &mut Canvas,
     index: usize,

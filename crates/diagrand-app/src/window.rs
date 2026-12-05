@@ -23,6 +23,7 @@ impl Win {
             zoom: 1.0,
             command: (0, ViewCommand::Fit),
             message: None,
+            news: None,
             grid: true,
             rulers: true,
             magnets: false,
@@ -1168,6 +1169,7 @@ impl Win {
             Command::AddGuide { upright } => self.add_guide(upright),
             Command::DeleteGuide { upright, index } => self.change_guide(upright, index, None),
             Command::DropRow(dropped) => self.drop_row(dropped),
+            Command::DismissMessage => self.message = None,
             Command::AlignTo(canvas) => self.align_to_canvas = canvas,
             Command::AlignAs(along) => {
                 if self.align_to_canvas {
@@ -1226,7 +1228,7 @@ impl Win {
                     && open.loaded.file.form.container
                         == diagrand_format::graffle::Container::Package
                 {
-                    self.message =
+                    self.news =
                         Some("a package is saved as one file on Linux: say where".to_owned());
                     return self.run(Command::SaveAs);
                 }
@@ -1486,17 +1488,21 @@ impl Win {
             }
             Reply::Exported(result) => {
                 self.busy = None;
-                self.message = Some(match result.as_deref() {
-                    Ok([to]) => format!("exported to {}", to.display()),
+                match result.as_deref() {
+                    Ok([to]) => self.news = Some(format!("exported to {}", to.display())),
                     Ok(files) => {
                         let folder = files
                             .first()
                             .and_then(|file| file.parent())
                             .unwrap_or(Path::new(""));
-                        format!("exported {} files to {}", files.len(), folder.display())
+                        self.news = Some(format!(
+                            "exported {} files to {}",
+                            files.len(),
+                            folder.display()
+                        ));
                     }
-                    Err(message) => format!("not exported: {message}"),
-                });
+                    Err(message) => self.message = Some(format!("not exported: {message}")),
+                }
             }
             Reply::Saved(result) => {
                 self.busy = None;
@@ -1520,7 +1526,7 @@ impl Win {
                                 });
                             }
                         }
-                        self.message = Some("saved".to_owned());
+                        self.news = Some("saved".to_owned());
                         // Saved in order to be closed.
                         if self.leaving == Some(Leaving::Saving) {
                             self.leaving = Some(Leaving::Gone);
@@ -1623,7 +1629,7 @@ impl Win {
                 }
             }
         }
-        for news in [self.busy, self.message.as_deref()].into_iter().flatten() {
+        for news in [self.busy, self.news.as_deref()].into_iter().flatten() {
             if !said.is_empty() {
                 said.push_str(" — ");
             }
@@ -1652,7 +1658,11 @@ impl Win {
                 }
             }
         }
-        for news in [self.busy, self.message.as_deref()].into_iter().flatten() {
+        // Everything it has to say: news and what went wrong.
+        for news in [self.busy, self.news.as_deref(), self.message.as_deref()]
+            .into_iter()
+            .flatten()
+        {
             if !status.is_empty() {
                 status.push_str(" — ");
             }

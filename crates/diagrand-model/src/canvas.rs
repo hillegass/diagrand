@@ -70,6 +70,13 @@ pub struct Canvas {
     pub horizontal_guides: Vec<f64>,
     /// The ruler scale, as OmniGraffle writes it: `1 in = 1 ft`.
     pub display_scale: Option<String>,
+    /// A note kept with the canvas, plain words, drawn nowhere: its Canvas
+    /// Data. Kept in its `UserInfo` under [`CANVAS_NOTE_KEY`], where
+    /// OmniGraffle leaves a key it does not know; what key OmniGraffle
+    /// keeps its own canvas notes under is not known (4 December 2026).
+    pub note: Option<String>,
+    /// What Diagrand keeps of its own in the canvas's `UserInfo`.
+    own: CanvasOwn,
     /// The outlines this canvas defines for its own shapes to name. Read
     /// only: they are written back as they were read.
     custom_shapes: Arc<Vec<CustomShape>>,
@@ -192,6 +199,7 @@ impl Canvas {
     pub(crate) fn forget_source(&mut self) {
         self.source = Source::New;
         self.grid.source = Source::New;
+        self.own.source = Source::New;
         if let Some(background) = &mut self.background {
             Arc::make_mut(background).forget_source();
         }
@@ -207,7 +215,7 @@ impl Canvas {
     /// Reads a canvas and everything on it.
     pub(crate) fn read(dict: &Dictionary, issues: &mut Vec<Issue>) -> Self {
         let source = Source::read(dict, |key, value| match key {
-            "BackgroundGraphic" | "GridInfo" => value.as_dictionary().is_some(),
+            "BackgroundGraphic" | "GridInfo" | "UserInfo" => value.as_dictionary().is_some(),
             "Layers" | "GraphicsList" => raw::as_dictionaries(value).is_some(),
             _ => false,
         });
@@ -316,6 +324,8 @@ impl Canvas {
             horizontal_guides: raw::list(dict, "HorizontalGuides", raw::as_number)
                 .unwrap_or_default(),
             display_scale: raw::string(dict, "DisplayScale"),
+            note: None,
+            own: CanvasOwn::parse_optional(raw::dictionary(dict, "UserInfo")),
             custom_shapes: Arc::new(
                 raw::dictionaries(dict, "ExportShapes")
                     .unwrap_or_default()
@@ -326,6 +336,13 @@ impl Canvas {
             layers_read: 0,
             source,
         }
+        .with_own_note()
+    }
+
+    /// Takes the note out of what Diagrand keeps in its `UserInfo`.
+    fn with_own_note(mut self) -> Self {
+        self.note = self.own.note.clone();
+        self
     }
 
     fn canonical(&self) -> Dictionary {
@@ -373,6 +390,7 @@ impl Canvas {
                 .map(|background| background.write()),
         );
         written.child("GridInfo", self.grid.write());
+        written.child("UserInfo", self.own.write(self.note.as_deref()));
 
         // A file may leave its one layer unstated, and then so do we.
         let unstated = !self.source.is_new()
@@ -478,6 +496,50 @@ impl Layer {
             |dict| Self::parse(dict).canonical(),
             self.canonical(),
         )
+    }
+}
+
+/// The key, in a canvas's `UserInfo`, that keeps its note ([`Canvas::note`]).
+pub const CANVAS_NOTE_KEY: &str = "DiagrandNote";
+
+/// What Diagrand keeps of its own among a canvas's `UserInfo`, as a
+/// graphic's `OwnData` does: whatever else is there stays as it was read.
+#[derive(Debug, Clone, PartialEq)]
+struct CanvasOwn {
+    /// The note as the file had it ([`Canvas::note`], which is what is
+    /// written).
+    note: Option<String>,
+    source: Source,
+}
+
+impl Node for CanvasOwn {
+    fn parse(dict: &Dictionary) -> Self {
+        Self {
+            note: raw::string(dict, CANVAS_NOTE_KEY),
+            source: Source::read(dict, |_, _| false),
+        }
+    }
+
+    fn source_mut(&mut self) -> &mut Source {
+        &mut self.source
+    }
+}
+
+impl CanvasOwn {
+    fn canonical(note: Option<&str>) -> Dictionary {
+        let mut fields = Fields::default();
+        fields.optional_string(CANVAS_NOTE_KEY, note);
+        fields.finish()
+    }
+
+    /// The dictionary to write, with this note.
+    fn write(&self, note: Option<&str>) -> Option<Written> {
+        raw::merge(
+            &self.source,
+            |dict| Self::canonical(Self::parse(dict).note.as_deref()),
+            Self::canonical(note),
+        )
+        .unless_empty(&self.source)
     }
 }
 

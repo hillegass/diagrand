@@ -2446,6 +2446,23 @@ pub(crate) fn step_canvas(
             })?;
             Ok(format!("{called} is measured as {}", scale.words()))
         }
+        (CanvasAction::Note, [which, words]) => {
+            let canvas = choose_canvas(edit.session.document(), Some(which))?;
+            let called = titled(edit, canvas);
+            edit.apply(&Command::SetCanvasNote {
+                canvas,
+                note: Some(words.clone()),
+            })?;
+            Ok(if words.trim().is_empty() {
+                format!("took the note from {called}")
+            } else {
+                format!("gave {called} a note")
+            })
+        }
+        (CanvasAction::Note, _) => Err(usage(
+            "say which canvas, and its note in one argument",
+            "note 1 \"Drawn for the review\"",
+        )),
         (CanvasAction::Scale, _) => Err(usage(
             "say which canvas, and its scale",
             "scale 1 \"1 in = 1 ft\"",

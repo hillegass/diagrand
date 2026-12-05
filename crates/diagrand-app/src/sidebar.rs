@@ -554,12 +554,20 @@ fn row_keys(win: &Win, open: &Open) -> Vec<RowKey> {
 
 /// Where a row may be let go: a canvas among the canvases, a layer among
 /// the layers, an object among the objects of a layer that is not locked,
-/// onto such a layer's row, or onto another canvas's row (4 December
-/// 2026). Not yet: into a group, or a layer onto another canvas.
+/// onto such a layer's row, into a group, or onto another canvas's row; and
+/// a layer onto another canvas's row (4 December 2026).
 fn accepts(open: &Open) -> Accepts {
     let showing = open.canvas;
     let canvas = &open.loaded.document.canvases[showing];
     let locked: Vec<bool> = canvas.layers.iter().map(|layer| layer.locked).collect();
+    // The groups standing on a layer, which objects may be dropped into.
+    let groups: std::collections::BTreeSet<i64> = canvas
+        .layers
+        .iter()
+        .flat_map(|layer| layer.graphics.iter())
+        .filter(|graphic| matches!(graphic.kind, diagrand_model::GraphicKind::Group(_)))
+        .map(|graphic| graphic.id)
+        .collect();
     let layer_of: std::collections::BTreeMap<i64, usize> = canvas
         .layers
         .iter()
@@ -576,7 +584,15 @@ fn accepts(open: &Open) -> Accepts {
                 layer_of.get(&id).is_some_and(|at| open_layer(*at))
             }
             (SideRow::Object(_), SideRow::Layer(at), Into) => open_layer(at),
+            // Into a group (the owner's design, 4 December 2026).
+            (SideRow::Object(from), SideRow::Object(group), Into) => {
+                from != group
+                    && groups.contains(&group)
+                    && layer_of.get(&group).is_some_and(|at| open_layer(*at))
+            }
             (SideRow::Object(_), SideRow::Canvas(at), Into) => at != showing,
+            // A layer onto another canvas (4 December 2026).
+            (SideRow::Layer(_), SideRow::Canvas(at), Into) => at != showing,
             _ => false,
         }
     })

@@ -17,10 +17,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use masonry::accesskit::{Node, Role};
+use masonry::core::keyboard::{Key, KeyState, NamedKey};
 use masonry::core::{
     AccessCtx, ChildrenIds, ComposeCtx, EventCtx, LayoutCtx, MeasureCtx, NewWidget, PaintCtx,
-    PointerButton, PointerEvent, PropertiesMut, PropertiesRef, RegisterCtx, Widget, WidgetMut,
-    WidgetPod,
+    PointerButton, PointerEvent, PropertiesMut, PropertiesRef, RegisterCtx, TextEvent, Widget,
+    WidgetMut, WidgetPod,
 };
 use masonry::imaging::Painter;
 use masonry::kurbo::{Axis, Line, Point, Rect, Size, Stroke};
@@ -341,6 +342,7 @@ impl Widget for DragList {
                 let at = Self::window_point(ctx, moved.current.position);
                 if !drag.dragging && (at - drag.start).hypot() > SLOP {
                     drag.dragging = true;
+                    ctx.request_focus();
                 }
                 drag.at = at;
                 drag.copy = moved.current.modifiers.alt();
@@ -363,6 +365,9 @@ impl Widget for DragList {
                 if let Some(drag) = self.drag.take()
                     && drag.dragging
                 {
+                    if ctx.has_focus_target() {
+                        ctx.resign_focus();
+                    }
                     let copy = up.state.modifiers.alt();
                     if let Some((onto, place)) = drag.target
                         && onto != drag.from
@@ -383,6 +388,31 @@ impl Widget for DragList {
             }
             _ => {}
         }
+    }
+
+    // Escape puts a drag away, the row going nowhere. The list takes the
+    // keys when a drag begins, so that it hears it, and gives them up when
+    // the drag ends.
+    fn on_text_event(
+        &mut self,
+        ctx: &mut EventCtx<'_>,
+        _props: &mut PropertiesMut<'_>,
+        event: &TextEvent,
+    ) {
+        if let TextEvent::Keyboard(key) = event
+            && key.state == KeyState::Down
+            && key.key == Key::Named(NamedKey::Escape)
+            && self.is_dragging()
+        {
+            self.drag = None;
+            ctx.set_handled();
+            ctx.request_post_paint();
+            ctx.resign_focus();
+        }
+    }
+
+    fn accepts_focus(&self) -> bool {
+        true
     }
 
     fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
@@ -622,6 +652,21 @@ mod tests {
                 copy: false,
             }]
         );
+        // Escape puts a drag away: let go after it, nothing.
+        harness.mouse_move(from);
+        harness.mouse_button_press(Some(PointerButton::Primary));
+        harness.mouse_move(onto);
+        assert!(harness.root_widget().inner().is_dragging());
+        harness.process_text_event(masonry::core::TextEvent::Keyboard(
+            masonry::core::keyboard::KeyboardEvent {
+                state: KeyState::Down,
+                key: Key::Named(NamedKey::Escape),
+                ..Default::default()
+            },
+        ));
+        assert!(!harness.root_widget().inner().is_dragging());
+        harness.mouse_button_release(Some(PointerButton::Primary));
+        assert_eq!(dropped(&mut harness), []);
         // Let go on itself, nothing.
         harness.mouse_move(from);
         harness.mouse_button_press(Some(PointerButton::Primary));

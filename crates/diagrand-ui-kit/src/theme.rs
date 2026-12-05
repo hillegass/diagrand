@@ -35,6 +35,8 @@ pub mod colors {
     pub const TEXT: Color = Color::from_rgb8(0x26, 0x26, 0x26);
     /// Text that matters less, or cannot be used now.
     pub const DIM: Color = Color::from_rgb8(0x8A, 0x8A, 0x8A);
+    /// Behind what went wrong, in its band over the bar along the bottom.
+    pub const MESSAGE: Color = Color::from_rgb8(0xFF, 0xF4, 0xCE);
     /// Behind a control: a button, a field.
     pub const CONTROL: Color = Color::from_rgb8(0xFF, 0xFF, 0xFF);
     /// Behind a control while it is pressed.

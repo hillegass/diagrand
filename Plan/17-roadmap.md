@@ -245,6 +245,8 @@ In this order:
 
 Saved up for OmniGraffle, for the next sitting at the Mac:
 
+- **What OmniGraffle keeps a canvas's note under** (4 December 2026): Diagrand keeps a canvas's note in its `UserInfo` (`DiagrandNote`), no document in the corpus having one. Give a canvas a note in OmniGraffle's Canvas Data, save, and see the key; if it has one, the note is to move there.
+
 - **Line hops and inner shadows: what OmniGraffle writes** (4 December 2026). No document in the corpus has either, and the manual names only two kinds of hop (Round hops over, Round hops under). Give a line each Line Hops choice in turn, and a shape an inner shadow, save, and see the keys; export a picture of two crossing lines with hops. Until then Diagrand cannot read, write or draw them.
 - **Natural Size and Make Same Size** (4 December 2026): whether OmniGraffle keeps a shape's middle or its top left corner when Arrange ▸ Size makes it another size; Diagrand keeps its middle, as it did for Make Same Width and Height.
 - **A group turned over** (4 December 2026): the owner saw that OmniGraffle turns each shape of a group over and mirrors where each is, which Diagrand now does (`Command::Flip`). Still to see: whether OmniGraffle turns the shapes' magnets over with them (Diagrand does, so a line on the left magnet of a shape turned over left to right ends on its right), what it does with a turned shape in a group, and with lines in the group; and whether it writes anything on the group itself.
@@ -288,3 +290,5 @@ The plan once promised a third number, the share of OmniGraffle's roughly 250
 commands that is built. It was never worked out and would say little: what
 matters of a command is whether anyone misses it, which the flowchart test
 and the evaluation tasks find out directly.
+
+**Printing waits** (the owner's decision, 4 December 2026): it wants different code on each system (the Mac's print operation and dialog; on Linux GTK's print dialog or the desktop's print portal, and CUPS), and each would be handed a PDF anyway. Until then a person exports a PDF and prints that. Margins wait with it.

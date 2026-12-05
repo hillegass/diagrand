@@ -5,7 +5,7 @@ use super::*;
 
 /// The titles of the inspector's parts, every one that folds: those of
 /// the Object tab in their order, then those of the Canvas tab.
-pub(crate) const PARTS: [&str; 22] = [
+pub(crate) const PARTS: [&str; 23] = [
     "Brand",
     "Document Data",
     "Point",
@@ -28,6 +28,7 @@ pub(crate) const PARTS: [&str; 22] = [
     "Grid",
     "Guides",
     "Diagram Layout",
+    "Canvas Data",
 ];
 
 /// The panel that says how what is selected is drawn, and changes it: its
@@ -1022,7 +1023,25 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 ),
             ),
         );
-        (canvas_size, units, background, grid, guides, laid_out)
+        // A note kept with the canvas, of several lines, as an object's is
+        // (OmniGraffle's Canvas Data; the owner's wish, 4 December 2026).
+        let canvas_data = folding(
+            win,
+            "Canvas Data",
+            (
+                label("Note"),
+                lines_field(win, "canvas.note", canvas.note.clone().unwrap_or_default()),
+            ),
+        );
+        (
+            canvas_size,
+            units,
+            background,
+            grid,
+            guides,
+            laid_out,
+            canvas_data,
+        )
     });
 
     // The document itself: the brand it was made in, and what is said of

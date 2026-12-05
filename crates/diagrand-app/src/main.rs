@@ -299,6 +299,8 @@ enum Command {
         upright: bool,
         index: usize,
     },
+    /// Put away what went wrong, from its band's Close.
+    DismissMessage,
     /// Show or hide the members of a group or table under it in the
     /// sidebar.
     FoldGroup(i64),
@@ -849,6 +851,10 @@ struct Win {
     command: (u64, ViewCommand),
     /// What the last thing done came to, if it is worth saying.
     message: Option<String>,
+    /// News of what was done, said in the bar along the bottom: that a
+    /// document was saved or exported. What went wrong is `message`,
+    /// shown in a band of its own (the owner's wish, 4 December 2026).
+    news: Option<String>,
     grid: bool,
     rulers: bool,
     /// Whether every magnet on the canvas is shown (View ▸ Magnets). They

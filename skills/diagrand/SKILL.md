@@ -203,6 +203,7 @@ Changing:
 | `relayer FILE OBJECTS --to-canvas CANVAS` | objects to another canvas, onto its layer in hand, as cutting and pasting would: lines attached to what stays go, and what is made there has new IDs |
 | `canvas FILE add [NAME] [--like CANVAS]`, `canvas FILE delete CANVAS`, `canvas FILE rename CANVAS NAME`, `canvas FILE move CANVAS POSITION` | a document's canvases |
 | `canvas FILE size CANVAS W H` (or `fit`, `infinite`), `canvas FILE grid CANVAS [SPACING] [snap\|no-snap] [show\|hide]` | a canvas's page and grid |
+| `canvas FILE note CANVAS "WORDS"` | a note kept with a canvas, drawn nowhere; `""` takes it away |
 | `canvas FILE scale CANVAS "1 in = 1 ft"` | what a canvas is measured in and to what scale: what its rulers say; it changes no geometry |
 | `layout FILE [OBJECTS]` | shapes placed in ranks by the lines between them |
 | `build GRAPH.dot -o FILE` | a new document from a graph in DOT, laid out |

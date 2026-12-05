@@ -182,10 +182,13 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
 
     // Along the bottom: what is selected, and how large the picture is
     // shown, with the means to change that.
+    // What it says takes the room there is and no more, cut short with "…"
+    // where it is too long: a long message once made the whole window
+    // wider (the owner's find, 4 December 2026).
     let footer = flex_row((
-        xilem::view::FlexSpacer::Flex(1.0),
-        label(win.said()).color(colors::DIM),
-        xilem::view::FlexSpacer::Flex(1.0),
+        diagrand_ui_kit::elided_label(win.said(), crate::rows::TEXT, colors::DIM)
+            .centered(true)
+            .flex(1.0),
         pictured(&icons::ZOOM_OUT, "Zoom Out", false, Command::ZoomOut),
         label(format!("{:.0}%", win.zoom * 100.0)),
         pictured(&icons::ZOOM_IN, "Zoom In", false, Command::ZoomIn),
@@ -255,6 +258,28 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
                 .gap(Length::const_px(0.0))
                 .flex(1.0),
+            // What went wrong, in a band of its own over the bar along the
+            // bottom, its words wrapped, until it is put away or something
+            // else is done (the owner's wish, 4 December 2026). It is in the
+            // window's column, not over the drawing, so that it takes no
+            // press meant for what is under it.
+            win.message.as_ref().map(|message| {
+                flex_row((
+                    diagrand_ui_kit::elided_label(
+                        as_error(message),
+                        crate::rows::TEXT,
+                        colors::TEXT,
+                    )
+                    .wraps(true)
+                    .flex(1.0),
+                    text_button("Close", move |app: &mut App| {
+                        app.run(id, Command::DismissMessage);
+                    }),
+                ))
+                .gap(Length::const_px(12.0))
+                .padding(Length::const_px(8.0))
+                .background_color(colors::MESSAGE)
+            }),
             edge_across(),
             footer,
         ))
@@ -1041,16 +1066,30 @@ pub(crate) fn export_sheet(
         ))
     });
     // What XML is, in place of the settings of a picture.
+    // Words that wrap, in no more room than is left of the preview (the
+    // owner found them running under it, 4 December 2026).
     let as_text = xml.then(|| {
-        flex_col((
-            label("Every canvas, layer and object, as text."),
-            label("Diagrand and OmniGraffle open it as they open any document;").color(colors::DIM),
-            label("it can be read, and compared with another, line by line.").color(colors::DIM),
-            label("Pictures cannot go in it: a document with one is not exported.")
-                .color(colors::DIM),
-        ))
-        .cross_axis_alignment(CrossAxisAlignment::Start)
-        .gap(Length::const_px(2.0))
+        sized_box(
+            flex_col((
+                diagrand_ui_kit::elided_label(
+                    "Every canvas, layer and object, as text.",
+                    crate::rows::TEXT,
+                    colors::TEXT,
+                )
+                .wraps(true),
+                diagrand_ui_kit::elided_label(
+                    "Diagrand and OmniGraffle open it as they open any document. It can be \
+                     read, and compared with another, line by line. Pictures cannot go in \
+                     it: a document with one is not exported.",
+                    crate::rows::TEXT,
+                    colors::DIM,
+                )
+                .wraps(true),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(Length::const_px(4.0)),
+        )
+        .fixed_width(Length::const_px(SHEET_OPTIONS))
     });
     let options = flex_col((
         row((heading("Format:"), kind, label(about).color(colors::DIM))),
@@ -1344,4 +1383,15 @@ fn menu_words(name: &str) -> String {
     } else {
         cleaned.to_owned()
     }
+}
+
+/// How wide the export sheet's settings are, left of its preview: the
+/// sheet, less its padding, the preview with its own, and the gap between.
+const SHEET_OPTIONS: f64 = SHEET_WIDTH - 2.0 * 16.0 - (SHEET_PREVIEW.0 + 2.0 * 12.0) - 16.0;
+
+/// An error as the band shows it. The engine's messages begin small, as
+/// the command line prints them after "error: ", and the band says the
+/// same.
+pub(crate) fn as_error(words: &str) -> String {
+    format!("Error: {words}")
 }

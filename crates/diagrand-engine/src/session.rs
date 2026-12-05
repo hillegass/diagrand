@@ -289,8 +289,29 @@ pub enum Command {
         layer: usize,
         in_front_of: Option<i64>,
     },
+    /// Puts graphics into a group already there, in front of what is in
+    /// it: what dropping them on its row in the sidebar does. The labels
+    /// of a line go with it.
+    IntoGroup {
+        canvas: usize,
+        graphics: Vec<i64>,
+        group: i64,
+    },
+    /// Moves a layer, with what is on it, to another canvas, in front of
+    /// its layers: or with `keep` copies it there. What goes is pasted
+    /// there, new, with IDs of that canvas, as cutting and pasting would,
+    /// lines attached to what stays being taken away.
+    LayerToCanvas {
+        canvas: usize,
+        layer: usize,
+        to: usize,
+        keep: bool,
+    },
     /// Moves a canvas to another place among the canvases.
     MoveCanvas { from: usize, to: usize },
+    /// Sets the note kept with a canvas (its Canvas Data), or with `None`
+    /// takes it away. Plain words, of several lines if need be.
+    SetCanvasNote { canvas: usize, note: Option<String> },
     /// Moves graphics to another canvas, onto its layer in hand, where they
     /// were on theirs: as cutting them and pasting them there would, lines
     /// attached to what stays being taken away. What is made there is new,
@@ -1329,6 +1350,114 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             layers::restack(on, *canvas, &on_top, *layer, *in_front_of)?;
             note(&mut report, *canvas, &made, "created");
             record(&mut report, *canvas, Vec::new(), followed);
+        }
+        Command::SetCanvasNote { canvas, note } => {
+            canvas_at(document, *canvas)?;
+            let note = note
+                .as_deref()
+                .map(str::trim_end)
+                .filter(|note| !note.is_empty())
+                .map(str::to_owned);
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            if on.note != note {
+                let quoted =
+                    |note: &Option<String>| note.as_deref().map(|note| format!("{note:?}"));
+                report.changes.push(Change {
+                    canvas: *canvas,
+                    graphic: None,
+                    property: "canvas.note",
+                    before: quoted(&on.note),
+                    after: quoted(&note),
+                });
+                on.note = note;
+            }
+        }
+        Command::IntoGroup {
+            canvas,
+            graphics,
+            group,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            for id in structure::into_group(on, *canvas, graphics, *group)? {
+                report.changes.push(Change {
+                    canvas: *canvas,
+                    graphic: Some(id),
+                    property: "group",
+                    before: None,
+                    after: Some(format!("in #{group}")),
+                });
+            }
+        }
+        Command::LayerToCanvas {
+            canvas,
+            layer,
+            to,
+            keep,
+        } => {
+            canvas_at(document, *canvas)?;
+            canvas_at(document, *to)?;
+            if canvas == to {
+                return Err(CommandError::BadValue(
+                    "the layer is on that canvas already".into(),
+                ));
+            }
+            let source = &document.canvases[*canvas];
+            let Some(found) = source.layers.get(*layer) else {
+                return Err(CommandError::BadValue(format!(
+                    "canvas {} has {} layers, and no layer {}",
+                    canvas + 1,
+                    source.layers.len(),
+                    layer + 1
+                )));
+            };
+            let (name, visible, prints, locked) = (
+                found.name.clone(),
+                found.visible,
+                found.prints,
+                found.locked,
+            );
+            let ids: Vec<i64> = found.graphics.iter().map(|graphic| graphic.id).collect();
+            let clip = if ids.is_empty() {
+                None
+            } else {
+                Some(structure::copy(source, *canvas, &ids, &document.images)?)
+            };
+            let images = document.images.clone();
+            // A new layer in front, in hand while what goes is pasted on it.
+            let target = Arc::make_mut(&mut document.canvases[*to]);
+            let was = target.active_layer;
+            target
+                .layers
+                .insert(0, Arc::new(diagrand_model::Layer::new(name.clone())));
+            target.active_layer = 0;
+            let mut made = Vec::new();
+            if let Some(clip) = &clip {
+                made = structure::paste(target, *to, clip, Vec2::ZERO, &images)?.0;
+            }
+            let new = Arc::make_mut(&mut target.layers[0]);
+            new.visible = visible;
+            new.prints = prints;
+            new.locked = locked;
+            target.active_layer = was + 1;
+            report.changes.push(Change {
+                canvas: *to,
+                graphic: None,
+                property: "layer",
+                before: None,
+                after: Some(name),
+            });
+            note(&mut report, *to, &made, "created");
+            if !keep {
+                let removed = run(
+                    document,
+                    &Command::DeleteLayer {
+                        canvas: *canvas,
+                        layer: *layer,
+                    },
+                )?;
+                report.changes.extend(removed.changes);
+            }
         }
         Command::MoveCanvas { from, to } => {
             canvas_at(document, *from)?;

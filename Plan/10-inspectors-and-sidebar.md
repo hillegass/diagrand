@@ -93,17 +93,19 @@ Adding a property to the model means adding a row; the inspector field, the
 | **Units** | Ruler units; scale, such as `1 cm = 1 m` (*both built, 4 December 2026*); origin | 3 |
 | **Grid** | Spacing, major steps, colors, snap, show, in front, print | 2 |
 | **Diagram Layout and Style** | Layout type and its parameters; auto layout; diagram style, enforce, restyle | 3 |
-| **Canvas Data** | Name, note, key-value table | 4 |
+| **Canvas Data** | Name, note (*the note built, 4 December 2026, kept in the canvas's `UserInfo` until OmniGraffle's own key is known*), key-value table | 4 |
 
 ## Document inspectors
 
 | Inspector | Controls | Tier |
 |---|---|---|
-| **Margins** | Printer margins or custom | 3 |
+| **Margins** | Printer margins or custom (*waits with printing, 4 December 2026*) | 3 |
 | **Document Data** | Subject, copyright, version, description, comments; lists of authors, organisations, languages, keywords, projects | 3 |
 | **File format** | Zipped, package or flat; embed linked images | 3 |
 
 ## The style tray
+
+*Set aside, 4 December 2026, the owner's decision: a brand's named styles may make it unnecessary.*
 
 A row of swatches under the inspectors summarises the selection's style: one
 for everything, and one each for fill, stroke, image, shadow, shape, font and
