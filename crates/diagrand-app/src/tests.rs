@@ -7452,3 +7452,48 @@ fn what_went_wrong_is_said_after_error_in_the_band() {
         "Error: spacing evenly takes three or more"
     );
 }
+
+/// The Alignment part's buttons are dimmed where they would not work (the
+/// owner's wish, 4 December 2026): lining up with the first selected
+/// wants two things, spacing out three, and lining up with the canvas one
+/// shape on a canvas with edges.
+#[test]
+fn alignment_buttons_that_would_not_work_are_dimmed() {
+    fn dimmed(bench: &mut Bench, words: &'static str) -> bool {
+        bench.work();
+        let id = bench.app.front;
+        let found = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let into = found.clone();
+        driven(
+            bench,
+            id,
+            vec![Box::new(move |harness| {
+                harness.inspect_widgets(|widget| {
+                    let label = widget.downcast::<xilem::masonry::widgets::Label>();
+                    if label.is_some_and(|label| label.inner().text().as_ref() == words) {
+                        *into.lock().unwrap() = Some(widget.ctx().is_disabled());
+                    }
+                });
+            })],
+        );
+        let shown = *found.lock().unwrap();
+        shown.unwrap_or_else(|| panic!("no button {words:?}"))
+    }
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "alignment-dimmed");
+    open_only(&mut bench, &["Alignment"]);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    assert!(dimmed(&mut bench, "Left"), "one thing, with the first");
+    assert!(dimmed(&mut bench, "Space Across"));
+    painted(&mut bench, "alignment-dimmed");
+    bench.run(Command::AlignTo(true));
+    assert!(!dimmed(&mut bench, "Left"), "one shape, with the canvas");
+    bench.run(Command::AlignTo(false));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 2])));
+    assert!(!dimmed(&mut bench, "Left"));
+    assert!(dimmed(&mut bench, "Space Down"), "two, to space out");
+}

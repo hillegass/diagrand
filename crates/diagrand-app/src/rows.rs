@@ -371,6 +371,20 @@ pub(crate) fn command_button(
     text_button(title.to_owned(), move |app: &mut App| app.run(id, command))
 }
 
+/// A button that runs a command, dimmed where `enabled` says the command
+/// would not work now.
+pub(crate) fn command_button_if(
+    id: WindowId,
+    title: &str,
+    command: Command,
+    enabled: bool,
+) -> impl WidgetView<App> + use<> {
+    xilem::view::button(label(title.to_owned()), move |app: &mut App| {
+        app.run(id, command)
+    })
+    .disabled(!enabled)
+}
+
 /// One of several values for a property, chosen from a pop-up list of
 /// them, which shows the one in force, or "Mixed" where what it is about
 /// has several (`now` is then `None`).

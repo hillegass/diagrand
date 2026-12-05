@@ -615,12 +615,33 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             ],
             Some(usize::from(win.align_to_canvas)),
         );
+        // A button that would not work is dimmed (the owner's wish, 4
+        // December 2026). With the first selected, as the Arrange menu
+        // offers it; with the canvas, wherever the canvas has edges and
+        // something not a line is selected.
+        let offered = win.offered();
+        let to_canvas = canvas.size.is_some()
+            && canvas.sizing() == diagrand_model::CanvasSizing::Fixed
+            && selected
+                .iter()
+                .any(|graphic| graphic.as_line().is_none() && !graphic.locked);
+        let can_align = if win.align_to_canvas {
+            to_canvas
+        } else {
+            offered.contains(&Command::Align(Along::Left))
+        };
         let ways = |ways: [(&str, Along); 3]| {
             sharing(
                 ways.iter()
-                    .map(|(title, along)| command_button(id, title, Command::AlignAs(*along)))
+                    .map(|(title, along)| {
+                        command_button_if(id, title, Command::AlignAs(*along), can_align)
+                    })
                     .collect(),
             )
+        };
+        let space = |title: &str, axis: Axis| {
+            let command = Command::Distribute(axis);
+            command_button_if(id, title, command, offered.contains(&command))
         };
         folding(
             win,
@@ -638,8 +659,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                     ("Bottom", Along::Bottom),
                 ]),
                 sharing(vec![
-                    command_button(id, "Space Across", Command::Distribute(Axis::Across)),
-                    command_button(id, "Space Down", Command::Distribute(Axis::Down)),
+                    space("Space Across", Axis::Across),
+                    space("Space Down", Axis::Down),
                 ]),
             ),
         )

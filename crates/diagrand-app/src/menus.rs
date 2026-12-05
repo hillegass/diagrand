@@ -6,6 +6,19 @@ use diagrand_text::attributed::Alignment;
 
 impl Win {
     /// The menus, as they stand now.
+    /// The commands the menus offer now, for the buttons elsewhere that
+    /// run the same ones and are to be dimmed where they would not work.
+    pub(crate) fn offered(&self) -> Vec<Command> {
+        self.menus()
+            .iter()
+            .flat_map(|menu| menu.items.iter())
+            .filter_map(|item| match item {
+                Item::Entry(entry) if entry.enabled => Some(entry.command),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub(crate) fn menus(&self) -> Vec<Menu<Command>> {
         let open = self.open.as_ref();
         let has_document = open.is_some();
