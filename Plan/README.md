@@ -45,6 +45,7 @@ do next", says what comes next.
 | [20-better-than-omnigraffle.md](20-better-than-omnigraffle.md) | Where Diagrand could do better than OmniGraffle, and the code that exists only to imitate it. A running list |
 | [21-suggestions-for-linebender.md](21-suggestions-for-linebender.md) | What building on Xilem, Masonry, Vello and Parley has taught us that their authors might want to hear: faults, gaps, traps, and what worked. A running list |
 | [22-suggestions-for-ratex.md](22-suggestions-for-ratex.md) | The same for RaTeX, which sets Diagrand's equations. A running list |
+| [23-what-diagrand-could-become.md](23-what-diagrand-could-become.md) | A proposal of where Diagrand might go next, written 4 December 2026 at the owner's invitation. Nothing in it is agreed until the owner says |
 
 ### Working notes
 

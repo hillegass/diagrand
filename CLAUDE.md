@@ -37,7 +37,7 @@ way, and many are the owner's own, with their dates.
 
 | Before changing | Read |
 |---|---|
-| The window: `diagrand-app`, `diagrand-ui-kit`, `diagrand-masonry-extras` | `Plan/notes/window.md` (long: search it for the part concerned) |
+| The window: `diagrand-app`, `diagrand-ui-kit`, `diagrand-masonry-extras` | `Plan/notes/window.md` (long: read the heading concerned) |
 | How the model reads or writes a document | `Plan/notes/model.md`, `Plan/notes/omnigraffle.md` |
 | Outlines, routes, colors, images, pictures | `Plan/notes/drawing.md` |
 | A command of the engine's, a property, layout | `Plan/notes/changing-documents.md` |
@@ -68,7 +68,7 @@ known of OmniGraffle). What follows from that, wherever this is being read:
 
 - **On Linux the window has been opened, and little more.** On 2 December 2026 it came up on the owner's Linux machine (Pop!_OS 26.04, the COSMIC desktop, Wayland), drew its document, and "looks great", in the owner's words; several windows opened; closing by the title bar's ✕ and by Ctrl+W works, and so does the question about saving. Two faults were found that first day and mended: a window with changes could not be closed (the question needed a program, zenity, that was not installed), and Ctrl+W did nothing (there was no Close command). Everything else in `Plan/15-platforms.md`, "Moving to Linux", is still to be gone through by hand. Where these notes say a thing works in the window, they mean on the Mac unless they say otherwise. The three toolkit faults mended in `host.rs` were the Mac's.
 - **OmniGraffle is on the Mac only.** Tests that read its bundled documents skip on Linux (the 80 documents passing through unchanged, its samples in other scripts, the route scores over its documents): before trusting a change to how the model reads or writes, or to the RTF reader, have them run on the Mac. A question for OmniGraffle is added to the list in `Plan/17-roadmap.md`, "What to do next", and asked when the owner is next at the Mac; a probe can be written on either machine.
-- **Each machine can only type-check for the other.** On Linux, `cargo check -p diagrand-app --target aarch64-apple-darwin` type-checks the window for the Mac, its code for the system's menu bar included (the target is installed: `rustup target add aarch64-apple-darwin`; done 3 December 2026, when it passed and CI could not run); it cannot link or run it. On the Mac, the note at the end of `Plan/notes/window.md` says how to check Linux.
+- **Each machine can only type-check for the other.** On Linux, `cargo check -p diagrand-app --target aarch64-apple-darwin` type-checks the window for the Mac, its code for the system's menu bar included (the target is installed: `rustup target add aarch64-apple-darwin`; done 3 December 2026, when it passed and CI could not run); it cannot link or run it. On the Mac, `Plan/notes/window.md`, "The other machine", says how to check Linux.
 - The scratch folder's stand-in for `pkg-config`, and the paths under `/Applications`, are the Mac's.
 
 ## On arriving at a machine
@@ -107,7 +107,8 @@ point chosen; a tool in which brands are edited (pruning and naming styles,
 loading, saving, restoring; `BrandDo::Load`, `SaveAs` and `Restore` work and
 wait for it); and, offered on 3 December 2026 and put aside for magnets, the
 rest of the window's list in `Plan/17-roadmap.md` (submenus, export at
-several sizes, print, handles for turned groups).
+several sizes, handles for turned groups; print the owner set aside on
+4 December 2026).
 
 ## Rules that hold everywhere
 
@@ -241,10 +242,12 @@ and home path, and for a picture of OmniGraffle's own shapes (see `Plan/notes/dr
 ## What comes next
 
 See `Plan/notes/standing.md` and `Plan/17-roadmap.md`, "What to do next".
-As things stood on 4 December 2026, when the owner went back to Linux:
+As things stood at the end of 4 December 2026, on Linux:
 
-- **Nothing is owed.** Every question that was saved up for OmniGraffle and could be asked was asked and answered that day, and what Diagrand writes differently for it was sent back through OmniGraffle and kept (`corpus/probes/written2.graffle`). The owner says what is next.
-- **The window, as use directs**, is the standing work (the roadmap's 7): the owner tries things and says what is wrong in a sentence. Much of what was built on 3 December is still untried with a mouse ("Where things stand").
-- **Waiting for the owner's word, and not to be started unasked**: a run of the evaluation tasks; CI.
-- **Small things that could be done on Linux without asking much**: the two gaps in `Plan/notes/machines.md` ("Coming back to Linux after a day at the Mac"). Say what is proposed first; they were not asked for.
-- **For the next sitting at the Mac** (`Plan/17-roadmap.md`, "Saved up for OmniGraffle"): whether OmniGraffle opens a package Diagrand wrote, which wants a package of OmniGraffle's own to begin from; whether it keeps a drawing tool's style with the document; what its present build writes for magnets at the middles of the sides. None is pressing.
+- **Everything is committed and pushed** (`49e4e7e`); 817 tests pass. What was built that day and what the owner has tried with a mouse is in `Plan/notes/standing.md`, its paragraph for that evening.
+- **The window, as use directs**, is the standing work (the roadmap's 7): the owner tries things and says what is wrong in a sentence.
+- **`Plan/23-what-diagrand-could-become.md`** is a proposal written at the owner's invitation that evening, of where Diagrand might go next; **none of it is agreed** until the owner says which parts. Do not build from it unasked.
+- **The command line is behind the window** in a few things the engine already does: a canvas's background color and picture, dropping into a group (`IntoGroup`), and a layer taken to another canvas (`LayerToCanvas`). Offered to the owner; not yet asked for.
+- **Waiting for the owner's word, and not to be started unasked**: a run of the evaluation tasks; CI, which is disabled on GitHub at the owner's word (`gh workflow enable CI` turns it on again).
+- **Set aside by the owner** (4 December 2026): the style tray, and printing (a PDF is exported and printed).
+- **For the next sitting at the Mac**, saved up in `Plan/17-roadmap.md`, "Saved up for OmniGraffle": what key a canvas's note is kept under, and how a background picture is kept; line hops and inner shadows; a double line drawn with an arrowhead; whether Natural Size and Make Same Size keep the middle; whether a group turned over turns its magnets; pictures and reversed lines as Diagrand now writes them; what "Route from object centers" writes; whether OmniGraffle opens a package Diagrand wrote. None is pressing.

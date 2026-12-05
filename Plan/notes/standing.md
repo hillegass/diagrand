@@ -27,6 +27,8 @@ Editing in the window has begun: select by pointing or by a box, drag to
 move, nudge by the arrow keys, resize by handles, draw shapes and lines,
 type words in place, Delete, Undo, Redo and Save, and a question before changes are lost (`Plan/09-canvas-and-tools.md`, "What is built").
 
+**At the end of 4 December 2026, on Linux** (32 commits that day, the last `49e4e7e`): 817 tests pass and 2 are ignored, clippy is clean but for the old unknown lint, rustfmt is clean, and the Mac type-checks from Linux. Everything is committed and pushed. Built that day on Linux, at the owner's word and mostly after what the owner found using the window: the sidebar as an outline of canvases, layers, groups and objects, with renaming in the rows, a context menu, search, and rows dragged to restack, move, copy, go into a group or take a layer to another canvas; the Object tab's Alignment; the Canvas tab's Units, Guides, Canvas Data (a note) and Background (a color, the brand's, or a picture); XML on the Export sheet and Save As writing zipped; the Arrange menu's flips, Lock, Align to Grid, Natural Size and Make Same Size; errors in a band of their own. **The owner used the window with a mouse all that day**, and each thing they found is a rule in `window.md` with its date; what was mended after their last look, and what was built after it, has been seen only in the pictures the tests paint. Of the last things built, the owner tried the error band and the dimmed Alignment buttons; not yet tried: search in the sidebar, dropping into a group, a layer dropped on another canvas, Escape during a drag, Units, Guides, Canvas Data, the canvas's background color and picture, and the XML export.
+
 What nobody has yet seen or done, and so is not verified:
 
 - The owner has used the menus and opened documents, and said the menus work well. Several documents at once, each in its own window: the owner opened a second on 1 December 2026 and it stayed empty until resized, which `host.rs` now mends (shown by the toolkit's log, not yet by eye). The owner then found that the menus did not follow the window in front (Undo did nothing after switching away and back); that is mended too and held by a test, and not yet seen by eye.
@@ -49,7 +51,7 @@ of several styles through an edit; the flowchart test (a person draws a
 flowchart in the window, saves it, and OmniGraffle opens it looking the
 same); a run of the evaluation tasks, which are built and wait for the
 owner's word, since a run spends usage; then the window, as use directs; and
-writing packages. Layout, `build` from DOT, the four checks on that list and
+writing packages. *Later (4 December 2026): the first two are done, the window is the standing work, and the rest is in `CLAUDE.md`, "What comes next", and `Plan/23-what-diagrand-could-become.md`.* Layout, `build` from DOT, the four checks on that list and
 writing packages are done. **A package is saved as a package** (`write_package`,
 2 December 2026), by the window and the command line alike, with every file it
 held; whether OmniGraffle opens one Diagrand wrote is not yet known.
