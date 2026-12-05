@@ -309,6 +309,58 @@ pub(crate) fn object_title(graphic: &diagrand_model::Graphic) -> String {
     }
 }
 
+/// What an object is called where its canvas is at hand: as
+/// [`object_title`], but a line with no name of its own by what it joins,
+/// "Line: Start → Valid?", each end by its object's name, or else its
+/// first words, or else its kind, and a free end by nothing (the owner's
+/// wish, 4 December 2026: lines in Check Diagram were all "Line").
+pub(crate) fn object_title_on(
+    graphic: &diagrand_model::Graphic,
+    canvas: &diagrand_model::Canvas,
+) -> String {
+    /// How much of an end's words is shown, at most.
+    const END: usize = 16;
+    let Some(line) = graphic.as_line().filter(|_| graphic.name.is_none()) else {
+        return object_title(graphic);
+    };
+    let end = |connection: &Option<diagrand_model::Connection>| -> String {
+        let Some(target) = connection
+            .as_ref()
+            .and_then(|connection| canvas.find(connection.target))
+        else {
+            return String::new();
+        };
+        if let Some(name) = &target.name {
+            return shortened(name, END);
+        }
+        let words = target
+            .as_shape()
+            .and_then(|shape| shape.text.rtf.as_deref())
+            .map(diagrand_text::rtf::plain_text)
+            .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|text| !text.is_empty());
+        match words {
+            Some(words) => shortened(&words, END),
+            None => object_title(target),
+        }
+    };
+    let (tail, head) = (end(&line.tail), end(&line.head));
+    if tail.is_empty() && head.is_empty() {
+        return "Line".to_owned();
+    }
+    format!("Line: {tail} → {head}").replace("  ", " ")
+}
+
+/// Words cut to so many characters, with "…" where they were cut.
+fn shortened(words: &str, most: usize) -> String {
+    if words.chars().count() > most {
+        let short: String = words.chars().take(most).collect();
+        format!("{}…", short.trim_end())
+    } else {
+        words.to_owned()
+    }
+}
+
 /// The rows of an object and, if it is a group or a table that is
 /// unfolded, of what is in it, each a step further in: in one list, as a
 /// view cannot be made of itself.
@@ -365,7 +417,11 @@ fn object_row(
             graphic.name.clone().unwrap_or_default(),
         ))
     } else {
-        let row = tree_row(None, object_title(graphic), chosen, false, |_: &mut App| {});
+        let title = match &win.open {
+            Some(open) => object_title_on(graphic, &open.loaded.document.canvases[open.canvas]),
+            None => object_title(graphic),
+        };
+        let row = tree_row(None, title, chosen, false, |_: &mut App| {});
         Either::B(press_watch(row, move |app: &mut App, pressed: Pressed| {
             // The same menu as on the canvas (the owner's wish, 4 December
             // 2026).

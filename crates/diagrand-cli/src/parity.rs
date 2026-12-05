@@ -16,13 +16,14 @@ pub(crate) enum Form {
     /// It is the window's alone, for this reason.
     Window(&'static str),
     /// Not yet on the command line: work still to do, listed so that it is
-    /// seen.
+    /// seen. (None is, since 4 December 2026.)
+    #[allow(dead_code)]
     NotYet(&'static str),
 }
 
 /// The form a command of the engine's has on the command line.
 pub(crate) fn form(command: &Command) -> Form {
-    use Form::{Cli, NotYet, Window};
+    use Form::{Cli, Window};
     match command {
         Command::RenameCanvas { .. } => Cli("canvas", "rename"),
         Command::SetName { .. } => Cli("set", "name=…"),
@@ -33,17 +34,17 @@ pub(crate) fn form(command: &Command) -> Form {
         }
         Command::Layout { .. } => Cli("layout", ""),
         Command::SetCanvas { .. } => Cli("canvas", "size, grid, scale, background"),
-        Command::SetBrand { .. } => NotYet("the brand a document is made in, once it is made"),
-        Command::SetDocumentData { .. } => NotYet("Document Data; info shows it"),
+        Command::SetBrand { .. } => Cli("document", "brand"),
+        Command::SetDocumentData { .. } => Cli("document", "data"),
         Command::AddMagnet { .. } => Cli("add", "magnet"),
         Command::MoveMagnet { .. } | Command::DeleteMagnet { .. } => {
             Cli("set", "magnets=…, every magnet at once")
         }
-        Command::SetGuides { .. } => NotYet("ruler guides"),
+        Command::SetGuides { .. } => Cli("canvas", "guides --upright --level"),
         Command::SetImage { .. } => Cli("image", "--picture, --remove"),
         Command::SetLineVia { .. } => Cli("bend", ""),
         Command::ReverseLines { .. } => Cli("reverse", ""),
-        Command::SetLineEnd { .. } => NotYet("an end of a line attached to another shape"),
+        Command::SetLineEnd { .. } => Cli("end", "--head, --tail; --on, --at"),
         Command::Stretch { .. } => Window("several things stretched by one handle"),
         Command::SetBounds { .. } => Cli("resize", ""),
         Command::ResizeByHand { .. } => Window("a shape resized by its handle"),
@@ -121,7 +122,7 @@ mod tests {
         );
         let not_yet = body.matches("NotYet(\"").count();
         assert_eq!(
-            not_yet, 4,
+            not_yet, 0,
             "what is not yet on the command line changed: say so in Plan/notes/command-line.md"
         );
     }

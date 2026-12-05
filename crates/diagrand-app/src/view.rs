@@ -1109,7 +1109,12 @@ pub(crate) fn finding_words(
             .parse::<i64>()
             .ok()
             .and_then(|id| canvas.find(id))
-            .map(|graphic| format!("“{}”", menu_words(&crate::sidebar::object_title(graphic))));
+            .map(|graphic| {
+                format!(
+                    "“{}”",
+                    menu_words(&crate::sidebar::object_title_on(graphic, canvas))
+                )
+            });
         match named {
             Some(named) => words.push_str(&named),
             None => words.push_str(&rest[at..at + 1 + digits]),

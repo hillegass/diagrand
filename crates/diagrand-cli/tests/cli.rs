@@ -1587,7 +1587,7 @@ fn a_script_that_fails_anywhere_changes_nothing_and_names_the_line() {
         (
             "describe\n",
             "line 1: that command does not change a document",
-            "a script may use: add, align, bend, canvas, connect, delete, distribute, duplicate",
+            "a script may use: add, align, bend, canvas, connect, delete, distribute, document, duplicate, end",
         ),
         ("set @save text=\"open\n", "line 1: a \" is not closed", ""),
         (
@@ -4731,4 +4731,79 @@ fn the_command_line_colors_and_pictures_a_canvas_fills_a_group_and_moves_a_layer
     );
     let refused = run(&["layer", path, "move", "Flow", "--to-canvas", "2", "--front"]);
     assert_eq!(refused.status, 1);
+}
+
+/// The last of what the engine could do and the command line could not
+/// (4 December 2026): an end of a line put somewhere, a document's brand
+/// and Document Data, and a canvas's guides.
+#[test]
+fn the_command_line_puts_ends_names_brands_and_data_and_places_guides() {
+    use diagrand_format::graffle::read_graffle_file;
+    use diagrand_model::Document;
+    let directory = scratch("last-forms");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let read = || {
+        Document::from_plist(&read_graffle_file(&copy).unwrap().data)
+            .unwrap()
+            .document
+    };
+    let ends = |document: &Document| {
+        let line = document.canvases[0]
+            .find(5)
+            .unwrap()
+            .as_line()
+            .cloned()
+            .unwrap();
+        (
+            line.tail.map(|tail| tail.target),
+            line.head.map(|head| head.target),
+        )
+    };
+    assert_eq!(ends(&read()), (Some(1), Some(2)));
+    let said = listing(&["end", path, "#5", "--head", "--on", "#3"]);
+    assert!(said.contains("put the head of #5 on #3"), "{said}");
+    assert_eq!(ends(&read()), (Some(1), Some(3)));
+    let said = listing(&["end", path, "#5", "--tail", "--at", "40,60"]);
+    assert!(said.contains("at (40, 60)"), "{said}");
+    assert_eq!(ends(&read()), (None, Some(3)));
+
+    listing(&["document", path, "brand", "Dark"]);
+    assert_eq!(read().brand(), Some("Dark"));
+    listing(&["document", path, "brand", "none"]);
+    assert_eq!(read().brand(), None);
+    listing(&["document", path, "data", "authors", "Ada, Charles"]);
+    assert_eq!(
+        read().data("kMDItemAuthors").as_deref(),
+        Some("Ada, Charles")
+    );
+    let refused = run(&["document", path, "data", "colour", "x"]);
+    assert_eq!(refused.status, 1);
+    assert!(
+        refused.errors.contains("subject, copyright"),
+        "{}",
+        refused.errors
+    );
+
+    listing(&[
+        "canvas",
+        path,
+        "guides",
+        "1",
+        "--upright",
+        "100,400",
+        "--level",
+        "50",
+    ]);
+    let canvas = read().canvases[0].clone();
+    assert_eq!(canvas.vertical_guides, [100.0, 400.0]);
+    assert_eq!(canvas.horizontal_guides, [50.0]);
+    listing(&["canvas", path, "guides", "1", "--level", ""]);
+    let canvas = read().canvases[0].clone();
+    assert_eq!(
+        canvas.vertical_guides,
+        [100.0, 400.0],
+        "those not given stay"
+    );
+    assert!(canvas.horizontal_guides.is_empty());
 }

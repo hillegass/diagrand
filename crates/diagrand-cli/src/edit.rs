@@ -2340,16 +2340,136 @@ pub(crate) fn step_to_canvas(
     ))
 }
 
-/// What `canvas background` is told besides its color.
+/// What `canvas` is told besides its words: for background, besides its
+/// color; for guides, where they are.
 pub(crate) struct Background<'a> {
     pub picture: Option<&'a std::path::Path>,
     pub no_picture: bool,
     pub fit: Option<crate::Fit>,
+    pub upright: Option<&'a str>,
+    pub level: Option<&'a str>,
 }
 
 impl Background<'_> {
     fn says_anything(&self) -> bool {
         self.picture.is_some() || self.no_picture || self.fit.is_some()
+    }
+}
+
+/// Where `end` puts an end of a line.
+pub(crate) enum EndAt<'a> {
+    /// On an object, and on a magnet of it if one is given.
+    On(&'a str, Option<i64>),
+    /// At a place, as X,Y.
+    At(&'a str),
+}
+
+/// `end`: an end of a line put on an object, attached, or at a place.
+pub(crate) fn step_end(
+    edit: &mut Edit<'_>,
+    line: &str,
+    head: bool,
+    at: EndAt<'_>,
+) -> Result<String, Failure> {
+    use diagrand_engine::session::EndPlace;
+    let ids = resolve(edit.canvas(), &[line.to_owned()])?;
+    let [id] = ids[..] else {
+        return Err(Failure::new(format!(
+            "{} names more than one object",
+            crate::text::quote(line)
+        ))
+        .hint("one line's end at a time"));
+    };
+    let (to, said) = match at {
+        EndAt::On(object, magnet) => {
+            let on = resolve(edit.canvas(), &[object.to_owned()])?;
+            let [on] = on[..] else {
+                return Err(Failure::new(format!(
+                    "{} names more than one object",
+                    crate::text::quote(object)
+                ))
+                .hint("an end goes on one object"));
+            };
+            match magnet {
+                Some(magnet) => (
+                    EndPlace::Magnet(on, magnet),
+                    format!("on #{on}, its magnet {magnet}"),
+                ),
+                None => (EndPlace::On(on), format!("on #{on}")),
+            }
+        }
+        EndAt::At(place) => {
+            let points = places(&[place.to_owned()])?;
+            let [point] = points[..] else {
+                return Err(Failure::new("an end goes at one place, X,Y")
+                    .hint("diagrand end FILE '#7' --tail --at 40,60"));
+            };
+            let said = format!("at ({}, {}), attached to nothing", point.x, point.y);
+            (EndPlace::Free(point), said)
+        }
+    };
+    edit.on_bad_value = "diagrand describe FILE line lists the lines and what their ends are on";
+    edit.apply(&Command::SetLineEnd {
+        canvas: edit.canvas,
+        line: id,
+        head,
+        to,
+    })?;
+    let end = if head { "head" } else { "tail" };
+    Ok(format!("put the {end} of #{id} {said}"))
+}
+
+/// `document`: the brand a document was made in, or its Document Data.
+pub(crate) fn step_document(
+    edit: &mut Edit<'_>,
+    action: crate::DocumentAction,
+    words: &[String],
+) -> Result<String, Failure> {
+    match (action, words) {
+        (crate::DocumentAction::Brand, [name]) => {
+            let brand = if name == "none" {
+                None
+            } else {
+                Some(crate::discover::load_brand(name)?.name)
+            };
+            let said = match &brand {
+                Some(brand) => format!("the document was made in {}", quote(brand)),
+                None => "the document names no brand".to_owned(),
+            };
+            edit.apply(&Command::SetBrand { brand })?;
+            Ok(said)
+        }
+        (crate::DocumentAction::Brand, _) => {
+            Err(Failure::new("say which brand, or none").hint("diagrand document FILE brand Dark"))
+        }
+        (crate::DocumentAction::Data, [field, said]) => {
+            let fields: Vec<String> = diagrand_model::DOCUMENT_DATA
+                .iter()
+                .map(|(name, _, _)| name.to_lowercase())
+                .collect();
+            let Some((name, key, _)) = diagrand_model::DOCUMENT_DATA
+                .iter()
+                .find(|(name, _, _)| name.eq_ignore_ascii_case(field))
+            else {
+                return Err(
+                    Failure::new(format!("{} is not said of a document", quote(field)))
+                        .hint(format!("say one of: {}", fields.join(", "))),
+                );
+            };
+            edit.apply(&Command::SetDocumentData {
+                key: (*key).to_owned(),
+                words: said.clone(),
+            })?;
+            Ok(if said.trim().is_empty() {
+                format!("took the document's {} away", name.to_lowercase())
+            } else {
+                format!("said the document's {}", name.to_lowercase())
+            })
+        }
+        (crate::DocumentAction::Data, _) => Err(Failure::new(
+            "say the field, and what it says in one argument",
+        )
+        .hint("diagrand document FILE data subject \"The order flow\"")),
     }
 }
 
@@ -2380,6 +2500,14 @@ pub(crate) fn step_canvas(
             "add Appendix --like 1",
         ));
     }
+    if action != CanvasAction::Guides
+        && (background.upright.is_some() || background.level.is_some())
+    {
+        return Err(usage(
+            "--upright and --level say where a canvas's guides are",
+            "guides 1 --upright 100,400 --level 50",
+        ));
+    }
     if action != CanvasAction::Background && background.says_anything() {
         return Err(usage(
             "--picture, --no-picture and --fit are for a canvas's background",
@@ -2387,6 +2515,51 @@ pub(crate) fn step_canvas(
         ));
     }
     match (action, words) {
+        (CanvasAction::Guides, [which])
+            if background.upright.is_some() || background.level.is_some() =>
+        {
+            let canvas = choose_canvas(edit.session.document(), Some(which))?;
+            let called = titled(edit, canvas);
+            let list = |words: Option<&str>, now: &[f64]| -> Result<Vec<f64>, Failure> {
+                let Some(words) = words else {
+                    return Ok(now.to_vec());
+                };
+                words
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|word| !word.is_empty())
+                    .map(|word| {
+                        word.parse::<f64>()
+                            .ok()
+                            .filter(|at| at.is_finite() && at.abs() < 1e7)
+                            .ok_or_else(|| {
+                                usage(
+                                    &format!("{} is not a place on the canvas", quote(word)),
+                                    "guides 1 --upright 100,400 --level 50",
+                                )
+                            })
+                    })
+                    .collect()
+            };
+            let on = &edit.session.document().canvases[canvas];
+            let vertical = list(background.upright, &on.vertical_guides)?;
+            let horizontal = list(background.level, &on.horizontal_guides)?;
+            let said = format!(
+                "{called} has {} upright and {} level",
+                count(vertical.len(), "guide", "guides"),
+                horizontal.len()
+            );
+            edit.apply(&Command::SetGuides {
+                canvas,
+                vertical,
+                horizontal,
+            })?;
+            Ok(said)
+        }
+        (CanvasAction::Guides, _) => Err(usage(
+            "say which canvas, and where its guides are with --upright and --level",
+            "guides 1 --upright 100,400 --level 50",
+        )),
         (CanvasAction::Background, [which, rest @ ..])
             if rest.len() <= 1 && (!rest.is_empty() || background.says_anything()) =>
         {

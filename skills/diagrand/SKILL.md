@@ -207,6 +207,10 @@ Changing:
 | `canvas FILE size CANVAS W H` (or `fit`, `infinite`), `canvas FILE grid CANVAS [SPACING] [snap\|no-snap] [show\|hide]` | a canvas's page and grid |
 | `canvas FILE note CANVAS "WORDS"` | a note kept with a canvas, drawn nowhere; `""` takes it away |
 | `canvas FILE scale CANVAS "1 in = 1 ft"` | what a canvas is measured in and to what scale: what its rulers say; it changes no geometry |
+| `canvas FILE guides CANVAS --upright X,X --level Y` | a canvas's ruler guides, upright ones by where they are across and level ones by where they are down; `""` for none; one not given stays as it is |
+| `end FILE LINE --head --on OBJECT [--magnet N]`, `end FILE LINE --tail --at X,Y` | an end of a line put on an object, attached (on a magnet of it, if given), or at a place, attached to nothing |
+| `document FILE brand NAME` (or `none`) | the brand a document says it was made in |
+| `document FILE data FIELD "WORDS"` | its Document Data: subject, copyright, version, description, comments, or the lists authors, organizations, languages, keywords, projects (items parted at commas); `""` takes it away; `info` shows it |
 | `canvas FILE background CANVAS '#RRGGBB'` (or `brand`, the background of the brand the document was made in) | the color of a canvas's background |
 | `canvas FILE background CANVAS --picture FILE [--fit stretch\|tile\|natural]`, `--no-picture` | a picture behind everything on a canvas, over its color; `--fit` alone changes how it is fitted |
 | `layout FILE [OBJECTS]` | shapes placed in ranks by the lines between them |

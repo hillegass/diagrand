@@ -385,7 +385,30 @@ enum Command {
     /// Example: diagrand canvas FILE size 1 1000 760
     ///
     /// Example: diagrand canvas FILE grid 1 10 snap show
+    ///
+    /// Example: diagrand canvas FILE guides 1 --upright 100,400 --level 50
     Canvas(Box<CanvasArgs>),
+    /// Put an end of a line on an object, attached to it, or at a place, attached to nothing.
+    ///
+    /// The end goes on the object's magnet if --magnet says which (1 is the first), and
+    /// otherwise is aimed at its middle. Its labels follow the line.
+    ///
+    /// Example: diagrand end FILE '#7' --head --on @check
+    ///
+    /// Example: diagrand end FILE '#7' --tail --at 40,60
+    End(Box<EndArgs>),
+    /// Say what brand a document was made in, or something of the document: its Document
+    /// Data, which `info` shows.
+    ///
+    /// A brand is one that comes with diagrand (Light, Dark), one of yours, or none. Document
+    /// Data is subject, copyright, version, description, comments, and the lists authors,
+    /// organizations, languages, keywords and projects, whose items are parted at commas;
+    /// "" takes it away.
+    ///
+    /// Example: diagrand document FILE brand Dark
+    ///
+    /// Example: diagrand document FILE data authors "Ada Lovelace, Charles Babbage"
+    Document(Box<DocumentArgs>),
     /// Look a document over for what a person would see as a mistake.
     ///
     /// Shapes that overlap, a line through a shape it is not attached to, a line that stops
@@ -911,6 +934,62 @@ struct RelayerArgs {
     write: WriteOptions,
 }
 
+/// What `end` is told.
+#[derive(clap::Args)]
+struct EndArgs {
+    file: PathBuf,
+    /// The line: '#ID' or @name. Quote # in a shell.
+    #[arg(value_name = "LINE")]
+    line: String,
+    #[command(flatten)]
+    which: EndWhich,
+    /// The object to attach the end to: '#ID' or @name.
+    #[arg(long, value_name = "OBJECT", conflicts_with = "at")]
+    on: Option<String>,
+    /// With --on: the object's magnet it goes on, 1 being the first.
+    #[arg(long, value_name = "N", requires = "on")]
+    magnet: Option<i64>,
+    /// The place to put the end, as X,Y, attached to nothing.
+    #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
+    at: Option<String>,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// Which end of a line `end` puts somewhere: one of these.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct EndWhich {
+    /// The end its arrowhead is at.
+    #[arg(long)]
+    head: bool,
+    /// The end it starts from.
+    #[arg(long)]
+    tail: bool,
+}
+
+/// What can be said of a document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum DocumentAction {
+    Brand,
+    Data,
+}
+
+/// What `document` is told.
+#[derive(clap::Args)]
+struct DocumentArgs {
+    file: PathBuf,
+    /// What to say: brand or data.
+    action: DocumentAction,
+    /// For brand, its name, or none. For data, the field (subject, copyright, version,
+    /// description, comments, authors, organizations, languages, keywords, projects) and
+    /// then what it says, in one argument.
+    #[arg(value_name = "WORDS")]
+    words: Vec<String>,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
 /// What can be done to a canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum CanvasAction {
@@ -923,6 +1002,7 @@ pub(crate) enum CanvasAction {
     Scale,
     Note,
     Background,
+    Guides,
 }
 
 /// How a canvas's background picture is fitted to it.
@@ -940,7 +1020,7 @@ pub(crate) enum Fit {
 #[derive(clap::Args)]
 struct CanvasArgs {
     file: PathBuf,
-    /// What to do: add, delete, rename, size, grid, move, scale, note or background.
+    /// What to do: add, delete, rename, size, grid, move, scale, note, background or guides.
     action: CanvasAction,
     /// The canvas, by position (1 is the first) or by title; for rename, the new title
     /// after it; for add, the new canvas's title, if it is to have one. For size, after it
@@ -966,6 +1046,13 @@ struct CanvasArgs {
     /// For background: how its picture is fitted to the canvas.
     #[arg(long, value_enum)]
     fit: Option<Fit>,
+    /// For guides: where the upright ruler guides are, across, as X,X,...; "" for none.
+    /// Those not given stay as they are.
+    #[arg(long, value_name = "X,...", allow_hyphen_values = true)]
+    upright: Option<String>,
+    /// For guides: where the level ones are, down, as Y,Y,...; "" for none.
+    #[arg(long, value_name = "Y,...", allow_hyphen_values = true)]
+    level: Option<String>,
     #[command(flatten)]
     write: WriteOptions,
 }
@@ -1183,6 +1270,8 @@ fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
         Command::Style(told) => Some((&told.file, &told.write)),
         Command::Layout(told) => Some((&told.file, &told.write)),
         Command::Canvas(told) => Some((&told.file, &told.write)),
+        Command::End(told) => Some((&told.file, &told.write)),
+        Command::Document(told) => Some((&told.file, &told.write)),
         Command::Add(add) => Some((&add.file, &add.write)),
         _ => None,
     }
@@ -1427,6 +1516,8 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
                 picture: told.picture.as_deref(),
                 no_picture: told.no_picture,
                 fit: told.fit,
+                upright: told.upright.as_deref(),
+                level: told.level.as_deref(),
             };
             edit::step_canvas(
                 edit,
@@ -1436,11 +1527,25 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
                 &background,
             )
         }
+        Command::End(told) => {
+            let place = match (&told.on, &told.at) {
+                (Some(on), None) => edit::EndAt::On(on, told.magnet),
+                (None, Some(at)) => edit::EndAt::At(at),
+                _ => {
+                    return Err(
+                        Failure::new("say where the end goes: --on OBJECT or --at X,Y")
+                            .hint("diagrand end FILE '#7' --head --on @check"),
+                    );
+                }
+            };
+            edit::step_end(edit, &told.line, told.which.head, place)
+        }
+        Command::Document(told) => edit::step_document(edit, told.action, &told.words),
         _ => Err(
             Failure::new("that command does not change a document").hint(
                 "a script may use: add, align, bend, canvas, connect, delete, distribute, \
-             duplicate, group, layer, layout, move, order, relayer, resize, same-size, set, \
-             style, ungroup",
+             document, duplicate, end, group, layer, layout, move, order, relayer, resize, \
+             same-size, set, style, ungroup",
             ),
         ),
     }
@@ -1659,7 +1764,9 @@ pub fn run(
         | Command::Flip(_)
         | Command::Style(_)
         | Command::Layout(_)
-        | Command::Canvas(_)) => match destination(editing) {
+        | Command::Canvas(_)
+        | Command::End(_)
+        | Command::Document(_)) => match destination(editing) {
             Some((file, write)) => edit::run(&write.target(file), &mut listing, |edit| {
                 step(editing, edit)
             }),

@@ -986,3 +986,40 @@ fn a_layer_is_deleted_from_the_menu_of_its_name() {
     bench.run(Command::DeleteLayer(0));
     assert_eq!(layers(&bench), ["Flow"], "a canvas keeps a layer");
 }
+
+/// A line with no name of its own is called by what it joins, in the
+/// sidebar and in Check Diagram (the owner's wish, 4 December 2026).
+#[test]
+fn a_line_is_called_by_what_it_joins() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "line-titles");
+    let title = |bench: &Bench, id: i64| {
+        let canvas = &bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0];
+        crate::sidebar::object_title_on(canvas.find(id).unwrap(), canvas)
+    };
+    assert_eq!(title(&bench, 5), "Line: start → check");
+    // A free end is said by nothing; a line free at both, by its kind.
+    bench.front_mut().change(&Change::SetLineEnd {
+        canvas: 0,
+        line: 5,
+        head: false,
+        to: diagrand_engine::session::EndPlace::Free(kurbo::Point::new(10.0, 10.0)),
+    });
+    assert_eq!(title(&bench, 5), "Line: → check");
+    bench.front_mut().change(&Change::SetLineEnd {
+        canvas: 0,
+        line: 5,
+        head: true,
+        to: diagrand_engine::session::EndPlace::Free(kurbo::Point::new(90.0, 10.0)),
+    });
+    assert_eq!(title(&bench, 5), "Line");
+    // A shape is called as before.
+    assert_eq!(title(&bench, 1), "start");
+}
