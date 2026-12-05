@@ -571,7 +571,7 @@ fn field_of(
             win.run(Command::CancelRename);
         }
         // Escape in the sidebar's search empties it.
-        if name == crate::editing::SEARCH
+        if name == WindowSetting::Search.name()
             && let Some(win) = app.win(id)
         {
             win.search.clear();

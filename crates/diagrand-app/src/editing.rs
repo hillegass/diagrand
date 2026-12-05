@@ -4,14 +4,6 @@
 
 use super::*;
 
-/// The name the field of the panel an equation is edited in goes by, to
-/// the window that hears whether it has the keys, and to a test.
-pub(crate) const EQUATION_FIELD: &str = "equation.latex";
-
-/// The name the color panel knows the canvas's background by. It is not
-/// a property of graphics, and is set by `CanvasSetting::Background`.
-pub(crate) const CANVAS_BACKGROUND: &str = "canvas.background";
-
 impl Win {
     /// What is selected, all but labels: a label goes where its line
     /// goes, and is not moved, copied or arranged by itself.
@@ -320,7 +312,7 @@ impl Win {
         }
         // Return in the panel a color is chosen in keeps the color and
         // closes it, as Return anywhere in the panel does.
-        if name == "color.hex" && self.message.is_none() {
+        if WindowSetting::of(name) == Some(WindowSetting::ColorHex) && self.message.is_none() {
             self.keys = Keys::Commands;
             self.color_panel(PanelDo::Done);
         }
@@ -329,47 +321,65 @@ impl Win {
     /// Gives a property of what is selected the value that was typed for
     /// it, if that is a value it can have, and says why not if it is not.
     pub(crate) fn set_as_typed(&mut self, name: &'static str, text: &str) {
-        // Two fields are not of what is selected: the name of the canvas
-        // showing, and that of the layer in hand.
-        if let (Some(open), "canvas.name" | "layer.name") = (&self.open, name) {
-            let canvas = open.canvas;
-            let on = &open.loaded.document.canvases[canvas];
-            let change = if name == "canvas.name" {
-                Change::RenameCanvas {
-                    canvas,
-                    name: text.trim().to_owned(),
-                }
-            } else {
-                Change::SetLayer {
-                    canvas,
-                    layer: on.active_layer.min(on.layers.len().saturating_sub(1)),
-                    to: LayerSetting::Name(text.to_owned()),
-                }
-            };
-            if !text.trim().is_empty() {
-                self.change(&change);
-            }
-            return;
+        match WindowSetting::of(name) {
+            Some(setting) => self.set_window_setting(setting, text),
+            None => self.set_property_as_typed(name, text),
         }
-        // In the panel a color is chosen in, its hex, tried as any color
-        // chosen there is (Return there keeps it: `field_entered`).
-        if name == "color.hex" {
-            let parsed = properties::find("fill.color").and_then(|color| color.parse(text).ok());
-            match parsed {
-                Some(properties::Value::Color(parts)) => {
-                    self.message = None;
-                    let rgba = parts.map(|part| (part.clamp(0.0, 1.0) * 255.0).round() as u8);
-                    self.color_panel(PanelDo::Try(rgba));
-                }
-                _ => {
-                    self.message = Some("a color is #RRGGBB, or #RRGGBBAA".to_owned());
+    }
+
+    /// Sets what a field that is no property of graphics stands for.
+    fn set_window_setting(&mut self, setting: WindowSetting, text: &str) {
+        let number = |what: &str| -> Result<f64, String> {
+            text.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| format!("{what} is a number of points"))
+        };
+        match setting {
+            // Two fields are not of what is selected: the name of the
+            // canvas showing, and that of the layer in hand.
+            WindowSetting::CanvasName | WindowSetting::LayerName => {
+                let Some(open) = &self.open else {
+                    return;
+                };
+                let canvas = open.canvas;
+                let on = &open.loaded.document.canvases[canvas];
+                let change = if setting == WindowSetting::CanvasName {
+                    Change::RenameCanvas {
+                        canvas,
+                        name: text.trim().to_owned(),
+                    }
+                } else {
+                    Change::SetLayer {
+                        canvas,
+                        layer: on.active_layer.min(on.layers.len().saturating_sub(1)),
+                        to: LayerSetting::Name(text.to_owned()),
+                    }
+                };
+                if !text.trim().is_empty() {
+                    self.change(&change);
                 }
             }
-            return;
-        }
-        // On the export sheet, how fine a bitmap is to be.
-        if name == "export.ppi" {
-            match text.trim().parse::<f64>() {
+            // In the panel a color is chosen in, its hex, tried as any
+            // color chosen there is (Return there keeps it:
+            // `field_entered`).
+            WindowSetting::ColorHex => {
+                let parsed =
+                    properties::find("fill.color").and_then(|color| color.parse(text).ok());
+                match parsed {
+                    Some(properties::Value::Color(parts)) => {
+                        self.message = None;
+                        let rgba = parts.map(|part| (part.clamp(0.0, 1.0) * 255.0).round() as u8);
+                        self.color_panel(PanelDo::Try(rgba));
+                    }
+                    _ => {
+                        self.message = Some("a color is #RRGGBB, or #RRGGBBAA".to_owned());
+                    }
+                }
+            }
+            // On the export sheet, how fine a bitmap is to be.
+            WindowSetting::ExportPpi => match text.trim().parse::<f64>() {
                 Ok(per_inch) if (PPI.0..=PPI.1).contains(&per_inch) => {
                     self.message = None;
                     self.run(Command::Exporting(ExportDo::Scale(per_inch / 72.0)));
@@ -380,66 +390,46 @@ impl Win {
                         PPI.0, PPI.1
                     ));
                 }
+            },
+            // What is said of the document.
+            WindowSetting::DocumentData(key) => {
+                self.change(&Change::SetDocumentData {
+                    key: key.to_owned(),
+                    words: text.to_owned(),
+                });
             }
-            return;
-        }
-        // What is said of the document.
-        if diagrand_model::DOCUMENT_DATA
-            .iter()
-            .any(|(_, key, _)| *key == name)
-        {
-            self.change(&Change::SetDocumentData {
-                key: name.to_owned(),
-                words: text.to_owned(),
-            });
-            return;
-        }
-        // Where the points chosen of a line are: each given the place typed,
-        // across or down.
-        if let "point.x" | "point.y" = name {
-            let Ok(value) = text
-                .trim()
-                .parse::<f64>()
-                .map_err(|_| ())
-                .and_then(|value| {
-                    if value.is_finite() {
-                        Ok(value)
-                    } else {
-                        Err(())
+            // Where the points chosen of a line are: each given the place
+            // typed, across or down.
+            WindowSetting::PointX | WindowSetting::PointY => {
+                let value = match number(setting.name()) {
+                    Ok(value) => value,
+                    Err(message) => {
+                        self.message = Some(message);
+                        return;
                     }
-                })
-            else {
-                self.message = Some(format!("{name} is a number of points"));
-                return;
-            };
-            self.move_points(|at| {
-                if name == "point.x" {
-                    diagrand_model::Point::new(value, at.y)
-                } else {
-                    diagrand_model::Point::new(at.x, value)
-                }
-            });
-            return;
-        }
-        // What the sidebar's list is narrowed to.
-        if name == SEARCH {
-            self.search = text.to_owned();
-            return;
-        }
-        // The note kept with the canvas showing.
-        if name == "canvas.note" {
-            if let Some(open) = &self.open {
-                let change = Change::SetCanvasNote {
-                    canvas: open.canvas,
-                    note: Some(text.to_owned()),
                 };
-                self.change(&change);
+                self.move_points(|at| {
+                    if setting == WindowSetting::PointX {
+                        diagrand_model::Point::new(value, at.y)
+                    } else {
+                        diagrand_model::Point::new(at.x, value)
+                    }
+                });
             }
-            return;
-        }
-        // What the canvas showing is measured in, and to what scale.
-        if name == "canvas.scale" {
-            match diagrand_model::Scale::parse(text) {
+            // What the sidebar's list is narrowed to.
+            WindowSetting::Search => self.search = text.to_owned(),
+            // The note kept with the canvas showing.
+            WindowSetting::CanvasNote => {
+                if let Some(open) = &self.open {
+                    let change = Change::SetCanvasNote {
+                        canvas: open.canvas,
+                        note: Some(text.to_owned()),
+                    };
+                    self.change(&change);
+                }
+            }
+            // What the canvas showing is measured in, and to what scale.
+            WindowSetting::CanvasScale => match diagrand_model::Scale::parse(text) {
                 Some(scale) => {
                     self.message = None;
                     self.run(Command::SetCanvas(CanvasSetting::Scale(scale)));
@@ -450,41 +440,52 @@ impl Win {
                             .to_owned(),
                     );
                 }
-            }
-            return;
-        }
-        // A ruler guide moved by typing where it is.
-        if let Some((upright, index)) = guide_field(name) {
-            match text.trim().parse::<f64>() {
+            },
+            // A ruler guide moved by typing where it is.
+            WindowSetting::Guide { upright, index } => match text.trim().parse::<f64>() {
                 Ok(at) if at.is_finite() && at.abs() < 1e7 => {
                     self.message = None;
                     self.change_guide(upright, index, Some(at));
                 }
                 _ => self.message = Some("a guide is at a number of points".to_owned()),
-            }
-            return;
-        }
-        // Nor are these: the size and the grid of the canvas showing, and
-        // the gaps a layout leaves, which are the window's to remember.
-        if let "canvas.width" | "canvas.height" | "grid.spacing" | "layout.rank" | "layout.gap" =
-            name
-        {
-            let Ok(value) = text.trim().parse::<f64>() else {
-                self.message = Some(format!("{name} is a number of points"));
-                return;
-            };
-            match name {
-                "layout.rank" | "layout.gap" if !(0.0..=10_000.0).contains(&value) => {
-                    self.message = Some("a gap is nought or more".to_owned());
+            },
+            // The size and the grid of the canvas showing, and the gaps a
+            // layout leaves, which are the window's to remember.
+            WindowSetting::CanvasWidth
+            | WindowSetting::CanvasHeight
+            | WindowSetting::GridSpacing
+            | WindowSetting::LayoutRank
+            | WindowSetting::LayoutGap => {
+                let Ok(value) = text.trim().parse::<f64>() else {
+                    self.message = Some(format!("{} is a number of points", setting.name()));
+                    return;
+                };
+                match setting {
+                    WindowSetting::LayoutRank | WindowSetting::LayoutGap
+                        if !(0.0..=10_000.0).contains(&value) =>
+                    {
+                        self.message = Some("a gap is nought or more".to_owned());
+                    }
+                    WindowSetting::LayoutRank => self.layout.rank_gap = value,
+                    WindowSetting::LayoutGap => self.layout.gap = value,
+                    WindowSetting::CanvasWidth => {
+                        self.run(Command::SetCanvas(CanvasSetting::Width(value)));
+                    }
+                    WindowSetting::CanvasHeight => {
+                        self.run(Command::SetCanvas(CanvasSetting::Height(value)));
+                    }
+                    _ => self.run(Command::SetCanvas(CanvasSetting::GridSpacing(value))),
                 }
-                "layout.rank" => self.layout.rank_gap = value,
-                "layout.gap" => self.layout.gap = value,
-                "canvas.width" => self.run(Command::SetCanvas(CanvasSetting::Width(value))),
-                "canvas.height" => self.run(Command::SetCanvas(CanvasSetting::Height(value))),
-                _ => self.run(Command::SetCanvas(CanvasSetting::GridSpacing(value))),
             }
-            return;
+            // Neither is typed into a field of its own: the background's
+            // color comes from the color panel, and the equation's words
+            // are tried as they are typed (`Win::equation_typed`).
+            WindowSetting::CanvasBackground | WindowSetting::Equation => {}
         }
+    }
+
+    /// Gives a property of what is selected the value typed for it.
+    fn set_property_as_typed(&mut self, name: &'static str, text: &str) {
         let Some(property) = properties::find(name) else {
             return;
         };
@@ -558,20 +559,34 @@ impl Win {
     pub(crate) fn typed_number(&self, name: &str) -> Option<f64> {
         let open = self.open.as_ref()?;
         let canvas = &open.loaded.document.canvases[open.canvas];
-        match name {
-            "canvas.width" => canvas.size.map(|size| size.width),
-            "canvas.height" => canvas.size.map(|size| size.height),
-            "grid.spacing" => Some(canvas.grid.spacing.unwrap_or(0.0)),
-            "layout.rank" => Some(self.layout.rank_gap),
-            "layout.gap" => Some(self.layout.gap),
-            _ => guide_field(name).and_then(|(upright, index)| {
+        match WindowSetting::of(name)? {
+            WindowSetting::CanvasWidth => canvas.size.map(|size| size.width),
+            WindowSetting::CanvasHeight => canvas.size.map(|size| size.height),
+            WindowSetting::GridSpacing => Some(canvas.grid.spacing.unwrap_or(0.0)),
+            WindowSetting::LayoutRank => Some(self.layout.rank_gap),
+            WindowSetting::LayoutGap => Some(self.layout.gap),
+            WindowSetting::Guide { upright, index } => {
                 let guides = if upright {
                     &canvas.vertical_guides
                 } else {
                     &canvas.horizontal_guides
                 };
                 guides.get(index).copied()
-            }),
+            }
+            // Not numbers stepped from where they are (a point's fields
+            // are stepped by `Command::StepTyped` itself).
+            WindowSetting::CanvasName
+            | WindowSetting::LayerName
+            | WindowSetting::CanvasNote
+            | WindowSetting::CanvasScale
+            | WindowSetting::CanvasBackground
+            | WindowSetting::PointX
+            | WindowSetting::PointY
+            | WindowSetting::ColorHex
+            | WindowSetting::ExportPpi
+            | WindowSetting::Search
+            | WindowSetting::Equation
+            | WindowSetting::DocumentData(_) => None,
         }
     }
 
@@ -737,7 +752,7 @@ impl Win {
         let open = self.open.as_ref()?;
         let canvas = &open.shown().canvases[open.canvas];
         // The canvas's background: white where it has none of its own.
-        if name == CANVAS_BACKGROUND {
+        if WindowSetting::of(name) == Some(WindowSetting::CanvasBackground) {
             let [red, green, blue] =
                 crate::inspector::background_of(canvas).unwrap_or([255, 255, 255]);
             return Some([red, green, blue, 255]);
@@ -763,7 +778,7 @@ impl Win {
     pub(crate) fn picked(&mut self, name: &'static str, rgba: [u8; 4], done: bool) {
         // The canvas's background is the canvas's, whatever is selected:
         // tried as it is pointed at, given in one step when let go.
-        if name == CANVAS_BACKGROUND {
+        if WindowSetting::of(name) == Some(WindowSetting::CanvasBackground) {
             let Some(open) = &self.open else {
                 return;
             };
@@ -1380,7 +1395,7 @@ impl Win {
         }
         if self.keys
             == Keys::Field(Field {
-                name: EQUATION_FIELD,
+                name: WindowSetting::Equation.name(),
                 draft: None,
             })
         {
@@ -1408,7 +1423,7 @@ impl Win {
     /// Whether a property's color can only be given, not tried on the
     /// drawing: a drawing tool's style, and the words being typed.
     fn given_not_tried(&self, name: &str) -> bool {
-        name != CANVAS_BACKGROUND
+        WindowSetting::of(name) != Some(WindowSetting::CanvasBackground)
             && (self.template().is_some()
                 || (self.words.is_some() && properties::OF_WORDS.contains(&name)))
     }
@@ -1960,16 +1975,3 @@ pub(crate) const GUIDE_FIELDS: [[&str; 12]; 2] = [
         "guide.level.11",
     ],
 ];
-
-/// The guide a field is of: whether it is upright, and its place.
-pub(crate) fn guide_field(name: &str) -> Option<(bool, usize)> {
-    GUIDE_FIELDS.iter().enumerate().find_map(|(way, names)| {
-        names
-            .iter()
-            .position(|field| *field == name)
-            .map(|index| (way == 0, index))
-    })
-}
-
-/// The sidebar's field that narrows its list.
-pub(crate) const SEARCH: &str = "sidebar.search";

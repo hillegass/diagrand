@@ -1132,8 +1132,13 @@ impl Win {
             Command::Picture(what) => self.picture(what),
             Command::Reverse => self.reverse(),
             // The points chosen of a line are each stepped from where it is.
-            Command::StepTyped(name @ ("point.x" | "point.y"), by) => {
-                let by = if name == "point.x" {
+            Command::StepTyped(name, by)
+                if matches!(
+                    WindowSetting::of(name),
+                    Some(WindowSetting::PointX | WindowSetting::PointY)
+                ) =>
+            {
+                let by = if WindowSetting::of(name) == Some(WindowSetting::PointX) {
                     diagrand_model::Vec2::new(by, 0.0)
                 } else {
                     diagrand_model::Vec2::new(0.0, by)

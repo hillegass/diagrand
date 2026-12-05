@@ -85,6 +85,68 @@ pub struct Canvas {
     /// only while this is still how many there are.
     layers_read: usize,
     source: Source,
+    /// Where each graphic is, by its ID, for `find`.
+    places: Places,
+}
+
+/// Where each graphic of a canvas was when it was last looked for, by ID:
+/// what makes `Canvas::find` quick on a canvas of thousands (4 December
+/// 2026: looking graphics up was a fifth of drawing a canvas of 6,000).
+///
+/// It is never trusted. The layers are anyone's to change, so it may be out
+/// of date: each place it gives is looked at, and taken only if the graphic
+/// there has the ID asked for. Where it gives none, or a wrong one, the
+/// canvas is searched as it always was, and if the graphic is found there
+/// the places are worked out again. So `find` gives what a search gives,
+/// whatever was changed, but for two graphics of one ID, which no document
+/// should have (`check`'s `duplicate-id`): a canvas that has them when its
+/// places are worked out keeps none, and is searched, so that the first is
+/// the one found; two made so later may be found either way.
+#[derive(Default)]
+struct Places(std::sync::Mutex<Option<Arc<PlaceIndex>>>);
+
+/// The places of a canvas's graphics, or `None` where IDs repeat.
+type PlaceIndex = Option<std::collections::HashMap<i64, Place>>;
+
+/// A graphic's place: its layer, its place among the layer's graphics,
+/// and its place in each group on the way down to it.
+struct Place {
+    layer: u32,
+    top: u32,
+    deeper: Box<[u32]>,
+}
+
+impl Places {
+    fn index(&self) -> Option<Arc<PlaceIndex>> {
+        self.0.lock().ok()?.clone()
+    }
+
+    fn set(&self, index: Arc<PlaceIndex>) {
+        if let Ok(mut places) = self.0.lock() {
+            *places = Some(index);
+        }
+    }
+}
+
+/// A copy of a canvas begins with the places of the one it copies, which
+/// are right for it until it is changed.
+impl Clone for Places {
+    fn clone(&self) -> Self {
+        Self(std::sync::Mutex::new(self.index()))
+    }
+}
+
+/// The places say nothing of what a canvas is.
+impl PartialEq for Places {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Places {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Places")
+    }
 }
 
 /// An outline defined by a canvas, which its shapes refer to by name.
@@ -168,7 +230,75 @@ impl Canvas {
 
     /// The graphic with an ID, at any level of nesting.
     pub fn find(&self, id: i64) -> Option<&Graphic> {
-        self.graphics().find_map(|graphic| graphic.find(id))
+        let index = match self.places.index() {
+            Some(index) => index,
+            None => {
+                let index = Arc::new(self.place_index());
+                self.places.set(Arc::clone(&index));
+                index
+            }
+        };
+        if let Some(places) = index.as_ref()
+            && let Some(found) = places.get(&id).and_then(|place| self.at(place))
+            && found.id == id
+        {
+            return Some(found);
+        }
+        let found = self.graphics().find_map(|graphic| graphic.find(id));
+        // Found where the places did not say: they are out of date.
+        if found.is_some() && index.is_some() {
+            self.places.set(Arc::new(self.place_index()));
+        }
+        found
+    }
+
+    /// The graphic at a place, if there is one there.
+    fn at(&self, place: &Place) -> Option<&Graphic> {
+        let layer = self.layers.get(place.layer as usize)?;
+        let mut graphic: &Graphic = layer.graphics.get(place.top as usize)?;
+        for step in &place.deeper {
+            graphic = graphic.members().get(*step as usize)?;
+        }
+        Some(graphic)
+    }
+
+    /// Where every graphic is now, in one walk; `None` if two have one ID.
+    fn place_index(&self) -> PlaceIndex {
+        fn visit(
+            graphic: &Graphic,
+            layer: u32,
+            top: u32,
+            path: &mut Vec<u32>,
+            places: &mut std::collections::HashMap<i64, Place>,
+        ) -> bool {
+            let place = Place {
+                layer,
+                top,
+                deeper: path.as_slice().into(),
+            };
+            if places.insert(graphic.id, place).is_some() {
+                return false;
+            }
+            for (at, member) in graphic.members().iter().enumerate() {
+                path.push(at as u32);
+                let alone = visit(member, layer, top, path, places);
+                path.pop();
+                if !alone {
+                    return false;
+                }
+            }
+            true
+        }
+        let mut places = std::collections::HashMap::new();
+        let mut path = Vec::new();
+        for (layer, on) in self.layers.iter().enumerate() {
+            for (top, graphic) in on.graphics.iter().enumerate() {
+                if !visit(graphic, layer as u32, top as u32, &mut path, &mut places) {
+                    return None;
+                }
+            }
+        }
+        Some(places)
     }
 
     /// Edits the graphic with an ID, at any level of nesting. Returns whether
@@ -329,6 +459,7 @@ impl Canvas {
             ),
             layers_read: 0,
             source,
+            places: Places::default(),
         }
         .with_own_note()
     }
@@ -617,6 +748,94 @@ mod tests {
     use super::*;
     use crate::graphic::{GraphicKind, Shape};
     use diagrand_format::plist_io::Value;
+
+    fn a_shape(id: i64) -> Arc<Graphic> {
+        Arc::new(Graphic::new(id, GraphicKind::Shape(Shape::default())))
+    }
+
+    fn group(id: i64, members: Vec<Arc<Graphic>>) -> Arc<Graphic> {
+        Arc::new(Graphic::new(
+            id,
+            GraphicKind::Group(crate::graphic::Group {
+                members,
+                connects_as_one: false,
+            }),
+        ))
+    }
+
+    /// The walk `find` gave before it had places, for comparison.
+    fn searched(canvas: &Canvas, id: i64) -> Option<&Graphic> {
+        let mut found = None;
+        canvas.walk(|graphic, _| {
+            if graphic.id == id && found.is_none() {
+                found = Some(graphic);
+            }
+        });
+        found
+    }
+
+    fn same(canvas: &Canvas, ids: &[i64]) {
+        for id in ids {
+            assert_eq!(
+                canvas.find(*id).map(|graphic| graphic as *const Graphic),
+                searched(canvas, *id).map(|graphic| graphic as *const Graphic),
+                "#{id}"
+            );
+        }
+    }
+
+    /// `find` gives what a search of the canvas gives, however the canvas
+    /// was changed since it last looked (4 December 2026).
+    #[test]
+    fn find_gives_what_a_search_gives_whatever_was_changed() {
+        let ids: Vec<i64> = (1..=12).collect();
+        let mut canvas = Canvas::new(1, "Test");
+        Arc::make_mut(&mut canvas.layers[0]).graphics = vec![
+            a_shape(1),
+            a_shape(2),
+            group(3, vec![a_shape(4), a_shape(5)]),
+        ];
+        same(&canvas, &ids);
+        // Added, at the top and in a group.
+        Arc::make_mut(&mut canvas.layers[0])
+            .graphics
+            .insert(0, a_shape(6));
+        same(&canvas, &ids);
+        let layer = Arc::make_mut(&mut canvas.layers[0]);
+        let last = layer.graphics.len() - 1;
+        if let GraphicKind::Group(group) = &mut Arc::make_mut(&mut layer.graphics[last]).kind {
+            group.members.insert(0, a_shape(7));
+        }
+        same(&canvas, &ids);
+        // Restacked, taken away, and on a layer of its own.
+        Arc::make_mut(&mut canvas.layers[0]).graphics.reverse();
+        same(&canvas, &ids);
+        Arc::make_mut(&mut canvas.layers[0]).graphics.remove(1);
+        same(&canvas, &ids);
+        let mut layer = Layer::new("Other");
+        layer.graphics = vec![a_shape(8), group(9, vec![group(10, vec![a_shape(11)])])];
+        canvas.layers.insert(0, Arc::new(layer));
+        same(&canvas, &ids);
+        // A copy changed apart from what it copies.
+        let mut copy = canvas.clone();
+        Arc::make_mut(&mut copy.layers[0]).graphics.clear();
+        same(&copy, &ids);
+        same(&canvas, &ids);
+        assert_eq!(canvas.find(12), None);
+        // Two of one ID, which a document should never have (`check`'s
+        // `duplicate-id`): one made so after the places were worked out
+        // is found as one of the two; one read so, as the first in the
+        // walk, the places being kept for neither.
+        Arc::make_mut(&mut canvas.layers[1])
+            .graphics
+            .push(a_shape(8));
+        assert_eq!(canvas.find(8).map(|graphic| graphic.id), Some(8));
+        let read_so = Canvas {
+            places: Places::default(),
+            ..canvas.clone()
+        };
+        same(&read_so, &ids);
+    }
 
     fn dict(entries: &[(&str, Value)]) -> Dictionary {
         entries

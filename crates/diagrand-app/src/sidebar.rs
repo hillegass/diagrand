@@ -215,7 +215,12 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
         (
             // What the list is narrowed to: objects whose name, kind,
             // words or note hold what is typed (Plan/10's Search).
-            typed_field_stretched(win, crate::editing::SEARCH, win.search.clone(), "Search"),
+            typed_field_stretched(
+                win,
+                WindowSetting::Search.name(),
+                win.search.clone(),
+                "Search",
+            ),
             // Rows dragged to another place in it (4 December 2026).
             drag_list(
                 list(canvases),
@@ -605,7 +610,7 @@ fn search_now(win: &Win) -> Option<String> {
         Keys::Field(Field {
             name,
             draft: Some(draft),
-        }) if *name == crate::editing::SEARCH => draft.as_str(),
+        }) if *name == WindowSetting::Search.name() => draft.as_str(),
         _ => win.search.as_str(),
     };
     let words = words.trim().to_lowercase();

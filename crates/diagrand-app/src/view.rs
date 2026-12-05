@@ -468,7 +468,10 @@ fn color_panel(win: &Win, open: &Open, top: f64) -> Option<impl WidgetView<App> 
             color_picker(now, move |app: &mut App, rgba, _done| {
                 app.run(id, Command::ColorPanel(PanelDo::Try(rgba)));
             }),
-            named("Hex", typed_field(win, "color.hex", hex, 110.0)),
+            named(
+                "Hex",
+                typed_field(win, WindowSetting::ColorHex.name(), hex, 110.0),
+            ),
             edge_across(),
             brands,
             add,
@@ -712,7 +715,7 @@ fn color_title(name: &str) -> &'static str {
         "stroke.color" => "Stroke color",
         "shadow.color" => "Shadow color",
         "text.color" => "Text color",
-        "canvas.background" => "Background color",
+        _ if WindowSetting::of(name) == Some(WindowSetting::CanvasBackground) => "Background color",
         _ => "Color",
     }
 }
@@ -794,7 +797,7 @@ fn equation_panel(win: &Win, top: f64) -> Option<impl WidgetView<App> + use<>> {
     };
     let focus = move |app: &mut App, inside: bool| {
         if let Some(win) = app.win(id) {
-            win.field_focus(crate::editing::EQUATION_FIELD, inside);
+            win.field_focus(WindowSetting::Equation.name(), inside);
         }
     };
     let field = focus_watch(
@@ -804,7 +807,7 @@ fn equation_panel(win: &Win, top: f64) -> Option<impl WidgetView<App> + use<>> {
             .placeholder("LaTeX"),
         focus,
     )
-    .label(crate::editing::EQUATION_FIELD);
+    .label(WindowSetting::Equation.name());
     let whole = sized_box(
         flex_col((
             heading("Equation"),
@@ -1062,7 +1065,12 @@ pub(crate) fn export_sheet(
     let fineness = bitmap.then(|| {
         row((
             heading("Resolution:"),
-            typed_field(win, "export.ppi", format!("{:.0}", how.scale * 72.0), 64.0),
+            typed_field(
+                win,
+                WindowSetting::ExportPpi.name(),
+                format!("{:.0}", how.scale * 72.0),
+                64.0,
+            ),
             label("pixels per inch"),
         ))
     });

@@ -25,6 +25,7 @@ mod replay;
 mod rich;
 mod rows;
 mod ruler;
+mod settings;
 mod sidebar;
 mod templates;
 mod tool;
@@ -81,6 +82,7 @@ use crate::rows::{
     text_button, tree_row,
 };
 use crate::rows::{typed_field_saying, typed_field_stretched};
+use crate::settings::WindowSetting;
 use crate::sidebar::{canvas_title, sidebar};
 use crate::templates::Templates;
 use crate::tool::{Gesture, Mode};
@@ -419,8 +421,8 @@ impl Renaming {
     /// The field the name is typed in, as `Win::set_as_typed` knows it.
     pub(crate) fn field(self) -> &'static str {
         match self {
-            Self::Canvas => "canvas.name",
-            Self::Layer => "layer.name",
+            Self::Canvas => WindowSetting::CanvasName.name(),
+            Self::Layer => WindowSetting::LayerName.name(),
             Self::Object(_) => "name",
         }
     }

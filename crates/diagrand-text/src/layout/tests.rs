@@ -1504,5 +1504,8 @@ fn a_text_measured_is_its_layouts_size_and_is_remembered() {
     assert_eq!(fonts.measure("one", &text, &wide), measured);
     let wrapped = fonts.layout(&text, &narrow);
     let measured = fonts.measure("one", &text, &narrow);
-    assert_eq!((measured.width, measured.height), (wrapped.width, wrapped.height));
+    assert_eq!(
+        (measured.width, measured.height),
+        (wrapped.width, wrapped.height)
+    );
 }

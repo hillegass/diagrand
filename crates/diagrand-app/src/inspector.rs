@@ -547,7 +547,10 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             win,
             "Point",
             (
-                table_row(("X", field("point.x", x)), ("Y", field("point.y", y))),
+                table_row(
+                    ("X", field(WindowSetting::PointX.name(), x)),
+                    ("Y", field(WindowSetting::PointY.name(), y)),
+                ),
                 row(command_button(
                     id,
                     if count == 1 {
@@ -839,8 +842,14 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             .filter(|_| canvas.sizing() == fixed)
             .map(|size| {
                 table_row(
-                    ("W", stepped("canvas.width", whole(size.width), 10.0)),
-                    ("H", stepped("canvas.height", whole(size.height), 10.0)),
+                    (
+                        "W",
+                        stepped(WindowSetting::CanvasWidth.name(), whole(size.width), 10.0),
+                    ),
+                    (
+                        "H",
+                        stepped(WindowSetting::CanvasHeight.name(), whole(size.height), 10.0),
+                    ),
                 )
             });
         let canvas_size = folding(
@@ -911,7 +920,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                     row((
                         color_well(
                             id,
-                            crate::editing::CANVAS_BACKGROUND,
+                            WindowSetting::CanvasBackground.name(),
                             Some([red, green, blue, 255]),
                         ),
                         label(match now {
@@ -949,7 +958,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 named(
                     "Spacing",
                     number(
-                        "grid.spacing",
+                        WindowSetting::GridSpacing.name(),
                         grid.spacing.map(whole).unwrap_or_default(),
                         1.0,
                     ),
@@ -997,9 +1006,16 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 named("Direction", way),
                 named(
                     "Ranks",
-                    number("layout.rank", whole(win.layout.rank_gap), 10.0),
+                    number(
+                        WindowSetting::LayoutRank.name(),
+                        whole(win.layout.rank_gap),
+                        10.0,
+                    ),
                 ),
-                named("Between", number("layout.gap", whole(win.layout.gap), 10.0)),
+                named(
+                    "Between",
+                    number(WindowSetting::LayoutGap.name(), whole(win.layout.gap), 10.0),
+                ),
                 row(command_button(id, "Lay Out Now", Command::LayOut)),
             ),
         );
@@ -1087,7 +1103,13 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 named("Unit", set(&units, unit_now)),
                 named(
                     "Scale",
-                    typed_field_saying(win, "canvas.scale", scale.words(), 120.0, ""),
+                    typed_field_saying(
+                        win,
+                        WindowSetting::CanvasScale.name(),
+                        scale.words(),
+                        120.0,
+                        "",
+                    ),
                 ),
             ),
         );
@@ -1098,7 +1120,11 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             "Canvas Data",
             (
                 label("Note"),
-                lines_field(win, "canvas.note", canvas.note.clone().unwrap_or_default()),
+                lines_field(
+                    win,
+                    WindowSetting::CanvasNote.name(),
+                    canvas.note.clone().unwrap_or_default(),
+                ),
             ),
         );
         (
