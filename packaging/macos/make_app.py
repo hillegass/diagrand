@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME = "Diagrand"
 PACKAGE = "diagrand-app"
 # The owner's choice (4 December 2026). --identifier gives another.
-IDENTIFIER = "io.diagrand.Diagrand"
+IDENTIFIER = "org.diagrand.Diagrand"
 # The pictures an icon is made of, as `iconutil` names them.
 ICON_SIZES = [16, 32, 128, 256, 512]
 
