@@ -190,6 +190,7 @@ Changing:
 | `move FILE OBJECTS --by DX,DY` or `--to X,Y` | moves; attached lines and their labels follow |
 | `resize FILE OBJECTS --width W --height H` | a new size |
 | `align FILE FIRST OTHERS --left` (or `--center --right --top --middle --bottom`) | lines the others up with FIRST, **which stays where it is** |
+| `align FILE OBJECTS --left --with-canvas` (or any of the six) | lines each up with the canvas, which must have a set size |
 | `align FILE OBJECTS --grid` | puts the top left corner of each on the canvas's grid, at the nearest grid point; the canvas needs a grid spacing (`canvas FILE grid 1 10`) |
 | `distribute FILE OBJECTS --across` or `--down`, `[--gap N]` | equal gaps; lines are not counted |
 | `same-size FILE OBJECTS --width` and/or `--height` | each as wide or as tall as the largest, its middle staying put; lines are passed over |
@@ -202,6 +203,7 @@ Changing:
 | `relayer FILE OBJECTS --to-canvas CANVAS` | objects to another canvas, onto its layer in hand, as cutting and pasting would: lines attached to what stays go, and what is made there has new IDs |
 | `canvas FILE add [NAME] [--like CANVAS]`, `canvas FILE delete CANVAS`, `canvas FILE rename CANVAS NAME`, `canvas FILE move CANVAS POSITION` | a document's canvases |
 | `canvas FILE size CANVAS W H` (or `fit`, `infinite`), `canvas FILE grid CANVAS [SPACING] [snap\|no-snap] [show\|hide]` | a canvas's page and grid |
+| `canvas FILE scale CANVAS "1 in = 1 ft"` | what a canvas is measured in and to what scale: what its rulers say; it changes no geometry |
 | `layout FILE [OBJECTS]` | shapes placed in ranks by the lines between them |
 | `build GRAPH.dot -o FILE` | a new document from a graph in DOT, laid out |
 | `delete FILE OBJECTS` | removes them, and the lines attached to them (`--keep-lines` leaves those, let go) |

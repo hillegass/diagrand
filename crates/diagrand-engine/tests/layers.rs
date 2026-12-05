@@ -468,3 +468,36 @@ fn canvases_are_moved_and_graphics_moved_between_them() {
             .is_err()
     );
 }
+
+#[test]
+fn graphics_are_copied_to_a_place_on_a_layer() {
+    let mut session = session();
+    let flow = on_layer(&session, 1);
+    // The circle #1 copied onto the layer in front, in front of the note.
+    let report = session
+        .apply(&Command::CopyTo {
+            canvas: 0,
+            graphics: vec![1],
+            layer: 0,
+            in_front_of: Some(11),
+        })
+        .unwrap();
+    let front = on_layer(&session, 0);
+    assert_eq!(front.len(), 2);
+    assert_eq!(front[0], 11);
+    let copy = front[1];
+    assert_ne!(copy, 1);
+    // The original stays where it was, and the copy is where it is.
+    assert_eq!(on_layer(&session, 1), flow);
+    let bounds = |id| canvas(&session).find(id).unwrap().bounds().unwrap();
+    assert_eq!(bounds(copy), bounds(1));
+    assert!(
+        report
+            .changes
+            .iter()
+            .any(|change| change.graphic == Some(copy))
+    );
+    // One step.
+    assert!(session.undo());
+    assert_eq!(on_layer(&session, 0), [11]);
+}

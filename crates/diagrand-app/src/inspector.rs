@@ -5,7 +5,7 @@ use super::*;
 
 /// The titles of the inspector's parts, every one that folds: those of
 /// the Object tab in their order, then those of the Canvas tab.
-pub(crate) const PARTS: [&str; 20] = [
+pub(crate) const PARTS: [&str; 22] = [
     "Brand",
     "Document Data",
     "Point",
@@ -19,9 +19,11 @@ pub(crate) const PARTS: [&str; 20] = [
     "Font",
     "Text Position",
     "Geometry",
+    "Alignment",
     "Connections",
     "Object Data",
     "Canvas Size",
+    "Units",
     "Background",
     "Grid",
     "Guides",
@@ -601,6 +603,46 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             ),
         )
     });
+    // Lining up and spacing out what is selected, with the first of it or
+    // with the canvas (Plan/10's Alignment; 4 December 2026).
+    let alignment = (!template && !selected.is_empty()).then(|| {
+        let to = pick(
+            id,
+            vec![
+                ("First Selected".to_owned(), Command::AlignTo(false)),
+                ("Canvas".to_owned(), Command::AlignTo(true)),
+            ],
+            Some(usize::from(win.align_to_canvas)),
+        );
+        let ways = |ways: [(&str, Along); 3]| {
+            sharing(
+                ways.iter()
+                    .map(|(title, along)| command_button(id, title, Command::AlignAs(*along)))
+                    .collect(),
+            )
+        };
+        folding(
+            win,
+            "Alignment",
+            (
+                named("To", to),
+                ways([
+                    ("Left", Along::Left),
+                    ("Center", Along::Center),
+                    ("Right", Along::Right),
+                ]),
+                ways([
+                    ("Top", Along::Top),
+                    ("Middle", Along::Middle),
+                    ("Bottom", Along::Bottom),
+                ]),
+                sharing(vec![
+                    command_button(id, "Space Across", Command::Distribute(Axis::Across)),
+                    command_button(id, "Space Down", Command::Distribute(Axis::Down)),
+                ]),
+            ),
+        )
+    });
     let object = (win.tab == Tab::Object).then_some((
         point_part,
         fill,
@@ -613,6 +655,7 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
         font,
         text_position,
         geometry,
+        alignment,
     ));
 
     // How lines connect to what is selected: its magnets, as one of
@@ -946,7 +989,40 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 )),
             ),
         );
-        (canvas_size, background, grid, guides, laid_out)
+        // What it is measured in, and to what scale: what its rulers say
+        // (OmniGraffle's Units inspector; 4 December 2026).
+        let scale = canvas
+            .display_scale
+            .as_deref()
+            .and_then(diagrand_model::Scale::parse)
+            .unwrap_or(diagrand_model::Scale::one_to_one(
+                diagrand_model::Unit::Points,
+            ));
+        let units: Vec<(&str, CanvasSetting)> = UNITS
+            .iter()
+            .map(|(title, unit)| {
+                (
+                    *title,
+                    CanvasSetting::Scale(diagrand_model::Scale::one_to_one(*unit)),
+                )
+            })
+            .collect();
+        let unit_now = UNITS
+            .iter()
+            .position(|(_, unit)| *unit == scale.meant_unit)
+            .unwrap_or(0);
+        let units = folding(
+            win,
+            "Units",
+            (
+                named("Unit", set(&units, unit_now)),
+                named(
+                    "Scale",
+                    typed_field_saying(win, "canvas.scale", scale.words(), 120.0, ""),
+                ),
+            ),
+        );
+        (canvas_size, units, background, grid, guides, laid_out)
     });
 
     // The document itself: the brand it was made in, and what is said of
@@ -1334,3 +1410,21 @@ const TURN_SLIDER: f64 = BESIDE_NAME - TURN_FIELD - rows::GAP;
 pub(crate) fn background_of(canvas: &diagrand_model::Canvas) -> Option<[u8; 3]> {
     diagrand_engine::brand::background_of(canvas)
 }
+
+/// The units a canvas can be measured in, as the Units part offers them.
+const UNITS: [(&str, diagrand_model::Unit); 11] = {
+    use diagrand_model::Unit;
+    [
+        ("Points", Unit::Points),
+        ("Pixels", Unit::Pixels),
+        ("Picas", Unit::Picas),
+        ("Inches", Unit::Inches),
+        ("Feet", Unit::Feet),
+        ("Yards", Unit::Yards),
+        ("Miles", Unit::Miles),
+        ("Millimeters", Unit::Millimetres),
+        ("Centimeters", Unit::Centimetres),
+        ("Meters", Unit::Metres),
+        ("Kilometers", Unit::Kilometres),
+    ]
+};

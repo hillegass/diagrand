@@ -150,3 +150,7 @@ reproduced: AppleScript, LinkBack, Services, Dictation, the Touch Bar,
 OmniPresence sync, Stenciltown, and licensing. The replacements for scripting
 are the command-line tool and, later, an MCP server
 ([14-cli-for-claude.md](14-cli-for-claude.md)).
+
+## Packages on Linux
+
+On Linux Diagrand never writes a document as a folder (an OmniGraffle package): only flat or zipped (the owner's decision, 4 December 2026: Linux users are not used to packages). A package is still read. One opened and saved on Linux is saved as one zipped file, somewhere asked for, and the folder left as it was; Save As always writes zipped, and flat XML comes only by export or from the command line (4 December 2026).

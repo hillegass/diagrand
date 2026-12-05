@@ -63,3 +63,32 @@ pub fn differs(original: &GraffleFile, document: &Document) -> bool {
     let data: Value = document.to_plist();
     data != original.data
 }
+
+/// Gives a file another form, and says so in its plist where it says what
+/// form it is in (`FileType`, which not every document has).
+pub fn in_form(file: &mut GraffleFile, form: diagrand_format::graffle::Form) {
+    use diagrand_format::graffle::Container;
+    file.form = form;
+    let said = match form.container {
+        Container::Zip => "zipped",
+        Container::Flat => "flat",
+        Container::Package => "package",
+    };
+    if let Some(root) = file.data.as_dictionary_mut()
+        && root.contains_key("FileType")
+    {
+        root.insert("FileType".into(), said.into());
+    }
+}
+
+/// A document as a flat XML file: one plist that can be read and compared
+/// as text. A document with pictures cannot be, a flat file having no room
+/// for them.
+pub fn flat_file_for(original: &GraffleFile, document: &Document) -> Result<GraffleFile, String> {
+    let mut file = file_for(original, document);
+    if !file.resources.is_empty() {
+        return Err("a document with pictures in it cannot be written as XML alone".into());
+    }
+    in_form(&mut file, diagrand_format::graffle::Form::FLAT_XML);
+    Ok(file)
+}

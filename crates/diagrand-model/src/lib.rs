@@ -30,4 +30,4 @@ pub use graphic::{
 };
 pub use issue::{Issue, IssueKind};
 pub use style::{Cap, Fill, FillKind, Join, Routing, Shadow, Stroke, Style};
-pub use units::{RulerScale, Unit};
+pub use units::{RulerScale, Scale, Unit};

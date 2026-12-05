@@ -302,6 +302,12 @@ enum Command {
     /// Show or hide the members of a group or table under it in the
     /// sidebar.
     FoldGroup(i64),
+    /// Line up with the canvas (true) or with the first selected, from the
+    /// Alignment part.
+    AlignTo(bool),
+    /// Line up what is selected as the Alignment part says: with the
+    /// first of it, or with the canvas.
+    AlignAs(Along),
     /// A row of the sidebar dragged and let go by another.
     DropRow(diagrand_ui_kit::Dropped),
     /// Show or hide the objects of a layer of the canvas showing under it
@@ -868,6 +874,12 @@ struct Win {
     unfolded_groups: std::collections::BTreeSet<i64>,
     /// Where each row of the sidebar's list is, for dragging them.
     row_places: diagrand_ui_kit::RowPlaces,
+    /// What the sidebar's list is narrowed to, as last given; while it
+    /// is typed, the field's words (`Win::search_now`).
+    search: String,
+    /// Whether the Alignment part lines things up with the canvas, and
+    /// not with the first of them selected.
+    align_to_canvas: bool,
     /// The panel an equation is edited in, if it is open.
     equation_panel: Option<EquationPanel>,
     /// The menu of what can be done to what was pressed on with the

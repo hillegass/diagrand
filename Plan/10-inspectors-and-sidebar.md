@@ -73,7 +73,7 @@ Adding a property to the model means adding a row; the inspector field, the
 | **Font** | Family, typeface, size, color, kerning, leading (*kerning and leading built, 4 December 2026*) | 2 |
 | **Text Position** | Vertical and horizontal alignment; fit mode (*built, 4 December 2026*); wrap to shape; padding (*built, 4 December 2026*). Later: custom text area, text rotation. | 2; extras 4 |
 | **Geometry** | Position, size, rotation, flip (*built, 4 December 2026*); scaling behaviour; for labels, position along the line, offset and orientation | 2 |
-| **Alignment** | Align six ways to the first-selected object, the selection or the canvas; spread; set spacing; align to grid | 2 |
+| **Alignment** | Align six ways to the first-selected object, the selection or the canvas; spread; set spacing; align to grid (*built, 4 December 2026, but for the selection as a whole and a set spacing; the grid is in the Arrange menu*) | 2 |
 
 ## Properties inspectors
 
@@ -90,7 +90,7 @@ Adding a property to the model means adding a row; the inspector field, the
 | **Canvas Size** | Fixed, flexible (four sides) or infinite; width and height; page options | 2 |
 | **Canvas Fill** | The fill controls, applied to the background | 2 |
 | **Background Image** | Image, sizing, offset, scale, opacity | 3 |
-| **Units** | Ruler units; scale, such as `1 cm = 1 m`; origin | 3 |
+| **Units** | Ruler units; scale, such as `1 cm = 1 m` (*both built, 4 December 2026*); origin | 3 |
 | **Grid** | Spacing, major steps, colors, snap, show, in front, print | 2 |
 | **Diagram Layout and Style** | Layout type and its parameters; auto layout; diagram style, enforce, restyle | 3 |
 | **Canvas Data** | Name, note, key-value table | 4 |
@@ -127,7 +127,7 @@ expandable.
 | Layer row | Thumbnail, name, and toggles for visible, prints and locked. A marker shows the active layer, which receives new and pasted objects. Drag to reorder or to another canvas. |
 | Object row | Name (the shape type by default). Click to select (*built, 4 December 2026, with the layer folding over its objects; Shift adds*). Drag to restack, to another layer (*built, 4 December 2026, with dragging onto another canvas*), or into a group. |
 | Editing | Double-click to rename (*built for canvases, layers and objects, 4 December 2026*). Delete key removes. Context menu for new, duplicate, delete and merge. |
-| Search | Filters by name, note, data or text. |
+| Search | Filters by name, note, data or text (*built for the canvas showing, by name, kind, words and note, 4 December 2026*). |
 
 Thumbnails are rendered off the main thread and cached per layer snapshot.
 

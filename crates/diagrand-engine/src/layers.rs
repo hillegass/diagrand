@@ -53,6 +53,9 @@ pub enum CanvasSetting {
     /// (3 December 2026). A canvas with no background of its own is given
     /// one, the graphic OmniGraffle keeps a canvas's background in.
     Background([u8; 3]),
+    /// What it is measured in, and to what scale: what its rulers say
+    /// (OmniGraffle's Units inspector). It changes no geometry.
+    Scale(diagrand_model::Scale),
 }
 
 /// A number as a report gives it: at most two decimals.
@@ -145,6 +148,20 @@ pub(crate) fn set_canvas(
             let before = yes_no(canvas.grid.visible);
             canvas.grid.visible = shows;
             ("grid.shows", before, yes_no(shows))
+        }
+        CanvasSetting::Scale(scale) => {
+            let words = scale.words();
+            let before = canvas
+                .display_scale
+                .clone()
+                .unwrap_or_else(|| "1 pt = 1 pt".to_owned());
+            // The same scale in other words is no change.
+            if diagrand_model::Scale::parse(&before) == Some(scale) {
+                ("canvas.scale", before.clone(), before)
+            } else {
+                canvas.display_scale = Some(words.clone());
+                ("canvas.scale", before, words)
+            }
         }
         CanvasSetting::Background([red, green, blue]) => {
             let fill = crate::properties::find("fill.color").expect("a property");

@@ -1168,6 +1168,35 @@ pub(crate) fn step_align(
     ))
 }
 
+/// `align --with-canvas`: each object lined up with the canvas.
+pub(crate) fn step_align_to_canvas(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    along: Along,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    edit.on_bad_value = "give the canvas a size first: diagrand canvas FILE size 1 800 600";
+    let before = edit.report.changes.len();
+    edit.apply(&Command::AlignToCanvas {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        along,
+    })?;
+    let what = match along {
+        Along::Left => "left edge",
+        Along::Center => "middle, across",
+        Along::Right => "right edge",
+        Along::Top => "top edge",
+        Along::Middle => "middle, up and down",
+        Along::Bottom => "bottom edge",
+    };
+    Ok(format!(
+        "lined up {} with the canvas's {what}; {} moved",
+        count(ids.len(), "object", "objects"),
+        changed(&edit.report, before, "position")
+    ))
+}
+
 /// `align --grid`: each object's top left corner onto the grid.
 pub(crate) fn step_to_grid(edit: &mut Edit<'_>, objects: &[String]) -> Result<String, Failure> {
     let ids = resolve(edit.canvas(), objects)?;
@@ -2398,6 +2427,29 @@ pub(crate) fn step_canvas(
             }
             Ok(format!("moved {called} to position {}", to + 1))
         }
+        (CanvasAction::Scale, [which, words @ ..]) if !words.is_empty() => {
+            let canvas = choose_canvas(edit.session.document(), Some(which))?;
+            let called = titled(edit, canvas);
+            let words = words.join(" ");
+            let scale = diagrand_model::Scale::parse(&words).ok_or_else(|| {
+                usage(
+                    &format!(
+                        "{} is no scale: so much of one unit is so much of another",
+                        quote(&words)
+                    ),
+                    "scale 1 \"1 in = 1 ft\"",
+                )
+            })?;
+            edit.apply(&Command::SetCanvas {
+                canvas,
+                to: diagrand_engine::session::CanvasSetting::Scale(scale),
+            })?;
+            Ok(format!("{called} is measured as {}", scale.words()))
+        }
+        (CanvasAction::Scale, _) => Err(usage(
+            "say which canvas, and its scale",
+            "scale 1 \"1 in = 1 ft\"",
+        )),
         (CanvasAction::Move, _) => Err(usage(
             "say which canvas, and the position it is to have",
             "move 3 1",

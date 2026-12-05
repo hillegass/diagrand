@@ -279,6 +279,16 @@ pub enum Command {
         layer: usize,
         in_front_of: Option<i64>,
     },
+    /// Copies graphics onto a layer of their canvas, just in front of a
+    /// graphic on it or with `None` behind everything on it, as
+    /// [`Command::Restack`] would put them: what a drag with Option held
+    /// in the sidebar does. The copies are new, where the graphics are.
+    CopyTo {
+        canvas: usize,
+        graphics: Vec<i64>,
+        layer: usize,
+        in_front_of: Option<i64>,
+    },
     /// Moves a canvas to another place among the canvases.
     MoveCanvas { from: usize, to: usize },
     /// Moves graphics to another canvas, onto its layer in hand, where they
@@ -346,6 +356,15 @@ pub enum Command {
     /// is on the canvas's grid, at the grid point nearest. Lines among
     /// them are left, and follow what they are attached to.
     AlignToGrid { canvas: usize, graphics: Vec<i64> },
+    /// Lines each graphic up with the canvas: its left edge with the
+    /// canvas's left, its middle with the canvas's middle, and so on.
+    /// The canvas must have edges (a set size). Lines among them are left,
+    /// and follow what they are attached to.
+    AlignToCanvas {
+        canvas: usize,
+        graphics: Vec<i64>,
+        along: Along,
+    },
     /// Spreads graphics out in a row or a column, with the same gap between
     /// each and the next. Lines are not counted, and stay where they are
     /// unless what they are attached to moves. With no gap given, the two at the ends stay and
@@ -1025,6 +1044,17 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
                 .collect();
             record(&mut report, *canvas, flipped, followed);
         }
+        Command::AlignToCanvas {
+            canvas,
+            graphics,
+            along,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (moved, changed) = arrange::align_to_canvas(on, *canvas, graphics, *along)?;
+            let followed = arrange::settle(on, &changed);
+            record(&mut report, *canvas, moved, followed);
+        }
         Command::AlignToGrid { canvas, graphics } => {
             canvas_at(document, *canvas)?;
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
@@ -1275,6 +1305,30 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
                     after: Some(format!("on layer {}", layer + 1)),
                 });
             }
+        }
+        Command::CopyTo {
+            canvas,
+            graphics,
+            layer,
+            in_front_of,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (made, followed) = structure::duplicate(on, *canvas, graphics, Vec2::ZERO)?;
+            // Only what stands on a layer by itself is put somewhere: what
+            // is in a copied group goes with it.
+            let on_top: Vec<i64> = made
+                .iter()
+                .copied()
+                .filter(|id| {
+                    on.layers
+                        .iter()
+                        .any(|layer| layer.graphics.iter().any(|top| top.id == *id))
+                })
+                .collect();
+            layers::restack(on, *canvas, &on_top, *layer, *in_front_of)?;
+            note(&mut report, *canvas, &made, "created");
+            record(&mut report, *canvas, Vec::new(), followed);
         }
         Command::MoveCanvas { from, to } => {
             canvas_at(document, *from)?;

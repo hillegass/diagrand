@@ -417,6 +417,27 @@ impl Win {
             });
             return;
         }
+        // What the sidebar's list is narrowed to.
+        if name == SEARCH {
+            self.search = text.to_owned();
+            return;
+        }
+        // What the canvas showing is measured in, and to what scale.
+        if name == "canvas.scale" {
+            match diagrand_model::Scale::parse(text) {
+                Some(scale) => {
+                    self.message = None;
+                    self.run(Command::SetCanvas(CanvasSetting::Scale(scale)));
+                }
+                None => {
+                    self.message = Some(
+                        "a scale is so much of one unit for so much of another: 1 in = 1 ft"
+                            .to_owned(),
+                    );
+                }
+            }
+            return;
+        }
         // A ruler guide moved by typing where it is.
         if let Some((upright, index)) = guide_field(name) {
             match text.trim().parse::<f64>() {
@@ -1040,31 +1061,65 @@ impl Win {
                 layer: from,
                 to: to(from, onto),
             },
+            // With Option held, a copy goes there and the original stays,
+            // as on the canvas (the owner's word, 4 December 2026).
             (SideRow::Object(from), SideRow::Object(onto)) => {
                 let graphics = going(from);
                 let Some((layer, place)) = layer_of(onto) else {
                     return;
                 };
+                // A copy's originals stay, and may be what it goes by.
+                let staying: &[i64] = if dropped.copy { &[] } else { &graphics };
                 let in_front_of = if before {
                     Some(onto)
                 } else {
-                    behind(layer, place, &graphics)
+                    behind(layer, place, staying)
                 };
-                Change::Restack {
-                    canvas: showing,
-                    graphics,
-                    layer,
-                    in_front_of,
+                if dropped.copy {
+                    Change::CopyTo {
+                        canvas: showing,
+                        graphics,
+                        layer,
+                        in_front_of,
+                    }
+                } else {
+                    Change::Restack {
+                        canvas: showing,
+                        graphics,
+                        layer,
+                        in_front_of,
+                    }
                 }
             }
             (SideRow::Object(from), SideRow::Layer(layer)) => {
                 let graphics = going(from);
-                let in_front_of = behind(layer, canvas.layers[layer].graphics.len(), &graphics);
-                Change::Restack {
-                    canvas: showing,
-                    graphics,
-                    layer,
-                    in_front_of,
+                let staying: &[i64] = if dropped.copy { &[] } else { &graphics };
+                let in_front_of = behind(layer, canvas.layers[layer].graphics.len(), staying);
+                if dropped.copy {
+                    Change::CopyTo {
+                        canvas: showing,
+                        graphics,
+                        layer,
+                        in_front_of,
+                    }
+                } else {
+                    Change::Restack {
+                        canvas: showing,
+                        graphics,
+                        layer,
+                        in_front_of,
+                    }
+                }
+            }
+            (SideRow::Object(from), SideRow::Canvas(to)) if dropped.copy => {
+                // Pasted there, where it is here.
+                let Ok(clip) = open.session.copy(showing, &going(from)) else {
+                    return;
+                };
+                Change::Paste {
+                    canvas: to,
+                    clip,
+                    by: Vec2::ZERO,
                 }
             }
             (SideRow::Object(from), SideRow::Canvas(to)) => Change::MoveToCanvas {
@@ -1818,3 +1873,6 @@ pub(crate) fn guide_field(name: &str) -> Option<(bool, usize)> {
             .map(|index| (way == 0, index))
     })
 }
+
+/// The sidebar's field that narrows its list.
+pub(crate) const SEARCH: &str = "sidebar.search";

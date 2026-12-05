@@ -38,6 +38,8 @@ impl Win {
             unfolded_layers: std::collections::BTreeSet::new(),
             unfolded_groups: std::collections::BTreeSet::new(),
             row_places: diagrand_ui_kit::RowPlaces::default(),
+            search: String::new(),
+            align_to_canvas: false,
             equation_panel: None,
             context_menu: None,
             brand,
@@ -1166,6 +1168,21 @@ impl Win {
             Command::AddGuide { upright } => self.add_guide(upright),
             Command::DeleteGuide { upright, index } => self.change_guide(upright, index, None),
             Command::DropRow(dropped) => self.drop_row(dropped),
+            Command::AlignTo(canvas) => self.align_to_canvas = canvas,
+            Command::AlignAs(along) => {
+                if self.align_to_canvas {
+                    if let Some(open) = &self.open {
+                        let change = Change::AlignToCanvas {
+                            canvas: open.canvas,
+                            graphics: self.chosen(),
+                            along,
+                        };
+                        self.change(&change);
+                    }
+                } else {
+                    self.arrange(Command::Align(along));
+                }
+            }
             Command::FoldGroup(group) => {
                 if !self.unfolded_groups.remove(&group) {
                     self.unfolded_groups.insert(group);
@@ -1200,6 +1217,17 @@ impl Win {
                 };
                 if open.loaded.path.is_none() {
                     // It has never been saved: where is it to go?
+                    return self.run(Command::SaveAs);
+                }
+                // A package, a folder, is not written on Linux (the owner's
+                // decision, 4 December 2026): it is saved as one file,
+                // somewhere asked for, and the folder left as it was.
+                if cfg!(target_os = "linux")
+                    && open.loaded.file.form.container
+                        == diagrand_format::graffle::Container::Package
+                {
+                    self.message =
+                        Some("a package is saved as one file on Linux: say where".to_owned());
                     return self.run(Command::SaveAs);
                 }
                 if open.edited() {
@@ -1359,11 +1387,15 @@ impl Win {
             }
             Reply::Chosen(Purpose::SaveAs, Some(path)) => {
                 if let Some(open) = &self.open {
-                    // Written there as it stands; it is the window's
-                    // document's place only once that has been done.
+                    // Written there as it stands, zipped, as OmniGraffle
+                    // writes a document (the owner's decision, 4 December
+                    // 2026: never a folder on Linux, and flat only by
+                    // export); it is the window's document's place only
+                    // once that has been done.
                     let request = Request::Save {
                         document: Arc::new(Loaded {
                             path: Some(path.clone()),
+                            file: zipped(&open.loaded.file),
                             ..Loaded::clone(&open.loaded)
                         }),
                     };
@@ -1483,6 +1515,7 @@ impl Win {
                                 open.loaded = Arc::new(Loaded {
                                     name,
                                     path: Some(path),
+                                    file: zipped(&open.loaded.file),
                                     ..Loaded::clone(&open.loaded)
                                 });
                             }
@@ -1643,4 +1676,14 @@ fn grow(canvas: usize, graphic: i64, grown: Option<diagrand_model::Rect>, words:
         ]),
         None => words,
     }
+}
+
+/// A file as it is to be when saved somewhere new: zipped, as OmniGraffle
+/// writes a document.
+fn zipped(
+    file: &diagrand_format::graffle::GraffleFile,
+) -> Arc<diagrand_format::graffle::GraffleFile> {
+    let mut file = file.clone();
+    diagrand_engine::save::in_form(&mut file, diagrand_format::graffle::Form::ZIPPED);
+    Arc::new(file)
 }

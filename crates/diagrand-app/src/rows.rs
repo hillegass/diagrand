@@ -480,8 +480,9 @@ pub(crate) fn typed_field_stretched(
     win: &Win,
     name: &'static str,
     now: String,
+    placeholder: &'static str,
 ) -> impl WidgetView<App> + use<> {
-    field_of(win, name, now, "", false)
+    field_of(win, name, now, placeholder, false)
 }
 
 /// A field of several lines, as wide as the room it is given, in which
@@ -554,6 +555,13 @@ fn field_of(
             && win.renaming.is_some_and(|what| what.field() == name)
         {
             win.run(Command::CancelRename);
+        }
+        // Escape in the sidebar's search empties it.
+        if name == crate::editing::SEARCH
+            && let Some(win) = app.win(id)
+        {
+            win.search.clear();
+            win.field_typed(name, String::new());
         }
     };
     let focus = move |app: &mut App, inside: bool| {

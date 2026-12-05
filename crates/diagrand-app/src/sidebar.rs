@@ -30,6 +30,7 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
         .active_layer
         .min(canvas.layers.len().saturating_sub(1));
     let chosen = win.selected().to_vec();
+    let query = search_now(win);
     // A mark that is pressed to do something to a layer.
     let toggle = move |glyph: &Arc<Glyph>, says: &str, on: bool, command: Command| {
         icon_toggle(glyph, says, on, move |app: &mut App| app.run(id, command))
@@ -93,7 +94,12 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                 ))
             };
             // A mark to show or hide its objects under it.
-            let unfolded = win.unfolded_layers.contains(&index);
+            // While searching, a layer that has what is looked for is
+            // unfolded to show it.
+            let unfolded = win.unfolded_layers.contains(&index)
+                || query.as_deref().is_some_and(|query| {
+                    layer.graphics.iter().any(|graphic| found(graphic, query))
+                });
             let fold = icon_toggle(
                 if unfolded {
                     &icons::UNFOLDED
@@ -112,7 +118,9 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                 let choosable = layer.visible && !layer.locked;
                 let mut rows = Vec::new();
                 for graphic in layer.graphics.iter().rev() {
-                    object_rows(win, graphic, 0, choosable, &mut rows);
+                    if query.as_deref().is_none_or(|query| found(graphic, query)) {
+                        object_rows(win, graphic, 0, choosable, query.as_deref(), &mut rows);
+                    }
                 }
                 list(rows)
             });
@@ -205,6 +213,9 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
     // 2026).
     panel_within(
         (
+            // What the list is narrowed to: objects whose name, kind,
+            // words or note hold what is typed (Plan/10's Search).
+            typed_field_stretched(win, crate::editing::SEARCH, win.search.clone(), "Search"),
             // Rows dragged to another place in it (4 December 2026).
             drag_list(
                 list(canvases),
@@ -275,7 +286,7 @@ where
 /// The name of the canvas showing, or of the layer in hand, being typed in
 /// its row: Return gives it, and so do Tab and a press elsewhere.
 fn name_field(win: &Win, what: Renaming, now: String) -> impl WidgetView<App> + use<> {
-    typed_field_stretched(win, what.field(), now)
+    typed_field_stretched(win, what.field(), now, "")
 }
 
 /// What an object is called in the sidebar: its name, or else what kind of
@@ -325,6 +336,7 @@ fn object_rows(
     graphic: &diagrand_model::Graphic,
     depth: usize,
     choosable: bool,
+    query: Option<&str>,
     rows: &mut Vec<Box<xilem::AnyWidgetView<App, ()>>>,
 ) {
     // What is in a group is not dragged: it goes where its group goes.
@@ -337,10 +349,15 @@ fn object_rows(
     } else {
         rows.push(Box::new(object_row(win, graphic, depth, choosable)));
     }
+    // A group is unfolded, or holds what is looked for.
     let members = graphic.members();
-    if !members.is_empty() && win.unfolded_groups.contains(&graphic.id) {
+    let shown = win.unfolded_groups.contains(&graphic.id)
+        || query.is_some_and(|query| members.iter().any(|member| found(member, query)));
+    if !members.is_empty() && shown {
         for member in members.iter().rev() {
-            object_rows(win, member, depth + 1, choosable, rows);
+            if query.is_none_or(|query| found(member, query)) {
+                object_rows(win, member, depth + 1, choosable, query, rows);
+            }
         }
     }
 }
@@ -514,12 +531,19 @@ fn row_keys(win: &Win, open: &Open) -> Vec<RowKey> {
         }
         for (at, layer) in document.canvases[index].layers.iter().enumerate() {
             keys.push(SideRow::Layer(at).key());
-            if win.unfolded_layers.contains(&at) {
+            let query = search_now(win);
+            let searched = query
+                .as_deref()
+                .is_some_and(|query| layer.graphics.iter().any(|graphic| found(graphic, query)));
+            if win.unfolded_layers.contains(&at) || searched {
                 keys.extend(
                     layer
                         .graphics
                         .iter()
                         .rev()
+                        .filter(|graphic| {
+                            query.as_deref().is_none_or(|query| found(graphic, query))
+                        })
                         .map(|graphic| SideRow::Object(graphic.id).key()),
                 );
             }
@@ -556,4 +580,32 @@ fn accepts(open: &Open) -> Accepts {
             _ => false,
         }
     })
+}
+
+/// What the sidebar's list is narrowed to, small: the field's words while
+/// they are typed, else as last given; `None` when it is not narrowed.
+fn search_now(win: &Win) -> Option<String> {
+    let words = match &win.keys {
+        Keys::Field(Field {
+            name,
+            draft: Some(draft),
+        }) if *name == crate::editing::SEARCH => draft.as_str(),
+        _ => win.search.as_str(),
+    };
+    let words = words.trim().to_lowercase();
+    (!words.is_empty()).then_some(words)
+}
+
+/// Whether an object, or anything in it, is what is looked for: its name,
+/// its kind and words as its row says them, or its note, holding `query`
+/// (small already), whatever their case.
+fn found(graphic: &diagrand_model::Graphic, query: &str) -> bool {
+    let holds = |text: &str| text.to_lowercase().contains(query);
+    holds(&object_title(graphic))
+        || graphic.name.as_deref().is_some_and(holds)
+        || graphic
+            .notes
+            .as_deref()
+            .is_some_and(|notes| holds(&diagrand_text::rtf::plain_text(notes)))
+        || graphic.members().iter().any(|member| found(member, query))
 }

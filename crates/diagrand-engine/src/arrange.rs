@@ -1122,6 +1122,59 @@ fn mirror(graphic: &mut Graphic, middle: Point, across: bool, changed: &mut BTre
     }
 }
 
+/// Lines each graphic up with the canvas, as `along` says: its left edge
+/// with the canvas's left, its middle with the canvas's, and so on. The
+/// canvas must have a set size. Lines are left where they are, and follow
+/// what they are attached to. Returns what moved, as [`move_graphics`]
+/// does.
+pub(crate) fn align_to_canvas(
+    canvas: &mut Canvas,
+    index: usize,
+    ids: &[i64],
+    along: Along,
+) -> Result<(Vec<Effect>, BTreeSet<i64>), CommandError> {
+    let Some(size) = canvas
+        .size
+        .filter(|_| canvas.sizing() == diagrand_model::CanvasSizing::Fixed)
+    else {
+        return Err(CommandError::BadValue(
+            "the canvas has no edges to line up with; give it a size first".into(),
+        ));
+    };
+    let page = Rect::new(0.0, 0.0, size.width, size.height);
+    let not_lines: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|id| {
+            canvas
+                .find(*id)
+                .is_some_and(|graphic| graphic.as_line().is_none())
+        })
+        .collect();
+    let boxes = arrangeable(canvas, index, &not_lines)?;
+    let place = |bounds: &Rect| match along {
+        Along::Left => bounds.x,
+        Along::Center => bounds.x + bounds.width / 2.0,
+        Along::Right => bounds.max_x(),
+        Along::Top => bounds.y,
+        Along::Middle => bounds.y + bounds.height / 2.0,
+        Along::Bottom => bounds.max_y(),
+    };
+    let moves: Vec<(i64, Vec2)> = boxes
+        .iter()
+        .map(|(id, bounds)| {
+            let by = place(&page) - place(bounds);
+            let by = match along {
+                Along::Left | Along::Center | Along::Right => Vec2::new(by, 0.0),
+                Along::Top | Along::Middle | Along::Bottom => Vec2::new(0.0, by),
+            };
+            (*id, by)
+        })
+        .filter(|(_, by)| by.x.abs() > 1e-9 || by.y.abs() > 1e-9)
+        .collect();
+    Ok(move_each(canvas, &moves))
+}
+
 /// Puts the top left corner of each graphic's extent on the nearest point
 /// of the canvas's grid. Lines are left where they are, and follow what
 /// they are attached to. Returns what moved, as [`move_graphics`] does.

@@ -1598,6 +1598,49 @@ fn while_words_are_typed_the_edit_menu_is_theirs() {
     let _ = std::fs::remove_dir_all(copy.parent().unwrap());
 }
 
+/// A flat document saved as something else is written zipped, as
+/// OmniGraffle writes one, and stays so; the flat one is left as it was
+/// (the owner's decision, 4 December 2026).
+#[test]
+fn saved_as_something_else_a_document_is_zipped() {
+    let mut bench = Bench::new();
+    let directory =
+        std::env::temp_dir().join(format!("diagrand-app-zipped-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let flat = directory.join("flat.graffle");
+    std::fs::copy(
+        diagrand_corpus::repository_document("features/flow.graffle"),
+        &flat,
+    )
+    .unwrap();
+    bench.heard(Reply::Chosen(Purpose::Open, Some(flat.clone())));
+    bench.work();
+    let zipped = directory.join("zipped.graffle");
+    bench.run(Command::SaveAs);
+    bench.work();
+    bench.heard(Reply::Chosen(Purpose::SaveAs, Some(zipped.clone())));
+    bench.work();
+    let form = |path: &Path| {
+        diagrand_format::graffle::read_graffle_file(path)
+            .unwrap()
+            .form
+    };
+    assert_eq!(
+        form(&zipped).container,
+        diagrand_format::graffle::Container::Zip
+    );
+    assert_eq!(form(&flat), diagrand_format::graffle::Form::FLAT_XML);
+    bench.run(Command::SelectAll);
+    bench.run(Command::Duplicate);
+    bench.run(Command::Save);
+    bench.work();
+    assert_eq!(
+        form(&zipped).container,
+        diagrand_format::graffle::Container::Zip
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 #[test]
 fn quitting_asks_about_each_document_with_changes() {
     // With nothing to lose the program ends at once.
@@ -4667,6 +4710,11 @@ fn a_picture_is_exported_from_a_sheet_that_shows_what_it_will_be() {
     assert_eq!(page(&bench), 0);
     bench.run(Command::Exporting(ExportDo::Whole(false)));
     assert_eq!(page(&bench), 0, "one canvas alone is the one showing");
+    // As XML: the whole document as text, with none of a picture's
+    // settings, under a name that is not the document's own.
+    bench.run(Command::Exporting(ExportDo::As(Format::Xml)));
+    bench.work();
+    painted(&mut bench, "export-sheet-xml");
     bench.run(Command::Exporting(ExportDo::As(Format::Png)));
     bench.work();
 
@@ -5301,6 +5349,15 @@ fn rows_of_the_sidebar_are_dragged_to_other_places() {
             from: from.key(),
             onto: onto.key(),
             place,
+            copy: false,
+        })
+    };
+    let copied = |from: SideRow, onto: SideRow, place: DropPlace| {
+        Command::DropRow(Dropped {
+            from: from.key(),
+            onto: onto.key(),
+            place,
+            copy: true,
         })
     };
     let document = |bench: &Bench| bench.front().open.as_ref().unwrap().loaded.document.clone();
@@ -5337,6 +5394,32 @@ fn rows_of_the_sidebar_are_dragged_to_other_places() {
     assert_eq!(on(&bench, 0), [11, 1]);
     bench.run(Command::Undo);
     assert_eq!(on(&bench, 0), [11]);
+    // With Option held, a copy goes there and the original stays (the
+    // owner's word, 4 December 2026): onto "Notes", and onto the other
+    // canvas.
+    bench.run(copied(
+        SideRow::Object(1),
+        SideRow::Layer(0),
+        DropPlace::Into,
+    ));
+    let notes = on(&bench, 0);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_eq!(notes[0], 11);
+    assert!(on(&bench, 1).contains(&1), "the original went");
+    bench.run(Command::Undo);
+    let there = document(&bench).canvases[1].graphics().count();
+    bench.run(Command::Canvas(1));
+    bench.run(Command::Layer(0, LayerDo::Lock(false)));
+    bench.run(Command::Canvas(0));
+    bench.run(copied(
+        SideRow::Object(11),
+        SideRow::Canvas(1),
+        DropPlace::Into,
+    ));
+    assert_eq!(document(&bench).canvases[1].graphics().count(), there + 1);
+    assert_eq!(on(&bench, 0), [11]);
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
     // A layer below another.
     bench.run(drop(SideRow::Layer(0), SideRow::Layer(1), DropPlace::After));
     assert_eq!(on(&bench, 1), [11]);
@@ -5415,6 +5498,141 @@ fn rows_of_the_sidebar_are_dragged_to_other_places() {
     let flow = on(&bench, 1);
     let at = |id: i64| flow.iter().position(|graphic| *graphic == id).unwrap();
     assert_eq!(at(1), at(2) + 1, "{flow:?}");
+}
+
+/// The Object tab's Alignment lines up what is selected with the first of
+/// it or with the canvas, and spaces it out (Plan/10; 4 December 2026).
+#[test]
+fn the_alignment_part_lines_up_with_the_first_or_the_canvas() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "alignment-part");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 2])));
+    // With the first: #2's left edge goes to #1's.
+    let left = where_is(&bench, 1).x;
+    bench.run(Command::AlignAs(Along::Left));
+    assert_eq!(where_is(&bench, 2).x, left);
+    // With the canvas, which has a set size: both in its middle across.
+    let width = bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0]
+        .size
+        .unwrap()
+        .width;
+    bench.run(Command::AlignTo(true));
+    bench.run(Command::AlignAs(Along::Center));
+    assert_eq!(where_is(&bench, 1).center().x, width / 2.0);
+    assert_eq!(where_is(&bench, 2).center().x, width / 2.0);
+    bench.work();
+    open_only(&mut bench, &["Alignment"]);
+    painted(&mut bench, "inspector-alignment");
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 2).x, left);
+}
+
+/// The Canvas tab's Units says what the canvas is measured in and to what
+/// scale, as its rulers then say (OmniGraffle's Units; 4 December 2026).
+#[test]
+fn the_canvas_is_given_units_and_a_scale() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "units-part");
+    let said = |bench: &Bench| {
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .display_scale
+            .clone()
+    };
+    bench.run(Command::InspectorTab(Tab::Canvas));
+    bench.run(Command::SetCanvas(CanvasSetting::Scale(
+        diagrand_model::Scale::one_to_one(diagrand_model::Unit::Centimetres),
+    )));
+    assert_eq!(said(&bench).as_deref(), Some("1 cm = 1 cm"));
+    bench
+        .front_mut()
+        .set_as_typed("canvas.scale", "1 in = 1 ft");
+    assert_eq!(said(&bench).as_deref(), Some("1 in = 1 ft"));
+    // What cannot be a scale is said to be so, and changes nothing.
+    bench.front_mut().set_as_typed("canvas.scale", "big");
+    assert_eq!(said(&bench).as_deref(), Some("1 in = 1 ft"));
+    assert!(
+        bench.front().status().contains("1 in = 1 ft"),
+        "{}",
+        bench.front().status()
+    );
+    open_only(&mut bench, &["Units"]);
+    painted(&mut bench, "inspector-units");
+    // One step each.
+    bench.run(Command::Undo);
+    assert_eq!(said(&bench).as_deref(), Some("1 cm = 1 cm"));
+}
+
+/// The sidebar's Search narrows its list, as it is typed, to the objects
+/// whose name, kind, words or note hold the words, their layers and
+/// groups unfolded to show them (Plan/10; 4 December 2026).
+#[test]
+fn the_sidebar_is_searched() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "search-rows");
+    let front = bench.app.front;
+    bench.run(Command::Sidebar);
+    let rows = |bench: &mut Bench| -> Vec<String> {
+        let found = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = found.clone();
+        driven(
+            bench,
+            front,
+            vec![Box::new(move |harness| {
+                harness.inspect_widgets(|widget| {
+                    if let Some(label) = widget.downcast::<diagrand_ui_kit::ElidedLabel>()
+                        && widget.ctx().bounding_box().x0 < SIDEBAR_WIDTH
+                    {
+                        into.lock().unwrap().push(label.inner().text().to_owned());
+                    }
+                });
+            })],
+        );
+        found.lock().unwrap().clone()
+    };
+    let all = rows(&mut bench);
+    assert!(!all.contains(&"save".to_owned()), "folded: {all:?}");
+    // Typed, before Return: the layer with "save" in it unfolded to it,
+    // and nothing else of it listed.
+    bench
+        .front_mut()
+        .field_typed(crate::editing::SEARCH, "SAVE".to_owned());
+    let narrowed = rows(&mut bench);
+    assert!(narrowed.contains(&"save".to_owned()), "{narrowed:?}");
+    assert!(!narrowed.contains(&"check".to_owned()), "{narrowed:?}");
+    painted(&mut bench, "sidebar-searched");
+    // In a group: the group, and in it what holds the words.
+    bench
+        .front_mut()
+        .field_typed(crate::editing::SEARCH, "show error".to_owned());
+    let in_group = rows(&mut bench);
+    assert!(in_group.contains(&"fail".to_owned()), "{in_group:?}");
+    assert!(
+        in_group.contains(&"Rectangle: Show error".to_owned()),
+        "{in_group:?}"
+    );
+    assert!(!in_group.contains(&"Circle: !".to_owned()), "{in_group:?}");
+    // Given as the field loses the keys, and then emptied: everything
+    // again, folded as it was.
+    bench.front_mut().field_focus(crate::editing::SEARCH, false);
+    assert_eq!(bench.front().search, "show error");
+    bench.front_mut().set_as_typed(crate::editing::SEARCH, "");
+    assert_eq!(rows(&mut bench), all);
 }
 
 #[test]

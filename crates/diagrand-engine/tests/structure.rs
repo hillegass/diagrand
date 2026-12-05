@@ -183,6 +183,44 @@ fn choosing_a_layer_is_no_step_to_undo() {
 }
 
 #[test]
+fn objects_line_up_with_the_canvas() {
+    let (mut session, _) = open();
+    let to = |graphics: &[i64], along| Command::AlignToCanvas {
+        canvas: 0,
+        graphics: graphics.to_vec(),
+        along,
+    };
+    // A canvas of a set size.
+    session
+        .apply(&Command::SetCanvas {
+            canvas: 0,
+            to: CanvasSetting::Width(800.0),
+        })
+        .unwrap();
+    session
+        .apply(&Command::SetCanvas {
+            canvas: 0,
+            to: CanvasSetting::Height(600.0),
+        })
+        .unwrap();
+    session.apply(&to(&[1, 2], Along::Left)).unwrap();
+    assert_eq!((bounds(&session, 1).x, bounds(&session, 2).x), (0.0, 0.0));
+    session.apply(&to(&[1, 2], Along::Center)).unwrap();
+    assert_eq!(bounds(&session, 1).center().x, 400.0);
+    assert_eq!(bounds(&session, 2).center().x, 400.0);
+    session.apply(&to(&[3], Along::Bottom)).unwrap();
+    assert_eq!(bounds(&session, 3).max_y(), 600.0);
+    // A canvas with no edges has nothing to line up with.
+    session
+        .apply(&Command::SetCanvas {
+            canvas: 0,
+            to: CanvasSetting::Sizing(diagrand_model::CanvasSizing::Infinite),
+        })
+        .unwrap();
+    assert!(session.apply(&to(&[1], Along::Top)).is_err());
+}
+
+#[test]
 fn objects_are_put_on_the_grid() {
     let (mut session, file) = open();
     let to_grid = |graphics: &[i64]| Command::AlignToGrid {

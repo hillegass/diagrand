@@ -226,13 +226,17 @@ pub enum Format {
     Png,
     Svg,
     Pdf,
+    /// The whole document as one flat XML file, an OmniGraffle document
+    /// that can be read and compared as text (the owner's wish, 4 December
+    /// 2026).
+    Xml,
 }
 
 impl Format {
     /// The kind a file's name says it is, by what it ends in.
     pub fn of(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-        [Self::Png, Self::Svg, Self::Pdf]
+        [Self::Png, Self::Svg, Self::Pdf, Self::Xml]
             .into_iter()
             .find(|format| format.extension() == extension)
     }
@@ -243,6 +247,17 @@ impl Format {
             Self::Png => "png",
             Self::Svg => "svg",
             Self::Pdf => "pdf",
+            Self::Xml => "graffle",
+        }
+    }
+
+    /// What it is called in a list of them.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Svg => "SVG",
+            Self::Pdf => "PDF",
+            Self::Xml => "XML",
         }
     }
 }
@@ -295,7 +310,10 @@ impl Exporting {
     /// Whether exporting a document of so many canvases makes a folder
     /// with a file in it for each, and not one file.
     pub fn makes_folder(&self, canvases: usize) -> bool {
-        self.whole && canvases > 1 && !(self.format == Format::Pdf && self.paged)
+        self.whole
+            && canvases > 1
+            && !(self.format == Format::Pdf && self.paged)
+            && self.format != Format::Xml
     }
 
     /// The canvases that go into the file a given canvas is exported in:
@@ -334,6 +352,7 @@ impl Exporting {
             (Format::Pdf, lists) => to_pdf_pages(lists).map_err(|error| error.to_string()),
             (Format::Png, [list]) => to_png(list, scale).map_err(|error| error.to_string()),
             (Format::Svg, [list]) => Ok(to_svg(list).into_bytes()),
+            (Format::Xml, _) => Err("a document as XML is written whole".into()),
             _ => Err("only a PDF holds more than one canvas".into()),
         }
     }
@@ -471,6 +490,13 @@ pub fn export(
         .and_then(|path| path.canonicalize().ok());
     if own.is_some() && to.canonicalize().ok() == own {
         return Err("the picture would be written over the document itself".into());
+    }
+    // The document itself, whole, flat: its canvases are all in it.
+    if how.format == Format::Xml {
+        let file = diagrand_engine::save::flat_file_for(&loaded.file, &loaded.document)?;
+        write_graffle_file(&file, to)
+            .map_err(|error| format!("cannot write {}: {error}", to.display()))?;
+        return Ok(vec![to.to_owned()]);
     }
     let canvases = loaded.document.canvases.len();
     // Everything is made before anything is written.
@@ -1038,6 +1064,44 @@ mod tests {
         let before = std::fs::read(&copy).unwrap();
         assert!(export(&copied, 0, &copy, &Exporting::default(), &mut text).is_err());
         assert_eq!(std::fs::read(&copy).unwrap(), before);
+
+        // As XML: the whole document, one flat file, read back the same
+        // (the owner's wish, 4 December 2026).
+        let xml = directory.join("as-xml.graffle");
+        let written = export(&loaded, 0, &xml, &kind(Format::Xml), &mut text).unwrap();
+        assert_eq!(written, std::slice::from_ref(&xml));
+        let file = diagrand_format::graffle::read_graffle_file(&xml).unwrap();
+        assert_eq!(file.form, diagrand_format::graffle::Form::FLAT_XML);
+        assert!(std::fs::read(&xml).unwrap().starts_with(b"<?xml"));
+        let again = read(&xml).unwrap();
+        assert_eq!(
+            again.document.canvases.len(),
+            loaded.document.canvases.len()
+        );
+        // A document with a picture in it cannot be: a flat file has no
+        // room for one.
+        let mut session = diagrand_engine::session::Session::new(Document::clone(&loaded.document));
+        let earth = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../diagrand-engine/assets/earth.jpg"),
+        )
+        .unwrap();
+        session
+            .apply(&diagrand_engine::session::Command::SetImage {
+                canvas: 0,
+                graphics: vec![1],
+                image: Some(diagrand_engine::session::NewImage {
+                    extension: "jpg".to_owned(),
+                    bytes: Arc::new(earth),
+                }),
+            })
+            .unwrap();
+        let pictured = Loaded {
+            document: session.document().clone(),
+            ..Loaded::clone(&loaded)
+        };
+        let refused = directory.join("pictured.graffle");
+        assert!(export(&pictured, 0, &refused, &kind(Format::Xml), &mut text).is_err());
+        assert!(!refused.exists());
         let _ = std::fs::remove_dir_all(&directory);
     }
 

@@ -320,8 +320,8 @@ enum Command {
         #[command(flatten)]
         write: WriteOptions,
     },
-    /// Line objects up with the first one named, which stays where it is; or with --grid,
-    /// put each on the canvas's grid.
+    /// Line objects up with the first one named, which stays where it is; with --with-canvas,
+    /// each with the canvas; or with --grid, put each on the canvas's grid.
     ///
     /// Example: diagrand align FILE @start @check @save --center
     Align(Box<AlignArgs>),
@@ -599,6 +599,10 @@ struct AlignArgs {
     objects: Vec<String>,
     #[command(flatten)]
     along: AlongArgs,
+    /// Line each up with the canvas instead, which must have a set size: its left edge
+    /// with the canvas's left, its middle with the canvas's middle.
+    #[arg(long, conflicts_with = "grid")]
+    with_canvas: bool,
     #[command(flatten)]
     write: WriteOptions,
 }
@@ -903,19 +907,21 @@ pub(crate) enum CanvasAction {
     Size,
     Grid,
     Move,
+    Scale,
 }
 
 /// What `canvas` is told.
 #[derive(clap::Args)]
 struct CanvasArgs {
     file: PathBuf,
-    /// What to do: add, delete, rename, size, grid or move.
+    /// What to do: add, delete, rename, size, grid, move or scale.
     action: CanvasAction,
     /// The canvas, by position (1 is the first) or by title; for rename, the new title
     /// after it; for add, the new canvas's title, if it is to have one. For size, after it
     /// the width and height in points, or fit (as large as what is on it) or infinite (no
     /// edges). For grid, after it any of: the spacing in points, snap or no-snap, show or
-    /// hide. For move, after it the position it is to have.
+    /// hide. For move, after it the position it is to have. For scale, after it what its
+    /// rulers are to say, as "1 in = 1 ft" or "1 cm = 1 cm" (its units and scale).
     #[arg(value_name = "CANVAS")]
     words: Vec<String>,
     /// For add: a canvas whose size and grid the new one is to have.
@@ -1321,7 +1327,11 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             } else {
                 Along::Bottom
             };
-            edit::step_align(edit, &told.objects, along)
+            if told.with_canvas {
+                edit::step_align_to_canvas(edit, &told.objects, along)
+            } else {
+                edit::step_align(edit, &told.objects, along)
+            }
         }
         Command::Distribute(told) => {
             use diagrand_engine::session::Axis;

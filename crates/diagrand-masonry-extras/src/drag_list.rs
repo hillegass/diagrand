@@ -49,6 +49,9 @@ pub struct Dropped {
     /// The row it was let go by.
     pub onto: RowKey,
     pub place: DropPlace,
+    /// Whether Option (Alt) was held as it was let go: a copy is to go
+    /// there, and the row dragged to stay, as on a canvas.
+    pub copy: bool,
 }
 
 /// Whether a row may be dropped by another, and how: the row dragged, the
@@ -70,6 +73,14 @@ impl RowPlaces {
     /// Whether two are the same table.
     pub fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Forgets where rows no longer listed were, which a drag could
+    /// otherwise take for rows still there.
+    fn keep_only(&self, rows: &[RowKey]) {
+        if let Ok(mut places) = self.0.lock() {
+            places.retain(|key, _| rows.contains(key));
+        }
     }
 
     fn get(&self, key: RowKey) -> Option<Rect> {
@@ -179,6 +190,8 @@ struct Drag {
     target: Option<(RowKey, DropPlace)>,
     /// Where the pointer is now, in the window.
     at: Point,
+    /// Whether Option (Alt) is held now: a copy.
+    copy: bool,
 }
 
 /// A list whose [`DragRow`]s can be dragged to another place in it.
@@ -222,6 +235,7 @@ impl DragList {
         {
             this.widget.drag = None;
         }
+        this.widget.places.keep_only(&rows);
         this.widget.rows = rows;
         this.widget.accepts = accepts;
         this.ctx.request_post_paint();
@@ -317,6 +331,7 @@ impl Widget for DragList {
                         dragging: false,
                         target: None,
                         at,
+                        copy: false,
                     });
             }
             PointerEvent::Move(moved) => {
@@ -328,6 +343,7 @@ impl Widget for DragList {
                     drag.dragging = true;
                 }
                 drag.at = at;
+                drag.copy = moved.current.modifiers.alt();
                 if drag.dragging {
                     drag.target = self.target(drag.from, at);
                     // Near the edge of what shows, what holds the list
@@ -343,10 +359,11 @@ impl Widget for DragList {
                 }
                 self.drag = Some(drag);
             }
-            PointerEvent::Up(_) => {
+            PointerEvent::Up(up) => {
                 if let Some(drag) = self.drag.take()
                     && drag.dragging
                 {
+                    let copy = up.state.modifiers.alt();
                     if let Some((onto, place)) = drag.target
                         && onto != drag.from
                     {
@@ -354,6 +371,7 @@ impl Widget for DragList {
                             from: drag.from,
                             onto,
                             place,
+                            copy,
                         });
                     }
                     ctx.request_post_paint();
@@ -423,6 +441,28 @@ impl Widget for DragList {
             painter
                 .stroke(rounded, &Stroke::new(1.0), self.line.with_alpha(0.6))
                 .draw();
+            // A copy: a plus in a ring at the ghost's right end.
+            if drag.copy {
+                let middle = Point::new(ghost.x1 - 10.0, ghost.center().y);
+                let ring = masonry::kurbo::Circle::new(middle, 6.0);
+                painter.fill(ring, self.line).draw();
+                let plus = Stroke::new(1.5);
+                let white = Color::WHITE;
+                painter
+                    .stroke(
+                        Line::new(middle - (3.0, 0.0), middle + (3.0, 0.0)),
+                        &plus,
+                        white,
+                    )
+                    .draw();
+                painter
+                    .stroke(
+                        Line::new(middle - (0.0, 3.0), middle + (0.0, 3.0)),
+                        &plus,
+                        white,
+                    )
+                    .draw();
+            }
         }
         let Some((onto, place)) = drag.target else {
             return;
@@ -564,6 +604,7 @@ mod tests {
                 from: 10,
                 onto: 12,
                 place: DropPlace::After,
+                copy: false,
             }]
         );
         // On the middle of row 13, which takes rows: into it.
@@ -578,6 +619,7 @@ mod tests {
                 from: 10,
                 onto: 13,
                 place: DropPlace::Into,
+                copy: false,
             }]
         );
         // Let go on itself, nothing.

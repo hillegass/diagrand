@@ -959,13 +959,13 @@ pub(crate) fn export_sheet(
     let document = &open.loaded.document;
     let canvases = document.canvases.len();
     let doing = move |what: ExportDo| move |app: &mut App| app.run(id, Command::Exporting(what));
-    let formats = [Format::Png, Format::Svg, Format::Pdf];
+    let formats = [Format::Png, Format::Svg, Format::Pdf, Format::Xml];
     let kind = pick(
         id,
         formats
             .iter()
             .map(|format| {
-                let title = format.extension().to_uppercase();
+                let title = format.title().to_owned();
                 (title, Command::Exporting(ExportDo::As(*format)))
             })
             .collect(),
@@ -975,7 +975,12 @@ pub(crate) fn export_sheet(
         Format::Png => "PNG bitmap image (.png)",
         Format::Svg => "SVG vector drawing (.svg)",
         Format::Pdf => "PDF vector image (.pdf)",
+        Format::Xml => "The document as text (.graffle)",
     };
+    // As XML the whole document goes, as it is: there is nothing to choose
+    // about how it is drawn (the owner found the picture's settings there
+    // a little cheesy, 4 December 2026).
+    let xml = how.format == Format::Xml;
     let check = |title: &str, on: bool, turn: fn(bool) -> ExportDo| {
         xilem::view::checkbox(title.to_owned(), on, move |app: &mut App, on: bool| {
             app.run(id, Command::Exporting(turn(on)));
@@ -1013,7 +1018,7 @@ pub(crate) fn export_sheet(
     } else {
         usize::from(how.whole)
     };
-    let area = row((heading("Export area:"), pick(id, areas, Some(now))));
+    let area = (!xml).then(|| row((heading("Export area:"), pick(id, areas, Some(now)))));
     // Only a PDF has pages, and only several canvases need them.
     let paging = (how.format == Format::Pdf && how.whole && canvases > 1).then(|| {
         row((
@@ -1035,22 +1040,39 @@ pub(crate) fn export_sheet(
             label("pixels per inch"),
         ))
     });
+    // What XML is, in place of the settings of a picture.
+    let as_text = xml.then(|| {
+        flex_col((
+            label("Every canvas, layer and object, as text."),
+            label("Diagrand and OmniGraffle open it as they open any document;").color(colors::DIM),
+            label("it can be read, and compared with another, line by line.").color(colors::DIM),
+            label("Pictures cannot go in it: a document with one is not exported.")
+                .color(colors::DIM),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .gap(Length::const_px(2.0))
+    });
     let options = flex_col((
         row((heading("Format:"), kind, label(about).color(colors::DIM))),
-        check(
-            "Transparent background",
-            how.transparent,
-            ExportDo::Transparent,
-        ),
+        (!xml).then(|| {
+            check(
+                "Transparent background",
+                how.transparent,
+                ExportDo::Transparent,
+            )
+        }),
         area,
-        check(
-            "Include non-printing layers",
-            how.non_printing,
-            ExportDo::NonPrinting,
-        ),
+        (!xml).then(|| {
+            check(
+                "Include non-printing layers",
+                how.non_printing,
+                ExportDo::NonPrinting,
+            )
+        }),
         paging,
         into,
         fineness,
+        as_text,
     ))
     .cross_axis_alignment(CrossAxisAlignment::Start)
     .gap(Length::const_px(10.0));
@@ -1068,25 +1090,38 @@ pub(crate) fn export_sheet(
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_else(|| "diagram".into());
-        format!("{stem}.{extension}")
-    };
-    let size = sheet.preview.as_ref().map(|preview| {
-        let (width, height) = preview.points;
-        let mut size = if bitmap {
-            format!(
-                "{:.0} × {:.0} px",
-                (width * how.scale).ceil(),
-                (height * how.scale).ceil()
-            )
+        // Not the document's own name, which it would be written over.
+        if xml {
+            format!("{stem} (XML).{extension}")
         } else {
-            format!("{width:.0} × {height:.0} pt")
-        };
-        if let Some(bytes) = preview.bytes {
-            size.push_str("  ·  ");
-            size.push_str(&crate::work::size_text(bytes));
+            format!("{stem}.{extension}")
         }
-        size
-    });
+    };
+    let size = if xml {
+        Some(if canvases == 1 {
+            "1 canvas".to_owned()
+        } else {
+            format!("{canvases} canvases")
+        })
+    } else {
+        sheet.preview.as_ref().map(|preview| {
+            let (width, height) = preview.points;
+            let mut size = if bitmap {
+                format!(
+                    "{:.0} × {:.0} px",
+                    (width * how.scale).ceil(),
+                    (height * how.scale).ceil()
+                )
+            } else {
+                format!("{width:.0} × {height:.0} pt")
+            };
+            if let Some(bytes) = preview.bytes {
+                size.push_str("  ·  ");
+                size.push_str(&crate::work::size_text(bytes));
+            }
+            size
+        })
+    };
     let picture = match &sheet.preview {
         Some(preview) => Either::A(image(preview.picture.clone())),
         None => Either::B(label("Drawing…").color(colors::DIM)),

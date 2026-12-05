@@ -83,6 +83,57 @@ pub struct RulerScale {
     pub points_per_unit: f64,
 }
 
+/// A canvas's scale as it says it: so much on the page stands for so much
+/// of what is drawn, `1 in = 1 ft`. Kept as OmniGraffle keeps it, in words
+/// (`Canvas::display_scale`); [`RulerScale`] is what the rulers make of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale {
+    pub drawn: f64,
+    pub drawn_unit: Unit,
+    pub meant: f64,
+    pub meant_unit: Unit,
+}
+
+impl Scale {
+    /// One of a unit for one of the same: the canvas measured in it.
+    pub fn one_to_one(unit: Unit) -> Self {
+        Self {
+            drawn: 1.0,
+            drawn_unit: unit,
+            meant: 1.0,
+            meant_unit: unit,
+        }
+    }
+
+    /// Reads `1 in = 1 ft`, `1.0 pt = 1.0 px`, `2.5cm=1m`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (drawn, meant) = text.split_once('=')?;
+        let (drawn, drawn_unit) = RulerScale::length(drawn)?;
+        let (meant, meant_unit) = RulerScale::length(meant)?;
+        Some(Self {
+            drawn,
+            drawn_unit,
+            meant,
+            meant_unit,
+        })
+    }
+
+    /// In words, as a canvas keeps it: `1 in = 1 ft`.
+    pub fn words(&self) -> String {
+        let number = |value: f64| {
+            let text = format!("{value:.4}");
+            text.trim_end_matches('0').trim_end_matches('.').to_owned()
+        };
+        format!(
+            "{} {} = {} {}",
+            number(self.drawn),
+            self.drawn_unit.abbreviation(),
+            number(self.meant),
+            self.meant_unit.abbreviation()
+        )
+    }
+}
+
 impl Default for RulerScale {
     /// Points, one to one.
     fn default() -> Self {
