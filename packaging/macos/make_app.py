@@ -7,11 +7,11 @@
 
 The application is written to target/app/Diagrand.app (--out says where
 else): the executable, an Info.plist, and the icon made from the pictures in
-Icon/. It is then signed. With no --sign the signature is ad hoc, which is
-enough to run on the Mac that made it and on no other; --sign takes the
-name of an identity in the keychain (`security find-identity -v -p
-codesigning` lists them), and signs with the hardened runtime, as Apple
-wants of anything it is to notarize.
+Icon/, beside this script. It is then signed. With no --sign the signature
+is ad hoc, which is enough to run on the Mac that made it and on no other;
+--sign takes the name of an identity in the keychain (`security
+find-identity -v -p codesigning` lists them), and signs with the hardened
+runtime, as Apple wants of anything it is to notarize.
 
 --notarize PROFILE sends the signed application to Apple and staples what
 comes back, so that it opens on any Mac without a warning. It wants a
@@ -178,7 +178,7 @@ def main():
     parser.add_argument("--no-build", action="store_true", help="bundle the executable that is there already")
     parser.add_argument("--universal", action="store_true", help="for Apple Silicon and Intel both")
     parser.add_argument("--out", type=Path, default=ROOT / "target" / "app", help="the folder the application goes in")
-    parser.add_argument("--icon", type=Path, default=ROOT / "Icon", help="the folder of the icon's pictures")
+    parser.add_argument("--icon", type=Path, default=Path(__file__).resolve().parent / "Icon", help="the folder of the icon's pictures")
     parser.add_argument("--identifier", default=IDENTIFIER, help=f"the bundle identifier ({IDENTIFIER})")
     parser.add_argument("--sign", default="-", metavar="IDENTITY", help="an identity in the keychain; ad hoc if not given")
     parser.add_argument("--no-sign", action="store_true", help="leave the application unsigned")

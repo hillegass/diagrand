@@ -177,7 +177,7 @@ The short of it; `Plan/notes/layout.md` says what is in each, module by module.
 | `crates/diagrand-corpus`, `corpus/` | The test documents, and the crate that finds them (`corpus/README.md`). |
 | `crates/diagrand-evals`, `evals/` | The evaluation tasks. A run is made only when the owner says. |
 | `skills/diagrand/SKILL.md` | The Claude Code skill that teaches the tool. |
-| `packaging/macos/make_app.py`, `Icon/` | Makes `Diagrand.app` on a Mac. |
+| `packaging/macos/make_app.py`, `packaging/macos/Icon/` | Makes `Diagrand.app` on a Mac. |
 | `Plan/` | The plan, kept in step with the code, and the notes (`Plan/notes/`). |
 
 Dependencies point downward only: format, model, then text and geom, then math, then
