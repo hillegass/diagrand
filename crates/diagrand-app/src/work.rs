@@ -735,6 +735,18 @@ pub enum Request {
         canvas: usize,
         graphics: Vec<i64>,
     },
+    /// Say when this long has passed: the time before a copy of a document
+    /// with changes is kept (`autosave`).
+    Wait(std::time::Duration),
+    /// Keep a copy of a document with changes not saved, with its note.
+    Autosave {
+        document: Arc<Loaded>,
+        copy: PathBuf,
+        note: crate::autosave::Note,
+    },
+    /// Read a copy that a Diagrand which did not end as it should left,
+    /// as the document it was a copy of.
+    Recover(crate::autosave::LeftOver),
 }
 
 /// What came of a request.
@@ -765,6 +777,13 @@ pub enum Reply {
     /// The size of each picture asked about that could be read, by the
     /// shape it fills, in points.
     PictureSizes(Vec<(i64, (f64, f64))>),
+    /// The time waited for has passed.
+    Waited,
+    /// A copy was kept, at this place, or could not be.
+    Autosaved(PathBuf, Result<(), String>),
+    /// A copy left over, read as its document, which then has no file of
+    /// its own until it is saved to the one it was a copy of.
+    Recovered(Result<Box<Loaded>, String>, crate::autosave::LeftOver),
 }
 
 impl fmt::Debug for Reply {
@@ -788,6 +807,11 @@ impl fmt::Debug for Reply {
             Self::Picture(_, Ok(image)) => write!(formatter, "Picture({})", image.extension),
             Self::Picture(_, Err(message)) => write!(formatter, "Picture(Err({message:?}))"),
             Self::PictureSizes(sizes) => write!(formatter, "PictureSizes({sizes:?})"),
+            Self::Waited => write!(formatter, "Waited"),
+            Self::Autosaved(copy, result) => write!(formatter, "Autosaved({copy:?}, {result:?})"),
+            Self::Recovered(result, left) => {
+                write!(formatter, "Recovered({}, {:?})", result.is_ok(), left.copy)
+            }
         }
     }
 }
@@ -817,7 +841,24 @@ impl Type {
 /// Carries out one request that is work and not waiting.
 pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
     Some(match request {
-        Request::Choose(..) | Request::AskWhere(..) => return None,
+        Request::Choose(..) | Request::AskWhere(..) | Request::Wait(_) => return None,
+        Request::Autosave {
+            document,
+            copy,
+            note,
+        } => {
+            let file = file_for(&document.file, &document.document);
+            let written = crate::autosave::write(&copy, &note, &file);
+            Reply::Autosaved(copy, written)
+        }
+        Request::Recover(left) => {
+            let read = read(&left.copy).map(|mut loaded| {
+                loaded.path = left.note.original.clone();
+                loaded.name = left.note.name.clone();
+                Box::new(loaded)
+            });
+            Reply::Recovered(read, left)
+        }
         Request::Open(path) => Reply::Opened(read(&path).map(Box::new)),
         Request::Draw {
             document,
@@ -916,6 +957,14 @@ pub async fn run(proxy: MessageProxy<Reply>, mut requests: UnboundedReceiver<Req
                 let proxy = proxy.clone();
                 xilem::tokio::spawn(async move {
                     let _ = proxy.message(Reply::Chosen(purpose, dialog.await));
+                });
+                continue;
+            }
+            Request::Wait(after) => {
+                let proxy = proxy.clone();
+                xilem::tokio::spawn(async move {
+                    let _ = spawn_blocking(move || std::thread::sleep(after)).await;
+                    let _ = proxy.message(Reply::Waited);
                 });
                 continue;
             }

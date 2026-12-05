@@ -35,6 +35,7 @@ impl App {
             last_keyed: None,
             clipboard: None,
             brands: brands::Brands::standard(),
+            autosaves: None,
             pastes: 0,
             #[cfg(target_os = "macos")]
             system_menus: None,
@@ -478,9 +479,15 @@ impl App {
                 }
             }
         }
+        for win in &mut self.windows {
+            if win.autosaves.is_none() {
+                win.autosaves.clone_from(&self.autosaves);
+            }
+        }
         for index in 0..self.windows.len() {
             let from = &mut self.windows[index];
             let arrivals = std::mem::take(&mut from.arrivals);
+            let recovered = std::mem::take(&mut from.recovered);
             // A new window takes the grid and the rulers of the one it was
             // opened from; its sidebar begins closed, as every window's does.
             let (grid, rulers) = (from.grid, from.rulers);
@@ -491,6 +498,16 @@ impl App {
                 win.can_paste = self.clipboard.is_some();
                 win.show(loaded);
                 // A new window comes up in front.
+                self.front = win.id;
+                self.windows.push(win);
+            }
+            for loaded in recovered {
+                let mut win = Win::new(self.opened);
+                self.opened += 1;
+                (win.grid, win.rulers) = (grid, rulers);
+                win.can_paste = self.clipboard.is_some();
+                win.autosaves.clone_from(&self.autosaves);
+                win.show_recovered(loaded);
                 self.front = win.id;
                 self.windows.push(win);
             }
@@ -512,6 +529,10 @@ impl App {
 
     /// Closes a window. With the last one the program ends.
     pub(crate) fn remove(&mut self, id: WindowId) {
+        // Its copy goes with it: it was closed as asked.
+        if let Some(win) = self.win(id) {
+            win.forget_autosave();
+        }
         self.windows.retain(|win| win.id != id);
         match self.windows.last() {
             None => self.running = false,

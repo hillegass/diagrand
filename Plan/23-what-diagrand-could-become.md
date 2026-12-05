@@ -56,7 +56,7 @@ a day; large: several days), and whether it touches what OmniGraffle sees.
 
 ### Claude's half, in the window
 
-3. **`check` in the window.** The engine finds text too long for its shape,
+3. **`check` in the window.** *Taken up on 4 December 2026, the owner's design: run from a menu item, a panel listing the findings with Show, Fix and Dismiss, dismissals kept for the session only; not yet built.* The engine finds text too long for its shape,
    lines through shapes, labels over shapes, near misses, loose ends, low
    contrast and more, each with the command that mends it. Shown in the
    window as small marks on the canvas, with the mending command one click
@@ -78,7 +78,7 @@ a day; large: several days), and whether it touches what OmniGraffle sees.
    chosen. It reaches the inspector's twenty-three parts without hunting for
    them. *Medium. Nothing for OmniGraffle.*
 
-6. **Autosave and recovery**, moved up from tier 4. A copy of each document
+6. **Autosave and recovery**, moved up from tier 4. *Taken up and built, 4 December 2026, the owner's design: one copy to a document, in the program's own folder, offered back at launch (`Plan/notes/window.md`).* A copy of each document
    with changes, written beside the user's state every minute or so
    (`~/.local/state/diagrand/`), and offered back when the program next
    starts after it did not end cleanly. Nothing is written over the user's

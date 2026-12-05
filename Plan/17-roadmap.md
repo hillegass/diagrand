@@ -172,7 +172,7 @@ on it.
 - Text editing with a single style: *done* for a shape's words, for words that stand alone, for a label typed onto a line, and for a shape that grows as it is typed in (all 3 December 2026). Input methods: *not tried*.
 - Inspectors: *one panel so far*, with place and size, fill, stroke, line, text and shadow on or off. Dashes, corner radius, gradients, the shadow's own settings, text position, canvas size, canvas fill and grid are *to do*; each is a row that sets a property the table already has.
 - Color picker, number fields, dialogs. *Done.*
-- Undo and redo, save, New and Save As, the question before changes are lost: *done*. Cut, Copy and Paste: *done within the program*; the system's clipboard is *to do*. Autosave and drag and drop: *to do*.
+- Undo and redo, save, New and Save As, the question before changes are lost: *done*. Cut, Copy and Paste: *done within the program*; the system's clipboard is *to do*. Autosave: *done*, 4 December 2026, with recovery at launch (`Plan/notes/window.md`). Drag and drop: *to do*.
 - Layer and canvas editing in the sidebar; arrange commands. *Done.*
 
 Nearly all of it has been tried only by tests: see "What to do next".

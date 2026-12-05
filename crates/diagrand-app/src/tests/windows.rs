@@ -882,3 +882,158 @@ fn an_empty_window_offers_the_example_document() {
     assert!(!open.edited());
     assert_eq!(bench.app.windows.len(), 1);
 }
+
+/// A folder of copies for a test, empty, and the program given it.
+fn autosaving(bench: &mut Bench, test: &str) -> (PathBuf, Arc<crate::autosave::Autosaves>) {
+    let folder =
+        std::env::temp_dir().join(format!("diagrand-copies-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let autosaves = Arc::new(crate::autosave::Autosaves::at(folder.clone()).unwrap());
+    bench.app.autosaves = Some(autosaves.clone());
+    bench.app.settle();
+    (folder, autosaves)
+}
+
+/// The copies in a folder of copies, by name, not their notes or locks.
+fn copies_in(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".graffle"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// A copy of a document with changes is kept a while after a change, one
+/// at a time, and goes when it is saved, when undoing leaves nothing to
+/// save, and when the window is closed without saving (the owner's design,
+/// 4 December 2026).
+#[test]
+fn a_copy_of_changes_is_kept_and_goes_when_it_is_not_wanted() {
+    let mut bench = Bench::new();
+    let (folder, _) = autosaving(&mut bench, "kept");
+    bench.open_copy("features/flow.graffle", "autosave-kept");
+    assert!(copies_in(&folder).is_empty());
+    bench.run(Command::AddCanvas);
+    bench.work();
+    assert!(bench.front().autosave_due, "waiting to keep a copy");
+    assert!(copies_in(&folder).is_empty(), "not at once");
+    // Another change while waiting asks for no second wait.
+    bench.run(Command::AddCanvas);
+    bench.heard(Reply::Waited);
+    bench.work();
+    let copies = copies_in(&folder);
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert!(copies[0].starts_with("flow "), "{copies:?}");
+    let copy = folder.join(&copies[0]);
+    let read = crate::work::read(&copy).unwrap();
+    assert_eq!(read.document.canvases.len(), 4, "the changes are in it");
+    // Written again, it is the same one copy.
+    bench.run(Command::AddCanvas);
+    bench.heard(Reply::Waited);
+    bench.work();
+    assert_eq!(copies_in(&folder), copies);
+    // Saved: it goes.
+    bench.run(Command::Save);
+    bench.work();
+    assert!(copies_in(&folder).is_empty());
+    // Changed and kept again, then undone back to what is saved: it goes.
+    bench.run(Command::AddCanvas);
+    bench.heard(Reply::Waited);
+    bench.work();
+    assert_eq!(copies_in(&folder).len(), 1);
+    bench.run(Command::Undo);
+    assert!(copies_in(&folder).is_empty());
+    // Closed without saving: it goes.
+    bench.run(Command::AddCanvas);
+    bench.heard(Reply::Waited);
+    bench.work();
+    assert_eq!(copies_in(&folder).len(), 1);
+    bench.run(Command::Close);
+    bench.run(Command::Answer(Answer::Discard));
+    assert!(copies_in(&folder).is_empty());
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// What a Diagrand that did not end as it should left is offered at
+/// launch; opened, it is the document it was a copy of, with changes not
+/// saved, which Save writes to that document's file; discarded, it goes.
+#[test]
+fn copies_left_by_a_crash_are_offered_and_opened_as_their_documents() {
+    use crate::autosave::{self, Note};
+    let mut bench = Bench::new();
+    let (folder, autosaves) = autosaving(&mut bench, "crash");
+    // The document's own file, and a crash's copy of it with a canvas
+    // more, and one of a document never saved.
+    let original = folder.with_extension("flow.graffle");
+    std::fs::copy(repository_document("features/flow.graffle"), &original).unwrap();
+    let mut changed = crate::work::read(&original).unwrap();
+    let mut session = diagrand_engine::session::Session::new(Document::clone(&changed.document));
+    session
+        .apply(&Change::AddCanvas {
+            name: Some("Kept".to_owned()),
+            like: None,
+        })
+        .unwrap();
+    changed.document = session.document().clone();
+    std::fs::write(folder.join("running-9-9"), "").unwrap();
+    let crashed = |name: &str, original: Option<&Path>| Note {
+        original: original.map(Path::to_owned),
+        name: name.to_owned(),
+        written: autosave::now() - 300,
+        writer: "running-9-9".to_owned(),
+    };
+    let file = diagrand_engine::save::file_for(&changed.file, &changed.document);
+    let kept = folder.join("flow 000001.graffle");
+    autosave::write(&kept, &crashed("flow.graffle", Some(&original)), &file).unwrap();
+    let never = folder.join("Untitled 1 000002.graffle");
+    autosave::write(&never, &crashed("Untitled", None), &file).unwrap();
+    let left = autosaves.left_over();
+    assert_eq!(left.len(), 2, "{left:?}");
+    bench.app.windows[0].recovering = left;
+    assert_eq!(bench.front().sheet(), Some(Sheet::Recover));
+    painted(&mut bench, "recover-sheet");
+    // Escape leaves them for next time.
+    bench.run(Command::Recover(RecoverDo::Later));
+    assert!(bench.front().recovering.is_empty());
+    assert_eq!(copies_in(&folder).len(), 2);
+    bench.app.windows[0].recovering = autosaves.left_over();
+
+    let at = bench
+        .front()
+        .recovering
+        .iter()
+        .position(|left| left.copy == kept)
+        .unwrap();
+    bench.run(Command::Recover(RecoverDo::Open(at)));
+    bench.work();
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(open.loaded.path.as_deref(), Some(original.as_path()));
+    assert!(open.edited(), "its changes are not saved");
+    assert_eq!(open.loaded.document.canvases.len(), 3);
+    assert!(bench.front().title().contains("edited"));
+    assert!(!kept.exists(), "the copy it was opened from is gone");
+    assert!(
+        bench.front().autosave_due,
+        "a copy of it is kept again soon"
+    );
+    // The other is discarded.
+    bench.run(Command::Recover(RecoverDo::DiscardAll));
+    assert!(!never.exists());
+    assert_eq!(bench.front().sheet(), None);
+    // Saved, it is written to the document's own file.
+    bench.run(Command::Save);
+    bench.work();
+    assert_eq!(
+        crate::work::read(&original)
+            .unwrap()
+            .document
+            .canvases
+            .len(),
+        3
+    );
+    assert!(copies_in(&folder).is_empty());
+    let _ = std::fs::remove_dir_all(&folder);
+}

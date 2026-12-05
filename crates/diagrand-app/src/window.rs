@@ -13,6 +13,12 @@ impl Win {
             place,
             open: None,
             arrivals: Vec::new(),
+            recovered: Vec::new(),
+            autosaves: None,
+            autosave_due: false,
+            autosaved: None,
+            untitled: 0,
+            recovering: Vec::new(),
             drawing: 0,
             accept_from: 0,
             in_flight: 0,
@@ -615,6 +621,101 @@ impl Win {
         open.tried = None;
         self.redraw();
         self.want_drawing();
+        self.autosave_soon();
+    }
+
+    /// Opens a document read from a copy left over, as one with changes
+    /// not yet saved, and keeps a copy of it again soon.
+    pub(crate) fn show_recovered(&mut self, loaded: Loaded) {
+        self.show(loaded);
+        if let Some(open) = &mut self.open {
+            // What its file holds is not known: it is to be saved.
+            open.saved = Arc::new(Document::new());
+        }
+        self.autosave_soon();
+    }
+
+    /// After a change: a copy of the document is to be kept in a while, if
+    /// it has changes not saved and none is already waited for; one with
+    /// none needs none, and loses any it had.
+    pub(crate) fn autosave_soon(&mut self) {
+        if !self.open.as_ref().is_some_and(Open::edited) {
+            self.forget_autosave();
+            return;
+        }
+        if self.autosaves.is_none() || self.autosave_due {
+            return;
+        }
+        self.autosave_due = true;
+        self.send(Request::Wait(autosave::AFTER));
+    }
+
+    /// The time is up: keep a copy of the document as it now stands, if it
+    /// still has changes not saved.
+    pub(crate) fn autosave_now(&mut self) {
+        self.autosave_due = false;
+        let (Some(autosaves), Some(open)) = (&self.autosaves, &self.open) else {
+            return;
+        };
+        if !open.edited() {
+            return;
+        }
+        if self.untitled == 0 {
+            self.untitled = autosave::Autosaves::untitled_number();
+        }
+        let original = open.loaded.path.clone();
+        let copy = autosaves.copy_for(original.as_deref(), self.untitled);
+        let note = autosaves.note(original.as_deref(), &open.loaded.name);
+        let document = open.loaded.clone();
+        // Saved somewhere else since, its copy has another name.
+        if let Some(before) = self.autosaved.take()
+            && before != copy
+        {
+            autosave::forget(&before);
+        }
+        self.autosaved = Some(copy.clone());
+        self.send(Request::Autosave {
+            document,
+            copy,
+            note,
+        });
+    }
+
+    /// Takes away the copy kept of the document, if one is.
+    pub(crate) fn forget_autosave(&mut self) {
+        if let Some(copy) = self.autosaved.take() {
+            autosave::forget(&copy);
+        }
+    }
+
+    /// Does something with the copies left over that the sheet offers.
+    pub(crate) fn recover(&mut self, what: RecoverDo) {
+        let open = |win: &mut Win, at: usize| {
+            if at < win.recovering.len() {
+                let left = win.recovering.remove(at);
+                win.send(Request::Recover(left));
+            }
+        };
+        let discard = |win: &mut Win, at: usize| {
+            if at < win.recovering.len() {
+                autosave::forget(&win.recovering.remove(at).copy);
+            }
+        };
+        match what {
+            RecoverDo::Open(at) => open(self, at),
+            RecoverDo::Discard(at) => discard(self, at),
+            RecoverDo::OpenAll => {
+                while !self.recovering.is_empty() {
+                    open(self, 0);
+                }
+            }
+            RecoverDo::DiscardAll => {
+                while !self.recovering.is_empty() {
+                    discard(self, 0);
+                }
+            }
+            RecoverDo::Later => self.recovering.clear(),
+        }
     }
 
     pub(crate) fn ask(&mut self, command: ViewCommand) {
@@ -774,7 +875,9 @@ impl Win {
     /// question before it closes, or the choice of a new document's brand.
     /// While one is up, nothing else in the window is done.
     pub(crate) fn sheet(&self) -> Option<Sheet> {
-        if self.exporting.is_some() {
+        if !self.recovering.is_empty() {
+            Some(Sheet::Recover)
+        } else if self.exporting.is_some() {
             Some(Sheet::Export)
         } else if self.asking() {
             Some(Sheet::Question)
@@ -1256,6 +1359,7 @@ impl Win {
                     self.send(Request::AskWhere(suggested));
                 }
             }
+            Command::Recover(what) => self.recover(what),
             // The program's affair: it may need another window.
             Command::New
             | Command::NewExample
@@ -1425,6 +1529,28 @@ impl Win {
             Reply::Picture(_, Ok(image)) => self.give_picture(Some(image)),
             Reply::Picture(_, Err(message)) => self.message = Some(message),
             Reply::PictureSizes(sizes) => self.give_natural_sizes(&sizes),
+            Reply::Waited => self.autosave_now(),
+            Reply::Autosaved(copy, Ok(())) => {
+                // Saved, or left with no changes, or kept under another
+                // name since it was asked for: the copy is not wanted.
+                let wanted = self.autosaved.as_ref() == Some(&copy)
+                    && self.open.as_ref().is_some_and(Open::edited);
+                if !wanted {
+                    autosave::forget(&copy);
+                }
+            }
+            Reply::Autosaved(_, Err(message)) => {
+                self.news = Some(format!("no copy of the changes was kept: {message}"));
+            }
+            Reply::Recovered(Ok(loaded), left) => {
+                autosave::forget(&left.copy);
+                if self.open.is_none() {
+                    self.show_recovered(*loaded);
+                } else {
+                    self.recovered.push(*loaded);
+                }
+            }
+            Reply::Recovered(Err(message), _) => self.message = Some(message),
             Reply::Chosen(Purpose::Open, Some(path)) => {
                 self.busy = Some("opening");
                 self.send(Request::Open(path));
@@ -1535,6 +1661,10 @@ impl Win {
                             }
                         }
                         self.news = Some("saved".to_owned());
+                        // What the file now holds needs no copy.
+                        if !self.open.as_ref().is_some_and(Open::edited) {
+                            self.forget_autosave();
+                        }
                         // Saved in order to be closed.
                         if self.leaving == Some(Leaving::Saving) {
                             self.leaving = Some(Leaving::Gone);

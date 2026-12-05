@@ -13,6 +13,7 @@
 //! hears of the result when it is ready.
 
 mod app;
+mod autosave;
 mod brands;
 mod canvas;
 mod choices;
@@ -271,6 +272,9 @@ enum Command {
     Rename(Renaming),
     /// Stop renaming in the sidebar, leaving the name as it was: Escape.
     CancelRename,
+    /// Do something with the copies a Diagrand that did not end as it
+    /// should left, from the sheet that offers them at launch.
+    Recover(RecoverDo),
     /// Show the menu of what can be done to a canvas or a layer, pressed
     /// on by its name in the sidebar with the second button: at a point of
     /// the window.
@@ -466,6 +470,21 @@ struct StylesPanel {
 /// The most styles the panel offers.
 const MOST_STYLES: usize = 16;
 
+/// What can be done with the copies left over, on the sheet that offers
+/// them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecoverDo {
+    /// Open one, by its place in the list, as the document it was a copy
+    /// of, with its changes not yet saved.
+    Open(usize),
+    /// Throw one away.
+    Discard(usize),
+    OpenAll,
+    DiscardAll,
+    /// Put the sheet away and leave them, to be offered again next time.
+    Later,
+}
+
 /// A sheet over a window, while it is up all there is to do there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sheet {
@@ -475,6 +494,9 @@ enum Sheet {
     Question,
     /// The choice of a new document's brand.
     NewDocument,
+    /// The copies of documents with changes not saved that a Diagrand
+    /// which did not end as it should left, offered back.
+    Recover,
 }
 
 impl Sheet {
@@ -485,6 +507,7 @@ impl Sheet {
             Self::Export => matches!(command, Command::Exporting(_)),
             Self::Question => matches!(command, Command::Answer(_)),
             Self::NewDocument => matches!(command, Command::NewDoc(_)),
+            Self::Recover => matches!(command, Command::Recover(_)),
         }
     }
 
@@ -494,6 +517,7 @@ impl Sheet {
             Self::Export => Command::Exporting(ExportDo::Cancel),
             Self::Question => Command::Answer(Answer::Cancel),
             Self::NewDocument => Command::NewDoc(NewDo::Cancel),
+            Self::Recover => Command::Recover(RecoverDo::Later),
         }
     }
 
@@ -501,7 +525,7 @@ impl Sheet {
     fn enter(self) -> Option<Command> {
         match self {
             Self::NewDocument => Some(Command::NewDoc(NewDo::Create)),
-            Self::Export | Self::Question => None,
+            Self::Export | Self::Question | Self::Recover => None,
         }
     }
 }
@@ -830,6 +854,21 @@ struct Win {
     /// their own, because this one already has a document. The program
     /// collects them ([`App::settle`]).
     arrivals: Vec<Loaded>,
+    /// Documents read from copies left over, to be opened in windows of
+    /// their own, with their changes not saved.
+    recovered: Vec<Loaded>,
+    /// Where copies of documents with changes are kept, if anywhere: the
+    /// program's (`App::autosaves`), given to each window by `App::settle`.
+    autosaves: Option<Arc<autosave::Autosaves>>,
+    /// Whether a copy is to be kept when the time asked for has passed.
+    autosave_due: bool,
+    /// The copy kept of this window's document, if one is.
+    autosaved: Option<PathBuf>,
+    /// The number of this window's document among those with no file, for
+    /// its copy's name; 0 until it is needed.
+    untitled: usize,
+    /// The copies left over that are offered on the sheet, while it is up.
+    recovering: Vec<autosave::LeftOver>,
     /// Counts the things that change how a canvas is drawn: another
     /// document, the grid switched on or off. A drawing that comes back
     /// with an older number is for something no longer wanted.
@@ -1016,6 +1055,10 @@ struct App {
     /// The brands colors are picked from, and which is in use: the
     /// same for every window, and kept from one run to the next.
     brands: brands::Brands,
+    /// Where copies of documents with changes not saved are kept. Only
+    /// `main` gives the program one, so that no test writes among the
+    /// user's own files.
+    autosaves: Option<Arc<autosave::Autosaves>>,
     /// How many times it has been pasted, which is how many steps aside
     /// the next pasting is put so as not to lie on the last. What was cut
     /// is first put back where it was; what was copied, one step aside.
@@ -1037,6 +1080,16 @@ fn main() -> ExitCode {
     // reads or writes: `App::new` has none, so that no test does.
     if let Some(folder) = brands::user_folder() {
         app.brands = brands::Brands::at(folder);
+    }
+    // Copies of documents with changes not saved are kept there, and what
+    // a Diagrand that did not end as it should left is offered back.
+    match autosave::folder().map(autosave::Autosaves::at) {
+        Some(Ok(autosaves)) => {
+            app.windows[0].recovering = autosaves.left_over();
+            app.autosaves = Some(Arc::new(autosaves));
+        }
+        Some(Err(error)) => eprintln!("warning: no copies of changes will be kept: {error}"),
+        None => {}
     }
     if let Some(path) = path {
         // A document named on the command line that cannot be opened is an

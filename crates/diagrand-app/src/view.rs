@@ -40,7 +40,8 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
         .padding(Length::const_px(10.0))
         .border(colors::CONTROL_EDGE, Length::const_px(1.0))
         .corner_radius(Length::const_px(6.0));
-        return Either::A(
+        let recover = (!win.recovering.is_empty()).then(|| recover_sheet(win));
+        return Either::A(xilem::view::zstack((
             flex_col((
                 label(news),
                 new,
@@ -48,7 +49,8 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
                 wide("Open…", Command::Open),
             ))
             .gap(Length::const_px(10.0)),
-        );
+            recover,
+        )));
     };
 
     // Along the top: the panels' switches at the two ends, and between
@@ -321,6 +323,7 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
         sheet,
         question,
         new_sheet,
+        (!win.recovering.is_empty()).then(|| recover_sheet(win)),
     )))
 }
 
@@ -946,6 +949,81 @@ pub(crate) fn question_sheet(id: WindowId, name: &str) -> impl WidgetView<App> +
     .corner_radius(Length::const_px(10.0));
     on_veil(whole)
 }
+
+/// The sheet that offers back what a Diagrand which did not end as it
+/// should left: each document whose changes were not saved, where its file
+/// is and how long ago the copy was kept, with Open and Discard; and Open
+/// All, Discard All and Later, which leaves them to be offered next time
+/// (the owner's design, 4 December 2026).
+fn recover_sheet(win: &Win) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    let doing = move |what: RecoverDo| move |app: &mut App| app.run(id, Command::Recover(what));
+    let rows: Vec<_> = win
+        .recovering
+        .iter()
+        .enumerate()
+        .map(|(at, left)| {
+            let place = match left.note.original.as_deref().and_then(Path::parent) {
+                Some(folder) => format!("in {}", menu_words(&folder.display().to_string())),
+                None => "never saved".to_owned(),
+            };
+            let mut about = format!("{place}, changed {}", autosave::ago(left.note.written));
+            if left.changed_since {
+                about.push_str("; its file has been changed since");
+            }
+            flex_row((
+                flex_col((
+                    diagrand_ui_kit::elided_label(
+                        menu_words(&left.note.name),
+                        crate::rows::TEXT,
+                        colors::TEXT,
+                    )
+                    .bold(true),
+                    diagrand_ui_kit::elided_label(about, crate::rows::TEXT, colors::DIM)
+                        .wraps(true),
+                ))
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .gap(Length::const_px(2.0))
+                .flex(1.0),
+                text_button("Discard", doing(RecoverDo::Discard(at))),
+                text_button("Open", doing(RecoverDo::Open(at))),
+            ))
+            .gap(Length::const_px(8.0))
+        })
+        .collect();
+    let open_all = xilem::view::button(
+        label("Open All").color(colors::ON_STRONG),
+        doing(RecoverDo::OpenAll),
+    )
+    .background_color(colors::ACCENT);
+    let whole = sized_box(
+        flex_col((
+            heading("Changes that were not saved"),
+            label("Diagrand did not end as it should, and kept these copies of documents with changes that were not saved.")
+                .line_break_mode(xilem::masonry::properties::LineBreaking::WordWrap),
+            flex_col(rows)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .gap(Length::const_px(10.0)),
+            flex_row((
+                text_button("Discard All", doing(RecoverDo::DiscardAll)),
+                xilem::view::FlexSpacer::Flex(1.0),
+                text_button("Later (Esc)", doing(RecoverDo::Later)),
+                open_all,
+            )),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(12.0)),
+    )
+    .fixed_width(Length::const_px(RECOVER_WIDTH))
+    .padding(Length::const_px(16.0))
+    .background_color(colors::BAR)
+    .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+    .corner_radius(Length::const_px(10.0));
+    on_veil(whole)
+}
+
+/// How wide the sheet that offers back copies left over is.
+const RECOVER_WIDTH: f64 = 520.0;
 
 /// How wide each of the buttons of the empty window is.
 const START_BUTTON: f64 = 210.0;
