@@ -17,7 +17,8 @@ copies it there by hand:
 - `examples/` (ignored): the owner's screenshots of OmniGraffle (`Omnigraffle1.png` and `Omnigraffle2.png`, the main window with the Object and the Canvas inspectors; `OmnigraffleExport.png` and `PDFExport.png`, the export sheet's two panes; two pictures of the showcase document). What they showed is built or listed in `Plan/08-gui-shell-xilem.md`, "Looking like OmniGraffle"; ask the owner for them only if a question turns on one. `examples/showcase.graffle` is made again by the example ("Commands").
 - `corpus/local/` (ignored): OmniGraffle's saved copies of `shapes2` and `arrows2` with its own pictures in them. The tests that want them pass without.
 - `corpus/agent.graffle` and `corpus/features/imagetest.graffle` (untracked, the owner's own). The tests pass without them, and the "Git" section's care over `git add -A` matters only where they are.
-- The scratch folder, with the stand-in for `pkg-config`: the Mac's, and not needed where Linux builds for itself.
+- The scratch folder, with the stand-in for `pkg-config`: the Mac's, and not needed where Linux builds for itself. **It is not kept from one session to the next either, and is two lines to make again** (5 December 2026): a file that begins `#!/bin/sh` and says `echo -lfontconfig`, made executable; then `PKG_CONFIG=/path/to/it PKG_CONFIG_ALLOW_CROSS=1 cargo check --workspace --target x86_64-unknown-linux-gnu` type-checks Linux from the Mac.
+- **A person's own stencils**, which are in a folder of that machine's (`~/Library/Application Support/Diagrand/stencils` on the Mac, `~/.local/share/diagrand/stencils` on Linux) and in no repository; and the owner's two screenshots of OmniGraffle's stencil browser (`examples/Stencils.png`, `examples/StencilContextMenu.png`), on the Mac.
 
 The first things to do there, in order:
 
