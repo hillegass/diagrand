@@ -93,13 +93,13 @@ const PHOTOGRAPH_FILE: &str = "image1.jpg";
 /// A session, and short ways of saying the commands the document is made
 /// of. A command that cannot be carried out stops the program: this is a
 /// script, and a mistake in it should be seen.
-struct Maker {
-    session: Session,
+pub(crate) struct Maker {
+    pub(crate) session: Session,
 }
 
 impl Maker {
     /// Carries out a command and returns the IDs of what it made.
-    fn run(&mut self, command: Command) -> Vec<i64> {
+    pub(crate) fn run(&mut self, command: Command) -> Vec<i64> {
         let report = self
             .session
             .apply(&command)
@@ -112,7 +112,13 @@ impl Maker {
             .collect()
     }
 
-    fn shape(&mut self, canvas: usize, kind: &str, at: (f64, f64, f64, f64), words: &str) -> i64 {
+    pub(crate) fn shape(
+        &mut self,
+        canvas: usize,
+        kind: &str,
+        at: (f64, f64, f64, f64),
+        words: &str,
+    ) -> i64 {
         self.run(Command::AddShape {
             canvas,
             shape: kind.to_owned(),
@@ -123,7 +129,7 @@ impl Maker {
     }
 
     /// Gives graphics properties by name, as `diagrand set` does.
-    fn set(&mut self, canvas: usize, graphics: &[i64], settings: &[(&str, &str)]) {
+    pub(crate) fn set(&mut self, canvas: usize, graphics: &[i64], settings: &[(&str, &str)]) {
         for (name, value) in settings {
             let property = properties::find(name).unwrap_or_else(|| panic!("no property {name}"));
             let value = property

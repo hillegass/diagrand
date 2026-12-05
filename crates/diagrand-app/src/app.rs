@@ -36,6 +36,7 @@ impl App {
             clipboard: None,
             brands: brands::Brands::standard(),
             autosaves: None,
+            stencils_folder: None,
             pastes: 0,
             #[cfg(target_os = "macos")]
             system_menus: None,
@@ -491,6 +492,9 @@ impl App {
         for win in &mut self.windows {
             if win.autosaves.is_none() {
                 win.autosaves.clone_from(&self.autosaves);
+            }
+            if win.stencils.folder.is_none() {
+                win.stencils.folder.clone_from(&self.stencils_folder);
             }
         }
         for index in 0..self.windows.len() {

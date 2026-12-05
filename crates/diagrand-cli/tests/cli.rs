@@ -306,6 +306,9 @@ fn text_from_a_document_cannot_act_on_the_reader() {
             vec!["check", path],
             vec!["relations", path, "#3,#4,#5,#7"],
             vec!["at", path, "50,50", "--reach", "400"],
+            // A document read as a stencil: its pieces are its objects,
+            // called by their names or their words.
+            vec!["stencils", path],
             // A drawing has the document's text in it, unquoted.
             vec!["sketch", path],
             vec!["sketch", path, "--cols", "30"],
@@ -323,6 +326,175 @@ fn text_from_a_document_cannot_act_on_the_reader() {
             }
         }
     }
+}
+
+#[test]
+fn stencils_are_listed_searched_copied_and_their_pieces_placed() {
+    let directory = scratch("stencils");
+    let library = directory.join("library");
+    fs::create_dir_all(library.join("Mine")).unwrap();
+    let folder = library.to_str().unwrap();
+
+    // Those that come with the tool, and where a person's own are kept.
+    let all = listing(&["stencils", "--folder", folder]);
+    assert!(
+        all.starts_with("stencils: 4 that come with diagrand, 0 of your own\n"),
+        "{all}"
+    );
+    assert!(
+        all.contains("  \"Diagrand\"/\"Flowchart\"  14 pieces\n"),
+        "{all}"
+    );
+    assert!(
+        all.contains("library\", a folder there being a category\n"),
+        "{all}"
+    );
+
+    // A copy written into a folder there is one of their own, by its
+    // folder's name; it is not written over.
+    let copy = library.join("Mine/Boxes.gstencil");
+    let copy = copy.to_str().unwrap();
+    let wrote = listing(&[
+        "stencils",
+        "Flowchart",
+        "--copy-to",
+        copy,
+        "--folder",
+        folder,
+    ]);
+    assert!(wrote.starts_with("wrote Boxes.gstencil"), "{wrote}");
+    let again = run(&["stencils", "UML", "--copy-to", copy, "--folder", folder]);
+    assert_eq!(again.status, 1);
+    assert!(
+        again.errors.contains("is there already"),
+        "{}",
+        again.errors
+    );
+    fs::write(library.join("Broken.gstencil"), "not a stencil").unwrap();
+    let all = listing(&["stencils", "--folder", folder]);
+    assert!(
+        all.contains("4 that come with diagrand, 1 of your own"),
+        "{all}"
+    );
+    assert!(all.contains("  \"Mine\"/\"Boxes\"  14 pieces\n"), "{all}");
+    assert!(all.contains("  not read: "), "{all}");
+
+    // One stencil: its canvases and its pieces, each with its size.
+    let boxes = listing(&["stencils", "mine/boxes", "--folder", folder]);
+    assert!(
+        boxes.starts_with(
+            "stencil \"Boxes\" in \"Mine\" — 14 pieces on 1 canvas\n\
+             canvas 1 \"Flowchart\"\n\
+             \x20 \"Start or End\"  110×44\n"
+        ),
+        "{boxes}"
+    );
+    assert_eq!(
+        listing(&["stencils", copy]),
+        boxes.replace("\"Mine\"", "\"Miscellaneous\"")
+    );
+
+    // A search is over them all, by every word.
+    let found = listing(&["stencils", "--search", "data", "--folder", folder]);
+    assert!(
+        found.starts_with("5 pieces found for \"data\" in 5 stencils\n"),
+        "{found}"
+    );
+    assert!(
+        found.contains("  \"Network\"  \"Database\"  80×90\n"),
+        "{found}"
+    );
+    let none = listing(&["stencils", "--search", "zebra", "--folder", folder]);
+    assert_eq!(none, "0 pieces found for \"zebra\" in 5 stencils\n");
+
+    // A piece is put on a canvas by its corner or its middle, with a name
+    // if one is given; a group is one object.
+    let file = directory.join("made.graffle");
+    let path = file.to_str().unwrap();
+    listing(&["new", path, "--size", "600x400"]);
+    let placed = listing(&[
+        "place",
+        path,
+        "Flowchart",
+        "decision",
+        "--at",
+        "200,120",
+        "--name",
+        "check",
+    ]);
+    assert!(
+        placed.contains(
+            "placed \"Decision\" of the stencil \"Flowchart\", its top left corner at (200,120)\n\
+             \x20 + #1 @check  shape Diamond  (200,120) 120×80"
+        ),
+        "{placed}"
+    );
+    let placed = listing(&[
+        "place",
+        path,
+        "UML",
+        "Class",
+        "--at",
+        "100,300",
+        "--centered",
+        "--folder",
+        folder,
+    ]);
+    assert!(
+        placed.contains("  + #2  group  (30,251) 140×98  3 members\n"),
+        "{placed}"
+    );
+    let taken = run(&[
+        "place", path, "Shapes", "Star", "--at", "0,0", "--name", "check",
+    ]);
+    assert_eq!(taken.status, 1);
+    assert!(taken.errors.contains("already named"), "{}", taken.errors);
+
+    // In a script, as any other command; and one of a person's own.
+    fs::write(
+        directory.join("steps.txt"),
+        format!(
+            "place Boxes Process --at 400,40 --name work --folder {folder}\n\
+             place Network Server --at 400,200 --name host\n\
+             connect @work @host\n"
+        ),
+    )
+    .unwrap();
+    let script = directory.join("steps.txt");
+    let applied = listing(&["apply", path, script.to_str().unwrap()]);
+    assert!(
+        applied.contains("@work  shape Rectangle  (400,40) 110×64"),
+        "{applied}"
+    );
+    assert!(
+        applied.contains("@host  group  (400,200) 64×96"),
+        "{applied}"
+    );
+    let graph = listing(&["graph", path]);
+    assert!(graph.contains("1 edge"), "{graph}");
+
+    // What is not there says what is.
+    let missing = run(&["place", path, "UML", "Zebra", "--at", "1,1"]);
+    assert_eq!(missing.status, 1);
+    assert!(
+        missing
+            .errors
+            .contains("the stencil \"UML\" has no piece called \"Zebra\"")
+            && missing.errors.contains("\"Class\", \"Interface\""),
+        "{}",
+        missing.errors
+    );
+    let missing = run(&[
+        "place", path, "Nope", "Zebra", "--at", "1,1", "--folder", folder,
+    ]);
+    assert_eq!(missing.status, 1);
+    assert!(
+        missing
+            .errors
+            .contains("diagrand stencils lists the stencils"),
+        "{}",
+        missing.errors
+    );
 }
 
 #[test]

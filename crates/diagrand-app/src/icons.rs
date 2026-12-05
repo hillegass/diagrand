@@ -193,6 +193,25 @@ glyph!(
 );
 
 glyph!(
+    /// The stencil library: four pieces set out in a square.
+    STENCILS,
+    Glyph::new(24.0)
+        .stroke(&frame(3.5, 3.5, 10.5, 10.5))
+        .stroke(&ring(17.0, 7.0, 3.5))
+        .stroke("M7 13.5l3.5 7h-7z")
+        .stroke(&frame(13.5, 13.5, 20.5, 20.5))
+);
+
+glyph!(
+    /// More that can be done: three dots in a row, which open a menu.
+    MORE,
+    Glyph::new(24.0)
+        .fill(&ring(5.0, 12.0, 2.0))
+        .fill(&ring(12.0, 12.0, 2.0))
+        .fill(&ring(19.0, 12.0, 2.0))
+);
+
+glyph!(
     /// The canvas: a sheet with a band along its top and down its side.
     CANVAS,
     Glyph::new(24.0)
@@ -644,6 +663,8 @@ pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
         ("magnet", MAGNET.clone()),
         ("properties", PROPERTIES.clone()),
         ("document", DOCUMENT.clone()),
+        ("stencils", STENCILS.clone()),
+        ("more", MORE.clone()),
         ("front", FRONT.clone()),
         ("back", BACK.clone()),
         ("group", GROUP.clone()),

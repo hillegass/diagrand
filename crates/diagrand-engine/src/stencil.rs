@@ -1,0 +1,1065 @@
+//! Stencils: documents whose objects are pieces to be put on a canvas.
+//!
+//! A stencil is an ordinary document used in a particular way
+//! (`Plan/11-stencils-templates-styles.md`). Each canvas of it is a
+//! section, titled with the canvas's name; every object at the top of a
+//! canvas is one piece, a group counting as one; a piece is called by its
+//! object's name and described by its note. Putting a piece on a canvas
+//! copies it, and the copy remembers nothing of where it came from: it is
+//! a paste ([`Command::Paste`]) of a [`Clip`] taken from the stencil.
+//!
+//! The stencils that come with the program are made here by the engine's
+//! own commands ([`standard`]), so that every outline in them is ours. A
+//! person's own are `.gstencil` files in a folder ([`user_folder`]), a
+//! folder inside it being a category; OmniGraffle's stencils put there
+//! work as they are.
+//!
+//! A stencil from a file is data, as any document is: its names and notes
+//! are whatever the file says, and whoever shows them makes them fit to
+//! show.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use diagrand_format::graffle::{Form, GraffleFile, read_graffle_file};
+use diagrand_model::{CanvasSizing, Document, Graphic, GraphicKind, Point, Size, Vec2};
+
+use crate::example::Maker;
+use crate::session::{Command, CommandError};
+use crate::structure::{self, Clip};
+
+/// What a stencil's file name ends in.
+pub const KIND: &str = "gstencil";
+
+/// The category of the stencils that come with the program.
+pub const STANDARD: &str = "Diagrand";
+
+/// The category of a person's stencils that are in no folder of their
+/// own, as OmniGraffle calls it.
+pub const LOOSE: &str = "Miscellaneous";
+
+/// The most stencil files read from a folder: a folder with more has the
+/// rest passed over, in the order of their names.
+pub const MOST_FILES: usize = 500;
+
+/// A document used as a stencil.
+#[derive(Debug, Clone)]
+pub struct Stencil {
+    /// What it is called: its file's name without the ending.
+    pub name: String,
+    /// The folder it is in among a person's stencils, [`LOOSE`] for one in
+    /// none, or [`STANDARD`].
+    pub category: String,
+    /// Where its file is. `None` for one that comes with the program.
+    pub path: Option<PathBuf>,
+    pub document: Arc<Document>,
+    /// The file it was read from, which holds its pictures.
+    pub file: Arc<GraffleFile>,
+}
+
+/// One thing a stencil offers: an object at the top of one of its canvases.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    /// Which canvas of the stencil it is on, from 0.
+    pub canvas: usize,
+    /// Its ID on that canvas.
+    pub id: i64,
+    /// What it is called: the object's name, or else the first of its
+    /// words, or else what kind of thing it is.
+    pub name: String,
+    /// The object's note, as plain words. Empty if it has none.
+    pub note: String,
+    pub size: Size,
+}
+
+/// A canvas of a stencil: its title and its pieces, in the order they
+/// were drawn, the one at the back first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Section {
+    pub title: String,
+    pub pieces: Vec<Piece>,
+}
+
+/// A piece found by searching.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    /// Which of the stencils searched it is in.
+    pub stencil: usize,
+    pub piece: Piece,
+}
+
+/// A file among a person's stencils that could not be read, and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unread {
+    pub path: PathBuf,
+    pub why: String,
+}
+
+/// What a nameless object is called: the first of its words, or its kind.
+fn called(graphic: &Graphic) -> String {
+    if let Some(name) = graphic.name.as_deref().map(str::trim)
+        && !name.is_empty()
+    {
+        return name.to_owned();
+    }
+    match &graphic.kind {
+        GraphicKind::Shape(shape) => {
+            let words = shape
+                .text
+                .rtf
+                .as_deref()
+                .map(diagrand_text::rtf::plain_text)
+                .unwrap_or_default();
+            let first: String = words
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_default()
+                .chars()
+                .take(40)
+                .collect();
+            if first.is_empty() {
+                shape.shape.clone()
+            } else {
+                first
+            }
+        }
+        GraphicKind::Line(_) => "Line".to_owned(),
+        GraphicKind::Group(_) => "Group".to_owned(),
+        GraphicKind::Table(_) => "Table".to_owned(),
+        GraphicKind::Other(_) => "Object".to_owned(),
+    }
+}
+
+impl Stencil {
+    /// A document as a stencil.
+    pub fn of(
+        name: &str,
+        category: &str,
+        path: Option<PathBuf>,
+        file: GraffleFile,
+    ) -> Option<Self> {
+        let document = Document::from_plist(&file.data).ok()?.document;
+        Some(Self {
+            name: name.to_owned(),
+            category: category.to_owned(),
+            path,
+            document: Arc::new(document),
+            file: Arc::new(file),
+        })
+    }
+
+    /// Its canvases, each with its pieces. The label of a line is no
+    /// piece, going with its line; nor is anything with no place.
+    pub fn sections(&self) -> Vec<Section> {
+        self.document
+            .canvases
+            .iter()
+            .enumerate()
+            .map(|(index, canvas)| Section {
+                title: canvas.name.clone(),
+                pieces: canvas
+                    .graphics()
+                    .filter(|graphic| {
+                        !graphic
+                            .as_shape()
+                            .is_some_and(|shape| shape.label_of.is_some())
+                    })
+                    .filter_map(|graphic| {
+                        let bounds = graphic.bounds()?;
+                        Some(Piece {
+                            canvas: index,
+                            id: graphic.id,
+                            name: called(graphic),
+                            note: graphic
+                                .notes
+                                .as_deref()
+                                .map(diagrand_text::rtf::plain_text)
+                                .unwrap_or_default()
+                                .trim()
+                                .to_owned(),
+                            size: Size::new(bounds.width, bounds.height),
+                        })
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// Every piece, canvas after canvas.
+    pub fn pieces(&self) -> Vec<Piece> {
+        self.sections()
+            .into_iter()
+            .flat_map(|section| section.pieces)
+            .collect()
+    }
+
+    /// A piece by its name, in any capitals: the first so called.
+    pub fn piece(&self, name: &str) -> Option<Piece> {
+        let name = name.trim();
+        self.pieces()
+            .into_iter()
+            .find(|piece| piece.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The object a piece is.
+    pub fn graphic(&self, piece: &Piece) -> Option<&Arc<Graphic>> {
+        self.document
+            .canvases
+            .get(piece.canvas)?
+            .graphics()
+            .find(|graphic| graphic.id == piece.id)
+    }
+
+    /// A piece taken off the stencil, to be put on a canvas. A picture in
+    /// it stays behind: a picture is in a document's file, and nothing
+    /// yet carries one from a stencil's file to another's.
+    pub fn clip(&self, piece: &Piece) -> Result<Arc<Clip>, CommandError> {
+        let canvas =
+            self.document
+                .canvases
+                .get(piece.canvas)
+                .ok_or(CommandError::NoSuchCanvas {
+                    canvas: piece.canvas,
+                    count: self.document.canvases.len(),
+                })?;
+        let clip = structure::copy(canvas, piece.canvas, &[piece.id], &self.document.images)?;
+        Ok(Arc::new(clip.without_images()))
+    }
+
+    /// The command that puts a piece on a canvas of another document with
+    /// its top left corner at a place.
+    pub fn place(&self, piece: &Piece, canvas: usize, at: Point) -> Result<Command, CommandError> {
+        let clip = self.clip(piece)?;
+        Ok(put(clip, canvas, at))
+    }
+
+    /// The command that puts a piece with its middle at a place.
+    pub fn place_centered(
+        &self,
+        piece: &Piece,
+        canvas: usize,
+        middle: Point,
+    ) -> Result<Command, CommandError> {
+        let at = Point::new(
+            middle.x - piece.size.width / 2.0,
+            middle.y - piece.size.height / 2.0,
+        );
+        self.place(piece, canvas, at)
+    }
+}
+
+/// The command that pastes a clip with the top left corner of its box at
+/// a place.
+fn put(clip: Arc<Clip>, canvas: usize, at: Point) -> Command {
+    let from = clip
+        .bounds()
+        .map(|bounds| Point::new(bounds.x, bounds.y))
+        .unwrap_or(Point::new(0.0, 0.0));
+    Command::Paste {
+        canvas,
+        clip,
+        by: Vec2::new(at.x - from.x, at.y - from.y),
+    }
+}
+
+/// The folder a person's stencils are kept in, on this kind of machine:
+/// `~/.local/share/diagrand/stencils` on Linux, or under `XDG_DATA_HOME`;
+/// `~/Library/Application Support/Diagrand/stencils` on a Mac.
+pub fn user_folder() -> Option<PathBuf> {
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    let folder = if cfg!(target_os = "macos") {
+        home()?.join("Library/Application Support/Diagrand")
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|folder| folder.is_absolute())
+            .or_else(|| Some(home()?.join(".local/share")))?
+            .join("diagrand")
+    };
+    Some(folder.join("stencils"))
+}
+
+/// Whether a path is a stencil's by its name. A stencil may be a folder (a
+/// package), so this is asked before a folder is taken for a category.
+fn is_stencil(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case(KIND))
+}
+
+/// Reads a stencil's file. Its name is the file's without the ending.
+pub fn read(path: &Path, category: &str) -> Result<Stencil, String> {
+    let file = read_graffle_file(path).map_err(|error| error.to_string())?;
+    let name = path
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Stencil::of(&name, category, Some(path.to_owned()), file)
+        .ok_or_else(|| "it is not a document".to_owned())
+}
+
+/// The paths in a folder, in the order of their names. A folder that is
+/// not there, or cannot be read, has none.
+fn listed(folder: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(folder)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| Some(entry.ok()?.path()))
+                .collect()
+        })
+        .unwrap_or_default();
+    paths.sort();
+    paths
+}
+
+/// The stencils in a folder: those at its top, which are [`LOOSE`], and
+/// those in each folder inside it, which is their category. Folders
+/// deeper than that are not looked in. Those in folders come first, by
+/// the folders' names, then the loose ones.
+pub fn in_folder(folder: &Path) -> (Vec<Stencil>, Vec<Unread>) {
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    let mut loose = Vec::new();
+    for path in listed(folder) {
+        if is_stencil(&path) {
+            loose.push((LOOSE.to_owned(), path));
+        } else if path.is_dir() {
+            let category = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if category.starts_with('.') {
+                continue;
+            }
+            for inner in listed(&path) {
+                if is_stencil(&inner) {
+                    files.push((category.clone(), inner));
+                }
+            }
+        }
+    }
+    files.extend(loose);
+    let mut stencils = Vec::new();
+    let mut unread = Vec::new();
+    for (category, path) in files.into_iter().take(MOST_FILES) {
+        match read(&path, &category) {
+            Ok(stencil) => stencils.push(stencil),
+            Err(why) => unread.push(Unread { path, why }),
+        }
+    }
+    (stencils, unread)
+}
+
+/// Every stencil there is: those that come with the program, then a
+/// person's own from a folder, if one is given.
+pub fn library(folder: Option<&Path>) -> (Vec<Stencil>, Vec<Unread>) {
+    let mut stencils = standard();
+    let mut unread = Vec::new();
+    if let Some(folder) = folder {
+        let (theirs, failed) = in_folder(folder);
+        stencils.extend(theirs);
+        unread = failed;
+    }
+    (stencils, unread)
+}
+
+/// A stencil as a person names one: by its name among those there are, in
+/// any capitals, or with its category before it (`Diagrand/Shapes`); or a
+/// `.gstencil` file anywhere.
+///
+/// One that comes with the program is found without the folder being
+/// read at all, and wins over one of a person's own of the same name,
+/// which its category before it still finds.
+pub fn find(which: &str, folder: Option<&Path>) -> Result<Stencil, String> {
+    let wanted = which.trim();
+    let named = |stencil: &Stencil| {
+        stencil.name.eq_ignore_ascii_case(wanted)
+            || format!("{}/{}", stencil.category, stencil.name).eq_ignore_ascii_case(wanted)
+    };
+    if let Some(found) = standard().into_iter().find(|stencil| named(stencil)) {
+        return Ok(found);
+    }
+    let theirs = folder.map(|folder| in_folder(folder).0).unwrap_or_default();
+    if let Some(found) = theirs.into_iter().find(|stencil| named(stencil)) {
+        return Ok(found);
+    }
+    let path = Path::new(which);
+    if !path.exists() {
+        return Err("it is not a stencil there is, nor a file".to_owned());
+    }
+    read(path, LOOSE)
+}
+
+/// The pieces whose name or note holds every one of some words, whatever
+/// their case, with those of a stencil whose own name holds them all. No
+/// words find nothing.
+pub fn search(stencils: &[Stencil], words: &str) -> Vec<Found> {
+    let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for (index, stencil) in stencils.iter().enumerate() {
+        let of_stencil = stencil.name.to_lowercase();
+        for piece in stencil.pieces() {
+            let own = format!("{}\n{}", piece.name, piece.note).to_lowercase();
+            if words
+                .iter()
+                .all(|word| own.contains(word) || of_stencil.contains(word))
+            {
+                found.push(Found {
+                    stencil: index,
+                    piece,
+                });
+            }
+        }
+    }
+    found
+}
+
+/// The stencils that come with the program: Shapes, Flowchart, UML and
+/// Network, drawn for it by the engine's commands. Made once.
+pub fn standard() -> Vec<Stencil> {
+    static MADE: OnceLock<Vec<Stencil>> = OnceLock::new();
+    MADE.get_or_init(|| {
+        vec![
+            made("Shapes", &["Shapes", "Lines"], shapes),
+            made("Flowchart", &["Flowchart"], flowchart),
+            made("UML", &["Classes", "Use cases", "States", "Relations"], uml),
+            made("Network", &["Network"], network),
+        ]
+    })
+    .clone()
+}
+
+/// A stencil made by commands: a document with these canvases, drawn on
+/// by `draw`, each canvas then made the size of what is on it.
+fn made(name: &str, canvases: &[&str], draw: fn(&mut Sheets)) -> Stencil {
+    let mut document = Document::new();
+    document.creator = Some("Diagrand".to_owned());
+    document.modifier = Some("Diagrand".to_owned());
+    let mut make = Maker {
+        session: crate::session::Session::new(document),
+    };
+    make.run(Command::RenameCanvas {
+        canvas: 0,
+        name: canvases[0].to_owned(),
+    });
+    for title in &canvases[1..] {
+        make.run(Command::AddCanvas {
+            name: Some((*title).to_owned()),
+            like: None,
+        });
+    }
+    let mut sheets = Sheets {
+        make,
+        placed: vec![0; canvases.len()],
+    };
+    draw(&mut sheets);
+    let mut document = Document::clone(sheets.make.session.document());
+    for (index, canvas) in document.canvases.iter_mut().enumerate() {
+        let rows = sheets.placed[index].div_ceil(ACROSS).max(1);
+        let canvas = Arc::make_mut(canvas);
+        canvas.size = Some(Size::new(
+            2.0 * MARGIN + ACROSS as f64 * CELL.0,
+            2.0 * MARGIN + rows as f64 * CELL.1,
+        ));
+        canvas.set_sizing(CanvasSizing::Fixed);
+    }
+    // It says which form it is in, as a document made by `diagrand new`
+    // does, and is read back so that it carries the key with it.
+    let mut data = document.to_plist();
+    if let Some(root) = data.as_dictionary_mut() {
+        root.insert("FileType".into(), "flat".into());
+    }
+    let file = GraffleFile {
+        data,
+        resources: Default::default(),
+        form: Form::FLAT_XML,
+    };
+    Stencil::of(name, STANDARD, None, file).expect("what was just written is a document")
+}
+
+/// How much room each piece of a standard stencil has on its canvas, how
+/// many go across, and the room round them all.
+const CELL: (f64, f64) = (160.0, 130.0);
+const ACROSS: usize = 4;
+const MARGIN: f64 = 20.0;
+
+/// The canvases of a stencil being made, and how many pieces each has:
+/// each piece is given the next cell of its canvas, across and then down.
+struct Sheets {
+    make: Maker,
+    placed: Vec<usize>,
+}
+
+impl Sheets {
+    /// The top left corner of a piece of a size, set in the middle of the
+    /// next cell of a canvas, on whole points.
+    fn next(&mut self, canvas: usize, size: (f64, f64)) -> (f64, f64) {
+        let at = self.placed[canvas];
+        self.placed[canvas] += 1;
+        let (column, row) = (at % ACROSS, at / ACROSS);
+        (
+            (MARGIN + column as f64 * CELL.0 + (CELL.0 - size.0) / 2.0).round(),
+            (MARGIN + row as f64 * CELL.1 + (CELL.1 - size.1) / 2.0).round(),
+        )
+    }
+
+    /// A piece that is one shape.
+    fn shape(
+        &mut self,
+        canvas: usize,
+        name: &str,
+        kind: &str,
+        size: (f64, f64),
+        words: &str,
+        settings: &[(&str, &str)],
+    ) -> i64 {
+        let (x, y) = self.next(canvas, size);
+        let id = self.part(canvas, kind, (x, y, size.0, size.1), words, settings);
+        self.make.run(Command::SetName {
+            canvas,
+            graphic: id,
+            name: Some(name.to_owned()),
+        });
+        id
+    }
+
+    /// A shape that is part of a piece, at a place of its own.
+    fn part(
+        &mut self,
+        canvas: usize,
+        kind: &str,
+        at: (f64, f64, f64, f64),
+        words: &str,
+        settings: &[(&str, &str)],
+    ) -> i64 {
+        let id = self.make.shape(canvas, kind, at, words);
+        self.make.set(canvas, &[id], settings);
+        id
+    }
+
+    /// A line through points, which is a piece if it is given a name and
+    /// a part of one if not.
+    fn line(
+        &mut self,
+        canvas: usize,
+        name: Option<&str>,
+        points: &[(f64, f64)],
+        settings: &[(&str, &str)],
+    ) -> i64 {
+        let id = self.make.run(Command::AddLine {
+            canvas,
+            points: points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+            name: name.map(str::to_owned),
+        })[0];
+        self.make.set(canvas, &[id], settings);
+        id
+    }
+
+    /// A piece that is a line across the middle of the next cell.
+    fn line_piece(&mut self, canvas: usize, name: &str, settings: &[(&str, &str)]) -> i64 {
+        let (x, y) = self.next(canvas, (110.0, 0.0));
+        self.line(canvas, Some(name), &[(x, y), (x + 110.0, y)], settings)
+    }
+
+    /// Makes one piece of several parts.
+    fn group(&mut self, canvas: usize, name: &str, parts: Vec<i64>) -> i64 {
+        self.make.run(Command::Group {
+            canvas,
+            graphics: parts,
+            name: Some(name.to_owned()),
+        })[0]
+    }
+}
+
+/// Shapes: the plain outlines, and a few lines.
+fn shapes(sheets: &mut Sheets) {
+    for (name, kind, size) in [
+        ("Rectangle", "Rectangle", (110.0, 70.0)),
+        ("Pill", "RoundRect", (110.0, 50.0)),
+        ("Circle", "Circle", (80.0, 80.0)),
+        ("Ellipse", "Circle", (120.0, 70.0)),
+        ("Diamond", "Diamond", (110.0, 80.0)),
+        ("Pentagon", "Pentagon", (88.0, 84.0)),
+        ("Hexagon", "Hexagon", (110.0, 80.0)),
+        ("Octagon", "Octagon", (84.0, 84.0)),
+        ("Star", "Star", (90.0, 86.0)),
+        ("Cross", "Cross", (80.0, 80.0)),
+        ("Heart", "Heart", (86.0, 80.0)),
+        ("Cloud", "Cloud", (120.0, 80.0)),
+        ("Cylinder", "Cylinder", (80.0, 90.0)),
+        ("Cube", "Cube", (86.0, 86.0)),
+        ("Note", "NoteShape", (100.0, 76.0)),
+        ("Arrow", "HorizontalArrow", (110.0, 56.0)),
+        ("Two-Way Arrow", "DoubleHorizontalArrow", (120.0, 56.0)),
+        ("Down Arrow", "VerticalArrow", (56.0, 100.0)),
+        ("Speech Bubble", "Speech Bubble", (120.0, 80.0)),
+        ("Thought Bubble", "Think Bubble", (120.0, 80.0)),
+        ("Brackets", "HorizontalBrackets", (110.0, 70.0)),
+    ] {
+        sheets.shape(0, name, kind, size, "", &[]);
+    }
+    // A rectangle's corners are rounded by its stroke; `RoundRect` is the
+    // pill. And the triangle that stands on its base is the outline turned
+    // over.
+    sheets.shape(
+        0,
+        "Rounded Rectangle",
+        "Rectangle",
+        (110.0, 70.0),
+        "",
+        &[("stroke.corner", "12")],
+    );
+    sheets.shape(
+        0,
+        "Triangle",
+        "VerticalTriangle",
+        (90.0, 80.0),
+        "",
+        &[("flip.vertical", "yes")],
+    );
+    sheets.line_piece(1, "Line", &[]);
+    sheets.line_piece(1, "Arrow Line", &[("head", "FilledArrow")]);
+    sheets.line_piece(
+        1,
+        "Two-Way Arrow Line",
+        &[("head", "FilledArrow"), ("tail", "FilledArrow")],
+    );
+    sheets.line_piece(
+        1,
+        "Dashed Arrow Line",
+        &[("head", "StickArrow"), ("stroke.dash", "1")],
+    );
+    sheets.line_piece(1, "Thick Line", &[("stroke.width", "4")]);
+}
+
+/// Flowchart: the boxes of a flowchart, by what each stands for.
+fn flowchart(sheets: &mut Sheets) {
+    sheets.shape(0, "Start or End", "RoundRect", (110.0, 44.0), "", &[]);
+    for (name, kind, size) in [
+        ("Process", "Rectangle", (110.0, 64.0)),
+        ("Decision", "Diamond", (120.0, 80.0)),
+        ("Data", "Parallelogram", (120.0, 64.0)),
+        ("Document", "DocumentShape", (110.0, 70.0)),
+        ("Predefined Process", "Subprocess", (110.0, 64.0)),
+        ("Preparation", "Hexagon", (120.0, 64.0)),
+        ("Manual Operation", "Trapazoid", (110.0, 60.0)),
+        ("Display", "DisplayShape", (110.0, 64.0)),
+        ("Database", "Cylinder", (80.0, 90.0)),
+        ("Connector", "Circle", (40.0, 40.0)),
+        ("Note", "NoteShape", (100.0, 70.0)),
+    ] {
+        sheets.shape(0, name, kind, size, "", &[]);
+    }
+    sheets.shape(
+        0,
+        "Off-Page Connector",
+        "House",
+        (50.0, 50.0),
+        "",
+        &[("flip.vertical", "yes")],
+    );
+    sheets.line_piece(0, "Flow", &[("head", "FilledArrow")]);
+}
+
+/// Words at the left of a box, at its top.
+const LISTED: [(&str, &str); 2] = [("text.align", "left"), ("text.placement", "top")];
+
+/// UML: classes, use cases, states and the lines between them.
+fn uml(sheets: &mut Sheets) {
+    // A class is three boxes one on another: its name, what it holds and
+    // what it does.
+    for (name, title) in [("Class", "Class"), ("Interface", "«interface»\nName")] {
+        let height = if title.contains('\n') { 40.0 } else { 26.0 };
+        let (x, y) = sheets.next(0, (140.0, height + 72.0));
+        let parts = vec![
+            sheets.part(0, "Rectangle", (x, y, 140.0, height), title, &[]),
+            sheets.part(
+                0,
+                "Rectangle",
+                (x, y + height, 140.0, 36.0),
+                "attribute: Type",
+                &LISTED,
+            ),
+            sheets.part(
+                0,
+                "Rectangle",
+                (x, y + height + 36.0, 140.0, 36.0),
+                "operation(): Type",
+                &LISTED,
+            ),
+        ];
+        sheets.group(0, name, parts);
+    }
+    // A package: a box with a tab at its top left.
+    let (x, y) = sheets.next(0, (140.0, 96.0));
+    let parts = vec![
+        sheets.part(0, "Rectangle", (x, y, 56.0, 18.0), "", &[]),
+        sheets.part(0, "Rectangle", (x, y + 18.0, 140.0, 78.0), "Package", &[]),
+    ];
+    sheets.group(0, "Package", parts);
+    sheets.shape(0, "Note", "NoteShape", (110.0, 64.0), "Note", &[]);
+
+    // An actor: a head, a body, arms and legs.
+    let (x, y) = sheets.next(1, (40.0, 80.0));
+    let middle = x + 20.0;
+    let parts = vec![
+        sheets.part(1, "Circle", (middle - 10.0, y, 20.0, 20.0), "", &[]),
+        sheets.line(1, None, &[(middle, y + 20.0), (middle, y + 52.0)], &[]),
+        sheets.line(1, None, &[(x, y + 32.0), (x + 40.0, y + 32.0)], &[]),
+        sheets.line(1, None, &[(middle, y + 52.0), (x + 4.0, y + 80.0)], &[]),
+        sheets.line(1, None, &[(middle, y + 52.0), (x + 36.0, y + 80.0)], &[]),
+    ];
+    sheets.group(1, "Actor", parts);
+    sheets.shape(1, "Use Case", "Circle", (130.0, 64.0), "Use case", &[]);
+    sheets.shape(
+        1,
+        "System",
+        "Rectangle",
+        (140.0, 110.0),
+        "System",
+        &[("text.placement", "top")],
+    );
+
+    sheets.shape(
+        2,
+        "Initial State",
+        "Circle",
+        (22.0, 22.0),
+        "",
+        &[("fill.color", "#000000")],
+    );
+    let (x, y) = sheets.next(2, (28.0, 28.0));
+    let parts = vec![
+        sheets.part(2, "Circle", (x, y, 28.0, 28.0), "", &[]),
+        sheets.part(
+            2,
+            "Circle",
+            (x + 6.0, y + 6.0, 16.0, 16.0),
+            "",
+            &[("fill.color", "#000000")],
+        ),
+    ];
+    sheets.group(2, "Final State", parts);
+    sheets.shape(
+        2,
+        "State",
+        "Rectangle",
+        (110.0, 56.0),
+        "State",
+        &[("stroke.corner", "12")],
+    );
+    sheets.shape(2, "Choice", "Diamond", (36.0, 36.0), "", &[]);
+
+    sheets.line_piece(3, "Association", &[]);
+    sheets.line_piece(3, "Directed Association", &[("head", "StickArrow")]);
+    sheets.line_piece(3, "Inheritance", &[("head", "UMLInheritance")]);
+    sheets.line_piece(
+        3,
+        "Realization",
+        &[("head", "UMLInheritance"), ("stroke.dash", "1")],
+    );
+    sheets.line_piece(
+        3,
+        "Dependency",
+        &[("head", "StickArrow"), ("stroke.dash", "1")],
+    );
+    sheets.line_piece(3, "Aggregation", &[("tail", "Diamond")]);
+    sheets.line_piece(3, "Composition", &[("tail", "FilledDiamond")]);
+}
+
+/// A pale gray and a darker one, for the parts of a machine.
+const PALE: (&str, &str) = ("fill.color", "#E6E6E6");
+const DARK: (&str, &str) = ("fill.color", "#4D4D4D");
+
+/// Network: the machines of a network, each a few plain shapes.
+fn network(sheets: &mut Sheets) {
+    // A server: a tall box with two bays and a light.
+    let (x, y) = sheets.next(0, (64.0, 96.0));
+    let parts = vec![
+        sheets.part(
+            0,
+            "Rectangle",
+            (x, y, 64.0, 96.0),
+            "",
+            &[("stroke.corner", "5")],
+        ),
+        sheets.part(0, "Rectangle", (x + 10.0, y + 12.0, 44.0, 8.0), "", &[PALE]),
+        sheets.part(0, "Rectangle", (x + 10.0, y + 26.0, 44.0, 8.0), "", &[PALE]),
+        sheets.part(0, "Circle", (x + 10.0, y + 76.0, 8.0, 8.0), "", &[DARK]),
+    ];
+    sheets.group(0, "Server", parts);
+    sheets.shape(0, "Database", "Cylinder", (80.0, 90.0), "", &[]);
+    sheets.shape(0, "Cloud", "Cloud", (130.0, 84.0), "", &[]);
+
+    // A desktop computer: a screen on a stand.
+    let (x, y) = sheets.next(0, (110.0, 92.0));
+    let parts = vec![
+        sheets.part(
+            0,
+            "Rectangle",
+            (x + 49.0, y + 70.0, 12.0, 16.0),
+            "",
+            &[PALE],
+        ),
+        sheets.part(
+            0,
+            "Rectangle",
+            (x, y, 110.0, 72.0),
+            "",
+            &[("stroke.corner", "5")],
+        ),
+        sheets.part(0, "Rectangle", (x + 8.0, y + 8.0, 94.0, 56.0), "", &[PALE]),
+        sheets.part(
+            0,
+            "Rectangle",
+            (x + 28.0, y + 86.0, 54.0, 6.0),
+            "",
+            &[("stroke.corner", "3")],
+        ),
+    ];
+    sheets.group(0, "Desktop", parts);
+
+    // A laptop: a screen over a wider, flat base.
+    let (x, y) = sheets.next(0, (120.0, 76.0));
+    let parts = vec![
+        sheets.part(
+            0,
+            "Rectangle",
+            (x + 12.0, y, 96.0, 66.0),
+            "",
+            &[("stroke.corner", "5")],
+        ),
+        sheets.part(0, "Rectangle", (x + 19.0, y + 7.0, 82.0, 52.0), "", &[PALE]),
+        sheets.part(
+            0,
+            "Rectangle",
+            (x, y + 66.0, 120.0, 10.0),
+            "",
+            &[("stroke.corner", "4")],
+        ),
+    ];
+    sheets.group(0, "Laptop", parts);
+
+    // A phone: a rounded slab, its screen and its button.
+    let (x, y) = sheets.next(0, (48.0, 92.0));
+    let parts = vec![
+        sheets.part(
+            0,
+            "Rectangle",
+            (x, y, 48.0, 92.0),
+            "",
+            &[("stroke.corner", "8")],
+        ),
+        sheets.part(0, "Rectangle", (x + 5.0, y + 10.0, 38.0, 64.0), "", &[PALE]),
+        sheets.part(0, "Circle", (x + 20.0, y + 79.0, 8.0, 8.0), "", &[]),
+    ];
+    sheets.group(0, "Phone", parts);
+
+    // A person: a head over shoulders.
+    let (x, y) = sheets.next(0, (64.0, 80.0));
+    let parts = vec![
+        sheets.part(
+            0,
+            "Rectangle",
+            (x, y + 38.0, 64.0, 42.0),
+            "",
+            &[("stroke.corner", "20")],
+        ),
+        sheets.part(0, "Circle", (x + 16.0, y, 32.0, 32.0), "", &[]),
+    ];
+    sheets.group(0, "User", parts);
+
+    // A switch: a low box with a row of sockets.
+    let (x, y) = sheets.next(0, (120.0, 36.0));
+    let mut parts = vec![sheets.part(
+        0,
+        "Rectangle",
+        (x, y, 120.0, 36.0),
+        "",
+        &[("stroke.corner", "5")],
+    )];
+    for socket in 0..6 {
+        parts.push(sheets.part(
+            0,
+            "Rectangle",
+            (x + 11.0 + 17.0 * f64::from(socket), y + 13.0, 12.0, 10.0),
+            "",
+            &[PALE],
+        ));
+    }
+    sheets.group(0, "Switch", parts);
+    sheets.line_piece(0, "Connection", &[]);
+    sheets.line_piece(0, "Wireless Connection", &[("stroke.dash", "1")]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::Session;
+
+    #[test]
+    fn the_standard_stencils_are_made_and_every_piece_has_a_name_of_its_own() {
+        let stencils = standard();
+        let names: Vec<&str> = stencils
+            .iter()
+            .map(|stencil| stencil.name.as_str())
+            .collect();
+        assert_eq!(names, ["Shapes", "Flowchart", "UML", "Network"]);
+        for stencil in &stencils {
+            assert_eq!(stencil.category, STANDARD);
+            assert!(stencil.path.is_none());
+            let sections = stencil.sections();
+            assert_eq!(sections.len(), stencil.document.canvases.len());
+            let pieces = stencil.pieces();
+            assert!(pieces.len() >= 9, "{}: {}", stencil.name, pieces.len());
+            for piece in &pieces {
+                // A name finds its piece, so no two in a stencil share one.
+                assert_eq!(
+                    stencil.piece(&piece.name.to_uppercase()).as_ref(),
+                    Some(piece),
+                    "{} in {}",
+                    piece.name,
+                    stencil.name
+                );
+                assert!(piece.size.width > 0.0, "{}", piece.name);
+            }
+            // Nothing is left over a canvas's edge, or on another piece.
+            for canvas in &stencil.document.canvases {
+                let size = canvas.size.expect("a page");
+                let boxes: Vec<_> = canvas.graphics().filter_map(|g| g.bounds()).collect();
+                for (at, one) in boxes.iter().enumerate() {
+                    assert!(one.x >= 0.0 && one.y >= 0.0, "{}", stencil.name);
+                    assert!(one.x + one.width <= size.width, "{}", stencil.name);
+                    assert!(one.y + one.height <= size.height, "{}", stencil.name);
+                    for other in &boxes[at + 1..] {
+                        let apart = one.x + one.width <= other.x
+                            || other.x + other.width <= one.x
+                            || one.y + one.height <= other.y
+                            || other.y + other.height <= one.y;
+                        assert!(apart, "{}: {one:?} and {other:?}", stencil.name);
+                    }
+                }
+            }
+        }
+        assert_eq!(stencils[2].sections()[1].title, "Use cases");
+    }
+
+    #[test]
+    fn a_piece_is_put_where_it_is_asked_for_with_new_ids_and_no_name() {
+        let stencils = standard();
+        let uml = &stencils[2];
+        let class = uml.piece("class").expect("UML has a class");
+        let mut session = Session::new(Document::new());
+        let report = session
+            .apply(&uml.place(&class, 0, Point::new(300.0, 200.0)).unwrap())
+            .unwrap();
+        let made: Vec<i64> = report
+            .changes
+            .iter()
+            .filter(|change| change.property == "created")
+            .filter_map(|change| change.graphic)
+            .collect();
+        assert_eq!(made.len(), 1, "a group is one thing");
+        let canvas = &session.document().canvases[0];
+        let group = canvas.find(made[0]).unwrap();
+        assert_eq!(group.name, None);
+        let bounds = group.bounds().unwrap();
+        assert_eq!((bounds.x, bounds.y), (300.0, 200.0));
+        assert_eq!((bounds.width, bounds.height), (140.0, 98.0));
+        // By its middle, and a second time: the IDs do not collide.
+        let report = session
+            .apply(
+                &uml.place_centered(&class, 0, Point::new(100.0, 100.0))
+                    .unwrap(),
+            )
+            .unwrap();
+        let second = report.changes[0].graphic.unwrap();
+        assert_ne!(second, made[0]);
+        let bounds = session.document().canvases[0]
+            .find(second)
+            .unwrap()
+            .bounds()
+            .unwrap();
+        assert_eq!((bounds.x, bounds.y), (30.0, 51.0));
+        // One undo takes a piece away whole.
+        assert_eq!(session.document().canvases[0].graphics().count(), 2);
+        session.undo();
+        assert_eq!(session.document().canvases[0].graphics().count(), 1);
+    }
+
+    #[test]
+    fn a_line_is_a_piece_and_keeps_its_arrowhead() {
+        let stencils = standard();
+        let flow = stencils[1].piece("Flow").unwrap();
+        let mut session = Session::new(Document::new());
+        session
+            .apply(&stencils[1].place(&flow, 0, Point::new(40.0, 60.0)).unwrap())
+            .unwrap();
+        let canvas = &session.document().canvases[0];
+        let line = canvas.graphics().next().unwrap();
+        let drawn = line.as_line().expect("a line");
+        assert_eq!(drawn.points[0], Point::new(40.0, 60.0));
+        assert_eq!(drawn.points[1], Point::new(150.0, 60.0));
+    }
+
+    #[test]
+    fn stencils_are_found_in_a_folder_by_category_and_what_is_no_stencil_says_why() {
+        let folder = std::env::temp_dir().join(format!("diagrand-stencils-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("Circuits")).unwrap();
+        std::fs::create_dir_all(folder.join(".hidden")).unwrap();
+        let shapes = &standard()[0];
+        let write = |path: PathBuf| {
+            diagrand_format::graffle::write_graffle_file(&shapes.file, path).unwrap();
+        };
+        write(folder.join("Circuits/Gates.gstencil"));
+        write(folder.join("Mine.GSTENCIL"));
+        write(folder.join(".hidden/Secret.gstencil"));
+        write(folder.join("not a stencil.graffle"));
+        std::fs::write(folder.join("Broken.gstencil"), b"nothing of the kind").unwrap();
+
+        let (found, unread) = in_folder(&folder);
+        let said: Vec<(&str, &str)> = found
+            .iter()
+            .map(|stencil| (stencil.category.as_str(), stencil.name.as_str()))
+            .collect();
+        assert_eq!(said, [("Circuits", "Gates"), (LOOSE, "Mine")]);
+        assert_eq!(found[0].pieces().len(), shapes.pieces().len());
+        assert_eq!(unread.len(), 1);
+        assert!(unread[0].path.ends_with("Broken.gstencil"));
+
+        let (all, _) = library(Some(&folder));
+        assert_eq!(all.len(), standard().len() + 2);
+        assert_eq!(find("circuits/gates", Some(&folder)).unwrap().name, "Gates");
+        assert_eq!(find("flowchart", None).unwrap().name, "Flowchart");
+        let by_path = folder.join("Circuits/Gates.gstencil");
+        assert_eq!(
+            find(&by_path.to_string_lossy(), None).unwrap().name,
+            "Gates"
+        );
+        assert!(find("no such stencil", Some(&folder)).is_err());
+        // A folder that is not there has nothing in it.
+        assert!(in_folder(&folder.join("nowhere")).0.is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_search_reads_names_and_notes_whatever_their_case() {
+        let stencils = standard();
+        let found = search(&stencils, "DECISION");
+        assert_eq!(found.len(), 1);
+        assert_eq!(stencils[found[0].stencil].name, "Flowchart");
+        // Every word must be there; a stencil's own name counts.
+        let arrows = search(&stencils, "arrow line");
+        assert!(arrows.len() >= 3, "{arrows:?}");
+        assert!(arrows.iter().all(|found| found.stencil == 0));
+        assert_eq!(
+            search(&stencils, "network").len(),
+            stencils[3].pieces().len()
+        );
+        assert!(search(&stencils, "   ").is_empty());
+        assert!(search(&stencils, "zebra").is_empty());
+    }
+}

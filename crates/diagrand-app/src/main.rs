@@ -29,6 +29,7 @@ mod rows;
 mod ruler;
 mod settings;
 mod sidebar;
+mod stencils;
 mod templates;
 mod tool;
 mod view;
@@ -87,6 +88,7 @@ use crate::rows::{
 use crate::rows::{typed_field_saying, typed_field_stretched};
 use crate::settings::WindowSetting;
 use crate::sidebar::{canvas_title, sidebar};
+use crate::stencils::stencils_panel;
 use crate::templates::Templates;
 use crate::tool::{Gesture, Mode};
 use crate::view::on_veil;
@@ -409,6 +411,8 @@ enum Command {
     /// Makes a brand of the document in the window, everything in it on
     /// the brand, and takes it into use.
     MakeBrand,
+    /// Does something in the stencil library.
+    Stencils(StencilDo),
 }
 
 /// What the menu of the second button is about.
@@ -420,6 +424,9 @@ pub(crate) enum ContextOf {
     Canvas(usize),
     /// A layer of the canvas showing, by its place, pressed on likewise.
     Layer(usize),
+    /// The stencil showing in the stencil library, from the mark beside
+    /// its name.
+    Stencil,
 }
 
 /// What is being renamed in the sidebar.
@@ -762,6 +769,63 @@ enum Tab {
     Properties,
     /// The document itself: its brand, and what is said of it.
     Document,
+    /// The stencil library, in place of an inspector: pieces to put on
+    /// the canvas (the owner's word, 5 December 2026: five buttons for
+    /// the right sidebar, the fifth the stencil library).
+    Stencils,
+}
+
+/// What is done in the stencil library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StencilDo {
+    /// Show a stencil's pieces, by its place in the library.
+    Choose(usize),
+    /// Fold a category's stencils away, by its place among the
+    /// categories, or show them again.
+    FoldCategory(usize),
+    /// Fold a canvas of the stencil showing away, or show it again.
+    FoldSection(usize),
+    /// Put a copy of a piece on the canvas showing: the stencil's place
+    /// in the library, the piece's canvas in it and its ID there.
+    Place(usize, usize, i64),
+    /// Open the stencil showing in a window, to be edited as any document
+    /// is (the owner's word, 5 December 2026).
+    Edit,
+    /// Open a copy of the stencil showing, which has no file yet.
+    EditCopy,
+}
+
+/// The stencil library as a window shows it. The library is read again
+/// whenever the tab is opened; until the worker has read a person's own
+/// stencils it is those that come with the program.
+struct StencilsPanel {
+    /// Where a person's own stencils are. `None` in a test, so that none
+    /// reads the user's own files; `App::settle` gives each window the
+    /// program's.
+    folder: Option<PathBuf>,
+    library: Arc<Vec<diagrand_engine::stencil::Stencil>>,
+    /// How many files in the folder could not be read as stencils.
+    unread: usize,
+    /// Which stencil's pieces show, by its place in the library.
+    chosen: usize,
+    /// The categories whose stencils are folded away, by their places.
+    folded: std::collections::BTreeSet<usize>,
+    /// The canvases of the stencil showing that are folded away.
+    folded_sections: std::collections::BTreeSet<usize>,
+    /// What the pieces are narrowed to, as last given; while it is typed,
+    /// the field's words (`Win::stencil_search_now`).
+    search: String,
+    /// The small pictures of pieces drawn so far, each by its stencil's
+    /// place, its canvas and its ID; and those asked for.
+    pictures:
+        std::collections::HashMap<stencils::PieceKey, Option<xilem::masonry::peniko::ImageBrush>>,
+    asked: std::collections::HashSet<stencils::PieceKey>,
+    /// How many times the library has been read: a picture or a library
+    /// that answers an earlier reading is dropped.
+    reading: u64,
+    /// How many pieces have been placed, which is how many steps aside
+    /// the next is put so as not to lie on the last.
+    placed: usize,
 }
 
 /// What can be done with the brands, which are the program's and not a
@@ -1153,6 +1217,8 @@ struct Win {
     /// How many times small pictures of styles have been asked for, so
     /// that a late answer is known.
     swatches_asked: u64,
+    /// The stencil library (`stencils.rs`).
+    stencils: StencilsPanel,
     /// Whether the toolkit has made the window yet. Before, its size can
     /// be said outright; after, it has to be asked for.
     made: bool,
@@ -1230,6 +1296,9 @@ struct App {
     /// `main` gives the program one, so that no test writes among the
     /// user's own files.
     autosaves: Option<Arc<autosave::Autosaves>>,
+    /// Where a person's own stencils are kept. Only `main` gives the
+    /// program one, so that no test reads the user's own files.
+    stencils_folder: Option<PathBuf>,
     /// How many times it has been pasted, which is how many steps aside
     /// the next pasting is put so as not to lie on the last. What was cut
     /// is first put back where it was; what was copied, one step aside.
@@ -1252,6 +1321,8 @@ fn main() -> ExitCode {
     if let Some(folder) = brands::user_folder() {
         app.brands = brands::Brands::at(folder);
     }
+    // And their own stencils, likewise.
+    app.stencils_folder = diagrand_engine::stencil::user_folder();
     // Copies of documents with changes not saved are kept there, and what
     // a Diagrand that did not end as it should left is offered back.
     match autosave::folder().map(autosave::Autosaves::at) {

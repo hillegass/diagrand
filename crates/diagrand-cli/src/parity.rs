@@ -73,7 +73,10 @@ pub(crate) fn form(command: &Command) -> Form {
         Command::Relayer { .. } => Cli("relayer", "--to"),
         Command::AddCanvas { .. } => Cli("canvas", "add"),
         Command::DeleteCanvas { .. } => Cli("canvas", "delete"),
-        Command::Paste { .. } => Window("the clipboard"),
+        Command::Paste { .. } => Cli(
+            "place",
+            "a piece of a stencil; the clipboard is the window's",
+        ),
         Command::DrawLine { .. } => Cli("add", "line --via"),
         Command::Align { .. } => Cli("align", ""),
         Command::Flip { .. } => Cli("flip", ""),

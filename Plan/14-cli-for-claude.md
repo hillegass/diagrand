@@ -174,7 +174,7 @@ A selector that matches nothing is an error, so that a command never does nothin
 | `move`, `resize`, `rotate`, `align`, `distribute`, `order` | Arrange. |
 | `group`, `ungroup`, `duplicate`, `delete`, `relayer` | Structure. |
 | `layout` | Automatic layout: `--engine hierarchical\|force\|circular\|radial`. |
-| `stencil list\|search\|place` | Use stencils. |
+| `stencils`, `place` | Use stencils: list them, list one's pieces, search them all, put a piece on a canvas. Built 5 December 2026 (`Plan/11`). |
 | `apply FILE SCRIPT` | Run many commands as one transaction and one write. |
 | `build SPEC -o FILE` | Create a whole diagram from a graph description. |
 | `import`, `export` | Convert from and to other formats. |

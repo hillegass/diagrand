@@ -72,6 +72,7 @@ impl Win {
             words: None,
             styles: None,
             swatches_asked: 0,
+            stencils: StencilsPanel::new(),
             made: false,
             to_size: false,
             settling: None,
@@ -1285,7 +1286,13 @@ impl Win {
                     self.inspector = true;
                     self.tab = tab;
                 }
+                // The library is read again each time it is opened, so
+                // that a stencil saved since is there.
+                if self.inspector && self.tab == Tab::Stencils {
+                    self.read_stencils();
+                }
             }
+            Command::Stencils(what) => self.stencils(what),
             Command::Fold(title) => {
                 if !self.folded.remove(title) {
                     self.folded.insert(title);
@@ -1447,11 +1454,29 @@ impl Win {
                 if let Some(open) = &self.open {
                     // The system's dialog asks, and the answer comes back
                     // as a place chosen (`heard`).
-                    let suggested = match &open.loaded.path {
-                        Some(_) => open.loaded.name.clone(),
-                        None => format!("{}.graffle", open.loaded.name),
+                    // A document with no file yet is named for a
+                    // document, unless its name says what it is already:
+                    // a copy of a stencil does (`StencilDo::EditCopy`),
+                    // and is offered a place among a person's own
+                    // stencils.
+                    let is_kind = |name: &str, kind: &str| {
+                        Path::new(name)
+                            .extension()
+                            .is_some_and(|ending| ending.eq_ignore_ascii_case(kind))
                     };
-                    self.send(Request::AskWhere(suggested));
+                    let name = &open.loaded.name;
+                    let suggested = match &open.loaded.path {
+                        Some(_) => name.clone(),
+                        None if DOCUMENT_KINDS.iter().any(|kind| is_kind(name, kind)) => {
+                            name.clone()
+                        }
+                        None => format!("{name}.graffle"),
+                    };
+                    let folder = (open.loaded.path.is_none()
+                        && is_kind(name, diagrand_engine::stencil::KIND))
+                    .then(|| self.stencils.folder.clone())
+                    .flatten();
+                    self.send(Request::AskWhere(suggested, folder));
                 }
             }
             Command::Recover(what) => self.recover(what),
@@ -1625,6 +1650,14 @@ impl Win {
             Reply::Picture(_, Ok(image)) => self.give_picture(Some(image)),
             Reply::Picture(_, Err(message)) => self.message = Some(message),
             Reply::PictureSizes(sizes) => self.give_natural_sizes(&sizes),
+            Reply::Stencils {
+                reading,
+                stencils,
+                unread,
+            } => self.stencils_read(reading, stencils, unread),
+            Reply::StencilPictures { reading, pictures } => {
+                self.stencil_pictures_drawn(reading, pictures);
+            }
             Reply::Waited => self.autosave_now(),
             Reply::Checked { serial, findings } => {
                 let canvas = self.open.as_ref().map_or(0, |open| open.canvas);

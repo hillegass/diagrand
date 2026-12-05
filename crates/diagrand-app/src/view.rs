@@ -201,6 +201,9 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
             inspector_tab(&icons::PROPERTIES, "Properties", Tab::Properties),
             inspector_tab(&icons::CANVAS, "Canvas", Tab::Canvas),
             inspector_tab(&icons::DOCUMENT, "Document", Tab::Document),
+            // The fifth is the stencil library (the owner's word, 5
+            // December 2026).
+            inspector_tab(&icons::STENCILS, "Stencils", Tab::Stencils),
         ))
         .gap(Length::const_px(2.0)),
     ))
@@ -273,7 +276,16 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
     };
     // A panel at each side, with a line between it and the picture.
     let side = win.sidebar.then(|| (sidebar(win, open), edge_down()));
-    let inspect = win.inspector.then(|| (edge_down(), inspector(win, open)));
+    let inspect = win.inspector.then(|| {
+        (
+            edge_down(),
+            if win.tab == Tab::Stencils {
+                stencils_panel(win)
+            } else {
+                inspector(win, open)
+            },
+        )
+    });
     let checks = win
         .checking
         .as_ref()
@@ -666,6 +678,24 @@ fn context_menu(
     // On a layer's name: that layer, which need not be the one in hand (the
     // owner's wish, 4 December 2026, in place of the buttons under the
     // list). A canvas keeps one layer at least.
+    // On the mark beside a stencil's name: the stencil showing. It is
+    // edited as any document is, in a window (the owner's word, 5 December
+    // 2026); one that comes with the program has no file, and only a copy
+    // of it can be.
+    if about == ContextOf::Stencil {
+        let has_file = win
+            .stencils
+            .library
+            .get(win.stencils.chosen)
+            .is_some_and(|stencil| stencil.path.is_some());
+        entries = vec![
+            Some(Entry::new(Command::Stencils(StencilDo::Edit), "Edit Stencil").enabled(has_file)),
+            Some(Entry::new(
+                Command::Stencils(StencilDo::EditCopy),
+                "Edit a Copy",
+            )),
+        ];
+    }
     if let ContextOf::Layer(layer) = about {
         let several = open.loaded.document.canvases[open.canvas].layers.len() > 1;
         entries = vec![Some(

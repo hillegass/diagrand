@@ -1312,6 +1312,8 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 label(format!("made in {shown}")).color(colors::DIM)
             }),
         )),
+        // The stencil library has a panel of its own (`stencils.rs`).
+        Tab::Stencils => row((heading("Stencils"), None)),
     };
     // The brand's styles that would give something to what is selected,
     // to give it one (the owner's design, 3 December 2026), showing the

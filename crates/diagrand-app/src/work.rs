@@ -664,13 +664,20 @@ const CREATOR: &str = "Diagrand";
 /// Asks where a document is to be saved, by the system's dialog, and waits
 /// for the answer: `None` if it was dismissed. A name with no ending is
 /// given a document's.
-async fn ask_where(suggested: String) -> Option<PathBuf> {
-    let chosen = rfd::AsyncFileDialog::new()
+async fn ask_where(suggested: String, folder: Option<PathBuf>) -> Option<PathBuf> {
+    let mut dialog = rfd::AsyncFileDialog::new()
         .set_title("Save the document")
         .add_filter("OmniGraffle document", &["graffle"])
-        .set_file_name(suggested)
-        .save_file()
-        .await?;
+        .add_filter("OmniGraffle stencil", &["gstencil"])
+        .set_file_name(suggested);
+    // The dialog begins in the folder offered, if it is there or can be
+    // made; where it cannot, the dialog begins where it would have.
+    if let Some(folder) = folder
+        && std::fs::create_dir_all(&folder).is_ok()
+    {
+        dialog = dialog.set_directory(folder);
+    }
+    let chosen = dialog.save_file().await?;
     let mut path = chosen.path().to_owned();
     if path.extension().is_none() {
         path.set_extension("graffle");
@@ -705,7 +712,9 @@ pub enum Request {
     /// Ask where a document is to be saved, suggesting a name, and wait
     /// for the answer, which comes back as [`Reply::Chosen`] for
     /// [`Purpose::SaveAs`].
-    AskWhere(String),
+    /// A stencil with no file yet is offered a place among a person's own
+    /// stencils: the folder given, which is made if it is not there.
+    AskWhere(String, Option<PathBuf>),
     /// Read a document.
     Open(PathBuf),
     /// Draw a canvas for the screen. `serial` comes back with the drawing,
@@ -750,6 +759,24 @@ pub enum Request {
     },
     /// Read a picture from a file, and see that it can be drawn.
     ReadPicture(Purpose, PathBuf),
+    /// Read the stencils there are: those that come with the program and
+    /// a person's own, from a folder if one is given. `reading` comes back
+    /// with them.
+    Stencils {
+        folder: Option<PathBuf>,
+        reading: u64,
+    },
+    /// Make a small picture of each of some pieces of stencils, each
+    /// drawn alone as its own stencil's colors and images are drawn.
+    /// `reading` and each piece's key come back with them.
+    StencilPictures {
+        pieces: Vec<(
+            crate::stencils::PieceKey,
+            Arc<Loaded>,
+            Arc<diagrand_model::Graphic>,
+        )>,
+        reading: u64,
+    },
     /// Find the size each of some shapes' pictures has of itself, in
     /// points, for Natural Size.
     PictureSizes {
@@ -811,6 +838,18 @@ pub enum Reply {
     /// The size of each picture asked about that could be read, by the
     /// shape it fills, in points.
     PictureSizes(Vec<(i64, (f64, f64))>),
+    /// The stencils there are, and how many files among a person's own
+    /// could not be read as one.
+    Stencils {
+        reading: u64,
+        stencils: Vec<diagrand_engine::stencil::Stencil>,
+        unread: usize,
+    },
+    /// A small picture of each piece asked about, by its key.
+    StencilPictures {
+        reading: u64,
+        pictures: Vec<(crate::stencils::PieceKey, Option<ImageBrush>)>,
+    },
     /// The time waited for has passed.
     Waited,
     /// A copy was kept, at this place, or could not be.
@@ -853,6 +892,12 @@ impl fmt::Debug for Reply {
             Self::Autosaved(copy, result) => write!(formatter, "Autosaved({copy:?}, {result:?})"),
             Self::Checked { serial, findings } => {
                 write!(formatter, "Checked({serial}, {})", findings.len())
+            }
+            Self::Stencils {
+                reading, stencils, ..
+            } => write!(formatter, "Stencils({reading}, {})", stencils.len()),
+            Self::StencilPictures { reading, pictures } => {
+                write!(formatter, "StencilPictures({reading}, {})", pictures.len())
             }
             Self::Recovered(result, left) => {
                 write!(formatter, "Recovered({}, {:?})", result.is_ok(), left.copy)
@@ -957,6 +1002,23 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
             canvas,
             graphics,
         } => Reply::PictureSizes(picture_sizes(&document, canvas, &graphics)),
+        Request::Stencils { folder, reading } => {
+            let (stencils, unread) = diagrand_engine::stencil::library(folder.as_deref());
+            Reply::Stencils {
+                reading,
+                stencils,
+                unread: unread.len(),
+            }
+        }
+        Request::StencilPictures { pieces, reading } => Reply::StencilPictures {
+            reading,
+            pictures: text.with(|text| {
+                pieces
+                    .iter()
+                    .map(|(key, document, graphic)| (*key, swatch(document, graphic, text)))
+                    .collect()
+            }),
+        },
         Request::Swatches {
             document,
             graphics,
@@ -1036,10 +1098,10 @@ pub async fn run(proxy: MessageProxy<Reply>, mut requests: UnboundedReceiver<Req
                 });
                 continue;
             }
-            Request::AskWhere(suggested) => {
+            Request::AskWhere(suggested, folder) => {
                 let proxy = proxy.clone();
                 xilem::tokio::spawn(async move {
-                    let chosen = ask_where(suggested).await;
+                    let chosen = ask_where(suggested, folder).await;
                     let _ = proxy.message(Reply::Chosen(Purpose::SaveAs, chosen));
                 });
                 continue;

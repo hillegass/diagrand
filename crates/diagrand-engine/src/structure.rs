@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use diagrand_geom::route;
-use diagrand_model::{Canvas, Graphic, GraphicKind, Group, Vec2};
+use diagrand_model::{Canvas, Graphic, GraphicKind, Group, Rect, Vec2};
 
 use crate::arrange::{self, Effect};
 use crate::session::CommandError;
@@ -532,6 +532,31 @@ impl Clip {
                     .is_some_and(|shape| shape.label_of.is_some())
             })
             .count()
+    }
+
+    /// The box round everything in it, where it was copied from: what
+    /// whoever puts it at a place of their choosing reckons from. The
+    /// labels of its lines are left out, going where their lines go.
+    pub fn bounds(&self) -> Option<Rect> {
+        self.graphics
+            .iter()
+            .filter(|graphic| {
+                !graphic
+                    .as_shape()
+                    .is_some_and(|shape| shape.label_of.is_some())
+            })
+            .filter_map(|graphic| graphic.bounds())
+            .reduce(|all, bounds| all.union(&bounds))
+    }
+
+    /// The same with no pictures in its shapes: for what comes from
+    /// another document, whose pictures do not come with it.
+    pub fn without_images(mut self) -> Self {
+        for graphic in &mut self.graphics {
+            without_images(graphic);
+        }
+        self.images.clear();
+        self
     }
 }
 

@@ -20,6 +20,8 @@
 //! - [`properties`] is the table of what can be set by name, and how.
 //! - [`relations`] says where a graphic is among the others.
 //! - [`save`] turns an edited document back into a file.
+//! - [`stencil`] is the stencils: documents whose objects are pieces to put
+//!   on a canvas, those that come with the program and a person's own.
 //! - [`styles`] sorts what is on a canvas by how it is drawn.
 //!
 //! Like everything below the front ends, this crate has no window system
@@ -43,6 +45,7 @@ pub mod relations;
 pub mod save;
 pub mod session;
 pub mod shown;
+pub mod stencil;
 mod structure;
 pub mod styles;
 

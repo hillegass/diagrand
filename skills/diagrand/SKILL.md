@@ -112,6 +112,16 @@ rest. It reports anything in the graph it did not use.
 diagrand layout flow.graffle --dry-run
 ```
 
+## Ready-made pieces
+
+A stencil is a set of pieces to copy onto a canvas: the boxes of a flowchart,
+the parts of a UML diagram, the machines of a network.
+
+```sh session
+diagrand stencils Flowchart
+diagrand place flow.graffle Flowchart Database --at 400,300 --name store --dry-run
+```
+
 ## Many changes at once
 
 A script is the same commands without `diagrand` and without the file, one to
@@ -198,6 +208,7 @@ Changing:
 | `group FILE OBJECTS [--name N]`, `ungroup FILE GROUP` | groups |
 | `group FILE OBJECTS --into GROUP` | objects put into a group that is there already, in front of what is in it |
 | `duplicate FILE OBJECTS [--by DX,DY]` | copies |
+| `place FILE STENCIL PIECE --at X,Y [--centered] [--name N]` | a copy of a piece of a stencil, its top left corner (or with `--centered` its middle) at X,Y; `diagrand stencils` lists the stencils and `diagrand stencils STENCIL` its pieces |
 | `layer FILE add [NAME]`, `layer FILE delete LAYER`, `rename LAYER NAME`, `show`, `hide`, `lock`, `unlock`, `print`, `no-print`, `activate LAYER` | a canvas's layers |
 | `layer FILE move LAYER --front` (or `--back`, `--to N`) | which layer is in front of which |
 | `layer FILE move LAYER --to-canvas CANVAS [--copy]` | a layer, with what is on it, to another canvas, in front of its layers; with `--copy` it stays here too. What goes is pasted there with new IDs, and lines attached to what stays go |
@@ -253,5 +264,6 @@ right.
 - Colors are `#RRGGBB`. Sizes and places are plain numbers, in points.
 - Keep to one brand, so the diagram looks of a piece: `diagrand brands` lists the two that come with the tool (`Light`: white canvases, pale colors, dark gray borders and lines, black words; `Dark`: black canvases, strong colors, dark gray shapes with thin white borders and bold white words, light yellow lines), and `diagrand brands NAME` names each color. If the user has a brand of their own, it is a TOML file (`diagrand brands FILE.toml`), with its colors, its fonts (each may list families to use in turn, the first installed being used; `diagrand brands NAME` marks one that is not installed), and named styles whose settings are given to `set` as they stand (a style's `for` says whether it is for shapes, lines or text); a GIMP palette (`.gpl`) is read as a brand of colors alone.
 - A brand's styles are given to what is made with `--style NAME` on `add` and `connect` (`diagrand add FILE shape --style "Standard Shape" --at 100,100`; Light and Dark name theirs Standard Shape, Standard Line and Standard Text), from the brand named by `--brand` (Light, Dark, one of the user's by name, or a file), or else the brand the document was made in (`diagrand info` says which), or else Light. An outline given and settings given as name=value win over the style. `diagrand brands --from DOCUMENT` prints a brand made from a document, everything in it on the brand, as TOML to save, prune and rename; saved in `~/.config/diagrand/brands`, the window offers it and `--brand` finds it by name.
+- Stencils are ready-made pieces, some of several shapes grouped: `diagrand stencils` lists them (Shapes, Flowchart, UML and Network come with the tool; the user's own are `.gstencil` files in the folder it names, and a `.gstencil` file anywhere can be named by its path), `diagrand stencils UML` lists a stencil's pieces with their sizes, and `diagrand stencils --search WORDS` finds pieces in them all. `diagrand place FILE Network Server --at 400,200 --name host` puts a copy on the canvas: it has the piece's size and style, no name unless `--name` gives one, and nothing ties it to the stencil afterwards. A stencil is itself a document: `diagrand stencils UML --copy-to mine.gstencil` writes a copy to edit with the same commands.
 - When an error has a `hint:`, it says what to type instead.
 - Text is measured with the fonts on this machine. On another machine a box may be a few points off; `check` there will say if it matters.

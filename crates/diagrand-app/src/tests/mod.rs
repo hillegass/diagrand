@@ -10,6 +10,7 @@ mod looks;
 mod menus_and_keys;
 mod sheets;
 mod the_sidebar;
+mod the_stencils;
 mod typing;
 mod windows;
 

@@ -4,6 +4,8 @@ All three are ordinary documents used in a particular way. They share the file
 schema, so reading them needs no new format work
 ([03-file-format.md](03-file-format.md)).
 
+**What is built** (5 December 2026, on the branch `stencils`): the library (`diagrand_engine::stencil`: the stencils that come with the program and a person's own from a folder, read whole each time, with no index, cache, watcher or thumbnails kept on disk); four stencils drawn for the project (Shapes, Flowchart, UML, Network), made by the engine's commands and so kept in no file; placing a piece, which is a paste; the command line's `stencils` and `place`; and the stencil browser as the fifth panel at the right of the window, with search, a grid of pieces, and Edit Stencil and Edit a Copy (`Plan/notes/window.md`, "The stencil library", says what it has and has not). **Not built**: dragging a piece to the canvas (a press places it), Recents, the list and canvas views, a piece's pictures and custom shapes brought along, scaling to the canvas's scale, key-value data as columns, File ▸ New Stencil, dragging objects into a stencil, entity-relationship and wireframe pieces, and everything under Templates and Diagram styles below.
+
 | Kind | Extension | What it is | How it is used |
 |---|---|---|---|
 | Stencil | `.gstencil` | A document whose top-level objects are reusable pieces | Dragged from the stencil browser onto a canvas |
@@ -15,7 +17,7 @@ schema, so reading them needs no new format work
 `Library` is application state: an index of the stencils and templates
 available on this machine.
 
-- It scans a folder tree under the XDG data directory, such as `~/.local/share/diagrand/Stencils/` and `…/Templates/`, plus read-only system directories for content installed with the application.
+- It scans a folder tree under the XDG data directory, such as `~/.local/share/diagrand/Stencils/` and `…/Templates/`, plus read-only system directories for content installed with the application. *As built: `~/.local/share/diagrand/stencils` on Linux (or under `XDG_DATA_HOME`), `~/Library/Application Support/Diagrand/stencils` on a Mac, one level of folders; what comes with the program is made in code and is in no directory.*
 - Each subfolder is a category. Files loose at the top level appear under "Miscellaneous", as in OmniGraffle.
 - Users organise the library with their file manager. A file watcher keeps the index current.
 - The index holds names, searchable text and thumbnails, cached on disk and keyed by file modification time. Stencil files are opened in full only when used.
@@ -30,7 +32,7 @@ unchanged.
 - Every top-level object or group on a canvas of a stencil file is one stencil. A drawing made of several objects must be grouped to be one stencil.
 - Each canvas of the file is a section in the browser, titled with the canvas name.
 - A stencil's name is the object's name; its description is the object's note; its key-value data is shown as extra columns.
-- Stencils are listed in the object order of the file.
+- Stencils are listed in the object order of the file. *As built: from the back to the front, which is the order they were drawn in; whether that is OmniGraffle's order is among the questions saved up for it (`Plan/17-roadmap.md`).*
 - Placing a stencil copies it. The copy has no link back to the stencil.
 
 ### The stencil browser (tier 3)
@@ -54,10 +56,17 @@ implements paste and duplicate.
 ### From the command line
 
 ```
-diagrand stencil list
-diagrand stencil search "router"
-diagrand stencil place net.graffle "Network/Router" --at 200,120 --name core
+diagrand stencils
+diagrand stencils Network
+diagrand stencils --search "router"
+diagrand place net.graffle Network Server --at 200,120 --name core
+diagrand stencils UML --copy-to mine.gstencil
 ```
+
+These are the forms as built (5 December 2026). They were first planned as
+`stencil list`, `stencil search` and `stencil place`; they were made to fit
+the commands there already were, a plural noun for what the tool knows and an
+editing command with its file first, which so works in a script.
 
 This lets Claude build diagrams from the same vocabulary of pieces a person
 would use ([14-cli-for-claude.md](14-cli-for-claude.md)).

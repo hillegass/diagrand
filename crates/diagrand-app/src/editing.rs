@@ -343,6 +343,11 @@ impl Win {
             name,
             draft: Some(text),
         });
+        // The stencil library narrows as it is typed, and what it then
+        // shows may not have its pictures yet.
+        if name == WindowSetting::StencilSearch.name() {
+            self.want_stencil_pictures();
+        }
     }
 
     /// Return was pressed in a field of the inspector: what is in it is
@@ -464,6 +469,11 @@ impl Win {
             }
             // What the sidebar's list is narrowed to.
             WindowSetting::Search => self.search = text.to_owned(),
+            // What the stencil library's pieces are narrowed to.
+            WindowSetting::StencilSearch => {
+                self.stencils.search = text.to_owned();
+                self.want_stencil_pictures();
+            }
             // The note kept with the canvas showing.
             WindowSetting::CanvasNote => {
                 if let Some(open) = &self.open {
@@ -651,6 +661,7 @@ impl Win {
             | WindowSetting::ColorHex
             | WindowSetting::ExportPpi
             | WindowSetting::Search
+            | WindowSetting::StencilSearch
             | WindowSetting::Equation
             | WindowSetting::BrandText
             | WindowSetting::BrandName

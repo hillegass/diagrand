@@ -547,6 +547,63 @@ enum Command {
     },
     /// List the names of the arrowheads.
     Arrows,
+    /// List the stencils there are, or the pieces of one, or search them all.
+    ///
+    /// A stencil is a document whose objects are pieces to put on a canvas: each canvas of
+    /// it is a section, and each object at the top of a canvas, a group counting as one, is
+    /// a piece, called by its name. Shapes, Flowchart, UML and Network come with diagrand.
+    /// Your own are .gstencil files in the stencils folder this command names, a folder
+    /// inside it being a category; a stencil is edited as any document is.
+    ///
+    /// Example: diagrand stencils Flowchart
+    Stencils {
+        /// A stencil by its name, or with its category before it (Diagrand/Shapes), or a
+        /// .gstencil file.
+        #[arg(value_name = "NAME or FILE")]
+        which: Option<String>,
+        /// List the pieces, in every stencil, whose name or note holds all of these words.
+        #[arg(long, value_name = "WORDS", conflicts_with = "which")]
+        search: Option<String>,
+        /// Write a copy of the stencil named to this file, to be edited as a document.
+        #[arg(long, value_name = "FILE", requires = "which")]
+        copy_to: Option<PathBuf>,
+        /// Look for your own stencils in this folder, not the usual one.
+        #[arg(long, value_name = "FOLDER")]
+        folder: Option<PathBuf>,
+    },
+    /// Put a piece of a stencil on a canvas: a copy, which keeps nothing of the stencil.
+    ///
+    /// The copy has the piece's size and style, new IDs and no name unless --name gives
+    /// one. diagrand stencils lists the stencils, and diagrand stencils NAME its pieces.
+    ///
+    /// Example: diagrand place FILE Flowchart Decision --at 200,120 --name check
+    Place(Box<PlaceArgs>),
+}
+
+/// What `place` is told.
+#[derive(clap::Args)]
+struct PlaceArgs {
+    file: PathBuf,
+    /// The stencil: its name, or a .gstencil file.
+    #[arg(value_name = "STENCIL")]
+    stencil: String,
+    /// The piece, by its name in the stencil.
+    #[arg(value_name = "PIECE")]
+    piece: String,
+    /// Where its top left corner goes, as X,Y in points.
+    #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
+    at: String,
+    /// Put its middle at X,Y instead of its top left corner.
+    #[arg(long)]
+    centered: bool,
+    /// A name for the copy, to find it by afterwards.
+    #[arg(long, value_name = "NAME")]
+    name: Option<String>,
+    /// Look for your own stencils in this folder, not the usual one.
+    #[arg(long, value_name = "FOLDER")]
+    folder: Option<PathBuf>,
+    #[command(flatten)]
+    write: WriteOptions,
 }
 
 /// What `new` is told.
@@ -1272,6 +1329,7 @@ fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
         Command::Canvas(told) => Some((&told.file, &told.write)),
         Command::End(told) => Some((&told.file, &told.write)),
         Command::Document(told) => Some((&told.file, &told.write)),
+        Command::Place(told) => Some((&told.file, &told.write)),
         Command::Add(add) => Some((&add.file, &add.write)),
         _ => None,
     }
@@ -1493,6 +1551,17 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
         },
         Command::Ungroup(told) => edit::step_ungroup(edit, &told.objects),
         Command::Duplicate(told) => edit::step_duplicate(edit, &told.objects, &told.by),
+        Command::Place(told) => {
+            let stencil = discover::load_stencil(&told.stencil, told.folder.as_deref())?;
+            edit::step_place(
+                edit,
+                &stencil,
+                &told.piece,
+                &told.at,
+                told.centered,
+                told.name.as_deref(),
+            )
+        }
         Command::Layer(told) => {
             let place = edit::LayerPlace {
                 to: told.to,
@@ -1756,6 +1825,7 @@ pub fn run(
         | Command::Group(_)
         | Command::Ungroup(_)
         | Command::Duplicate(_)
+        | Command::Place(_)
         | Command::Layer(_)
         | Command::Relayer(_)
         | Command::Bend(_)
@@ -1821,6 +1891,18 @@ pub fn run(
         }
         Command::Brands { which, .. } => discover::run_brands(which.as_deref(), &mut listing),
         Command::Arrows => discover::run_arrows(&mut listing),
+        Command::Stencils {
+            which,
+            search,
+            copy_to,
+            folder,
+        } => discover::run_stencils(
+            which.as_deref(),
+            search.as_deref(),
+            copy_to.as_deref(),
+            folder.as_deref(),
+            &mut listing,
+        ),
     };
 
     let result = result.and_then(|()| Ok(output.write_all(listing.as_bytes())?));

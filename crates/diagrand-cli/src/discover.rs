@@ -1,5 +1,5 @@
 //! Commands that say what the tool knows: `properties`, `shapes`, `arrows`,
-//! `brands`.
+//! `brands`, `stencils`.
 
 use std::fmt::Write as _;
 
@@ -221,5 +221,184 @@ pub(crate) fn run_brands(which: Option<&str>, out: &mut String) -> Result<(), Fa
             settings.join(" ")
         )?;
     }
+    Ok(())
+}
+
+/// Where a person's stencils are looked for: the folder named, or the
+/// usual one.
+fn stencils_folder(folder: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    folder
+        .map(std::path::Path::to_owned)
+        .or_else(diagrand_engine::stencil::user_folder)
+}
+
+/// A stencil named, as the tool finds it: one that comes with it or one
+/// of a person's own by name, or a file.
+pub(crate) fn load_stencil(
+    which: &str,
+    folder: Option<&std::path::Path>,
+) -> Result<diagrand_engine::stencil::Stencil, Failure> {
+    diagrand_engine::stencil::find(which, stencils_folder(folder).as_deref()).map_err(|why| {
+        // Why is our own words, unless the file's reader quotes the file.
+        let why = if crate::text::is_plain(&why) {
+            why
+        } else {
+            crate::text::quote_limited(&why, 200).0
+        };
+        Failure::new(format!(
+            "cannot use {} as a stencil: {why}",
+            crate::text::quote(which)
+        ))
+        .hint("diagrand stencils lists the stencils there are; any other is a .gstencil file")
+    })
+}
+
+/// A piece's line in a listing: its name, its size, and its note if it
+/// has one.
+fn piece_line(piece: &diagrand_engine::stencil::Piece) -> String {
+    use crate::text::{number, quote, quote_limited};
+    let mut line = format!(
+        "{}  {}×{}",
+        quote(&piece.name),
+        number(piece.size.width),
+        number(piece.size.height)
+    );
+    if !piece.note.is_empty() {
+        let (note, _) = quote_limited(&piece.note, 60);
+        let _ = write!(line, "  note {note}");
+    }
+    line
+}
+
+/// `stencils`: the stencils there are, the pieces of one, the pieces a
+/// search finds, or a copy of one written to a file.
+pub(crate) fn run_stencils(
+    which: Option<&str>,
+    search: Option<&str>,
+    copy_to: Option<&std::path::Path>,
+    folder: Option<&std::path::Path>,
+    out: &mut String,
+) -> Result<(), Failure> {
+    use crate::text::{count, quote};
+    use diagrand_engine::stencil;
+
+    let folder = stencils_folder(folder);
+    if let Some(which) = which {
+        let found = load_stencil(which, folder.as_deref())?;
+        if let Some(to) = copy_to {
+            if to.exists() {
+                return Err(
+                    Failure::new(format!("{} is there already", crate::display_name(to)))
+                        .hint("name a file that is not there; nothing was written"),
+                );
+            }
+            diagrand_format::graffle::write_graffle_file(&found.file, to).map_err(|error| {
+                Failure::new(format!("cannot write {}: {error}", crate::display_name(to)))
+            })?;
+            writeln!(
+                out,
+                "wrote {} — a copy of the stencil {}, to edit as any document",
+                crate::display_name(to),
+                quote(&found.name)
+            )?;
+            return Ok(());
+        }
+        let sections = found.sections();
+        let pieces: usize = sections.iter().map(|section| section.pieces.len()).sum();
+        writeln!(
+            out,
+            "stencil {} in {} — {} on {}",
+            quote(&found.name),
+            quote(&found.category),
+            count(pieces, "piece", "pieces"),
+            count(sections.len(), "canvas", "canvases")
+        )?;
+        for (index, section) in sections.iter().enumerate() {
+            writeln!(out, "canvas {} {}", index + 1, quote(&section.title))?;
+            for piece in &section.pieces {
+                writeln!(out, "  {}", piece_line(piece))?;
+            }
+        }
+        writeln!(
+            out,
+            "diagrand place FILE {} PIECE --at X,Y puts a copy of a piece on a canvas",
+            quote(&found.name)
+        )?;
+        return Ok(());
+    }
+
+    let (stencils, unread) = stencil::library(folder.as_deref());
+    if let Some(words) = search {
+        let found = stencil::search(&stencils, words);
+        writeln!(
+            out,
+            "{} found for {} in {}",
+            count(found.len(), "piece", "pieces"),
+            quote(words),
+            count(stencils.len(), "stencil", "stencils")
+        )?;
+        for one in &found {
+            writeln!(
+                out,
+                "  {}  {}",
+                quote(&stencils[one.stencil].name),
+                piece_line(&one.piece)
+            )?;
+        }
+        if !found.is_empty() {
+            writeln!(
+                out,
+                "each line is a stencil and a piece of it: diagrand place FILE STENCIL PIECE --at X,Y"
+            )?;
+        }
+        return Ok(());
+    }
+
+    let theirs = stencils
+        .iter()
+        .filter(|stencil| stencil.path.is_some())
+        .count();
+    writeln!(
+        out,
+        "stencils: {} that come with diagrand, {} of your own",
+        stencils.len() - theirs,
+        theirs
+    )?;
+    for one in &stencils {
+        let sections = one.sections();
+        let pieces: usize = sections.iter().map(|section| section.pieces.len()).sum();
+        writeln!(
+            out,
+            "  {}/{}  {}",
+            quote(&one.category),
+            quote(&one.name),
+            count(pieces, "piece", "pieces")
+        )?;
+    }
+    for failed in &unread {
+        let why = if crate::text::is_plain(&failed.why) {
+            failed.why.clone()
+        } else {
+            crate::text::quote_limited(&failed.why, 200).0
+        };
+        writeln!(
+            out,
+            "  not read: {}: {why}",
+            quote(&failed.path.display().to_string())
+        )?;
+    }
+    match &folder {
+        Some(folder) => writeln!(
+            out,
+            "your own stencils are .gstencil files in {}, a folder there being a category",
+            quote(&folder.display().to_string())
+        )?,
+        None => writeln!(out, "there is no folder for stencils of your own here")?,
+    }
+    writeln!(
+        out,
+        "diagrand stencils NAME lists a stencil's pieces; diagrand stencils --search WORDS \
+         finds pieces in them all"
+    )?;
     Ok(())
 }

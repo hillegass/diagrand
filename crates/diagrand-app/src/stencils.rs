@@ -1,0 +1,568 @@
+//! The stencil library: the fifth panel of the right side of the window,
+//! in place of an inspector. A stencil is a document whose objects are
+//! pieces; a press on a piece puts a copy of it on the canvas showing.
+//!
+//! Laid out after OmniGraffle's (the owner's screenshots, 5 December
+//! 2026): a Search field, the stencils listed under their categories,
+//! which fold, and under those the stencil chosen, by its name, with a
+//! mark that opens a menu (Edit Stencil, Edit a Copy), and each canvas of
+//! it as a section that folds, its pieces three across as small pictures.
+//!
+//! What a stencil's file says (its name, its canvases' and its pieces'
+//! names) is made fit to show before it is shown (`fit_to_show`).
+
+use super::*;
+use diagrand_engine::shown::fit_to_show;
+use diagrand_engine::stencil::{self, Piece, Stencil};
+
+/// What a piece is known by: its stencil's place in the library, its
+/// canvas in the stencil, and its ID there.
+pub(crate) type PieceKey = (usize, usize, i64);
+
+/// The room at the panel's left, and at its right, where the scroll bar
+/// is.
+const LEFT: f64 = 8.0;
+const RIGHT: f64 = 14.0;
+
+/// How many pieces across the panel, and the size each is shown at: three
+/// fill the panel's width, each a white tile with its picture in it, in
+/// the picture's own proportions. A picture is painted nearly twice that
+/// size, for a screen of two pixels to the point.
+const ACROSS: usize = 3;
+const TILE_EDGE: f64 = 2.0;
+/// The edge a button has, which shows no color here but takes its room.
+const TILE_BORDER: f64 = 1.0;
+const PICTURE: (f64, f64) = {
+    let across = ACROSS as f64;
+    let wide = (INSPECTOR_WIDTH - LEFT - RIGHT - (across - 1.0) * crate::rows::GAP) / across
+        - 2.0 * (TILE_EDGE + TILE_BORDER);
+    (wide, wide * THUMBNAIL.1 / THUMBNAIL.0)
+};
+
+/// The most pieces shown at once, with their pictures: a stencil with
+/// more says how many are left out.
+pub(crate) const MOST_SHOWN: usize = 300;
+
+/// How far in a stencil's row is set under its category's.
+const SET_IN: f64 = 14.0;
+
+impl StencilsPanel {
+    /// The stencils that come with the program, the first showing, and
+    /// nowhere to look for any other.
+    pub(crate) fn new() -> Self {
+        Self {
+            folder: None,
+            library: Arc::new(stencil::standard()),
+            unread: 0,
+            chosen: 0,
+            folded: std::collections::BTreeSet::new(),
+            folded_sections: std::collections::BTreeSet::new(),
+            search: String::new(),
+            pictures: std::collections::HashMap::new(),
+            asked: std::collections::HashSet::new(),
+            reading: 0,
+            placed: 0,
+        }
+    }
+
+    /// The categories, in the order their first stencils come.
+    pub(crate) fn categories(&self) -> Vec<&str> {
+        let mut categories: Vec<&str> = Vec::new();
+        for stencil in self.library.iter() {
+            if !categories.contains(&stencil.category.as_str()) {
+                categories.push(&stencil.category);
+            }
+        }
+        categories
+    }
+}
+
+/// A group of pieces under one title: a canvas of the stencil showing, or
+/// what a search found.
+pub(crate) struct Shown {
+    pub(crate) title: String,
+    /// Which canvas of the stencil showing it is, if it is one: what its
+    /// title folds away.
+    pub(crate) section: Option<usize>,
+    pub(crate) folded: bool,
+    pub(crate) pieces: Vec<(PieceKey, Piece)>,
+    /// How many more there are than are shown.
+    pub(crate) more: usize,
+}
+
+impl Win {
+    /// What the pieces are narrowed to: the field's words while they are
+    /// typed, else as last given; `None` when they are not narrowed.
+    pub(crate) fn stencil_search_now(&self) -> Option<String> {
+        let words = match &self.keys {
+            Keys::Field(Field {
+                name,
+                draft: Some(draft),
+            }) if *name == WindowSetting::StencilSearch.name() => draft.as_str(),
+            _ => self.stencils.search.as_str(),
+        };
+        let words = words.trim();
+        (!words.is_empty()).then(|| words.to_owned())
+    }
+
+    /// The pieces the panel shows, group by group: what a search finds in
+    /// every stencil, or the canvases of the stencil chosen.
+    pub(crate) fn stencil_pieces(&self) -> Vec<Shown> {
+        let panel = &self.stencils;
+        if let Some(words) = self.stencil_search_now() {
+            let found = stencil::search(&panel.library, &words);
+            let more = found.len().saturating_sub(MOST_SHOWN);
+            let title = match found.len() {
+                0 => "Nothing found".to_owned(),
+                1 => "1 piece found".to_owned(),
+                count => format!("{count} pieces found"),
+            };
+            return vec![Shown {
+                title,
+                section: None,
+                folded: false,
+                pieces: found
+                    .into_iter()
+                    .take(MOST_SHOWN)
+                    .map(|found| {
+                        (
+                            (found.stencil, found.piece.canvas, found.piece.id),
+                            found.piece,
+                        )
+                    })
+                    .collect(),
+                more,
+            }];
+        }
+        let Some(chosen) = panel.library.get(panel.chosen) else {
+            return Vec::new();
+        };
+        let mut room = MOST_SHOWN;
+        chosen
+            .sections()
+            .into_iter()
+            .enumerate()
+            .map(|(index, section)| {
+                let folded = panel.folded_sections.contains(&index);
+                let shown = if folded {
+                    0
+                } else {
+                    section.pieces.len().min(room)
+                };
+                room -= shown;
+                let more = if folded {
+                    0
+                } else {
+                    section.pieces.len() - shown
+                };
+                Shown {
+                    title: section.title,
+                    section: Some(index),
+                    folded,
+                    pieces: section
+                        .pieces
+                        .into_iter()
+                        .take(shown)
+                        .map(|piece| ((panel.chosen, piece.canvas, piece.id), piece))
+                        .collect(),
+                    more,
+                }
+            })
+            .collect()
+    }
+
+    /// Asks for the library to be read again: the worker reads a person's
+    /// own stencils, which may be many.
+    pub(crate) fn read_stencils(&mut self) {
+        self.stencils.reading += 1;
+        let request = Request::Stencils {
+            folder: self.stencils.folder.clone(),
+            reading: self.stencils.reading,
+        };
+        self.send(request);
+        // What shows meanwhile is still to have its pictures.
+        self.want_stencil_pictures();
+    }
+
+    /// Takes in the library as the worker read it. The stencil that was
+    /// showing still shows, wherever it now is in the library; the
+    /// pictures, kept by the stencils' places, are drawn again.
+    pub(crate) fn stencils_read(&mut self, reading: u64, stencils: Vec<Stencil>, unread: usize) {
+        let panel = &mut self.stencils;
+        if reading != panel.reading {
+            return;
+        }
+        let was = panel
+            .library
+            .get(panel.chosen)
+            .map(|stencil| (stencil.category.clone(), stencil.name.clone()));
+        let same = panel.library.len() == stencils.len()
+            && panel.library.iter().zip(&stencils).all(|(old, new)| {
+                Arc::ptr_eq(&old.document, &new.document)
+                    || old.path == new.path && old.file == new.file
+            });
+        panel.unread = unread;
+        if same {
+            return;
+        }
+        panel.chosen = was
+            .and_then(|(category, name)| {
+                stencils
+                    .iter()
+                    .position(|stencil| stencil.category == category && stencil.name == name)
+            })
+            .unwrap_or(0);
+        panel.library = Arc::new(stencils);
+        panel.pictures.clear();
+        panel.asked.clear();
+        self.want_stencil_pictures();
+    }
+
+    /// Takes in pictures of pieces.
+    pub(crate) fn stencil_pictures_drawn(
+        &mut self,
+        reading: u64,
+        pictures: Vec<(PieceKey, Option<xilem::masonry::peniko::ImageBrush>)>,
+    ) {
+        if reading == self.stencils.reading {
+            self.stencils.pictures.extend(pictures);
+        }
+    }
+
+    /// Asks for a picture of every piece showing that has not been asked
+    /// for yet.
+    pub(crate) fn want_stencil_pictures(&mut self) {
+        if !(self.inspector && self.tab == Tab::Stencils) {
+            return;
+        }
+        let mut pieces = Vec::new();
+        let mut documents: std::collections::HashMap<usize, Arc<Loaded>> =
+            std::collections::HashMap::new();
+        for shown in self.stencil_pieces() {
+            for (key, piece) in shown.pieces {
+                if self.stencils.asked.contains(&key) {
+                    continue;
+                }
+                let Some(from) = self.stencils.library.get(key.0) else {
+                    continue;
+                };
+                let Some(graphic) = from.graphic(&piece) else {
+                    continue;
+                };
+                let document = documents
+                    .entry(key.0)
+                    .or_insert_with(|| Arc::new(loaded_of(from)))
+                    .clone();
+                pieces.push((key, document, graphic.clone()));
+            }
+        }
+        if pieces.is_empty() {
+            return;
+        }
+        self.stencils
+            .asked
+            .extend(pieces.iter().map(|(key, ..)| *key));
+        let reading = self.stencils.reading;
+        self.send(Request::StencilPictures { pieces, reading });
+    }
+
+    /// Does something in the stencil library.
+    pub(crate) fn stencils(&mut self, what: StencilDo) {
+        match what {
+            StencilDo::Choose(index) => {
+                if index < self.stencils.library.len() && index != self.stencils.chosen {
+                    self.stencils.chosen = index;
+                    self.stencils.folded_sections.clear();
+                }
+            }
+            StencilDo::FoldCategory(index) => {
+                if !self.stencils.folded.remove(&index) {
+                    self.stencils.folded.insert(index);
+                }
+            }
+            StencilDo::FoldSection(index) => {
+                if !self.stencils.folded_sections.remove(&index) {
+                    self.stencils.folded_sections.insert(index);
+                }
+            }
+            StencilDo::Place(from, canvas, id) => self.place_piece((from, canvas, id)),
+            StencilDo::Edit => {
+                let path = self
+                    .stencils
+                    .library
+                    .get(self.stencils.chosen)
+                    .and_then(|stencil| stencil.path.clone());
+                if let Some(path) = path {
+                    self.busy = Some("opening");
+                    self.send(Request::Open(path));
+                }
+            }
+            StencilDo::EditCopy => {
+                if let Some(chosen) = self.stencils.library.get(self.stencils.chosen) {
+                    // A document with no file yet, named as a stencil so
+                    // that it is saved as one.
+                    let name = fit_to_show(&chosen.name, 60);
+                    self.arrivals.push(Loaded {
+                        name: format!("{name} copy.{}", stencil::KIND),
+                        path: None,
+                        ..loaded_of(chosen)
+                    });
+                }
+            }
+        }
+        self.want_stencil_pictures();
+    }
+
+    /// Puts a copy of a piece on the canvas showing, in the middle of its
+    /// page, or of what is on it where it has no page, each one after the
+    /// first a step aside so as not to lie on the last; selects it, and
+    /// brings it into sight.
+    fn place_piece(&mut self, key: PieceKey) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let Some(from) = self.stencils.library.get(key.0) else {
+            return;
+        };
+        let Some(piece) = from
+            .pieces()
+            .into_iter()
+            .find(|piece| piece.canvas == key.1 && piece.id == key.2)
+        else {
+            return;
+        };
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let middle = match canvas.size {
+            Some(size) => diagrand_model::Point::new(size.width / 2.0, size.height / 2.0),
+            None => canvas
+                .graphics()
+                .filter_map(|graphic| graphic.bounds())
+                .reduce(|all, bounds| all.union(&bounds))
+                .map(|all| all.center())
+                .unwrap_or(diagrand_model::Point::new(200.0, 150.0)),
+        };
+        let aside = PASTE_STEP * (self.stencils.placed % PLACED_STEPS) as f64;
+        let middle = diagrand_model::Point::new(middle.x + aside, middle.y + aside);
+        let change = match from.place_centered(&piece, open.canvas, middle) {
+            Ok(change) => change,
+            Err(error) => {
+                self.message = Some(error.to_string());
+                return;
+            }
+        };
+        let Some(report) = self.carry_out(&change) else {
+            return;
+        };
+        self.stencils.placed += 1;
+        self.select_made(&report);
+        self.tool = Mode::Select;
+        let top = diagrand_model::Point::new(
+            middle.x - piece.size.width / 2.0,
+            middle.y - piece.size.height / 2.0,
+        );
+        self.ask(ViewCommand::Reveal(kurbo::Rect::new(
+            top.x,
+            top.y,
+            top.x + piece.size.width,
+            top.y + piece.size.height,
+        )));
+    }
+}
+
+/// After how many pieces the next is put in the middle again.
+const PLACED_STEPS: usize = 8;
+
+/// A stencil as a document the worker can draw from.
+fn loaded_of(from: &Stencil) -> Loaded {
+    Loaded {
+        name: from.name.clone(),
+        path: from.path.clone(),
+        document: from.document.clone(),
+        file: from.file.clone(),
+    }
+}
+
+/// Rows one under another, close together, as the sidebar's are.
+fn close<Seq>(rows: Seq) -> impl WidgetView<App> + use<Seq>
+where
+    Seq: xilem::view::FlexSequence<App, ()>,
+{
+    flex_col(rows)
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(1.0))
+}
+
+/// The stencil library, as the panel at the right of the window.
+pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
+    let id = win.id;
+    let panel = &win.stencils;
+    let run = move |what: StencilDo| move |app: &mut App| app.run(id, Command::Stencils(what));
+    let searching = win.stencil_search_now().is_some();
+
+    // The stencils, under their categories.
+    let mut list = Vec::new();
+    for (place, category) in panel.categories().into_iter().enumerate() {
+        let folded = panel.folded.contains(&place);
+        list.push(Either::A(tree_row(
+            Some(if folded {
+                &icons::FOLDED
+            } else {
+                &icons::UNFOLDED
+            }),
+            fit_to_show(category, 40),
+            false,
+            true,
+            run(StencilDo::FoldCategory(place)),
+        )));
+        if folded {
+            continue;
+        }
+        for (index, one) in panel.library.iter().enumerate() {
+            if one.category != category {
+                continue;
+            }
+            list.push(Either::B(flex_row((
+                xilem::view::FlexSpacer::Fixed(Length::const_px(SET_IN)),
+                tree_row(
+                    Some(&icons::STENCILS),
+                    fit_to_show(&one.name, 40),
+                    index == panel.chosen && !searching,
+                    false,
+                    run(StencilDo::Choose(index)),
+                )
+                .flex(1.0),
+            ))));
+        }
+    }
+
+    // The stencil showing, by its name, and the mark that opens its menu.
+    let named = (!searching)
+        .then(|| panel.library.get(panel.chosen))
+        .flatten()
+        .map(|chosen| {
+            let more = press_watch(
+                tooltip(
+                    icon(icons::MORE.clone(), colors::TEXT, "Stencil Actions").side(14.0),
+                    "Stencil Actions",
+                )
+                .colors(TooltipColors::LIGHT),
+                move |app: &mut App, pressed: Pressed| {
+                    app.run(
+                        id,
+                        Command::SidebarMenu {
+                            about: ContextOf::Stencil,
+                            at: pressed.at,
+                        },
+                    );
+                },
+            );
+            flex_row((
+                diagrand_ui_kit::elided_label(
+                    fit_to_show(&chosen.name, 40),
+                    crate::rows::TEXT,
+                    colors::TEXT,
+                )
+                .bold(true)
+                .flex(1.0),
+                more,
+            ))
+        });
+
+    // Its pieces, canvas by canvas, or what was found.
+    let groups: Vec<_> = win
+        .stencil_pieces()
+        .into_iter()
+        .map(|shown| {
+            let title = match shown.section {
+                Some(section) => Either::A(tree_row(
+                    Some(if shown.folded {
+                        &icons::FOLDED
+                    } else {
+                        &icons::UNFOLDED
+                    }),
+                    fit_to_show(&shown.title, 40),
+                    false,
+                    false,
+                    run(StencilDo::FoldSection(section)),
+                )),
+                None => Either::B(label(shown.title.clone()).color(colors::DIM)),
+            };
+            let rows: Vec<_> = shown
+                .pieces
+                .chunks(ACROSS)
+                .map(|across| {
+                    let cells: Vec<_> = across
+                        .iter()
+                        .map(|(key, piece)| {
+                            let picture = panel.pictures.get(key).cloned().flatten().map(|drawn| {
+                                sized_box(image(drawn))
+                                    .fixed_width(Length::const_px(PICTURE.0))
+                                    .fixed_height(Length::const_px(PICTURE.1))
+                            });
+                            // In a search, a piece says which stencil it
+                            // is from as well.
+                            let mut says = fit_to_show(&piece.name, 40);
+                            if shown.section.is_none()
+                                && let Some(from) = panel.library.get(key.0)
+                            {
+                                says = format!("{says} ({})", fit_to_show(&from.name, 30));
+                            }
+                            tooltip(
+                                xilem::view::button(
+                                    sized_box(flex_row(picture))
+                                        .fixed_width(Length::const_px(PICTURE.0))
+                                        .fixed_height(Length::const_px(PICTURE.1)),
+                                    run(StencilDo::Place(key.0, key.1, key.2)),
+                                )
+                                .background_color(xilem::Color::WHITE)
+                                .border_color(xilem::Color::TRANSPARENT)
+                                .padding(Length::const_px(TILE_EDGE)),
+                                says,
+                            )
+                            .colors(TooltipColors::LIGHT)
+                        })
+                        .collect();
+                    flex_row(cells).gap(Length::const_px(crate::rows::GAP))
+                })
+                .collect();
+            let more = (shown.more > 0).then(|| {
+                label(format!("and {} more: search to find one", shown.more)).color(colors::DIM)
+            });
+            close((title, close(rows), more))
+        })
+        .collect();
+
+    // Where a person's own are kept, and how many there could not be read.
+    let unread = (panel.unread > 0).then(|| {
+        diagrand_ui_kit::elided_label(
+            match panel.unread {
+                1 => "1 file in your stencils folder is not a stencil".to_owned(),
+                count => format!("{count} files in your stencils folder are not stencils"),
+            },
+            crate::rows::TEXT,
+            colors::DIM,
+        )
+        .wraps(true)
+    });
+
+    panel_within(
+        (
+            heading("Stencils"),
+            typed_field_stretched(
+                win,
+                WindowSetting::StencilSearch.name(),
+                panel.search.clone(),
+                "Search",
+            ),
+            close(list),
+            edge_across(),
+            named,
+            close(groups),
+            unread,
+        ),
+        INSPECTOR_WIDTH,
+        LEFT,
+        RIGHT,
+    )
+    .boxed()
+}

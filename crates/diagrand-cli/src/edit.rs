@@ -1399,6 +1399,75 @@ pub(crate) fn step_duplicate(
     ))
 }
 
+/// `place`: a copy of a piece of a stencil, at a place.
+pub(crate) fn step_place(
+    edit: &mut Edit<'_>,
+    stencil: &diagrand_engine::stencil::Stencil,
+    piece: &str,
+    at: &str,
+    centered: bool,
+    name: Option<&str>,
+) -> Result<String, Failure> {
+    let (x, y) = pair(at, "a place")?;
+    let Some(found) = stencil.piece(piece) else {
+        let names: Vec<String> = stencil
+            .pieces()
+            .iter()
+            .take(12)
+            .map(|piece| crate::text::quote(&piece.name))
+            .collect();
+        return Err(Failure::new(format!(
+            "the stencil {} has no piece called {}",
+            crate::text::quote(&stencil.name),
+            crate::text::quote(piece)
+        ))
+        .hint(format!(
+            "its pieces begin: {}; diagrand stencils {} lists them all",
+            names.join(", "),
+            crate::text::quote(&stencil.name)
+        )));
+    };
+    name_is_free(edit, name)?;
+    let place = diagrand_model::Point::new(x, y);
+    let command = if centered {
+        stencil.place_centered(&found, edit.canvas, place)
+    } else {
+        stencil.place(&found, edit.canvas, place)
+    }
+    .map_err(|error| Failure::new(error.to_string()))?;
+    let before = edit.report.changes.len();
+    edit.apply(&command)?;
+    // The piece itself, not the label of a line that came with it.
+    let made = created(&edit.report, before);
+    let piece_made = made.iter().copied().find(|&id| {
+        edit.canvas().find(id).is_some_and(|graphic| {
+            !graphic
+                .as_shape()
+                .is_some_and(|shape| shape.label_of.is_some())
+        })
+    });
+    if let (Some(id), Some(name)) = (piece_made, name) {
+        edit.apply(&Command::SetName {
+            canvas: edit.canvas,
+            graphic: id,
+            name: Some(name.to_owned()),
+        })?;
+    }
+    only_what_was_made(&mut edit.report, &made);
+    Ok(format!(
+        "placed {} of the stencil {}, its {} at ({},{})",
+        crate::text::quote(&found.name),
+        crate::text::quote(&stencil.name),
+        if centered {
+            "middle"
+        } else {
+            "top left corner"
+        },
+        number(x),
+        number(y)
+    ))
+}
+
 /// `add shape`: one shape, at a place or beside another object.
 pub(crate) fn step_add_shape(
     edit: &mut Edit<'_>,
