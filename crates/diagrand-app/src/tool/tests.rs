@@ -1359,3 +1359,37 @@ fn points_of_a_line_are_chosen_by_pressing_them() {
         Some(Gesture::MovePoint { point: 2, .. })
     ));
 }
+
+#[test]
+fn what_is_in_hand_is_placed_by_its_middle_on_the_grid_or_on_whole_points() {
+    let free = flow();
+    let snapped = snapping();
+    let mut tool = Tool::default();
+    // Nothing in hand, or another tool: nothing to place.
+    assert_eq!(tool.place_at(&free.canvases[0], NOWHERE), None);
+    tool.set_placing(Some((100.0, 60.0)));
+    assert_eq!(tool.place_at(&free.canvases[0], NOWHERE), None);
+    tool.set_mode(Mode::Place);
+    // Its middle where the pointer is, its corner on a whole point.
+    assert_eq!(
+        tool.place_at(&free.canvases[0], Point::new(503.4, 398.2)),
+        Some(Gesture::Place {
+            at: Point::new(453.0, 368.0)
+        })
+    );
+    // Where the canvas snaps, its corner on the grid of 10.
+    assert_eq!(
+        tool.place_at(&snapped.canvases[0], Point::new(503.4, 398.2)),
+        Some(Gesture::Place {
+            at: Point::new(450.0, 370.0)
+        })
+    );
+    // A press with it in hand chooses nothing and holds nothing, even on
+    // a shape: it is put down when the pointer is let go.
+    let down = tool.down(&free.canvases[0], ON_START, 4.0, false, 1);
+    assert_eq!(down, Down::Held { selected: None });
+    assert!(!tool.is_pressed());
+    assert_eq!(tool.up(), None);
+    tool.set_placing(None);
+    assert_eq!(tool.place_at(&free.canvases[0], NOWHERE), None);
+}

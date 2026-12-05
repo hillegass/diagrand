@@ -114,6 +114,8 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
         Mode::Line => (&icons::LINE, "Line"),
         Mode::Text => (&icons::TEXT, "Text"),
         Mode::Magnet => (&icons::MAGNET, "Magnet"),
+        // A piece of a stencil in hand, to be put down.
+        Mode::Place => (&icons::STENCILS, "Stencil"),
     };
     let says = match (win.tool, win.tool_kept) {
         (Mode::Select, _) => format!("{name} tool"),
@@ -258,6 +260,7 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
             .page(open.canvas)
             .refit_until(win.settling)
             .mode(win.tool)
+            .placing(win.placing())
             .new_words(win.templates.of(Mode::Text).cloned())
             // The canvas as the picture shows it, so that what is drawn
             // over the picture agrees with it.

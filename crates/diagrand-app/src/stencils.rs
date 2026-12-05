@@ -61,7 +61,7 @@ impl StencilsPanel {
             pictures: std::collections::HashMap::new(),
             asked: std::collections::HashSet::new(),
             reading: 0,
-            placed: 0,
+            in_hand: None,
             to_show: None,
         }
     }
@@ -214,7 +214,13 @@ impl Win {
             panel.library = Arc::new(stencils);
             panel.pictures.clear();
             panel.asked.clear();
+            // A piece in hand was known by its place in the library as it
+            // was.
+            if panel.in_hand.take().is_some() && self.tool == Mode::Place {
+                self.tool = Mode::Select;
+            }
         }
+        let panel = &mut self.stencils;
         // One just added is the one showing, its category unfolded and
         // nothing searched for, so that it is seen to be there.
         if let Some(added) = panel.to_show.take()
@@ -324,7 +330,7 @@ impl Win {
                     self.stencils.folded_sections.insert(index);
                 }
             }
-            StencilDo::Place(from, canvas, id) => self.place_piece((from, canvas, id)),
+            StencilDo::Take(from, canvas, id) => self.take_piece((from, canvas, id)),
             StencilDo::Edit => {
                 let path = self
                     .stencils
@@ -367,64 +373,90 @@ impl Win {
         self.want_stencil_pictures();
     }
 
-    /// Puts a copy of a piece on the canvas showing, in the middle of its
-    /// page, or of what is on it where it has no page, each one after the
-    /// first a step aside so as not to lie on the last; selects it, and
-    /// brings it into sight.
-    fn place_piece(&mut self, key: PieceKey) {
-        let Some(open) = &self.open else {
+    /// Takes a piece in hand: the canvas then shows it under the pointer
+    /// and puts it down where the pointer is let go or pressed (the
+    /// owner's choice, 5 December 2026: a piece in hand is a tool, as the
+    /// shape tool is, so that the panel and the canvas know nothing of
+    /// each other). Taken again, the piece in hand is put back.
+    fn take_piece(&mut self, key: PieceKey) {
+        if self.open.is_none() {
+            return;
+        }
+        if self.tool == Mode::Place && self.stencils.in_hand.is_some_and(|(held, _)| held == key) {
+            self.take_tool(Mode::Select);
+            return;
+        }
+        let Some(size) = self.stencils.library.get(key.0).and_then(|from| {
+            from.pieces()
+                .into_iter()
+                .find(|piece| piece.canvas == key.1 && piece.id == key.2)
+                .map(|piece| (piece.size.width, piece.size.height))
+        }) else {
             return;
         };
-        let Some(from) = self.stencils.library.get(key.0) else {
-            return;
-        };
-        let Some(piece) = from
+        self.take_tool(Mode::Place);
+        self.stencils.in_hand = Some((key, size));
+    }
+
+    /// How large the piece in hand is, for the canvas, if one is.
+    pub(crate) fn placing(&self) -> Option<(f64, f64)> {
+        self.stencils
+            .in_hand
+            .filter(|_| self.tool == Mode::Place)
+            .map(|(_, size)| size)
+    }
+
+    /// The command that puts the piece in hand on the canvas showing with
+    /// its top left corner at a place.
+    fn placing_change(&self, at: diagrand_model::Point) -> Option<Change> {
+        let open = self.open.as_ref()?;
+        let (key, _) = self.stencils.in_hand.filter(|_| self.tool == Mode::Place)?;
+        let from = self.stencils.library.get(key.0)?;
+        let piece = from
             .pieces()
             .into_iter()
-            .find(|piece| piece.canvas == key.1 && piece.id == key.2)
-        else {
-            return;
-        };
-        let canvas = &open.loaded.document.canvases[open.canvas];
-        let middle = match canvas.size {
-            Some(size) => diagrand_model::Point::new(size.width / 2.0, size.height / 2.0),
-            None => canvas
-                .graphics()
-                .filter_map(|graphic| graphic.bounds())
-                .reduce(|all, bounds| all.union(&bounds))
-                .map(|all| all.center())
-                .unwrap_or(diagrand_model::Point::new(200.0, 150.0)),
-        };
-        let aside = PASTE_STEP * (self.stencils.placed % PLACED_STEPS) as f64;
-        let middle = diagrand_model::Point::new(middle.x + aside, middle.y + aside);
-        let change = match from.place_centered(&piece, open.canvas, middle) {
-            Ok(change) => change,
-            Err(error) => {
-                self.message = Some(error.to_string());
-                return;
+            .find(|piece| piece.canvas == key.1 && piece.id == key.2)?;
+        from.place(&piece, open.canvas, at).ok()
+    }
+
+    /// Shows the piece in hand where it would be put, without putting it
+    /// there: the paste is tried on a copy of the document, as a drag is.
+    pub(crate) fn try_in_hand(&mut self, at: diagrand_model::Point) {
+        let tried = self.placing_change(at).and_then(|change| {
+            let open = self.open.as_ref()?;
+            let mut scratch = Session::new(Document::clone(open.session.document()));
+            scratch.apply(&change).ok()?;
+            Some(scratch.document().clone())
+        });
+        self.show_tried(tried);
+    }
+
+    /// Puts the piece in hand on the canvas showing, its top left corner
+    /// at a place: one step to undo. It is selected, and the selection
+    /// tool is back in hand.
+    pub(crate) fn place_in_hand(&mut self, at: diagrand_model::Point) {
+        let was_trying = self
+            .open
+            .as_mut()
+            .is_some_and(|open| open.tried.take().is_some());
+        let Some(change) = self.placing_change(at) else {
+            if was_trying {
+                self.changed();
             }
-        };
-        let Some(report) = self.carry_out(&change) else {
             return;
         };
-        self.stencils.placed += 1;
-        self.select_made(&report);
-        self.tool = Mode::Select;
-        let top = diagrand_model::Point::new(
-            middle.x - piece.size.width / 2.0,
-            middle.y - piece.size.height / 2.0,
-        );
-        self.ask(ViewCommand::Reveal(kurbo::Rect::new(
-            top.x,
-            top.y,
-            top.x + piece.size.width,
-            top.y + piece.size.height,
-        )));
+        match self.carry_out(&change) {
+            Some(report) => {
+                self.select_made(&report);
+                self.take_tool(Mode::Select);
+            }
+            // It could not be put there (the layer in hand is locked,
+            // say): what was shown of it goes, and it stays in hand.
+            None if was_trying => self.changed(),
+            None => {}
+        }
     }
 }
-
-/// After how many pieces the next is put in the middle again.
-const PLACED_STEPS: usize = 8;
 
 /// A stencil as a document the worker can draw from.
 fn loaded_of(from: &Stencil) -> Loaded {
@@ -561,16 +593,41 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
                             {
                                 says = format!("{says} ({})", fit_to_show(&from.name, 30));
                             }
-                            tooltip(
-                                xilem::view::button(
-                                    sized_box(flex_row(picture))
-                                        .fixed_width(Length::const_px(PICTURE.0))
-                                        .fixed_height(Length::const_px(PICTURE.1)),
-                                    run(StencilDo::Place(key.0, key.1, key.2)),
-                                )
+                            // The tile is no button: a button holds the
+                            // pointer from the press to its release, and
+                            // the canvas would then hear nothing of a
+                            // piece dragged onto it. The press is heard
+                            // as it goes down, and the piece is in hand
+                            // from then; the one in hand has a dark edge.
+                            let held = win.tool == Mode::Place
+                                && panel.in_hand.is_some_and(|(held, _)| held == *key);
+                            let key = *key;
+                            // A box's size is said with its padding and
+                            // its edge in it.
+                            let around = 2.0 * (TILE_EDGE + TILE_BORDER);
+                            let tile = sized_box(flex_row(picture))
+                                .fixed_width(Length::const_px(PICTURE.0 + around))
+                                .fixed_height(Length::const_px(PICTURE.1 + around))
+                                .padding(Length::const_px(TILE_EDGE))
                                 .background_color(xilem::Color::WHITE)
-                                .border_color(xilem::Color::TRANSPARENT)
-                                .padding(Length::const_px(TILE_EDGE)),
+                                .border(
+                                    if held {
+                                        colors::STRONG
+                                    } else {
+                                        xilem::Color::TRANSPARENT
+                                    },
+                                    Length::const_px(TILE_BORDER),
+                                );
+                            tooltip(
+                                press_watch(tile, move |app: &mut App, pressed: Pressed| {
+                                    if pressed.is_primary() && !pressed.asks_for_menu() {
+                                        app.run(
+                                            id,
+                                            Command::Stencils(StencilDo::Take(key.0, key.1, key.2)),
+                                        );
+                                    }
+                                })
+                                .on_down(),
                                 says,
                             )
                             .colors(TooltipColors::LIGHT)

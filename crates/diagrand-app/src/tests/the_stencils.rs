@@ -73,7 +73,7 @@ fn the_fifth_button_opens_the_stencil_library_with_a_picture_of_every_piece() {
 }
 
 #[test]
-fn a_piece_pressed_is_put_on_the_canvas_selected_and_is_one_step_to_undo() {
+fn a_piece_taken_in_hand_is_put_where_the_pointer_lets_it_go() {
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "stencils-place");
     bench.run(Command::InspectorTab(Tab::Stencils));
@@ -88,57 +88,175 @@ fn a_piece_pressed_is_put_on_the_canvas_selected_and_is_one_step_to_undo() {
             .unwrap();
         (uml, panel.library[uml].piece("Class").unwrap())
     };
-    bench.run(Command::Stencils(StencilDo::Place(
-        uml,
-        class.canvas,
-        class.id,
-    )));
+    let take = Command::Stencils(StencilDo::Take(uml, class.canvas, class.id));
+
+    // Taken in hand, it is the tool: the canvas is told how large it is,
+    // and the panel stays, a piece having no style for an inspector.
+    assert_eq!(bench.front().placing(), None);
+    bench.run(take);
+    assert_eq!(bench.front().tool, Mode::Place);
+    assert_eq!(
+        bench.front().placing(),
+        Some((class.size.width, class.size.height))
+    );
+    assert_eq!(bench.front().tab, Tab::Stencils);
+    assert_eq!(on_canvas(&bench), before, "nothing is placed yet");
+    painted(&mut bench, "stencils-in-hand");
+
+    // As the pointer goes over the canvas the piece is shown where it
+    // would be put, and the document is not touched.
+    let at = diagrand_model::Point::new(400.0, 300.0);
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(Gesture::Place { at })));
+    bench.work();
+    let open = bench.front().open.as_ref().unwrap();
+    let tried = open.tried.as_ref().expect("the piece is shown");
+    assert_eq!(tried.canvases[0].graphics().count(), before.len() + 1);
+    assert_eq!(on_canvas(&bench), before);
+    // Gone from over the canvas, it is shown no longer.
+    bench.front_mut().pressed(Report::Trying(None));
+    assert!(bench.front().open.as_ref().unwrap().tried.is_none());
+
+    // Let go there, it is put there: at its own size, with no name,
+    // selected, and the selection tool is back in hand.
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(Gesture::Place { at })));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Place { at }));
     bench.work();
     let after = on_canvas(&bench);
-    assert_eq!(after.len(), before.len() + 1);
     let made: Vec<i64> = after
         .iter()
         .copied()
         .filter(|id| !before.contains(id))
         .collect();
+    assert_eq!(made.len(), 1);
     assert_eq!(selection(&bench), made);
-    assert_eq!(bench.front().tool, Mode::Select);
-    // In the middle of the page, at its own size, with no name.
     let placed = where_is(&bench, made[0]);
+    assert_eq!((placed.x, placed.y), (400.0, 300.0));
     assert_eq!(
         (placed.width, placed.height),
         (class.size.width, class.size.height)
     );
     let open = bench.front().open.as_ref().unwrap();
-    let canvas = &open.loaded.document.canvases[open.canvas];
-    if let Some(size) = canvas.size {
-        assert_eq!(placed.center().x, size.width / 2.0);
-        assert_eq!(placed.center().y, size.height / 2.0);
-    }
-    assert_eq!(canvas.find(made[0]).unwrap().name, None);
-    // The canvas is asked to bring it into sight.
-    assert!(matches!(bench.front().command.1, ViewCommand::Reveal(_)));
-
-    // A second is a step aside, so that it does not hide the first.
-    bench.run(Command::Stencils(StencilDo::Place(
-        uml,
-        class.canvas,
-        class.id,
-    )));
-    let second = selection(&bench)[0];
-    let aside = where_is(&bench, second);
-    assert_eq!((aside.x - placed.x, aside.y - placed.y), (20.0, 20.0));
-
-    // Each is one step to undo.
-    bench.run(Command::Undo);
-    assert_eq!(on_canvas(&bench), after);
+    assert_eq!(
+        open.loaded.document.canvases[0].find(made[0]).unwrap().name,
+        None
+    );
+    assert!(open.tried.is_none());
+    assert_eq!(bench.front().tool, Mode::Select);
+    assert_eq!(bench.front().placing(), None);
+    // One step to undo.
     bench.run(Command::Undo);
     assert_eq!(on_canvas(&bench), before);
 
-    // A piece that is not there does nothing.
-    bench.run(Command::Stencils(StencilDo::Place(uml, 0, 9999)));
-    bench.run(Command::Stencils(StencilDo::Place(99, 0, 1)));
+    // With nothing in hand, such news from the canvas places nothing.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Place { at }));
     assert_eq!(on_canvas(&bench), before);
+
+    // A piece in hand is let go of by taking it again, by another tool,
+    // and by Escape, which is the selection tool's key while one is held.
+    let escape = |bench: &Bench| {
+        bench
+            .front()
+            .keys(MenuStyle::InWindow, &bench.front().menus())
+            .into_iter()
+            .find(|binding| binding.shortcut == Shortcut::plain(KeyName::Escape))
+            .map(|binding| binding.command)
+    };
+    assert_eq!(escape(&bench), None);
+    bench.run(take);
+    assert_eq!(escape(&bench), Some(Command::Select));
+    bench.run(take);
+    assert_eq!(bench.front().tool, Mode::Select);
+    bench.run(take);
+    bench.run(Command::DrawLine);
+    assert_eq!(bench.front().tool, Mode::Line);
+    assert_eq!(bench.front().stencils.in_hand, None);
+    bench.run(take);
+    bench.run(Command::Select);
+    assert_eq!(bench.front().placing(), None);
+
+    // A piece that is not there is not taken.
+    bench.run(Command::Stencils(StencilDo::Take(uml, 0, 9999)));
+    bench.run(Command::Stencils(StencilDo::Take(99, 0, 1)));
+    assert_eq!(bench.front().tool, Mode::Select);
+}
+
+/// The two halves of a piece dragged from the panel to the canvas, each
+/// with the pointer on the window as it is built: a press on a tile, as
+/// it goes down, takes the piece in hand; and the canvas, with a piece in
+/// hand, puts it where the pointer is let go though it was never pressed
+/// there. (What joins them, the window built again while the button is
+/// held, no test of ours can do.)
+#[test]
+fn a_press_on_a_tile_takes_its_piece_and_a_release_on_the_canvas_puts_it_down() {
+    use xilem::masonry::core::PointerButton;
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "stencils-drag");
+    bench.run(Command::InspectorTab(Tab::Stencils));
+    bench.work();
+    let before = on_canvas(&bench);
+    let front = bench.app.front;
+    // The first tile is the first picture in the window: the sidebar,
+    // which has pictures of layers, is closed.
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(|harness| {
+            let mut tile = None;
+            harness.inspect_widgets(|widget| {
+                if tile.is_none()
+                    && widget
+                        .downcast::<xilem::masonry::widgets::Image>()
+                        .is_some()
+                {
+                    tile = Some(widget.ctx().bounding_box().center());
+                }
+            });
+            harness.mouse_move(tile.expect("a tile with its picture"));
+            // The piece is in hand as the press goes down.
+            harness.mouse_button_press(Some(PointerButton::Primary));
+        })],
+    );
+    assert_eq!(bench.front().tool, Mode::Place);
+    let (key, size) = bench.front().stencils.in_hand.expect("a piece in hand");
+    assert_eq!(key.0, 0, "of the stencil showing, Shapes");
+    assert_eq!(size, (110.0, 70.0), "its first piece, the rectangle");
+    painted(&mut bench, "stencils-tile-held");
+    assert_eq!(on_canvas(&bench), before);
+
+    // The pointer comes over the canvas with the button still held, and
+    // is let go there.
+    driven(
+        &mut bench,
+        front,
+        vec![Box::new(|harness| {
+            let mut canvas = None;
+            harness.inspect_widgets(|widget| {
+                if widget.downcast::<crate::canvas::DiagramWidget>().is_some() {
+                    canvas = Some(widget.ctx().bounding_box().center());
+                }
+            });
+            let middle = canvas.expect("the canvas");
+            harness.mouse_move(middle);
+            harness.mouse_button_release(Some(PointerButton::Primary));
+        })],
+    );
+    bench.work();
+    let after = on_canvas(&bench);
+    assert_eq!(after.len(), before.len() + 1);
+    let made = selection(&bench);
+    assert_eq!(made.len(), 1);
+    let placed = where_is(&bench, made[0]);
+    assert_eq!((placed.width, placed.height), (110.0, 70.0));
+    assert_eq!(bench.front().tool, Mode::Select);
+    painted(&mut bench, "stencils-placed");
 }
 
 #[test]
@@ -192,10 +310,13 @@ fn a_stencil_is_chosen_folded_and_searched() {
     );
     bench.work();
     painted(&mut bench, "stencils-searched");
-    // What was found is placed as any piece is.
+    // What was found is taken in hand and placed as any piece is.
     let before = on_canvas(&bench).len();
     let (key, _) = bench.front().stencil_pieces()[0].pieces[0].clone();
-    bench.run(Command::Stencils(StencilDo::Place(key.0, key.1, key.2)));
+    bench.run(Command::Stencils(StencilDo::Take(key.0, key.1, key.2)));
+    bench.front_mut().pressed(Report::Done(Gesture::Place {
+        at: diagrand_model::Point::new(300.0, 300.0),
+    }));
     assert_eq!(on_canvas(&bench).len(), before + 1);
     // With nothing typed, the stencil chosen shows again.
     bench.front_mut().field_entered(field, "");

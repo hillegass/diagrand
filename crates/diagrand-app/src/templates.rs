@@ -110,7 +110,7 @@ impl Templates {
             Mode::Shape => Some(StyleFor::Shapes),
             Mode::Line => Some(StyleFor::Lines),
             Mode::Text => Some(StyleFor::Text),
-            Mode::Magnet => None,
+            Mode::Magnet | Mode::Place => None,
         }
     }
 
@@ -151,7 +151,7 @@ impl Templates {
     /// The template of a tool, if it draws.
     pub(crate) fn of(&self, tool: Mode) -> Option<&Arc<Graphic>> {
         match tool {
-            Mode::Select | Mode::Magnet => None,
+            Mode::Select | Mode::Magnet | Mode::Place => None,
             Mode::Shape => Some(&self.shape),
             Mode::Line => Some(&self.line),
             Mode::Text => Some(&self.text),
@@ -160,7 +160,7 @@ impl Templates {
 
     fn of_mut(&mut self, tool: Mode) -> Option<&mut Arc<Graphic>> {
         match tool {
-            Mode::Select | Mode::Magnet => None,
+            Mode::Select | Mode::Magnet | Mode::Place => None,
             Mode::Shape => Some(&mut self.shape),
             Mode::Line => Some(&mut self.line),
             Mode::Text => Some(&mut self.text),

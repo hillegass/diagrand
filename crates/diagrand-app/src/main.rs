@@ -785,9 +785,10 @@ enum StencilDo {
     FoldCategory(usize),
     /// Fold a canvas of the stencil showing away, or show it again.
     FoldSection(usize),
-    /// Put a copy of a piece on the canvas showing: the stencil's place
-    /// in the library, the piece's canvas in it and its ID there.
-    Place(usize, usize, i64),
+    /// Take a piece in hand, to be put on the canvas where the pointer is
+    /// next let go or pressed there: the stencil's place in the library,
+    /// the piece's canvas in it and its ID there.
+    Take(usize, usize, i64),
     /// Open the stencil showing in a window, to be edited as any document
     /// is (the owner's word, 5 December 2026).
     Edit,
@@ -827,9 +828,10 @@ struct StencilsPanel {
     /// How many times the library has been read: a picture or a library
     /// that answers an earlier reading is dropped.
     reading: u64,
-    /// How many pieces have been placed, which is how many steps aside
-    /// the next is put so as not to lie on the last.
-    placed: usize,
+    /// The piece in hand, with its size, while the tool is
+    /// `Mode::Place`: what the canvas puts down where the pointer is let
+    /// go.
+    in_hand: Option<(stencils::PieceKey, (f64, f64))>,
     /// A stencil just added, by its file, to be the one showing once the
     /// library has been read again.
     to_show: Option<PathBuf>,

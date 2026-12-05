@@ -276,7 +276,10 @@ impl Win {
     /// for one that only selects.
     pub(crate) fn command_for(canvas: usize, shape: &str, gesture: Gesture) -> Option<Change> {
         Some(match gesture {
-            Gesture::Select(_) | Gesture::ChoosePoints { .. } => return None,
+            // What is in hand is the window's to know (`Win::pressed`).
+            Gesture::Select(_) | Gesture::ChoosePoints { .. } | Gesture::Place { .. } => {
+                return None;
+            }
             Gesture::AddMagnet { on, at } => Change::AddMagnet {
                 canvas,
                 graphic: on,
@@ -417,6 +420,13 @@ impl Win {
     pub(crate) fn pressed(&mut self, report: Report) {
         // A press on the canvas puts the panel of styles away.
         self.styles = None;
+        // A piece of a stencil in hand, shown where it would be put, or
+        // put there: the window knows which piece (`stencils.rs`).
+        match &report {
+            Report::Trying(Some(Gesture::Place { at })) => return self.try_in_hand(*at),
+            Report::Done(Gesture::Place { at }) => return self.place_in_hand(*at),
+            _ => {}
+        }
         let shape = self.shape;
         // What a tool draws is made in its style.
         let templates = self.templates.clone();
@@ -925,6 +935,10 @@ impl Win {
         }
         self.tool = tool;
         self.tool_kept = false;
+        // Another tool taken lets go of a piece of a stencil in hand.
+        if tool != Mode::Place {
+            self.stencils.in_hand = None;
+        }
         // A line being drawn a point at a time is given up, and with it
         // what was shown of it.
         if let Some(open) = &mut self.open
@@ -932,8 +946,9 @@ impl Win {
         {
             self.redraw();
         }
-        // A drawing tool's style is shown in the inspector.
-        if tool != Mode::Select {
+        // A drawing tool's style is shown in the inspector. (A piece of
+        // a stencil in hand has none, and its panel stays.)
+        if !matches!(tool, Mode::Select | Mode::Place) {
             self.tab = Tab::Object;
         }
     }

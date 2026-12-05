@@ -492,6 +492,18 @@ impl Win {
                 enabled: true,
             });
         }
+        // Escape lets go of a piece of a stencil in hand.
+        if self.tool == Mode::Place
+            && !self.is_typing()
+            && self.sheet().is_none()
+            && self.context_menu.is_none()
+        {
+            keys.push(Binding {
+                shortcut: Shortcut::plain(KeyName::Escape),
+                command: Command::Select,
+                enabled: true,
+            });
+        }
         // Escape closes the menu of the second button.
         if self.context_menu.is_some() {
             keys.push(Binding {

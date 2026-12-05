@@ -11,7 +11,7 @@
 //!
 //! There is one file to a tool: [`select`] chooses, moves and resizes what
 //! is there; [`shape`] and [`line`] draw; [`text`] says where words are to
-//! be typed. Each is given the pointer as it stands ([`Pointer`]) and says
+//! be typed; [`place`] puts down what is in hand. Each is given the pointer as it stands ([`Pointer`]) and says
 //! the same few things about a press: what it holds, what it is over, what
 //! it would come to. [`Tool`] is the one in hand, and passes each thing on.
 //!
@@ -27,6 +27,7 @@ use diagrand_model::{BezPath, Canvas, Graphic, GraphicKind, Point, Rect, Vec2};
 
 mod line;
 mod magnet;
+mod place;
 mod select;
 mod shape;
 #[cfg(test)]
@@ -98,6 +99,9 @@ pub enum Gesture {
         via: Vec<Point>,
         head: EndPlace,
     },
+    /// What is in hand, a piece of a stencil, is put with its top left
+    /// corner at a place.
+    Place { at: Point },
     /// The words of a shape or a label were typed over: what they are now.
     /// With none, it has no text. `grown` is the shape's bounds if it grew
     /// to hold them.
@@ -150,6 +154,9 @@ pub enum Mode {
     Text,
     /// Adding, moving and taking away the magnets of shapes and groups.
     Magnet,
+    /// Putting down what is in hand, a piece of a stencil, where the
+    /// pointer is let go or pressed.
+    Place,
 }
 
 /// What came of the pointer going down.
@@ -291,6 +298,8 @@ pub struct Tool {
     /// With the line tool in hand and no line begun, what the pointer is
     /// over that a line pressed there would be drawn from.
     hover: Option<EndPlace>,
+    /// How wide and how tall what is in hand to be placed is.
+    placing: Option<(f64, f64)>,
 }
 
 impl Default for Tool {
@@ -309,8 +318,19 @@ impl Default for Tool {
             },
             mode: Mode::Select,
             hover: None,
+            placing: None,
         }
     }
+}
+
+/// How far apart the lines of a canvas's grid are, if things snap to it.
+fn grid_of(canvas: &Canvas) -> Option<f64> {
+    canvas
+        .grid
+        .snaps
+        .then_some(canvas.grid.spacing)
+        .flatten()
+        .filter(|spacing| spacing.is_finite() && *spacing > 0.0)
 }
 
 /// Whether a graphic has words that can be typed over: a shape, which a
@@ -541,12 +561,7 @@ impl Tool {
             constrain: false,
             copy: false,
             slack: reach,
-            grid: canvas
-                .grid
-                .snaps
-                .then_some(canvas.grid.spacing)
-                .flatten()
-                .filter(|spacing| spacing.is_finite() && *spacing > 0.0),
+            grid: grid_of(canvas),
         };
         let pointer = &self.pointer;
         match self.mode {
@@ -601,7 +616,27 @@ impl Tool {
                 self.press = Press::Magnet(magnet::down(pointer, canvas, point));
                 Down::Held { selected: None }
             }
+            // What is in hand is put down where the pointer is let go
+            // ([`place_at`](Self::place_at)), whether or not it went down
+            // here: the press chooses nothing and drags nothing.
+            Mode::Place => {
+                self.press = Press::Idle;
+                Down::Held { selected: None }
+            }
         }
+    }
+
+    /// Says how large what is in hand to be placed is, or that nothing is.
+    pub fn set_placing(&mut self, size: Option<(f64, f64)>) {
+        self.placing = size;
+    }
+
+    /// With something in hand to place, what putting it down with the
+    /// pointer at a point of the canvas would come to: its middle there,
+    /// its corner on the grid where the canvas snaps.
+    pub fn place_at(&self, canvas: &Canvas, point: Point) -> Option<Gesture> {
+        let size = self.placing.filter(|_| self.mode == Mode::Place)?;
+        Some(place::at(size, point, grid_of(canvas)))
     }
 
     /// The pointer moves, held down. `constrain` is whether the key that

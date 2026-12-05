@@ -475,6 +475,36 @@ impl DiagramWidget {
         this.ctx.request_render();
     }
 
+    /// Says how large what is in hand to be placed is, or that nothing is.
+    pub fn set_placing(this: &mut WidgetMut<'_, Self>, size: Option<(f64, f64)>) {
+        this.widget.tool.set_placing(size);
+    }
+
+    /// With something in hand to place, shows it where it would be put
+    /// were it let go with the pointer at a place of the widget, or with
+    /// `None`, the pointer being elsewhere, shows it no longer. It is
+    /// shown as anything dragged is: the window tries the change and draws
+    /// what comes of it.
+    fn show_placing(&mut self, ctx: &mut EventCtx<'_>, now: Option<Point>) {
+        let gesture = now.and_then(|now| self.placing_at(now));
+        if gesture != self.trying {
+            self.trying = gesture.clone();
+            ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Trying(gesture)));
+        }
+    }
+
+    /// What putting down what is in hand at a place of the widget would
+    /// come to: nothing in a ruler or off the widget.
+    fn placing_at(&self, now: Point) -> Option<Gesture> {
+        let ruler = if self.rulers.is_some() { RULER } else { 0.0 };
+        let inside = now.x >= ruler
+            && now.y >= ruler
+            && now.x <= self.size.width
+            && now.y <= self.size.height;
+        let canvas = self.canvas.as_ref().filter(|_| inside)?;
+        self.tool.place_at(canvas, self.view().inverse() * now)
+    }
+
     /// Shows rulers along the top and the left, or takes them away.
     pub fn with_rulers(mut self, rulers: Option<RulerScale>) -> Self {
         self.rulers = rulers;
@@ -1378,7 +1408,13 @@ impl Widget for DiagramWidget {
                     // A line drawn a point at a time that this press ended
                     // or gave up: what was shown of it goes, either for
                     // the line made (below) or for nothing.
-                    if !self.tool.is_pressed() && self.trying.take().is_some() && asked.is_none() {
+                    // (Not what is in hand to place, which is shown
+                    // until it is put down.)
+                    if !self.tool.is_pressed()
+                        && self.tool.mode() != Mode::Place
+                        && self.trying.take().is_some()
+                        && asked.is_none()
+                    {
                         ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Trying(
                             None,
                         )));
@@ -1393,6 +1429,41 @@ impl Widget for DiagramWidget {
                 self.drag = (!held).then_some((at, self.origin));
                 ctx.request_paint_only();
                 ctx.set_handled();
+            }
+            // With something in hand to place, a piece of a stencil, it
+            // is shown where the pointer is, whether or not a button is
+            // held: a press that began on the piece in its panel is not
+            // this widget's, and its moves come here all the same, since
+            // nothing there holds the pointer.
+            PointerEvent::Move(PointerUpdate { current, .. })
+                if self.tool.mode() == Mode::Place && self.guide.is_none() =>
+            {
+                let now = ctx.local_position(current.position);
+                self.show_placing(ctx, Some(now));
+            }
+            // And put down where the pointer is let go: after a press
+            // here, or after one that began on the piece and was dragged
+            // here.
+            PointerEvent::Up(PointerButtonEvent { state, .. })
+                if self.tool.mode() == Mode::Place && self.guide.is_none() =>
+            {
+                self.drag = None;
+                let now = ctx.local_position(state.position);
+                let was_trying = self.trying.take().is_some();
+                match self.placing_at(now) {
+                    Some(gesture) => {
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Done(
+                            gesture,
+                        )));
+                    }
+                    None if was_trying => {
+                        ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Trying(
+                            None,
+                        )));
+                    }
+                    None => {}
+                }
+                ctx.request_paint_only();
             }
             // While a line is drawn a point at a time, the pointer is
             // followed with no button held.
@@ -1476,6 +1547,11 @@ impl Widget for DiagramWidget {
                 if changed {
                     ctx.request_paint_only();
                 }
+            }
+            // What is in hand to place is shown no longer once the pointer
+            // has left.
+            PointerEvent::Leave(..) if self.tool.mode() == Mode::Place => {
+                self.show_placing(ctx, None);
             }
             PointerEvent::Leave(..) => {
                 let changed = self
@@ -1844,6 +1920,7 @@ where
         editing: None,
         mode: Mode::Select,
         new_words: None,
+        placing: None,
         refit_until: None,
         on_gesture: None,
         on_zoom,
@@ -1869,6 +1946,8 @@ pub struct Diagram<State, Action, F> {
     mode: Mode,
     /// How new words are set.
     new_words: Option<Arc<diagrand_model::Graphic>>,
+    /// How large what is in hand to be placed is.
+    placing: Option<(f64, f64)>,
     /// Until when the picture is fitted to every size the widget comes to.
     refit_until: Option<std::time::Instant>,
     /// The canvas the picture is of and what is selected on it, if what is
@@ -1918,6 +1997,13 @@ impl<State, Action, F> Diagram<State, Action, F> {
         self
     }
 
+    /// Says how large what is in hand to be placed is, with
+    /// [`Mode::Place`]: a piece of a stencil.
+    pub fn placing(mut self, size: Option<(f64, f64)>) -> Self {
+        self.placing = size;
+        self
+    }
+
     /// Says which of several pictures this is.
     pub fn page(mut self, page: usize) -> Self {
         self.page = page;
@@ -1961,6 +2047,7 @@ where
                     widget = widget.with_editing(canvas.clone(), selection.clone());
                 }
                 widget.new_words = self.new_words.clone();
+                widget.tool.set_placing(self.placing);
                 widget.magnets = self.magnets;
                 widget.tool.set_points(self.points.clone());
                 ctx.create_pod(widget)
@@ -1988,6 +2075,9 @@ where
         }
         if prev.mode != self.mode {
             DiagramWidget::set_mode(&mut element, self.mode);
+        }
+        if prev.placing != self.placing {
+            DiagramWidget::set_placing(&mut element, self.placing);
         }
         let same = |a: &Option<Arc<_>>, b: &Option<Arc<_>>| match (a, b) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -2481,6 +2571,62 @@ mod tests {
             head: EndPlace::Free(b),
         };
         assert_eq!(gestures(&mut harness), [drawn]);
+    }
+
+    #[test]
+    fn a_piece_in_hand_follows_the_pointer_and_is_put_down_where_it_is_let_go() {
+        let mut harness = editing(400, 400);
+        let (_, view) = view_of(&mut harness);
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_mode(&mut widget, Mode::Place);
+            DiagramWidget::set_placing(&mut widget, Some((100.0, 60.0)));
+        });
+        reports(&mut harness);
+        let placed = |x: f64, y: f64| Gesture::Place {
+            at: Point::new(x, y),
+        };
+        // With no button held it is shown under the pointer, its middle
+        // there and its corner on the canvas's grid of 10 points.
+        harness.mouse_move(view * Point::new(503.0, 398.0));
+        assert_eq!(
+            reports(&mut harness),
+            [Report::Trying(Some(placed(450.0, 370.0)))]
+        );
+        // A move that leaves it on the same place of the grid says no more.
+        harness.mouse_move(view * Point::new(504.0, 399.0));
+        assert_eq!(reports(&mut harness), []);
+        // Let go here though it was never pressed here, as a press that
+        // began on the piece in its panel is: it is put down.
+        harness.mouse_button_release(None);
+        assert_eq!(reports(&mut harness), [Report::Done(placed(450.0, 370.0))]);
+
+        // Pressed and let go here, the same; and though the press is on
+        // the circle #1, nothing is chosen and nothing dragged.
+        harness.mouse_move(view * START_AT);
+        harness.mouse_button_press(None);
+        harness.mouse_move(view * (START_AT + Vec2::new(30.0, 0.0)));
+        harness.mouse_button_release(None);
+        let (first, second) = (
+            placed(START_AT.x - 50.0, START_AT.y - 30.0),
+            placed(START_AT.x - 20.0, START_AT.y - 30.0),
+        );
+        assert_eq!(
+            reports(&mut harness),
+            [
+                Report::Trying(Some(first)),
+                Report::Trying(Some(second.clone())),
+                Report::Done(second)
+            ]
+        );
+        assert_eq!(view_of(&mut harness).1, view, "the picture did not move");
+
+        // With nothing in hand the tool places nothing.
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_placing(&mut widget, None);
+        });
+        harness.mouse_move(view * Point::new(300.0, 300.0));
+        harness.mouse_button_release(None);
+        assert_eq!(reports(&mut harness), []);
     }
 
     #[test]
