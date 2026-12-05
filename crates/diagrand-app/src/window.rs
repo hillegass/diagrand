@@ -938,13 +938,19 @@ impl Win {
         // Another tool taken lets go of a piece of a stencil in hand.
         if tool != Mode::Place {
             self.stencils.in_hand = None;
+            self.stencils.fitted = None;
         }
         // A line being drawn a point at a time is given up, and with it
-        // what was shown of it.
+        // what was shown of it; and so is a piece shown where it would be
+        // put. The canvas is drawn again as it is, at once: asked for
+        // here, since nothing else may happen to ask for it (the owner
+        // pressed Escape with a piece shown in a shape's place, and the
+        // piece went on showing there: 5 December 2026).
         if let Some(open) = &mut self.open
             && open.tried.take().is_some()
         {
             self.redraw();
+            self.want_drawing();
         }
         // A drawing tool's style is shown in the inspector. (A piece of
         // a stencil in hand has none, and its panel stays.)
@@ -1277,6 +1283,7 @@ impl Win {
             | Command::Order(_)
             | Command::Group
             | Command::Ungroup
+            | Command::Swap
             | Command::Align(_)
             | Command::Distribute(_)
             | Command::SpaceBy(_)
@@ -1687,6 +1694,12 @@ impl Win {
             Reply::StencilInstalled(added) => self.stencil_installed(added),
             Reply::AddedToStencil(added) => self.added_to_stencil(added),
             Reply::StencilMade(made) => self.stencil_made(made),
+            Reply::WordsFit {
+                of,
+                canvas,
+                graphic,
+                bounds,
+            } => self.words_fit(&of, canvas, graphic, bounds),
             Reply::StencilDeleted(gone) => self.stencil_deleted(gone),
             Reply::Waited => self.autosave_now(),
             Reply::Checked { serial, findings } => {

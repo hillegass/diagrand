@@ -77,6 +77,7 @@ pub(crate) fn form(command: &Command) -> Form {
             "place",
             "a piece of a stencil; the clipboard is the window's",
         ),
+        Command::Replace { .. } => Cli("replace", "--with STENCIL PIECE"),
         Command::DrawLine { .. } => Cli("add", "line --via"),
         Command::Align { .. } => Cli("align", ""),
         Command::Flip { .. } => Cli("flip", ""),

@@ -353,6 +353,30 @@ pub enum Command {
         clip: Arc<Clip>,
         by: Vec2,
     },
+    /// Puts what was copied in a graphic's place: a piece of a stencil in
+    /// the place of a shape, a group or a table. The new thing has the
+    /// piece's outline, style and size, its middle where the old one's
+    /// was; it keeps the old one's ID, so that its lines stay joined, its
+    /// name, its note, its place among the others, and, shape for shape,
+    /// its words. The report names the graphic as removed and as created.
+    ///
+    /// **The new thing takes up as much room as the old one, in its own
+    /// proportions** (the owner's rule, 5 December 2026: "keep the area
+    /// of the rect from the shape being dropped on (just the widthxheight
+    /// of its enclosing rect) and the aspect ratio of the thing being
+    /// dropped"). At its own size a piece wanted resizing at once; given
+    /// the old box outright, a piece that is a picture of something was
+    /// out of shape. It is about the old one's middle, to whole points.
+    /// With `own_size` it keeps the size it has in its stencil. Whether
+    /// the words then fit is not this command's to know, the engine's
+    /// commands having no fonts: whoever has them asks
+    /// [`check::fitting_words`](crate::check::fitting_words) afterwards.
+    Replace {
+        canvas: usize,
+        graphic: i64,
+        clip: Arc<Clip>,
+        own_size: bool,
+    },
     /// Draws a line as it is drawn by hand, from one place to another:
     /// each a graphic, which that end is attached to, or a point, passing
     /// through the points `via` between them, as
@@ -731,6 +755,20 @@ impl Session {
                 Arc::make_mut(&mut document.canvases[index]).active_layer = layer;
             }
         }
+    }
+
+    /// Applies a command as a part of the step before it: the document
+    /// changes, and one undo still takes back that step and this together.
+    /// For what can only be worked out once a step is made, and belongs to
+    /// it: a shape grown for its words after it took another's place.
+    /// Whoever calls it sees that nothing has been done between.
+    pub fn amend(&mut self, command: &Command) -> Result<ChangeReport, CommandError> {
+        let mut edited = Document::clone(&self.document);
+        let report = run(&mut edited, command)?;
+        if !report.changes.is_empty() {
+            self.document = Arc::new(edited);
+        }
+        Ok(report)
     }
 
     pub fn undo(&mut self) -> bool {
@@ -1160,6 +1198,37 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
             let (made, followed) = structure::duplicate(on, *canvas, graphics, *by)?;
             note(&mut report, *canvas, &made, "created");
+            record(&mut report, *canvas, Vec::new(), followed);
+        }
+        Command::Replace {
+            canvas,
+            graphic,
+            clip,
+            own_size,
+        } => {
+            canvas_at(document, *canvas)?;
+            // Checked before any picture is added to the document.
+            arrange::editable(&document.canvases[*canvas], *canvas, *graphic)?;
+            let image_numbers: std::collections::BTreeMap<i64, i64> = clip
+                .image_files()
+                .iter()
+                .map(|(was, (extension, bytes))| {
+                    (*was, document.add_image(extension, bytes.clone()))
+                })
+                .collect();
+            let images = document.images.clone();
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let followed = structure::replace(
+                on,
+                *canvas,
+                *graphic,
+                clip,
+                *own_size,
+                &images,
+                &image_numbers,
+            )?;
+            note(&mut report, *canvas, &[*graphic], "removed");
+            note(&mut report, *canvas, &[*graphic], "created");
             record(&mut report, *canvas, Vec::new(), followed);
         }
         Command::Paste { canvas, clip, by } => {

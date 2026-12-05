@@ -620,6 +620,77 @@ impl Drop for Found<'_> {
     }
 }
 
+/// How many times a shape is made bigger for its words before that is
+/// given up: each time it grows by what the last measuring found lacking,
+/// which is not always enough at once, the words wrapping anew.
+const GROWTHS: usize = 4;
+
+/// The bounds a shape must have for its words to fit in it, grown about
+/// its middle and in its own proportions by the least that will do, to
+/// whole points: `None` if they fit as it is, or it has none, or it is no
+/// shape. It is what
+/// `text-overflow` would find and its fix would give, asked of one shape
+/// by itself: for a shape just given another outline in the same frame
+/// ([`crate::session::Command::Replace`]), which may hold fewer words
+/// than the old one did.
+pub fn fitting_words(canvas: &Canvas, id: i64, fonts: &mut Fonts) -> Option<Rect> {
+    let graphic = canvas.find(id)?;
+    let was = graphic.as_shape()?.bounds;
+    // The shape alone on the canvas, so that nothing else is measured.
+    let mut alone = canvas.clone();
+    for layer in &mut alone.layers {
+        let layer = std::sync::Arc::make_mut(layer);
+        layer.graphics.clear();
+        layer.visible = true;
+    }
+    std::sync::Arc::make_mut(alone.layers.first_mut()?)
+        .graphics
+        .push(std::sync::Arc::new(graphic.clone()));
+    let mut now = was;
+    for _ in 0..GROWTHS {
+        let found = check(&alone, Some(fonts));
+        let Some(fix) = found
+            .iter()
+            .find(|finding| finding.check == "text-overflow" && finding.graphics == [id])
+            .and_then(|finding| finding.fix.as_ref())
+        else {
+            break;
+        };
+        let side = |name: &str| {
+            fix.iter()
+                .filter_map(|word| word.strip_prefix(name)?.strip_prefix('='))
+                .find_map(|value| value.parse::<f64>().ok())
+        };
+        // In its own proportions: by as many times as the side that
+        // lacks most must grow, both sides alike, to whole points.
+        let times = [(side("width"), now.width), (side("height"), now.height)]
+            .into_iter()
+            .filter_map(|(want, have)| Some(want? / have).filter(|times| times.is_finite()))
+            .fold(1.0_f64, f64::max);
+        let (width, height) = if times > 1.0 {
+            ((now.width * times).ceil(), (now.height * times).ceil())
+        } else {
+            (now.width, now.height)
+        };
+        if (width, height) == (now.width, now.height) {
+            break;
+        }
+        let middle = now.center();
+        now = Rect::new(
+            middle.x - width / 2.0,
+            middle.y - height / 2.0,
+            width,
+            height,
+        );
+        alone.modify(id, |graphic| {
+            if let diagrand_model::GraphicKind::Shape(shape) = &mut graphic.kind {
+                shape.bounds = now;
+            }
+        });
+    }
+    (now != was).then_some(now)
+}
+
 /// Looks a canvas over. Findings come in the order of [`CHECKS`], and
 /// within a check in the order the graphics are painted. Only layers that
 /// are showing are looked at.

@@ -1399,6 +1399,96 @@ pub(crate) fn step_duplicate(
     ))
 }
 
+/// A piece of a stencil by its name, or what to say when it has none so
+/// called.
+fn piece_named(
+    stencil: &diagrand_engine::stencil::Stencil,
+    piece: &str,
+) -> Result<diagrand_engine::stencil::Piece, Failure> {
+    stencil.piece(piece).ok_or_else(|| {
+        let names: Vec<String> = stencil
+            .pieces()
+            .iter()
+            .take(12)
+            .map(|piece| crate::text::quote(&piece.name))
+            .collect();
+        Failure::new(format!(
+            "the stencil {} has no piece called {}",
+            crate::text::quote(&stencil.name),
+            crate::text::quote(piece)
+        ))
+        .hint(format!(
+            "its pieces begin: {}; diagrand stencils {} lists them all",
+            names.join(", "),
+            crate::text::quote(&stencil.name)
+        ))
+    })
+}
+
+/// `replace`: a piece of a stencil in the place of each of some objects.
+pub(crate) fn step_replace(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    stencil: &diagrand_engine::stencil::Stencil,
+    piece: &str,
+    own_size: bool,
+) -> Result<String, Failure> {
+    edit.on_bad_value =
+        "only a shape, a group or a table has its place taken, and by one shape or one group";
+    let ids = resolve(edit.canvas(), objects)?;
+    let found = piece_named(stencil, piece)?;
+    let clip = stencil
+        .clip(&found)
+        .map_err(|error| Failure::new(error.to_string()))?;
+    // As large as the one it takes the place of, a shape may still hold
+    // fewer words than that did: it is then made larger about its middle,
+    // in its own proportions, by this machine's fonts.
+    let mut fonts = (!own_size).then(Fonts::system);
+    for &id in &ids {
+        edit.apply(&Command::Replace {
+            canvas: edit.canvas,
+            graphic: id,
+            clip: clip.clone(),
+            own_size,
+        })?;
+        if let Some(fonts) = &mut fonts
+            && let Some(bounds) = diagrand_engine::check::fitting_words(edit.canvas(), id, fonts)
+        {
+            edit.apply(&Command::SetBounds {
+                canvas: edit.canvas,
+                graphic: id,
+                bounds,
+            })?;
+        }
+    }
+    Ok(format!(
+        "replaced {} with {} of the stencil {}",
+        count(ids.len(), "object", "objects"),
+        crate::text::quote(&found.name),
+        crate::text::quote(&stencil.name)
+    ))
+}
+
+/// `swap`: two objects exchange places.
+pub(crate) fn step_swap(edit: &mut Edit<'_>, first: &str, second: &str) -> Result<String, Failure> {
+    edit.on_bad_value = "two different objects exchange places, neither a line nor a label";
+    let one = |words: &str| -> Result<i64, Failure> {
+        match resolve(edit.canvas(), &[words.to_owned()])?[..] {
+            [id] => Ok(id),
+            _ => Err(Failure::new(format!(
+                "{} is more than one object",
+                crate::text::quote(words)
+            ))
+            .hint("swap takes two objects, each named by its #ID or its @name")),
+        }
+    };
+    let (first, second) = (one(first)?, one(second)?);
+    let command = diagrand_engine::swap(edit.canvas(), edit.canvas, first, second)
+        .map_err(|error| Failure::new(error.to_string()).hint(edit.on_bad_value))?;
+    edit.apply(&command)?;
+    Ok("swapped 2 objects".to_owned())
+}
+
 /// `place`: a copy of a piece of a stencil, at a place.
 pub(crate) fn step_place(
     edit: &mut Edit<'_>,
@@ -1409,24 +1499,7 @@ pub(crate) fn step_place(
     name: Option<&str>,
 ) -> Result<String, Failure> {
     let (x, y) = pair(at, "a place")?;
-    let Some(found) = stencil.piece(piece) else {
-        let names: Vec<String> = stencil
-            .pieces()
-            .iter()
-            .take(12)
-            .map(|piece| crate::text::quote(&piece.name))
-            .collect();
-        return Err(Failure::new(format!(
-            "the stencil {} has no piece called {}",
-            crate::text::quote(&stencil.name),
-            crate::text::quote(piece)
-        ))
-        .hint(format!(
-            "its pieces begin: {}; diagrand stencils {} lists them all",
-            names.join(", "),
-            crate::text::quote(&stencil.name)
-        )));
-    };
+    let found = piece_named(stencil, piece)?;
     name_is_free(edit, name)?;
     let place = diagrand_model::Point::new(x, y);
     let command = if centered {

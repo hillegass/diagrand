@@ -770,6 +770,15 @@ pub enum Request {
     },
     /// Add a stencil's file to a person's own, in their folder.
     InstallStencil { from: PathBuf, folder: PathBuf },
+    /// See whether a shape's words fit in it, and if not, what bounds
+    /// would hold them: asked of a shape that has just taken another's
+    /// place and its frame. The document comes back with the answer, so
+    /// that it is known what the answer was about.
+    FitWords {
+        document: Arc<Loaded>,
+        canvas: usize,
+        graphic: i64,
+    },
     /// Make a stencil with nothing in it among a person's own, in their
     /// folder.
     CreateStencil { folder: PathBuf },
@@ -864,6 +873,14 @@ pub enum Reply {
     },
     /// A stencil was added to a person's own, or could not be.
     StencilInstalled(Result<diagrand_engine::stencil::Installed, String>),
+    /// The bounds a shape must have for its words to fit, if it has not
+    /// room for them as it is; and the document it was asked of.
+    WordsFit {
+        of: Arc<Document>,
+        canvas: usize,
+        graphic: i64,
+        bounds: Option<diagrand_model::Rect>,
+    },
     /// A stencil was made among a person's own, at this place, a copy of
     /// another or an empty one; or could not be.
     StencilMade(Result<PathBuf, String>),
@@ -929,6 +946,9 @@ impl fmt::Debug for Reply {
             Self::StencilInstalled(result) => write!(formatter, "StencilInstalled({result:?})"),
             Self::AddedToStencil(result) => write!(formatter, "AddedToStencil({result:?})"),
             Self::StencilMade(result) => write!(formatter, "StencilMade({result:?})"),
+            Self::WordsFit {
+                graphic, bounds, ..
+            } => write!(formatter, "WordsFit({graphic}, {bounds:?})"),
             Self::StencilDeleted(result) => write!(formatter, "StencilDeleted({result:?})"),
             Self::Recovered(result, left) => {
                 write!(formatter, "Recovered({}, {:?})", result.is_ok(), left.copy)
@@ -1054,6 +1074,18 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
                 )
             }),
         ),
+        Request::FitWords {
+            document,
+            canvas,
+            graphic,
+        } => Reply::WordsFit {
+            bounds: document.document.canvases.get(canvas).and_then(|on| {
+                text.with(|text| diagrand_engine::check::fitting_words(on, graphic, text.fonts()))
+            }),
+            of: document.document.clone(),
+            canvas,
+            graphic,
+        },
         Request::CreateStencil { folder } => Reply::StencilMade(
             diagrand_engine::stencil::create_empty(&folder).map_err(|why| {
                 format!(

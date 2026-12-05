@@ -805,3 +805,242 @@ fn what_is_selected_is_added_to_a_new_stencil_and_then_to_that_one() {
     assert_eq!(bench.work(), 1, "only the library read when it went up");
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn a_piece_put_down_on_a_shape_takes_its_place_and_two_things_are_swapped() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "stencils-replace");
+    bench.run(Command::InspectorTab(Tab::Stencils));
+    bench.work();
+    let before = on_canvas(&bench);
+    let piece = |bench: &Bench, stencil: &str, name: &str| {
+        let panel = &bench.front().stencils;
+        let at = panel
+            .library
+            .iter()
+            .position(|one| one.name == stencil)
+            .unwrap();
+        let found = panel.library[at].piece(name).unwrap();
+        PieceKey {
+            stencil: at,
+            canvas: found.canvas,
+            id: found.id,
+        }
+    };
+    let shape_of = |bench: &Bench, id: i64| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[0]
+            .find(id)
+            .unwrap()
+            .as_shape()
+            .map(|shape| shape.shape.clone())
+    };
+    // #2 is the diamond "Valid?", named check, at (80,180) 120×80: its
+    // middle is (140,220). A process box, 110×64 in its stencil, is put
+    // down with the pointer there, so its corner is at (85,188).
+    assert_eq!(shape_of(&bench, 2).as_deref(), Some("Diamond"));
+    let process = piece(&bench, "Flowchart", "Process");
+    bench.run(Command::Stencils(StencilDo::Take(process)));
+    let at = diagrand_model::Point::new(85.0, 188.0);
+    // Over it, the piece is shown in its place, and nothing is changed.
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(Gesture::Place { at })));
+    bench.work();
+    let open = bench.front().open.as_ref().unwrap();
+    let tried = open.tried.as_ref().expect("shown in its place");
+    assert_eq!(tried.canvases[0].graphics().count(), before.len());
+    assert_eq!(
+        tried.canvases[0].find(2).unwrap().as_shape().unwrap().shape,
+        "Rectangle"
+    );
+    assert_eq!(shape_of(&bench, 2).as_deref(), Some("Diamond"));
+    painted(&mut bench, "stencils-replacing");
+    // Escape, which is the selection tool's key while a piece is in hand,
+    // gives it up: the canvas is drawn again as it is, at once, the piece
+    // no longer in the diamond's place (the owner found it left showing
+    // there, 5 December 2026).
+    let drawn_shape = |bench: &Bench| {
+        let win = bench.front();
+        let open = win.open.as_ref().unwrap();
+        let (number, drawn) = open.drawn[open.canvas].as_ref().unwrap();
+        (
+            *number == win.drawing,
+            drawn.of.find(2).unwrap().as_shape().unwrap().shape.clone(),
+        )
+    };
+    assert_eq!(drawn_shape(&bench), (true, "Rectangle".to_owned()));
+    bench.run(Command::Select);
+    assert!(bench.front().open.as_ref().unwrap().tried.is_none());
+    assert!(
+        bench.work() >= 1,
+        "a drawing is asked for without anything more being done"
+    );
+    assert_eq!(drawn_shape(&bench), (true, "Diamond".to_owned()));
+    assert_eq!(bench.front().tool, Mode::Select);
+    // Taken up and shown again, for what follows.
+    bench.run(Command::Stencils(StencilDo::Take(process)));
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(Gesture::Place { at })));
+    bench.work();
+
+    // Let go, it has taken the diamond's place: the same thing, with its
+    // name and its words, nothing added, and selected.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Place { at }));
+    bench.work();
+    assert_eq!(on_canvas(&bench), before);
+    assert_eq!(shape_of(&bench, 2).as_deref(), Some("Rectangle"));
+    assert_eq!(selection(&bench), [2]);
+    assert_eq!(bench.front().tool, Mode::Select);
+    let open = bench.front().open.as_ref().unwrap();
+    let now = open.loaded.document.canvases[0].find(2).unwrap();
+    assert_eq!(now.name.as_deref(), Some("check"));
+    assert_eq!(read_property(&bench, 2, "text"), "Valid?");
+    let placed = where_is(&bench, 2);
+    // As large as the diamond was, 120 by 80, in the box's own
+    // proportions, 110 to 64, about the same middle: its words fit that.
+    assert_eq!(
+        (placed.x, placed.y, placed.width, placed.height),
+        (76.0, 182.5, 128.0, 75.0)
+    );
+    // One step to undo.
+    bench.run(Command::Undo);
+    assert_eq!(shape_of(&bench, 2).as_deref(), Some("Diamond"));
+
+    // Where the words would not fit in the new outline, the shape is made
+    // larger about its middle, and that is part of the same step. #3 is
+    // "Save record", 160×60; given a sentence no font fits in a diamond
+    // of that size, and a decision put down on it.
+    bench.front_mut().change(&Change::Set {
+        canvas: 0,
+        graphics: vec![3],
+        property: "text".to_owned(),
+        value: properties::Value::Text(
+            "A sentence far too long to be held by a diamond of this size, whatever the font \
+             it is set in, and then some more of it to be sure"
+                .to_owned(),
+        ),
+    });
+    let was = where_is(&bench, 3);
+    // As large as 160 by 60 in the diamond's proportions, 3 to 2.
+    let frame =
+        diagrand_model::Rect::new(was.center().x - 60.0, was.center().y - 40.0, 120.0, 80.0);
+    let decision = piece(&bench, "Flowchart", "Decision");
+    let middle = frame.center();
+    let over = diagrand_model::Point::new(middle.x - 60.0, middle.y - 40.0);
+    let tried_at = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        let tried = open.tried.as_ref().expect("shown in its place");
+        tried.canvases[0].find(3).unwrap().bounds().unwrap()
+    };
+
+    // **What is shown before it is put down is what is there after** (the
+    // owner found the two of different sizes, 5 December 2026). Shown
+    // over the shape, the piece is first as large as the old one was;
+    // the worker says the words want more, and it is shown again, grown.
+    bench.run(Command::Stencils(StencilDo::Take(decision)));
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(Gesture::Place { at: over })));
+    assert_eq!(tried_at(&bench), frame);
+    bench.work();
+    let shown = tried_at(&bench);
+    assert_eq!(shown.center(), frame.center());
+    assert!(
+        shown.width > frame.width && shown.height > frame.height,
+        "{shown:?}"
+    );
+    // Moved a little over the same shape, it is shown so at once, the
+    // worker not asked again.
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(Gesture::Place {
+            at: diagrand_model::Point::new(over.x + 2.0, over.y),
+        })));
+    assert_eq!(tried_at(&bench), shown);
+    // Put down, it is at once what was shown, with nothing more to come.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Place { at: over }));
+    assert_eq!(where_is(&bench, 3), shown);
+    bench.work();
+    assert_eq!(where_is(&bench, 3), shown);
+    // And one undo takes all of it back.
+    bench.run(Command::Undo);
+    assert_eq!(shape_of(&bench, 3).as_deref(), Some("RoundRect"));
+    assert_eq!(where_is(&bench, 3), was);
+
+    // Put down before the worker has said, it is at once as large as the
+    // old one was; the worker then says the words do not fit, and it
+    // grows, in its own proportions.
+    bench.run(Command::Stencils(StencilDo::Take(decision)));
+    bench.front_mut().pressed(Report::Done(Gesture::Place {
+        at: diagrand_model::Point::new(middle.x - 60.0, middle.y - 40.0),
+    }));
+    assert_eq!(shape_of(&bench, 3).as_deref(), Some("Diamond"));
+    assert_eq!(where_is(&bench, 3), frame);
+    bench.work();
+    let grown = where_is(&bench, 3);
+    assert_eq!(grown.center(), frame.center());
+    assert!(
+        grown.width > frame.width && grown.height > frame.height,
+        "{grown:?}"
+    );
+    assert!((grown.width / grown.height - 1.5).abs() < 0.03, "{grown:?}");
+    // One undo takes back the growing and the replacing together.
+    bench.run(Command::Undo);
+    assert_eq!(shape_of(&bench, 3).as_deref(), Some("RoundRect"));
+    assert_eq!(where_is(&bench, 3), was);
+    // An answer that comes after something else was done is let be.
+    bench.run(Command::Stencils(StencilDo::Take(decision)));
+    bench.front_mut().pressed(Report::Done(Gesture::Place {
+        at: diagrand_model::Point::new(middle.x - 60.0, middle.y - 40.0),
+    }));
+    bench.front_mut().change(&Change::Move {
+        canvas: 0,
+        graphics: vec![1],
+        by: Vec2::new(1.0, 0.0),
+    });
+    bench.work();
+    assert_eq!(where_is(&bench, 3), frame);
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+
+    // A line as a piece takes nothing's place: put down there, it is one
+    // thing more.
+    let flow = piece(&bench, "Flowchart", "Flow");
+    bench.run(Command::Stencils(StencilDo::Take(flow)));
+    bench.front_mut().pressed(Report::Done(Gesture::Place {
+        at: diagrand_model::Point::new(85.0, 220.0),
+    }));
+    assert_eq!(on_canvas(&bench).len(), before.len() + 1);
+    assert_eq!(shape_of(&bench, 2).as_deref(), Some("Diamond"));
+    bench.run(Command::Undo);
+
+    // Arrange ▸ Swap, with exactly two things that are not lines: they
+    // exchange places and stay selected.
+    assert!(!enabled(&bench, Command::Swap));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 2, 3])));
+    assert!(!enabled(&bench, Command::Swap));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 5])));
+    assert!(!enabled(&bench, Command::Swap), "#5 is a line");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 3])));
+    assert!(enabled(&bench, Command::Swap));
+    let (start, save) = (where_is(&bench, 1), where_is(&bench, 3));
+    bench.run(Command::Swap);
+    assert_eq!(where_is(&bench, 1).center(), save.center());
+    assert_eq!(where_is(&bench, 3).center(), start.center());
+    assert_eq!(selection(&bench), [1, 3]);
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 1), start);
+}

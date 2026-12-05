@@ -267,6 +267,18 @@ impl Stencil {
     }
 }
 
+/// The command that puts a piece, as a clip, in a graphic's place
+/// ([`Command::Replace`]): the piece's outline, style and proportions,
+/// as large as the graphic was, with the graphic's words, name and lines.
+pub fn replace_with(clip: Arc<Clip>, canvas: usize, graphic: i64) -> Command {
+    Command::Replace {
+        canvas,
+        graphic,
+        clip,
+        own_size: false,
+    }
+}
+
 /// The command that pastes a clip with the top left corner of its box at
 /// a place: for whoever keeps a piece's clip in hand ([`Stencil::clip`])
 /// to put it down, perhaps many times, without taking it again.
@@ -1663,6 +1675,425 @@ mod tests {
         assert_eq!(in_folder(&folder).0.len(), 2);
         assert!(not.exists());
         std::fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    /// The IDs a command made.
+    fn made(session: &mut Session, command: Command) -> Vec<i64> {
+        session
+            .apply(&command)
+            .unwrap()
+            .changes
+            .iter()
+            .filter(|change| change.property == "created")
+            .filter_map(|change| change.graphic)
+            .collect()
+    }
+
+    fn boxed(session: &mut Session, at: (f64, f64), words: Option<&str>, name: &str) -> i64 {
+        made(
+            session,
+            Command::AddShape {
+                canvas: 0,
+                shape: "Rectangle".to_owned(),
+                bounds: diagrand_model::Rect::new(at.0, at.1, 100.0, 60.0),
+                name: Some(name.to_owned()),
+                text: words.map(str::to_owned),
+            },
+        )[0]
+    }
+
+    fn joined(session: &mut Session, tail: i64, head: i64, head_magnet: Option<i64>) -> i64 {
+        made(
+            session,
+            Command::Connect {
+                canvas: 0,
+                tail,
+                head,
+                label: None,
+                tail_magnet: None,
+                head_magnet,
+            },
+        )[0]
+    }
+
+    #[test]
+    fn a_piece_takes_a_shapes_place_and_keeps_its_words_its_name_and_its_lines() {
+        let stencils = standard();
+        let mut session = Session::new(Document::new());
+        let from = boxed(&mut session, (100.0, 300.0), None, "from");
+        let check = boxed(&mut session, (100.0, 100.0), Some("Valid?"), "check");
+        // The line arrives on a magnet of the old shape, its third.
+        session
+            .apply(&Command::Set {
+                canvas: 0,
+                graphics: vec![check],
+                property: "magnets".to_owned(),
+                value: crate::properties::find("magnets")
+                    .unwrap()
+                    .parse("compass")
+                    .unwrap(),
+            })
+            .unwrap();
+        let line = joined(&mut session, from, check, Some(3));
+        let order: Vec<i64> = session.document().canvases[0]
+            .graphics()
+            .map(|g| g.id)
+            .collect();
+
+        // A decision of the flowchart in its place: the diamond, as large
+        // as the box was (100 by 60, so 6000 square points) and in its
+        // own proportions (3 to 2), about the box's middle; the same
+        // thing still.
+        let decision = stencils[1].piece("Decision").unwrap();
+        let clip = stencils[1].clip(&decision).unwrap();
+        let report = session.apply(&replace_with(clip, 0, check)).unwrap();
+        let said: Vec<(&str, Option<i64>)> = report
+            .changes
+            .iter()
+            .take(2)
+            .map(|change| (change.property, change.graphic))
+            .collect();
+        assert_eq!(said, [("removed", Some(check)), ("created", Some(check))]);
+        let canvas = &session.document().canvases[0];
+        let now = canvas.find(check).unwrap();
+        let shape = now.as_shape().unwrap();
+        assert_eq!(shape.shape, "Diamond");
+        assert_eq!(now.name.as_deref(), Some("check"));
+        let bounds = now.bounds().unwrap();
+        assert_eq!((bounds.width, bounds.height), (95.0, 63.0));
+        assert_eq!(bounds.center(), Point::new(150.0, 130.0));
+        assert!((bounds.width * bounds.height - 6000.0).abs() < 0.01 * 6000.0);
+        assert_eq!(
+            diagrand_text::rtf::plain_text(shape.text.rtf.as_deref().unwrap()).trim(),
+            "Valid?"
+        );
+        // In the same place among the others, and the line still on it:
+        // as a whole now, the diamond having no third magnet.
+        let after: Vec<i64> = canvas.graphics().map(|g| g.id).collect();
+        assert_eq!(after, order);
+        let head = canvas
+            .find(line)
+            .unwrap()
+            .as_line()
+            .unwrap()
+            .head
+            .clone()
+            .unwrap();
+        assert_eq!((head.target, head.magnet), (check, None));
+        // One step to undo.
+        session.undo();
+        let back = session.document().canvases[0].find(check).unwrap();
+        assert_eq!(back.as_shape().unwrap().shape, "Rectangle");
+
+        // Turned, the old one gives its turn to the new: words set
+        // sideways stay sideways.
+        session
+            .apply(&Command::Set {
+                canvas: 0,
+                graphics: vec![check],
+                property: "rotation".to_owned(),
+                value: crate::properties::find("rotation")
+                    .unwrap()
+                    .parse("90")
+                    .unwrap(),
+            })
+            .unwrap();
+        session
+            .apply(&replace_with(
+                stencils[1].clip(&decision).unwrap(),
+                0,
+                check,
+            ))
+            .unwrap();
+        let turned = session.document().canvases[0].find(check).unwrap();
+        assert_eq!(turned.rotation, 90.0);
+        assert_eq!(turned.as_shape().unwrap().shape, "Diamond");
+        session.undo();
+        session.undo();
+
+        // At the size it has in its stencil, where that is asked for:
+        // its middle where the box's was.
+        session
+            .apply(&Command::Replace {
+                canvas: 0,
+                graphic: check,
+                clip: stencils[1].clip(&decision).unwrap(),
+                own_size: true,
+            })
+            .unwrap();
+        let bounds = session.document().canvases[0]
+            .find(check)
+            .unwrap()
+            .bounds()
+            .unwrap();
+        assert_eq!(
+            (bounds.x, bounds.y, bounds.width, bounds.height),
+            (90.0, 90.0, 120.0, 80.0)
+        );
+        session.undo();
+
+        // A piece that is a group takes its place too, as large as the
+        // box was and in its own proportions (140 to 98); the words have
+        // nowhere to go, and the line is on the group.
+        let class = stencils[2].piece("Class").unwrap();
+        session
+            .apply(&replace_with(stencils[2].clip(&class).unwrap(), 0, check))
+            .unwrap();
+        let canvas = &session.document().canvases[0];
+        let group = canvas.find(check).unwrap();
+        assert_eq!(group.members().len(), 3);
+        assert_eq!(group.name.as_deref(), Some("check"));
+        let fitted = group.bounds().unwrap();
+        assert!(
+            (fitted.center().x - 150.0).abs() < 1e-9 && (fitted.center().y - 130.0).abs() < 1e-9
+        );
+        assert!(
+            (fitted.width * fitted.height - 6000.0).abs() < 0.02 * 6000.0,
+            "{fitted:?}"
+        );
+        assert!(
+            (fitted.width / fitted.height - 140.0 / 98.0).abs() < 0.02,
+            "{fitted:?}"
+        );
+        let mut ids = Vec::new();
+        canvas.walk(|graphic, _| ids.push(graphic.id));
+        let walked = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        // One shape, a group of three and a line, and no ID twice.
+        assert_eq!((walked, ids.len()), (6, 6));
+        assert_eq!(
+            canvas
+                .find(line)
+                .unwrap()
+                .as_line()
+                .unwrap()
+                .head
+                .as_ref()
+                .unwrap()
+                .target,
+            check
+        );
+
+        // And a group's place is taken: a line that was on something in
+        // it is on what took its place.
+        let inner = group.members()[0].id;
+        let to_inner = joined(&mut session, from, inner, None);
+        session
+            .apply(&replace_with(
+                stencils[1].clip(&decision).unwrap(),
+                0,
+                check,
+            ))
+            .unwrap();
+        let canvas = &session.document().canvases[0];
+        assert!(canvas.find(inner).is_none());
+        assert_eq!(
+            canvas
+                .find(to_inner)
+                .unwrap()
+                .as_line()
+                .unwrap()
+                .head
+                .as_ref()
+                .unwrap()
+                .target,
+            check
+        );
+        // The decision has no words of its own, and the group had none to
+        // give it.
+        assert!(canvas.find(check).unwrap().as_shape().is_some());
+
+        // What cannot be: a line's place taken, or a line taking one.
+        let flow = stencils[1].piece("Flow").unwrap();
+        assert!(
+            session
+                .apply(&replace_with(stencils[1].clip(&flow).unwrap(), 0, check))
+                .is_err()
+        );
+        assert!(
+            session
+                .apply(&replace_with(stencils[1].clip(&decision).unwrap(), 0, line))
+                .is_err()
+        );
+        assert!(
+            session
+                .apply(&replace_with(stencils[1].clip(&decision).unwrap(), 0, 9999))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_piece_that_takes_a_pictured_shapes_place_holds_its_picture() {
+        // The example document's heart with a photograph in it, put down
+        // and its picture tiled and faded.
+        let example = crate::example::showcase();
+        let stencil = Stencil::of("Example", LOOSE, None, example).unwrap();
+        let heart = stencil
+            .pieces()
+            .into_iter()
+            .find(|piece| {
+                stencil
+                    .graphic(piece)
+                    .and_then(|graphic| graphic.as_shape())
+                    .is_some_and(|shape| shape.image.is_some())
+            })
+            .expect("a shape with a picture");
+        let mut session = Session::new(Document::new());
+        let placed = made(
+            &mut session,
+            stencil.place(&heart, 0, Point::new(20.0, 20.0)).unwrap(),
+        )[0];
+        for (property, value) in [("image.sizing", "tiled"), ("image.opacity", "0.5")] {
+            session
+                .apply(&Command::Set {
+                    canvas: 0,
+                    graphics: vec![placed],
+                    property: property.to_owned(),
+                    value: crate::properties::find(property)
+                        .unwrap()
+                        .parse(value)
+                        .unwrap(),
+                })
+                .unwrap();
+        }
+        let plain = boxed(&mut session, (300.0, 20.0), None, "plain");
+
+        // A diamond in its place has the photograph, tiled and faded as
+        // it was, and the document has the one picture still.
+        let stencils = standard();
+        let decision = stencils[1].piece("Decision").unwrap();
+        session
+            .apply(&replace_with(
+                stencils[1].clip(&decision).unwrap(),
+                0,
+                placed,
+            ))
+            .unwrap();
+        let shape = |session: &Session, id: i64| {
+            session.document().canvases[0]
+                .find(id)
+                .unwrap()
+                .as_shape()
+                .unwrap()
+                .clone()
+        };
+        let now = shape(&session, placed);
+        assert_eq!(now.shape, "Diamond");
+        assert_eq!(now.image, Some(1));
+        assert_eq!(now.image_sizing, diagrand_model::ImageSizing::Tiled);
+        assert_eq!(now.image_opacity, 0.5);
+        assert_eq!(session.document().images, ["image1.jpg"]);
+
+        // A shape with no picture gains none from a piece that has none,
+        // and takes the piece's where the piece has one.
+        session
+            .apply(&replace_with(
+                stencils[1].clip(&decision).unwrap(),
+                0,
+                plain,
+            ))
+            .unwrap();
+        assert_eq!(shape(&session, plain).image, None);
+        session
+            .apply(&replace_with(stencil.clip(&heart).unwrap(), 0, plain))
+            .unwrap();
+        let now = shape(&session, plain);
+        assert_eq!(now.image, Some(1));
+        assert_eq!(now.image_sizing, diagrand_model::ImageSizing::Stretched);
+        assert_eq!(session.document().images, ["image1.jpg"]);
+    }
+
+    /// With the machine's fonts, so only what holds for any font is held:
+    /// words that do not fit make the shape larger about its middle, and
+    /// words that fit leave it alone.
+    #[test]
+    fn a_shape_is_grown_about_its_middle_for_words_that_do_not_fit() {
+        let stencils = standard();
+        let mut session = Session::new(Document::new());
+        let long =
+            "A sentence far too long to be held by a diamond of this size, whatever the font";
+        let wordy = boxed(&mut session, (100.0, 100.0), Some(long), "wordy");
+        let brief = boxed(&mut session, (400.0, 100.0), Some("Ok"), "brief");
+        let decision = stencils[1].piece("Decision").unwrap();
+        for id in [wordy, brief] {
+            session
+                .apply(&replace_with(stencils[1].clip(&decision).unwrap(), 0, id))
+                .unwrap();
+        }
+        let mut fonts = diagrand_text::layout::Fonts::system();
+        let canvas = &session.document().canvases[0];
+        // Both are as large as the boxes were, in the diamond's shape.
+        let frame = canvas.find(wordy).unwrap().bounds().unwrap();
+        assert_eq!((frame.width, frame.height), (95.0, 63.0));
+        let grown = crate::check::fitting_words(canvas, wordy, &mut fonts)
+            .expect("the sentence does not fit in a diamond 100 by 60");
+        assert_eq!(grown.center(), frame.center());
+        assert!(grown.width > frame.width && grown.height > frame.height);
+        assert_eq!(grown.width.fract(), 0.0);
+        // Grown in its own proportions, to the whole point.
+        assert!(
+            (grown.width / grown.height - frame.width / frame.height).abs() < 0.03,
+            "{grown:?}"
+        );
+        assert_eq!(crate::check::fitting_words(canvas, brief, &mut fonts), None);
+        // Given those bounds, it wants no more; and that is folded into
+        // the step before it, so that one undo takes both back.
+        let steps = |session: &mut Session| {
+            let mut count = 0;
+            while session.undo() {
+                count += 1;
+            }
+            for _ in 0..count {
+                session.redo();
+            }
+            count
+        };
+        let before = steps(&mut session);
+        session
+            .amend(&Command::SetBounds {
+                canvas: 0,
+                graphic: wordy,
+                bounds: grown,
+            })
+            .unwrap();
+        assert_eq!(steps(&mut session), before);
+        let canvas = &session.document().canvases[0];
+        assert_eq!(canvas.find(wordy).unwrap().bounds(), Some(grown));
+        assert_eq!(crate::check::fitting_words(canvas, wordy, &mut fonts), None);
+        // No shape, or none there: nothing to say.
+        assert_eq!(crate::check::fitting_words(canvas, 9999, &mut fonts), None);
+    }
+
+    #[test]
+    fn two_things_exchange_places_and_their_lines_follow() {
+        let mut session = Session::new(Document::new());
+        let left = boxed(&mut session, (100.0, 100.0), Some("One"), "one");
+        let right = boxed(&mut session, (400.0, 300.0), Some("Two"), "two");
+        let line = joined(&mut session, left, right, None);
+        let command = crate::swap(&session.document().canvases[0], 0, left, right).unwrap();
+        session.apply(&command).unwrap();
+        let canvas = &session.document().canvases[0];
+        let place = |id: i64| {
+            let bounds = canvas.find(id).unwrap().bounds().unwrap();
+            (bounds.x, bounds.y)
+        };
+        assert_eq!(place(left), (400.0, 300.0));
+        assert_eq!(place(right), (100.0, 100.0));
+        // The line still runs from the one to the other, the other way
+        // across the canvas now.
+        let drawn = canvas.find(line).unwrap().as_line().unwrap();
+        assert_eq!(drawn.tail.as_ref().unwrap().target, left);
+        assert!(drawn.points[0].x > drawn.points[drawn.points.len() - 1].x);
+        // One step to undo, the two moves being one.
+        session.undo();
+        let canvas = &session.document().canvases[0];
+        assert_eq!(canvas.find(left).unwrap().bounds().unwrap().x, 100.0);
+        // A line has no place to exchange, and a thing is not swapped
+        // with itself.
+        assert!(crate::swap(canvas, 0, left, line).is_err());
+        assert!(crate::swap(canvas, 0, left, left).is_err());
+        assert!(crate::swap(canvas, 0, left, 9999).is_err());
     }
 
     #[test]

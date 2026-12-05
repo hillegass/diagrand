@@ -795,6 +795,182 @@ pub(crate) fn paste(
     Ok((made, followed))
 }
 
+/// Puts what a clip holds in a graphic's place: a piece of a stencil in
+/// the place of a shape, a group or a table. The new thing is the clip's,
+/// its outline, its style and its proportions, made to take up as much
+/// room as the old one did (the same width times height), about the old
+/// one's middle; or, with `own_size`, at the size it has in the clip.
+/// What it keeps of the old one is what made that the thing it
+/// was: its ID, so that the lines joined to it are joined still, its name
+/// and its note, its place among the others on its layer or in its group,
+/// and, where both are shapes, the old one's words and its picture if it
+/// had them. A line
+/// that was joined to something inside the old one is joined to the new
+/// one as a whole, and so is one that was on a magnet the new one has
+/// not. `image_numbers` is as for [`paste`]. Returns what followed.
+pub(crate) fn replace(
+    canvas: &mut Canvas,
+    index: usize,
+    id: i64,
+    clip: &Clip,
+    own_size: bool,
+    images: &[String],
+    image_numbers: &BTreeMap<i64, i64>,
+) -> Result<Vec<Effect>, CommandError> {
+    let old = arrange::editable(canvas, index, id)?.clone();
+    let is_label = |graphic: &Graphic| {
+        graphic
+            .as_shape()
+            .is_some_and(|shape| shape.label_of.is_some())
+    };
+    let refused = |what: &str| CommandError::BadValue(what.to_owned());
+    if old.as_line().is_some() || is_label(&old) {
+        return Err(refused(
+            "only a shape, a group or a table has its place taken: not a line, nor a line's label",
+        ));
+    }
+    let mut pieces = clip.graphics.iter().filter(|graphic| !is_label(graphic));
+    let (Some(piece), None) = (pieces.next(), pieces.next()) else {
+        return Err(refused(
+            "what takes a shape's place is one thing: one shape, or one group",
+        ));
+    };
+    if piece.as_line().is_some() {
+        return Err(refused("a line cannot take a shape's place"));
+    }
+    let (Some(was), Some(now)) = (old.bounds(), piece.bounds()) else {
+        return Err(refused("it has no place to take"));
+    };
+
+    // New IDs for whatever is inside it; its own is the old one's.
+    let mut new = piece.clone();
+    let mut next = crate::create::next_id(canvas);
+    let mut renamed = BTreeMap::new();
+    renumber(&mut new, &mut next, &mut renamed, false);
+    repoint(&mut new, &renamed);
+    new.id = id;
+    if !clip.image_files.is_empty() {
+        renumber_images(&mut new, image_numbers);
+    } else if clip.image_names != images {
+        without_images(&mut new);
+    }
+    new.name.clone_from(&old.name);
+    new.notes.clone_from(&old.notes);
+    // How the old one was turned is where it was put, as its place is,
+    // and not how it looked: words set sideways in the old one are wanted
+    // sideways in the new (the owner, 5 December 2026). Any turn the piece
+    // has in its stencil is its own and is kept as well. Shape for shape
+    // only: a group is not turned. How a piece is turned over is part of
+    // its outline (a triangle stood on its base), and stays the piece's.
+    if old.as_shape().is_some() && new.as_shape().is_some() {
+        new.rotation = (old.rotation + new.rotation).rem_euclid(360.0);
+    }
+    if let (GraphicKind::Shape(before), GraphicKind::Shape(after)) = (&old.kind, &mut new.kind)
+        && before
+            .text
+            .rtf
+            .as_deref()
+            .is_some_and(|rtf| !diagrand_text::rtf::plain_text(rtf).trim().is_empty())
+    {
+        after.text.rtf.clone_from(&before.text.rtf);
+        after.equation = before.equation;
+    }
+    // A picture in the old shape is what it held, as its words are, and
+    // is in the new one too (the owner's rule, 5 December 2026), fitted,
+    // faded and moved as it was. It is one of this document's own already,
+    // so its number stands. A piece's own picture stays where the old
+    // shape had none.
+    if let (GraphicKind::Shape(before), GraphicKind::Shape(after)) = (&old.kind, &mut new.kind)
+        && before.image.is_some()
+    {
+        after.image = before.image;
+        after.image_opacity = before.image_opacity;
+        after.image_sizing = before.image_sizing;
+        after.image_scale = before.image_scale;
+        after.image_offset = before.image_offset;
+    }
+
+    // What was inside the old one, which lines may have been joined to.
+    let mut inside = BTreeSet::new();
+    old.walk(0, &mut |inner: &Graphic, depth| {
+        if depth > 0 {
+            inside.insert(inner.id);
+        }
+    });
+    let magnets = new.magnets.len() as i64;
+    with_holder(canvas, id, |list, place| list[place] = Arc::new(new)).ok_or(
+        CommandError::NoSuchGraphic {
+            canvas: index,
+            graphic: id,
+        },
+    )?;
+    let mut lines = Vec::new();
+    canvas.walk(|graphic, _| {
+        if let Some(line) = graphic.as_line()
+            && [&line.tail, &line.head].into_iter().flatten().any(|end| {
+                inside.contains(&end.target)
+                    || end.target == id && end.magnet.is_some_and(|magnet| magnet > magnets)
+            })
+        {
+            lines.push(graphic.id);
+        }
+    });
+    for line in lines {
+        canvas.modify(line, |graphic| {
+            if let GraphicKind::Line(line) = &mut graphic.kind {
+                for end in [&mut line.tail, &mut line.head].into_iter().flatten() {
+                    if inside.contains(&end.target) {
+                        *end = diagrand_model::Connection::to(id);
+                    } else if end.target == id && end.magnet.is_some_and(|magnet| magnet > magnets)
+                    {
+                        end.magnet = None;
+                    }
+                }
+            }
+        });
+    }
+
+    // How large it is: as much room as the old one had, the width times
+    // the height of its box, in the proportions the piece has in its
+    // stencil, to whole points (the owner's rule, 5 December 2026: a
+    // piece is often a picture of something, a circle, a heart, a state,
+    // and given the old box outright "the aspect ratio makes it
+    // ridiculous"); or, with `own_size`, as large as it is in its stencil.
+    // Always about the old middle. Then every line on it is aimed again.
+    let room = was.width * was.height;
+    let (width, height) = if own_size || now.width <= 0.0 || now.height <= 0.0 || room <= 0.0 {
+        (now.width, now.height)
+    } else {
+        let proportion = now.width / now.height;
+        (
+            (room * proportion).sqrt().round().max(1.0),
+            (room / proportion).sqrt().round().max(1.0),
+        )
+    };
+    let middle = was.center();
+    let frame = Rect::new(
+        middle.x - width / 2.0,
+        middle.y - height / 2.0,
+        width,
+        height,
+    );
+    let (_, mut changed) = if (width, height) == (now.width, now.height) {
+        let by = Vec2::new(middle.x - now.center().x, middle.y - now.center().y);
+        arrange::move_each(canvas, &[(id, by)])
+    } else {
+        arrange::set_bounds(canvas, index, id, frame)?
+    };
+    changed.insert(id);
+    let mut all: BTreeSet<i64> = renamed.values().copied().collect();
+    all.insert(id);
+    // Not what did not move after all: a line aimed again at a shape in
+    // the same frame runs as it did.
+    Ok(arrange::settle(canvas, &changed)
+        .into_iter()
+        .filter(|effect| !all.contains(&effect.graphic) && effect.before != effect.after)
+        .collect())
+}
+
 /// Gives every shape of a graphic its picture's number in the document it
 /// now is in; a shape whose picture did not come loses it.
 fn renumber_images(graphic: &mut Graphic, image_numbers: &BTreeMap<i64, i64>) {

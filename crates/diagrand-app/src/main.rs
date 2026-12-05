@@ -248,6 +248,10 @@ enum Command {
     /// Make one group of what is selected, or take groups apart.
     Group,
     Ungroup,
+    /// Have the two things selected exchange places, their lines
+    /// following (the owner's choice of what to take from other tools, 5
+    /// December 2026).
+    Swap,
     /// Line up what is selected with the first of it.
     Align(Along),
     /// Space what is selected evenly, in a row or a column.
@@ -876,6 +880,25 @@ struct PieceKey {
     id: i64,
 }
 
+/// What the worker was asked, or has said, of a piece in a thing's place.
+#[derive(Debug, Clone)]
+struct Fitted {
+    /// The document, the thing whose place is taken and the piece: an
+    /// answer is about these and no others.
+    base: Arc<Document>,
+    graphic: i64,
+    key: PieceKey,
+    /// The document that was sent to be measured, with the piece in the
+    /// thing's place: an answer names it.
+    asked_of: Arc<Document>,
+    /// Where the piece was last shown, to show it again when the answer
+    /// comes.
+    at: diagrand_model::Point,
+    /// The answer, once it has come: the bounds that hold the words, or
+    /// `None` if they fit as it is.
+    answer: Option<Option<diagrand_model::Rect>>,
+}
+
 /// A piece in hand, which the canvas puts down where the pointer is let
 /// go.
 #[derive(Debug, Clone, PartialEq)]
@@ -940,6 +963,11 @@ struct StencilsPanel {
     serial: u64,
     /// The piece in hand, while the tool is `Mode::Place`.
     in_hand: Option<InHand>,
+    /// Whether the piece in hand, put in the place of the thing the
+    /// pointer is over, would hold that thing's words: asked of the worker
+    /// while it is shown there, so that what is shown before it is put
+    /// down is what is there after.
+    fitted: Option<Fitted>,
     /// A stencil just added, by its file, to be the one showing once the
     /// library has been read again.
     to_show: Option<PathBuf>,

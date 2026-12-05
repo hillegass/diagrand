@@ -209,6 +209,8 @@ Changing:
 | `group FILE OBJECTS --into GROUP` | objects put into a group that is there already, in front of what is in it |
 | `duplicate FILE OBJECTS [--by DX,DY]` | copies |
 | `place FILE STENCIL PIECE --at X,Y [--centered] [--name N]` | a copy of a piece of a stencil, its top left corner (or with `--centered` its middle) at X,Y; `diagrand stencils` lists the stencils and `diagrand stencils STENCIL` its pieces |
+| `replace FILE OBJECTS --with STENCIL PIECE` | a piece of a stencil in the place of each object (a shape, a group or a table): the piece's outline, style and proportions, taking up as much room as the object did (the same width times height) about the same middle, and made larger only if its words would not fit; the object's ID, name, lines and, shape for shape, its words, its picture and its rotation are kept. `--own-size` keeps the piece's size instead |
+| `swap FILE FIRST SECOND` | two objects exchange places, middle for middle; their lines follow |
 | `layer FILE add [NAME]`, `layer FILE delete LAYER`, `rename LAYER NAME`, `show`, `hide`, `lock`, `unlock`, `print`, `no-print`, `activate LAYER` | a canvas's layers |
 | `layer FILE move LAYER --front` (or `--back`, `--to N`) | which layer is in front of which |
 | `layer FILE move LAYER --to-canvas CANVAS [--copy]` | a layer, with what is on it, to another canvas, in front of its layers; with `--copy` it stays here too. What goes is pasted there with new IDs, and lines attached to what stays go |

@@ -135,6 +135,10 @@ impl Win {
             arranging(Command::Ungroup, "Ungroup", 1)
                 .shortcut(Shortcut::primary('u').with_shift())
                 .into(),
+            // Two things, neither a line: they exchange places.
+            Entry::new(Command::Swap, "Swap")
+                .enabled(chosen == 2 && not_lines == 2)
+                .into(),
             Item::Separator,
             // (The owner's wish, 3 December 2026, for the menu of the
             // second button, which takes its rows from these.)
@@ -442,6 +446,7 @@ impl Win {
                         | Command::Order(_)
                         | Command::Group
                         | Command::Ungroup
+                        | Command::Swap
                         | Command::Align(_)
                         | Command::Distribute(_)
                         | Command::SameSize(_)

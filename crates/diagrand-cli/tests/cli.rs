@@ -306,6 +306,17 @@ fn text_from_a_document_cannot_act_on_the_reader() {
             vec!["check", path],
             vec!["relations", path, "#3,#4,#5,#7"],
             vec!["at", path, "50,50", "--reach", "400"],
+            // What takes a place, and what exchanges places, are named.
+            vec![
+                "replace",
+                path,
+                "#4",
+                "--with",
+                "Flowchart",
+                "Decision",
+                "--dry-run",
+            ],
+            vec!["swap", path, "#4", "#5", "--dry-run"],
             // A document read as a stencil: its pieces are its objects,
             // called by their names or their words.
             vec!["stencils", path],
@@ -495,6 +506,97 @@ fn stencils_are_listed_searched_copied_and_their_pieces_placed() {
         "{}",
         missing.errors
     );
+}
+
+#[test]
+fn a_piece_takes_an_objects_place_and_two_objects_are_swapped() {
+    let directory = scratch("replace-swap");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    // The diamond named check becomes a box: the same object, by its ID
+    // and its name, with its words, and its lines follow.
+    let report = listing(&["replace", path, "@check", "--with", "Flowchart", "Process"]);
+    assert!(
+        report.contains(
+            "replaced 1 object with \"Process\" of the stencil \"Flowchart\"; 3 lines and 2 labels followed\n\
+             \x20 - #2 @check  shape Diamond  (80,180) 120×80"
+        ),
+        "{report}"
+    );
+    // As large as the diamond was, 120 by 80, in the box's own
+    // proportions, about the same middle: its two words fit that whatever
+    // the font.
+    assert!(
+        report.contains("  + #2 @check  shape Rectangle  (76,182.5) 128×75"),
+        "{report}"
+    );
+    // Or at the size the piece has in its stencil, about the same middle.
+    let own = listing(&[
+        "replace",
+        path,
+        "@check",
+        "--with",
+        "Flowchart",
+        "Process",
+        "--own-size",
+        "--dry-run",
+    ]);
+    assert!(
+        own.contains("  + #2 @check  shape Rectangle  (85,188) 110×64"),
+        "{own}"
+    );
+    let shown = listing(&["show", path, "@check"]);
+    assert!(shown.contains("Valid?"), "{shown}");
+    let graph = listing(&["graph", path]);
+    assert!(graph.contains("1 component"), "{graph}");
+    // Several at once, each given a copy; and in a script.
+    fs::write(
+        directory.join("steps.txt"),
+        "replace @start @save --with Flowchart \"Start or End\"\nswap @start @save\n",
+    )
+    .unwrap();
+    let script = directory.join("steps.txt");
+    let applied = listing(&["apply", path, script.to_str().unwrap()]);
+    assert!(
+        applied.contains("+ #1 @start  shape RoundRect"),
+        "{applied}"
+    );
+    assert!(applied.contains("+ #3 @save  shape RoundRect"), "{applied}");
+    // Swapped: each is where the other was, by its middle.
+    let (start, save) = (place_of(path, "@start"), place_of(path, "@save"));
+    assert!(start.1 > save.1, "{start:?} {save:?}");
+    let swapped = listing(&["swap", path, "@start", "@save", "--dry-run"]);
+    assert!(swapped.contains("swapped 2 objects"), "{swapped}");
+
+    // What cannot be says why.
+    for (arguments, says) in [
+        (
+            vec!["replace", path, "#6", "--with", "Flowchart", "Decision"],
+            "not a line",
+        ),
+        (
+            vec!["replace", path, "@check", "--with", "Flowchart", "Flow"],
+            "a line cannot take a shape's place",
+        ),
+        (
+            vec!["replace", path, "@check", "--with", "Flowchart", "Zebra"],
+            "has no piece called",
+        ),
+        (vec!["swap", path, "@start", "#6"], "no place to exchange"),
+        (vec!["swap", path, "@start", "@start"], "two different"),
+        (
+            vec!["swap", path, "@start", "shape"],
+            "more than one object",
+        ),
+    ] {
+        let outcome = run(&arguments);
+        assert_eq!(outcome.status, 1, "{arguments:?}");
+        assert!(
+            outcome.errors.contains(says),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+    }
 }
 
 #[test]

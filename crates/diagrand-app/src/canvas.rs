@@ -469,8 +469,12 @@ impl DiagramWidget {
         this.widget.new_words = like;
     }
 
-    /// Puts another tool in hand.
+    /// Puts another tool in hand. What the tool before was trying is
+    /// given up with it, the window having put its picture away.
     pub fn set_mode(this: &mut WidgetMut<'_, Self>, mode: Mode) {
+        if this.widget.tool.mode() != mode {
+            this.widget.trying = None;
+        }
         this.widget.tool.set_mode(mode);
         this.ctx.request_render();
     }

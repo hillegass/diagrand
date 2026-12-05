@@ -1908,6 +1908,18 @@ impl Win {
                     self.select_made(&report);
                 }
             }
+            // The two selected exchange places; they stay selected.
+            Command::Swap => {
+                let on = &open.session.document().canvases[canvas];
+                if let [first, second] = graphics[..] {
+                    match diagrand_engine::swap(on, canvas, first, second) {
+                        Ok(swap) => {
+                            self.change(&swap);
+                        }
+                        Err(error) => self.message = Some(error.to_string()),
+                    }
+                }
+            }
             Command::Ungroup => {
                 // What was in the groups is what is selected afterwards.
                 let on = &open.loaded.document.canvases[canvas];

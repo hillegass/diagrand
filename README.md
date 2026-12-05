@@ -27,6 +27,7 @@ Diagrand is young and changes every day. Read this before relying on it.
 | **Draws them** | Every built-in shape and arrowhead, Bezier and custom shapes, gradients, dashes, double strokes, shadows, routed lines with labels, text of several styles, and bitmap and PDF images. Exports PNG, SVG and PDF. |
 | **Edits them in a window** | A canvas with a grid, rulers and guides; tools for selecting, shapes, lines, text and magnets; an inspector for fill, stroke, shadow, shape, image, line, font, text position, geometry, alignment, connections, the canvas and the document; a sidebar of canvases, layers and objects, with search; undo; a window for each document. |
 | **Equations** | A shape's text can be LaTeX, drawn as mathematics. |
+| **Stencils** | Ready-made pieces to drag onto a canvas: shapes, flowchart, UML and network pieces come with it, and OmniGraffle's `.gstencil` files work as they are. A stencil is edited as any document is, and what is selected can be kept as pieces of one. |
 | **Brands** | A brand is a set of colors, fonts and named styles kept as a TOML file. The tools draw in the brand a document was made in, and brands are edited beside a live preview. |
 | **Looks for mistakes** | `diagrand check`, and Check Diagram in the window, find text too long for its shape, overlaps, lines through shapes, loose ends and near misses, and offer the fix for each. |
 | **Lays diagrams out** | Automatic layout by the lines between shapes, and `diagrand build` to make a laid-out document from a graph written in DOT. |
@@ -111,6 +112,7 @@ diagrand same-size --width FILE @a @b      make objects as wide, or as tall, as 
 diagrand order FILE @frame --back          send objects to the back or the front
 diagrand group FILE @a @b --name pair      make a group; ungroup takes one apart
 diagrand duplicate FILE @save --by 200,0   copy objects
+diagrand place FILE UML Class --at 40,40   a copy of a piece of a stencil
 diagrand layer FILE add Notes              a layer; also delete, rename, show, hide, lock, unlock, activate, move
 diagrand relayer FILE @note --to Notes     objects to another layer
 diagrand canvas FILE add Appendix          a canvas; also delete, rename, size and grid
@@ -121,6 +123,7 @@ diagrand apply FILE SCRIPT                 many of those at once: one change, on
 diagrand properties                        what set takes (59 properties); also: shapes, arrows
 diagrand selectors                         how objects are named and selected
 diagrand brands [NAME|FILE]                the brands that come with it, or what is in one
+diagrand stencils [NAME|FILE]              the stencils there are, or the pieces of one; --search WORDS
 ```
 
 `diagrand help COMMAND` says what each takes. Every command that changes a

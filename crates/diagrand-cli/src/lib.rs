@@ -578,6 +578,56 @@ enum Command {
     ///
     /// Example: diagrand place FILE Flowchart Decision --at 200,120 --name check
     Place(Box<PlaceArgs>),
+    /// Put a piece of a stencil in the place of an object: a shape, a group or a table.
+    ///
+    /// The new object has the piece's outline, style and proportions, and takes up as much
+    /// room as the old one did (the same width times height), about the old one's middle; a
+    /// shape is made larger, in proportion, only if its words would not fit. It keeps the old
+    /// one's ID and name, so the lines joined to it stay joined and it is found as before; its
+    /// place among the others; and, where both are shapes, its words and its picture. Several
+    /// objects each have a copy of the piece put in their place.
+    ///
+    /// Example: diagrand replace FILE @check --with Flowchart Decision
+    Replace(Box<ReplaceArgs>),
+    /// Have two objects exchange places, the middle of each going where the other's was.
+    ///
+    /// The lines joined to them follow. Neither may be a line or a line's label.
+    ///
+    /// Example: diagrand swap FILE @first @second
+    Swap(Box<SwapArgs>),
+}
+
+/// What `replace` is told.
+#[derive(clap::Args)]
+struct ReplaceArgs {
+    file: PathBuf,
+    #[arg(required = true, value_name = "OBJECTS")]
+    objects: Vec<String>,
+    /// The stencil, by its name or as a .gstencil file, and the piece, by its name in it.
+    #[arg(long, num_args = 2, required = true, value_names = ["STENCIL", "PIECE"])]
+    with: Vec<String>,
+    /// Keep the size the piece has in its stencil, its middle where the old object's was.
+    #[arg(long)]
+    own_size: bool,
+    /// Look for your own stencils in this folder, not the usual one.
+    #[arg(long, value_name = "FOLDER")]
+    folder: Option<PathBuf>,
+    #[command(flatten)]
+    write: WriteOptions,
+}
+
+/// What `swap` is told.
+#[derive(clap::Args)]
+struct SwapArgs {
+    file: PathBuf,
+    /// One object.
+    #[arg(value_name = "FIRST")]
+    first: String,
+    /// The other.
+    #[arg(value_name = "SECOND")]
+    second: String,
+    #[command(flatten)]
+    write: WriteOptions,
 }
 
 /// What `place` is told.
@@ -1330,6 +1380,8 @@ fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
         Command::End(told) => Some((&told.file, &told.write)),
         Command::Document(told) => Some((&told.file, &told.write)),
         Command::Place(told) => Some((&told.file, &told.write)),
+        Command::Replace(told) => Some((&told.file, &told.write)),
+        Command::Swap(told) => Some((&told.file, &told.write)),
         Command::Add(add) => Some((&add.file, &add.write)),
         _ => None,
     }
@@ -1551,6 +1603,11 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
         },
         Command::Ungroup(told) => edit::step_ungroup(edit, &told.objects),
         Command::Duplicate(told) => edit::step_duplicate(edit, &told.objects, &told.by),
+        Command::Replace(told) => {
+            let stencil = discover::load_stencil(&told.with[0], told.folder.as_deref())?;
+            edit::step_replace(edit, &told.objects, &stencil, &told.with[1], told.own_size)
+        }
+        Command::Swap(told) => edit::step_swap(edit, &told.first, &told.second),
         Command::Place(told) => {
             let stencil = discover::load_stencil(&told.stencil, told.folder.as_deref())?;
             edit::step_place(
@@ -1826,6 +1883,8 @@ pub fn run(
         | Command::Ungroup(_)
         | Command::Duplicate(_)
         | Command::Place(_)
+        | Command::Replace(_)
+        | Command::Swap(_)
         | Command::Layer(_)
         | Command::Relayer(_)
         | Command::Bend(_)
