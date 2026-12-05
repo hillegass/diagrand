@@ -1037,3 +1037,28 @@ fn copies_left_by_a_crash_are_offered_and_opened_as_their_documents() {
     assert!(copies_in(&folder).is_empty());
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// The program ends at once though a worker is waiting to keep a copy of
+/// a document (the owner quit within a minute of a change, answered Don't
+/// Save, and the program hung with its window gone, 5 December 2026: the
+/// wait was a thread put to sleep, which the runtime waits for before it
+/// goes).
+#[test]
+fn a_wait_for_autosave_does_not_keep_the_program_from_ending() {
+    let runtime = xilem::tokio::runtime::Runtime::new().unwrap();
+    let (requests, taken) = xilem::tokio::sync::mpsc::unbounded_channel();
+    let proxy = xilem::core::MessageProxy::new(Arc::new(Nowhere), Arc::from([]));
+    runtime.spawn(work::run(proxy, taken));
+    requests
+        .send(Request::Wait(std::time::Duration::from_secs(60)))
+        .unwrap();
+    // Long enough for the worker to have taken the request up.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let began = std::time::Instant::now();
+    drop(runtime);
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(5),
+        "the runtime waited {:?} to end",
+        began.elapsed()
+    );
+}

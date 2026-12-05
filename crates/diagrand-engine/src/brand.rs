@@ -381,6 +381,161 @@ impl BrandStyle {
     }
 }
 
+/// Lines of a brand's text, the first and the last, counting from 1.
+pub type Lines = (usize, usize);
+
+/// Where the things a brand has are in its text ([`Brand::places`]): the
+/// lines of each, in the brand's order, where they could be found.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Places {
+    pub background: Option<Lines>,
+    pub colors: Vec<Option<Lines>>,
+    pub fonts: Vec<Option<Lines>>,
+    pub styles: Vec<Option<Lines>>,
+}
+
+/// Something worth saying of a brand's text ([`Brand::remarks`]), and the
+/// lines of the text it is about, where they could be found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remark {
+    pub words: String,
+    pub lines: Option<Lines>,
+}
+
+/// A table of a brand's text as it is written, under a heading of its own
+/// (`[[color]]`): what it is a table of, the line its heading is on and
+/// the last line that says anything of it, counting from 0, and the line
+/// each of its keys is on.
+struct Written {
+    kind: String,
+    first: usize,
+    last: usize,
+    keys: Vec<(String, usize)>,
+}
+
+/// A brand's text as it is written: the keys it says of itself before any
+/// table, each with its line from 0, and its tables in their order. Read
+/// a line at a time, which finds what is written as brand files are and
+/// is not a reading of TOML: where it disagrees with one, nothing is made
+/// of it.
+fn written(text: &str) -> (Vec<(String, usize)>, Vec<Written>) {
+    // The key a line gives a value to, bare or in quotes.
+    let key_of = |line: &str| -> Option<String> {
+        if let Some(rest) = line.strip_prefix('"') {
+            let end = rest.find('"')?;
+            rest[end + 1..]
+                .trim_start()
+                .starts_with('=')
+                .then(|| rest[..end].to_owned())
+        } else {
+            let key = line.split_once('=')?.0.trim();
+            (!key.is_empty()
+                && key
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
+            .then(|| key.to_owned())
+        }
+    };
+    let mut top = Vec::new();
+    let mut tables: Vec<Written> = Vec::new();
+    for (at, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            let kind = line
+                .trim_start_matches('[')
+                .split(']')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            tables.push(Written {
+                kind,
+                first: at,
+                last: at,
+                keys: Vec::new(),
+            });
+            continue;
+        }
+        let key = key_of(line);
+        match tables.last_mut() {
+            Some(table) => {
+                table.last = at;
+                table.keys.extend(key.map(|key| (key, at)));
+            }
+            None => top.extend(key.map(|key| (key, at))),
+        }
+    }
+    (top, tables)
+}
+
+/// The tables a brand's text has under a name, as TOML reads them.
+fn tables_of<'a>(table: &'a toml::Table, key: &str) -> Vec<&'a toml::Table> {
+    table
+        .get(key)
+        .and_then(toml::Value::as_array)
+        .map(|items| items.iter().filter_map(toml::Value::as_table).collect())
+        .unwrap_or_default()
+}
+
+/// Which of a brand's tables of colors [`Brand::parse`] keeps, by their
+/// places among them: those with a hex that is a color not had already,
+/// as many as a brand may have.
+fn kept_colors(tables: &[&toml::Table]) -> Vec<usize> {
+    let mut had: Vec<[u8; 3]> = Vec::new();
+    let mut kept = Vec::new();
+    for (at, color) in tables.iter().enumerate() {
+        let Some(rgb) = color.get("hex").and_then(toml::Value::as_str).and_then(hex) else {
+            continue;
+        };
+        if had.contains(&rgb) || had.len() >= MOST_COLORS {
+            continue;
+        }
+        had.push(rgb);
+        kept.push(at);
+    }
+    kept
+}
+
+/// Which of its tables of fonts are kept: those that name a family.
+fn kept_fonts(tables: &[&toml::Table]) -> Vec<usize> {
+    tables
+        .iter()
+        .enumerate()
+        .filter(|(_, font)| match font.get("family") {
+            Some(toml::Value::String(_)) => true,
+            Some(toml::Value::Array(families)) => families
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .any(|family| !tidy(family).is_empty()),
+            _ => false,
+        })
+        .map(|(at, _)| at)
+        .take(MOST_FONTS)
+        .collect()
+}
+
+/// Which of its tables of styles are kept: those with a name.
+fn kept_styles(tables: &[&toml::Table]) -> Vec<usize> {
+    tables
+        .iter()
+        .enumerate()
+        .filter(|(_, style)| {
+            style
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|name| !tidy(name).is_empty())
+        })
+        .map(|(at, _)| at)
+        .take(MOST_STYLES)
+        .collect()
+}
+
+/// How big the canvas of a brand's specimen is, in points.
+pub const SPECIMEN: (f64, f64) = (360.0, 140.0);
+
 /// A brand.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Brand {
@@ -416,6 +571,106 @@ impl Brand {
     /// words; light yellow lines two points wide; no shadows.
     pub fn dark() -> Self {
         Self::parse(include_str!("brands/dark.toml"), "Dark").expect("Dark is a brand")
+    }
+
+    /// The file of a brand that comes with the program, as it came, by the
+    /// brand's name: its comments and all, for whoever edits it as text.
+    pub fn standard_text(name: &str) -> Option<&'static str> {
+        match name {
+            "Light" => Some(include_str!("brands/light.toml")),
+            "Dark" => Some(include_str!("brands/dark.toml")),
+            _ => None,
+        }
+    }
+
+    /// A small diagram drawn in the brand, to show what it looks like (the
+    /// owner's design, 5 December 2026): two shapes with words in them, a
+    /// line from the one to the other, and a line of words standing alone,
+    /// each in the brand's first style for it and in its font for words, on
+    /// a canvas of its background. What a new document's first shapes,
+    /// line and words would look like. `installed` says whether the machine
+    /// has a font family.
+    pub fn specimen(&self, installed: &mut dyn FnMut(&str) -> bool) -> diagrand_model::Document {
+        use crate::session::{CanvasSetting, Session};
+        use diagrand_model::{CanvasSizing, Document, Point, Rect, Size};
+        let mut document = Document::new();
+        {
+            let canvas = Arc::make_mut(&mut document.canvases[0]);
+            canvas.size = Some(Size::new(SPECIMEN.0, SPECIMEN.1));
+            canvas.set_sizing(CanvasSizing::Fixed);
+        }
+        let mut session = Session::new(document);
+        // Whatever cannot be done is left out: the picture is of what the
+        // brand does say.
+        let run = |session: &mut Session, command: Command| {
+            let _ = session.apply(&command);
+        };
+        if let Some(rgb) = self.background {
+            run(
+                &mut session,
+                Command::SetCanvas {
+                    canvas: 0,
+                    to: CanvasSetting::Background(rgb),
+                },
+            );
+        }
+        for (x, words) in [(20.0, "Start"), (220.0, "Done")] {
+            run(
+                &mut session,
+                Command::AddShape {
+                    canvas: 0,
+                    shape: "Rectangle".to_owned(),
+                    bounds: Rect::new(x, 58.0, 120.0, 64.0),
+                    name: None,
+                    text: Some(words.to_owned()),
+                },
+            );
+        }
+        let shapes: Vec<i64> = session.document().canvases[0]
+            .graphics()
+            .filter(|graphic| StyleFor::of(graphic) == Some(StyleFor::Shapes))
+            .map(|graphic| graphic.id)
+            .collect();
+        if let [tail, head] = shapes[..] {
+            run(
+                &mut session,
+                Command::Connect {
+                    canvas: 0,
+                    tail,
+                    head,
+                    label: None,
+                    tail_magnet: None,
+                    head_magnet: None,
+                },
+            );
+        }
+        run(
+            &mut session,
+            Command::AddText {
+                canvas: 0,
+                at: Point::new(20.0, 16.0),
+                size: None,
+                text: "Words that stand alone".to_owned(),
+                name: None,
+            },
+        );
+        // Each thing in the first style for what it is.
+        let made: Vec<(i64, StyleFor)> = session.document().canvases[0]
+            .graphics()
+            .filter_map(|graphic| Some((graphic.id, StyleFor::of(graphic)?)))
+            .collect();
+        for (id, kind) in made {
+            let canvas = session.document().canvases[0].clone();
+            let Some(graphic) = canvas.find(id) else {
+                continue;
+            };
+            let Some(style) = self.first_for(kind, graphic) else {
+                continue;
+            };
+            let style = self.with_words_font(style, installed);
+            let _ = session.apply_all(&style.given_to(0, &canvas, &[id]));
+        }
+        Document::clone(session.document())
     }
 
     /// The first style for what a tool makes, `graphic` being one such as
@@ -631,6 +886,263 @@ impl Brand {
             fonts,
             styles,
         })
+    }
+
+    /// The line a brand's text cannot be read at, counting from 1, if it
+    /// is TOML that cannot be read and the fault has a place.
+    pub fn wrong_line(text: &str) -> Option<usize> {
+        if text.trim_start().starts_with("GIMP Palette") {
+            return None;
+        }
+        let error = text.parse::<toml::Table>().err()?;
+        let at = error.span()?.start.min(text.len());
+        Some(
+            text.as_bytes()[..at]
+                .iter()
+                .filter(|byte| **byte == b'\n')
+                .count()
+                + 1,
+        )
+    }
+
+    /// Where the things a brand has are in its text, for whoever points at
+    /// one and wants its lines (the owner's wish, 5 December 2026: a press
+    /// on a color in the specimen selects it in the text): the background,
+    /// and each color, font and style the brand has, in its order. Found
+    /// where the text is written as brand files are, a table to each under
+    /// a heading of its own (`[[color]]`); written otherwise, or not to be
+    /// read, nothing is found.
+    pub fn places(text: &str) -> Places {
+        let Ok(table) = text.parse::<toml::Table>() else {
+            return Places::default();
+        };
+        let (said, written) = written(text);
+        let lines_of = |kind: &str, kept: Vec<usize>, among: usize| -> Vec<Option<Lines>> {
+            let wrote: Vec<&Written> = written.iter().filter(|table| table.kind == kind).collect();
+            kept.into_iter()
+                .map(|at| {
+                    (wrote.len() == among)
+                        .then(|| wrote.get(at).map(|table| (table.first + 1, table.last + 1)))
+                        .flatten()
+                })
+                .collect()
+        };
+        let (colors, fonts, styles) = (
+            tables_of(&table, "color"),
+            tables_of(&table, "font"),
+            tables_of(&table, "style"),
+        );
+        Places {
+            background: said
+                .iter()
+                .find(|(key, _)| key == "background")
+                .map(|(_, line)| (line + 1, line + 1)),
+            colors: lines_of("color", kept_colors(&colors), colors.len()),
+            fonts: lines_of("font", kept_fonts(&fonts), fonts.len()),
+            styles: lines_of("style", kept_styles(&styles), styles.len()),
+        }
+    }
+
+    /// What is worth saying of a brand's text that can be read (the
+    /// owner's wish, 5 December 2026: a place to say such things as
+    /// `"Foodlle" is not a font on your system`): whatever in it
+    /// [`parse`](Self::parse) passes over without a word, a color or a
+    /// background that is no color, a style with no name, a setting that
+    /// is no property or gives one a value it does not take; and the fonts
+    /// it names that the machine has not, by `installed`. Each is a
+    /// sentence, with the lines of the text it is about where they are
+    /// found (as [`places`](Self::places) finds them). Nothing for text
+    /// that cannot be read, or for a palette.
+    pub fn remarks(text: &str, installed: &mut dyn FnMut(&str) -> bool) -> Vec<Remark> {
+        let Ok(table) = text.parse::<toml::Table>() else {
+            return Vec::new();
+        };
+        let (top, written) = written(text);
+        let mut remarks: Vec<Remark> = Vec::new();
+        // The table a remark is about, as it is written: the one of its
+        // kind at that place, where as many are written as were read.
+        let wrote = |kind: &str, at: usize, among: usize| -> Option<&Written> {
+            let of_kind: Vec<&Written> =
+                written.iter().filter(|table| table.kind == kind).collect();
+            (of_kind.len() == among)
+                .then(|| of_kind.get(at).copied())
+                .flatten()
+        };
+        // The line of a key in it, or else its heading's.
+        let at_key = |table: Option<&Written>, key: &str| -> Option<Lines> {
+            let table = table?;
+            let line = table
+                .keys
+                .iter()
+                .find(|(said, _)| said == key)
+                .map_or(table.first, |(_, line)| *line);
+            Some((line + 1, line + 1))
+        };
+        let said = |table: &toml::Table, key: &str| -> Option<String> {
+            table.get(key).and_then(toml::Value::as_str).map(tidy)
+        };
+        if let Some(background) = table.get("background")
+            && background.as_str().and_then(hex).is_none()
+        {
+            remarks.push(Remark {
+                words: format!(
+                    "The background, {background}, is not a color: write it as \"#RRGGBB\"."
+                ),
+                lines: top
+                    .iter()
+                    .find(|(key, _)| key == "background")
+                    .map(|(_, line)| (line + 1, line + 1)),
+            });
+        }
+        let all = tables_of(&table, "color");
+        let mut colors: Vec<[u8; 3]> = Vec::new();
+        for (at, color) in all.iter().enumerate() {
+            let called = said(color, "name")
+                .filter(|name| !name.is_empty())
+                .map_or_else(|| format!("Color {}", at + 1), |name| format!("{name:?}"));
+            let lines = at_key(wrote("color", at, all.len()), "hex");
+            let words = match color.get("hex") {
+                None => format!("{called} has no hex, and is left out."),
+                Some(given) => match given.as_str().and_then(hex) {
+                    None => format!(
+                        "{called}: {given} is not a color, and is left out: write it as \"#RRGGBB\"."
+                    ),
+                    Some(rgb) if colors.contains(&rgb) => {
+                        format!("{called} is the same color as one before it, and is left out.")
+                    }
+                    Some(rgb) => {
+                        colors.push(rgb);
+                        continue;
+                    }
+                },
+            };
+            remarks.push(Remark { words, lines });
+        }
+        let all = tables_of(&table, "font");
+        for (at, font) in all.iter().enumerate() {
+            let lines = at_key(wrote("font", at, all.len()), "family");
+            let families: Vec<String> = match font.get("family") {
+                Some(toml::Value::String(family)) => vec![tidy(family)],
+                Some(toml::Value::Array(families)) => families
+                    .iter()
+                    .filter_map(toml::Value::as_str)
+                    .map(tidy)
+                    .filter(|family| !family.is_empty())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let called = said(font, "name").filter(|name| !name.is_empty());
+            let Some(first) = families.first() else {
+                remarks.push(Remark {
+                    words: match &called {
+                        Some(name) => {
+                            format!("The font {name:?} names no family, and is left out.")
+                        }
+                        None => "A font names no family, and is left out.".to_owned(),
+                    },
+                    lines,
+                });
+                continue;
+            };
+            if installed(first) {
+                continue;
+            }
+            // The first is not here: what is used in its place, if any of
+            // the others is.
+            let words = match families[1..].iter().find(|family| installed(family)) {
+                Some(used) => format!(
+                    "{first:?} is not a font on your system: {used:?} is used in its place."
+                ),
+                None if families.len() == 1 => {
+                    format!("{first:?} is not a font on your system.")
+                }
+                None => {
+                    let all: Vec<String> = families
+                        .iter()
+                        .map(|family| format!("{family:?}"))
+                        .collect();
+                    format!(
+                        "None of these is a font on your system: {}.",
+                        all.join(", ")
+                    )
+                }
+            };
+            remarks.push(Remark { words, lines });
+        }
+        let all = tables_of(&table, "style");
+        for (at, style) in all.iter().enumerate() {
+            let wrote = wrote("style", at, all.len());
+            let Some(name) = said(style, "name").filter(|name| !name.is_empty()) else {
+                remarks.push(Remark {
+                    words: format!("Style {} has no name, and is left out.", at + 1),
+                    lines: at_key(wrote, "name"),
+                });
+                continue;
+            };
+            let kinds: Vec<&str> = match style.get("for") {
+                Some(toml::Value::String(word)) => vec![word.as_str()],
+                Some(toml::Value::Array(words)) => {
+                    words.iter().filter_map(toml::Value::as_str).collect()
+                }
+                _ => Vec::new(),
+            };
+            for kind in kinds {
+                if StyleFor::from_word(kind).is_none() {
+                    remarks.push(Remark {
+                        words: format!(
+                            "The style {name:?} is for {kind:?}, which is none of \"shapes\", \"lines\" and \"text\"."
+                        ),
+                        lines: at_key(wrote, "for"),
+                    });
+                }
+            }
+            for (key, value) in *style {
+                if matches!(key.as_str(), "name" | "for") {
+                    continue;
+                }
+                let lines = at_key(wrote, key);
+                let Some(property) = properties::find(key) else {
+                    let near = properties::suggestions(key);
+                    let hint = match near.as_slice() {
+                        [] => String::new(),
+                        names if names.len() <= 4 => format!(" (perhaps {})", names.join(", ")),
+                        _ => String::new(),
+                    };
+                    remarks.push(Remark {
+                        words: format!("The style {name:?}: {key:?} is not a property{hint}."),
+                        lines,
+                    });
+                    continue;
+                };
+                let text = match value {
+                    toml::Value::String(text) => text.clone(),
+                    toml::Value::Integer(number) => number.to_string(),
+                    toml::Value::Float(number) => number.to_string(),
+                    toml::Value::Boolean(yes) => if *yes { "yes" } else { "no" }.to_owned(),
+                    _ => {
+                        remarks.push(Remark {
+                            words: format!("The style {name:?}: {key} is given no single value."),
+                            lines,
+                        });
+                        continue;
+                    }
+                };
+                if let Err(why) = property.parse(&text) {
+                    remarks.push(Remark {
+                        words: format!("The style {name:?}: {why}."),
+                        lines,
+                    });
+                } else if key == "font" && !installed(&text) {
+                    remarks.push(Remark {
+                        words: format!(
+                            "The style {name:?}: {text:?} is not a font on your system."
+                        ),
+                        lines,
+                    });
+                }
+            }
+        }
+        remarks
     }
 
     /// The brand as its file holds it, in TOML.
@@ -1463,5 +1975,198 @@ shadow = false
         assert!(odd.colors.is_empty());
         // With no name, it is named for its file.
         assert_eq!(Brand::parse("", "Plain").unwrap().name, "Plain");
+    }
+    /// A brand's specimen is a small diagram in its first styles, on its
+    /// background, and its file as it came is at hand for the two that come
+    /// with the program.
+    #[test]
+    fn a_brand_draws_a_specimen_of_itself() {
+        let dark = Brand::dark();
+        let specimen = dark.specimen(&mut |_| true);
+        let canvas = &specimen.canvases[0];
+        assert_eq!(background_of(canvas), dark.background);
+        let kinds: Vec<StyleFor> = canvas
+            .graphics()
+            .filter_map(|graphic| StyleFor::of(graphic))
+            .collect();
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|kind| **kind == StyleFor::Shapes)
+                .count(),
+            2
+        );
+        assert!(kinds.contains(&StyleFor::Lines));
+        assert!(kinds.contains(&StyleFor::Text));
+        // Each is in the brand's first style for it.
+        for graphic in canvas.graphics() {
+            let Some(kind) = StyleFor::of(graphic) else {
+                continue;
+            };
+            let style = dark.first_for(kind, graphic).unwrap();
+            assert!(style.is_on(graphic), "{} on #{}", style.name, graphic.id);
+        }
+        // A brand with nothing in it still draws one.
+        let bare = Brand::parse("name = \"Bare\"\n[[color]]\nhex = \"#112233\"\n", "Bare").unwrap();
+        assert_eq!(
+            bare.specimen(&mut |_| false).canvases[0].graphics().count(),
+            4
+        );
+
+        assert_eq!(
+            Brand::parse(Brand::standard_text("Light").unwrap(), "x").unwrap(),
+            Brand::light()
+        );
+        assert!(Brand::standard_text("Dark").unwrap().starts_with('#'));
+        assert_eq!(Brand::standard_text("Mine"), None);
+    }
+
+    /// What `parse` passes over is said, and fonts the machine has not,
+    /// each in a sentence; and the line a fault in the TOML is on.
+    #[test]
+    fn what_is_wrong_with_a_brands_text_is_remarked_on() {
+        let text = r##"name = "Odd"
+background = "paper"
+
+[[color]]
+name = "Mauve"
+hex = "#GGHHII"
+
+[[color]]
+name = "Red"
+hex = "#FF0000"
+
+[[color]]
+hex = "#ff0000"
+
+[[font]]
+name = "Body"
+family = "Foodlle"
+
+[[font]]
+name = "Heading"
+family = ["Missing One", "Here"]
+
+[[font]]
+name = "Fine"
+family = "Here"
+
+[[style]]
+name = "Shape"
+for = "blobs"
+"fil.color" = "#FFFFFF"
+"stroke.width" = "wide"
+font = "Nowhere-Bold"
+
+[[style]]
+"fill.color" = "#000000"
+"##;
+        let remarks = Brand::remarks(text, &mut |family| family == "Here");
+        let has = |words: &str| remarks.iter().any(|remark| remark.words.contains(words));
+        assert!(
+            has("The background, \"paper\", is not a color"),
+            "{remarks:#?}"
+        );
+        assert!(has("\"Mauve\": \"#GGHHII\" is not a color"), "{remarks:#?}");
+        assert!(
+            has("Color 3 is the same color as one before it"),
+            "{remarks:#?}"
+        );
+        assert!(
+            has("\"Foodlle\" is not a font on your system."),
+            "{remarks:#?}"
+        );
+        assert!(
+            has("\"Missing One\" is not a font on your system: \"Here\" is used in its place."),
+            "{remarks:#?}"
+        );
+        assert!(has("is for \"blobs\""), "{remarks:#?}");
+        assert!(has("\"fil.color\" is not a property"), "{remarks:#?}");
+        assert!(has("is not a value for stroke.width"), "{remarks:#?}");
+        assert!(
+            has("\"Nowhere-Bold\" is not a font on your system"),
+            "{remarks:#?}"
+        );
+        assert!(has("Style 2 has no name"), "{remarks:#?}");
+        assert_eq!(remarks.len(), 10, "{remarks:#?}");
+        // Each says which line of the text it is about.
+        let line_of = |words: &str| {
+            let remark = remarks
+                .iter()
+                .find(|remark| remark.words.contains(words))
+                .unwrap();
+            let (first, last) = remark.lines.unwrap();
+            assert_eq!(first, last);
+            text.lines().nth(first - 1).unwrap()
+        };
+        assert_eq!(line_of("The background"), "background = \"paper\"");
+        assert_eq!(line_of("\"Mauve\""), "hex = \"#GGHHII\"");
+        assert_eq!(line_of("Color 3"), "hex = \"#ff0000\"");
+        assert_eq!(line_of("\"Foodlle\""), "family = \"Foodlle\"");
+        assert_eq!(
+            line_of("\"Missing One\""),
+            "family = [\"Missing One\", \"Here\"]"
+        );
+        assert_eq!(line_of("\"blobs\""), "for = \"blobs\"");
+        assert_eq!(
+            line_of("\"fil.color\" is not"),
+            "\"fil.color\" = \"#FFFFFF\""
+        );
+        assert_eq!(line_of("stroke.width"), "\"stroke.width\" = \"wide\"");
+        assert_eq!(line_of("Nowhere-Bold"), "font = \"Nowhere-Bold\"");
+        assert_eq!(line_of("Style 2"), "[[style]]");
+        // And where what the brand has is: as many places as it has of
+        // each, each the lines of its table.
+        let brand = Brand::parse(text, "x").unwrap();
+        let places = Brand::places(text);
+        assert_eq!(places.colors.len(), brand.colors.len());
+        assert_eq!(places.fonts.len(), brand.fonts.len());
+        assert_eq!(places.styles.len(), brand.styles.len());
+        let block = |lines: Option<Lines>| {
+            let (first, last) = lines.unwrap();
+            text.lines().collect::<Vec<_>>()[first - 1..last].join("|")
+        };
+        assert_eq!(block(places.background), "background = \"paper\"");
+        // The one color kept is the second written.
+        assert_eq!(
+            block(places.colors[0]),
+            "[[color]]|name = \"Red\"|hex = \"#FF0000\""
+        );
+        assert_eq!(
+            block(places.fonts[1]),
+            "[[font]]|name = \"Heading\"|family = [\"Missing One\", \"Here\"]"
+        );
+        assert!(block(places.styles[0]).starts_with("[[style]]|name = \"Shape\""));
+        assert!(block(places.styles[0]).ends_with("font = \"Nowhere-Bold\""));
+        for name in ["Light", "Dark"] {
+            let text = Brand::standard_text(name).unwrap();
+            let (brand, places) = (Brand::parse(text, name).unwrap(), Brand::places(text));
+            assert_eq!(places.colors.len(), brand.colors.len());
+            assert!(places.colors.iter().all(Option::is_some));
+            assert!(places.fonts.iter().all(Option::is_some));
+            assert!(places.styles.iter().all(Option::is_some));
+            assert_eq!(places.styles.len(), brand.styles.len());
+            assert!(places.background.is_some());
+        }
+        // Written another way, nothing is found, and nothing is wrong.
+        let inline = "color = [{ name = \"A\", hex = \"#010203\" }]\n";
+        assert_eq!(Brand::places(inline).colors, [None]);
+        assert_eq!(Brand::places("[[color"), Places::default());
+        // The brands that come with the program give nothing to remark on
+        // where their fonts are.
+        for name in ["Light", "Dark"] {
+            let text = Brand::standard_text(name).unwrap();
+            assert_eq!(Brand::remarks(text, &mut |_| true), Vec::<Remark>::new());
+        }
+        // A fault in the TOML is on a line.
+        assert_eq!(
+            Brand::wrong_line("name = \"A\"\n[[color]\nhex = 1\n"),
+            Some(2)
+        );
+        assert_eq!(Brand::wrong_line(text), None);
+        assert_eq!(
+            Brand::remarks("name = ", &mut |_| true),
+            Vec::<Remark>::new()
+        );
     }
 }

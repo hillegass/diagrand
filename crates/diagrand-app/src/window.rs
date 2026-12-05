@@ -56,6 +56,8 @@ impl Win {
             exporting: None,
             new_brand: 0,
             new_sheet: false,
+            brand_sheet: None,
+            samples: 0,
             previews: 0,
             tab: Tab::Object,
             // The shadow's details seldom matter: its part begins folded,
@@ -972,6 +974,8 @@ impl Win {
             Some(Sheet::Question)
         } else if self.new_sheet {
             Some(Sheet::NewDocument)
+        } else if self.brand_sheet.is_some() {
+            Some(Sheet::Brands)
         } else {
             None
         }
@@ -1046,6 +1050,7 @@ impl Win {
             | Command::Copy
             | Command::Paste
             | Command::Brand(_)
+            | Command::Brands(_)
             | Command::Close
             | Command::Answer(_) => {}
             // A tool chosen is for one use, unless it is then kept.
@@ -1721,6 +1726,13 @@ impl Win {
                 }
                 if std::mem::take(&mut self.again) {
                     self.want_drawing();
+                }
+            }
+            Reply::BrandSampled { serial, picture } => {
+                if let Some(sheet) = &mut self.brand_sheet
+                    && sheet.asked == serial
+                {
+                    sheet.sample = picture;
                 }
             }
             Reply::Previewed { serial, preview } => {

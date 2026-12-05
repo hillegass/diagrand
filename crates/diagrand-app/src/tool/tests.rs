@@ -255,6 +255,75 @@ fn the_shape_tool_drags_out_the_box_of_a_new_shape() {
     );
 }
 
+/// With the line tool in hand and no line begun, what the pointer is
+/// over that a line could be drawn from is marked, with its magnets; once
+/// the line appears that stops, and what it could end on is marked as it
+/// is drawn (the owner's design, 5 December 2026).
+#[test]
+fn the_line_tool_marks_what_a_line_could_be_drawn_from_and_end_on() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // Another tool in hand marks nothing.
+    assert!(!tool.hover(canvas, Some(ON_START), 4.0));
+    assert_eq!(tool.overlay(canvas).target, None);
+
+    tool.set_mode(Mode::Line);
+    assert_eq!(tool.overlay(canvas).target, None, "the pointer is nowhere");
+    // Over the circle #1: its box, its outline, and its magnets.
+    assert!(tool.hover(canvas, Some(ON_START), 4.0));
+    let overlay = tool.overlay(canvas);
+    assert_eq!(overlay.target, Some(Rect::new(100.0, 40.0, 80.0, 80.0)));
+    assert_eq!(overlay.target_outlines.len(), 1);
+    assert_eq!(overlay.magnets.len(), canvas.find(1).unwrap().magnets.len());
+    assert!(!tool.hover(canvas, Some(ON_START), 4.0), "nothing new");
+    // Over a line, which nothing is drawn from, and over nothing.
+    assert!(tool.hover(canvas, Some(Point::new(140.0, 150.0)), 4.0));
+    assert_eq!(tool.overlay(canvas), Overlay::default());
+    assert!(tool.hover(canvas, Some(ON_CHECK), 4.0));
+    assert!(tool.hover(canvas, Some(NOWHERE), 4.0));
+    assert_eq!(tool.overlay(canvas), Overlay::default());
+    // Over the group #12, in the middle of #4 within it: the group is what
+    // a line would be drawn from, both its members outlined, and the four
+    // magnets of #4 are shown, none of them the one.
+    assert!(tool.hover(canvas, Some(Point::new(380.0, 222.0)), 4.0));
+    let overlay = tool.overlay(canvas);
+    assert_eq!(overlay.target_outlines.len(), 2);
+    assert_eq!(overlay.magnets.len(), 4);
+    assert_eq!(overlay.magnet, None);
+    // Within reach of a magnet of #4, beside it: that magnet is the one a
+    // line pressed here would start on, and is marked so.
+    assert!(tool.hover(canvas, Some(Point::new(297.0, 222.0)), 4.0));
+    let overlay = tool.overlay(canvas);
+    assert_eq!(overlay.magnets.len(), 4);
+    assert_eq!(overlay.magnet, Some(Point::new(300.0, 220.0)));
+    // The pointer leaves the canvas.
+    assert!(tool.hover(canvas, None, 0.0));
+    assert_eq!(tool.overlay(canvas), Overlay::default());
+
+    // The line appears: what it starts from is marked no longer.
+    tool.hover(canvas, Some(ON_START), 4.0);
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    assert_eq!(tool.overlay(canvas).target, None);
+    assert!(!tool.hover(canvas, Some(ON_START), 4.0), "a line is begun");
+    // Drawn over the diamond #2, that is marked, outline and all; and
+    // back over where it started, nothing: a line does not end there.
+    tool.drag(ON_CHECK, false);
+    tool.follow(canvas);
+    let overlay = tool.overlay(canvas);
+    assert_eq!(overlay.target, Some(Rect::new(80.0, 180.0, 120.0, 80.0)));
+    assert_eq!(overlay.target_outlines.len(), 1);
+    tool.drag(ON_START + Vec2::new(8.0, 8.0), false);
+    tool.follow(canvas);
+    assert_eq!(tool.overlay(canvas).target, None);
+    // Another tool taken in hand: nothing is marked.
+    tool.cancel();
+    tool.hover(canvas, Some(ON_START), 4.0);
+    assert!(tool.overlay(canvas).target.is_some());
+    tool.set_mode(Mode::Select);
+    assert_eq!(tool.overlay(canvas).target, None);
+}
+
 #[test]
 fn the_line_tool_draws_from_shape_to_shape_or_place_to_place() {
     let document = flow();

@@ -23,6 +23,8 @@ where
     Watched {
         child,
         label: None,
+        following: None,
+        selecting: None,
         on_focus,
         phantom: PhantomData,
     }
@@ -32,6 +34,8 @@ where
 pub struct Watched<State, Action, V, F> {
     child: V,
     label: Option<String>,
+    following: Option<String>,
+    selecting: Option<(u64, usize, usize)>,
     on_focus: F,
     phantom: PhantomData<fn() -> (State, Action)>,
 }
@@ -41,6 +45,23 @@ impl<State, Action, V, F> Watched<State, Action, V, F> {
     /// and how a test finds it.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Brings the place of each edit into sight, for a field of several
+    /// lines inside something that scrolls: `text` is what the field
+    /// holds now (`FocusWatch::with_following`).
+    pub fn following(mut self, text: impl Into<String>) -> Self {
+        self.following = Some(text.into());
+        self
+    }
+
+    /// Selects so much of the text of the field it holds, from one byte
+    /// to another, when this is first said or said otherwise than before:
+    /// the number is there so that the same range can be asked for twice.
+    /// The field keeps whatever was selected in it since until then.
+    pub fn selecting(mut self, range: Option<(u64, usize, usize)>) -> Self {
+        self.selecting = range;
         self
     }
 }
@@ -60,7 +81,11 @@ where
     fn build(&self, ctx: &mut ViewCtx, state: &mut State) -> (Self::Element, Self::ViewState) {
         let (child, child_state) = ctx.with_id(CONTENT, |ctx| self.child.build(ctx, state));
         let pod = ctx.with_action_widget(|ctx| {
-            ctx.create_pod(FocusWatch::new(child.new_widget).with_label(self.label.clone()))
+            ctx.create_pod(
+                FocusWatch::new(child.new_widget)
+                    .with_label(self.label.clone())
+                    .with_following(self.following.clone()),
+            )
         });
         (pod, child_state)
     }
@@ -75,6 +100,14 @@ where
     ) {
         if prev.label != self.label {
             FocusWatch::set_label(&mut element, self.label.clone());
+        }
+        if prev.following != self.following {
+            FocusWatch::set_following(&mut element, self.following.clone());
+        }
+        if prev.selecting != self.selecting
+            && let Some((_, start, end)) = self.selecting
+        {
+            FocusWatch::select(&mut element, start, end);
         }
         ctx.with_id(CONTENT, |ctx| {
             self.child.rebuild(

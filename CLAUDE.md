@@ -103,9 +103,7 @@ held; Geometry higher up in the inspector than OmniGraffle has it; curved
 lines from the command line's `connect` and `add line` too (only the
 window's line tool draws them curved); `diagrand canvas FILE background
 COLOR`; the handles of OmniGraffle's Bezier lines, shown and dragged at a
-point chosen; a tool in which brands are edited (pruning and naming styles,
-loading, saving, restoring; `BrandDo::Load`, `SaveAs` and `Restore` work and
-wait for it); what OmniGraffle's Geometry and Alignment have that ours have not (5 December 2026: what a resize scales, the middle put on the grid, spreading over the canvas; `Plan/notes/window.md`, "The inspector"); and, offered on 3 December 2026 and put aside for magnets, the
+point chosen; what OmniGraffle's Geometry and Alignment have that ours have not (5 December 2026: what a resize scales, the middle put on the grid, spreading over the canvas; `Plan/notes/window.md`, "The inspector"); and, offered on 3 December 2026 and put aside for magnets, the
 rest of the window's list in `Plan/17-roadmap.md` (submenus, export at
 several sizes, handles for turned groups; print the owner set aside on
 4 December 2026).
@@ -245,7 +243,10 @@ See `Plan/notes/standing.md` and `Plan/17-roadmap.md`, "What to do next".
 As things stood late on 4 December 2026, on Linux:
 
 - **Everything of 4 December is committed and pushed.** What was built that day, and that the owner has tried with a mouse almost none of what came after the error band, is in `Plan/notes/standing.md`, its two paragraphs for that evening.
-- **On 5 December 2026, on the Mac, the inspector's Text Position, Geometry and Alignment were laid out as OmniGraffle's are** (`Plan/notes/window.md`, "The inspector"), **and the sidebar's search made to read all of an object's words**; 842 tests pass. Committed and pushed that day, and tried by nobody with a mouse.
+- **On 5 December 2026, on the Mac, the inspector's Text Position, Geometry and Alignment were laid out as OmniGraffle's are** (`Plan/notes/window.md`, "The inspector"), **and the sidebar's search made to read all of an object's words**; 842 tests then. Committed and pushed that day, and tried by nobody with a mouse.
+- **The line tool marks what it is over** (the owner's design, 5 December 2026; `Plan/notes/window.md`, under Magnets): what a line could be drawn from, and then what it could end on, outlined in the magnets' color with its magnets shown. 844 tests then. Committed and pushed that day, and tried by nobody with a mouse.
+- **Brands are edited as text on a sheet, beside a specimen of the brand** (File ▸ Edit Brands…; the owner's design, 5 December 2026; `Plan/notes/window.md`, "Colors and brands"; `brand_sheet.rs`). The owner tried it ("It looks great"); renaming and deleting a brand there, and a press on a remark or on the specimen selecting its lines, were added after and are tried by nobody. 855 tests pass. Committed and pushed that day.
+- **Quit hung for up to a minute after a change, and is mended** (5 December 2026; `Plan/notes/pitfalls.md`: never put a thread to sleep on the toolkit's runtime). The owner quit again afterwards and reported only the toolkit's two warnings about the closed window, which are harmless.
 - **The window, as use directs**, is the standing work (the roadmap's 7): the owner tries things and says what is wrong in a sentence. A session at the mouse is owed: Check Diagram, the style buttons while typing, the layer's menu, autosave after a crash (change something, wait a minute, `pkill diagrand-app`, start it again).
 - **`Plan/23-what-diagrand-could-become.md`** is the owner's list of where Diagrand might go; 1 (the command line kept whole), 3 (Check Diagram) and 6 (autosave) are built, and nothing else in it is agreed. Do not build from it unasked.
 - **The command line has every engine command**, held by `parity.rs`: a new engine command does not compile until it is given its form there or said to be the window's alone.

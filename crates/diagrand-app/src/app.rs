@@ -195,6 +195,7 @@ impl App {
                 }
             }
             Command::Brand(what) => self.brand(id, what),
+            Command::Brands(what) => self.brands_do(id, what),
             Command::MakeBrand => self.make_brand(id),
             Command::DocumentBrand(index) => {
                 let name = self.brands.get(index).map(|brand| brand.name.clone());
@@ -348,7 +349,15 @@ impl App {
             };
             Some(format!("brand: {name}, made from this document{kept}"))
         });
+        let made = came.is_ok();
         self.said(id, came);
+        // The sheet brands are edited on comes up with the new brand
+        // taken up (the owner's wish, 5 December 2026): its styles are
+        // there to prune and name.
+        if made {
+            let index = self.brands.shown().current;
+            self.take_up_brand(id, index);
+        }
     }
 
     fn said(&mut self, id: WindowId, came: Result<Option<String>, String>) {

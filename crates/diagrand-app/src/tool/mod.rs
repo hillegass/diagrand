@@ -212,8 +212,13 @@ pub struct Overlay {
     /// with: an edge or the middle of another (the smart guides).
     pub guides: Vec<kurbo::Line>,
     /// The box of what an end of a line being dragged would be attached
-    /// to if it were let go now.
+    /// to if it were let go now; or, with the line tool in hand and no
+    /// line begun, of what a line pressed where the pointer is would be
+    /// drawn from.
     pub target: Option<Rect>,
+    /// The outline of that, as it is drawn (a group's, each of its
+    /// members'): it is drawn over itself in the magnets' color.
+    pub target_outlines: Vec<BezPath>,
     /// The magnets of that, where lines meet them, shown while the end is
     /// dragged near; and the one the end would be put on, if any.
     pub magnets: Vec<Point>,
@@ -283,6 +288,9 @@ pub struct Tool {
     pointer: Pointer,
     /// Which tool is in hand.
     mode: Mode,
+    /// With the line tool in hand and no line begun, what the pointer is
+    /// over that a line pressed there would be drawn from.
+    hover: Option<EndPlace>,
 }
 
 impl Default for Tool {
@@ -300,6 +308,7 @@ impl Default for Tool {
                 grid: None,
             },
             mode: Mode::Select,
+            hover: None,
         }
     }
 }
@@ -397,27 +406,45 @@ pub fn magnets_on(canvas: &Canvas) -> Vec<Point> {
 /// How near a magnet a line's end must be let go to be put on it: a little
 /// more than a press must miss by to count.
 fn magnet_reach(pointer: &Pointer) -> f64 {
-    pointer.slack * 2.0
+    reach_of_magnets(pointer.slack)
 }
 
-/// Where the magnets of a graphic are, as lines meet them.
+/// The same, from how near a miss of a press still counts.
+fn reach_of_magnets(slack: f64) -> f64 {
+    slack * 2.0
+}
+
+/// Where the magnets of a graphic are, as lines meet them: its own first,
+/// in their order, and then, for a group, those of whatever in it lines
+/// may be attached to, since an end let go near one of those is put on it.
 fn magnets_of(canvas: &Canvas, id: i64) -> Vec<Point> {
-    canvas.find(id).map_or_else(Vec::new, |graphic| {
-        graphic
-            .magnets
-            .iter()
-            .filter_map(|magnet| diagrand_geom::magnet_place(graphic, *magnet, canvas))
-            .collect()
-    })
+    let mut places = Vec::new();
+    if let Some(graphic) = canvas.find(id) {
+        graphic.walk(0, &mut |within: &Graphic, depth| {
+            if depth == 0 || joinable(within) {
+                places.extend(
+                    within
+                        .magnets
+                        .iter()
+                        .filter_map(|magnet| diagrand_geom::magnet_place(within, *magnet, canvas)),
+                );
+            }
+        });
+    }
+    places
 }
 
-/// What a line's end on something shows over the canvas: the box of what
-/// it would be attached to, its magnets, and the magnet it would be on.
+/// What a line's end on something shows over the canvas: the box and the
+/// outline of what it would be attached to, its magnets, and the magnet
+/// it would be on.
 fn show_end(overlay: &mut Overlay, canvas: &Canvas, over: Option<EndPlace>) {
     let Some(target) = over.and_then(EndPlace::target) else {
         return;
     };
     overlay.target = extent_of(canvas, target);
+    if let Some(graphic) = canvas.find(target) {
+        select::outlines(graphic, canvas, &mut overlay.target_outlines);
+    }
     overlay.magnets = magnets_of(canvas, target);
     if let Some(EndPlace::Magnet(_, magnet)) = over {
         overlay.magnet = usize::try_from(magnet - 1)
@@ -467,7 +494,27 @@ impl Tool {
         if mode != self.mode {
             self.mode = mode;
             self.press = Press::Idle;
+            self.hover = None;
         }
+    }
+
+    /// The pointer is at a point of the canvas with no button held, or
+    /// has left it (`None`). With the line tool in hand and no line begun,
+    /// what a line pressed there would be drawn from is found, to be
+    /// marked in the magnets' color with its magnets (the owner's design,
+    /// 5 December 2026): exactly what [`down`](Self::down) would start the
+    /// line on, the magnet within reach or the thing as a whole. `reach`
+    /// is as for a press. Returns whether what is marked changed.
+    pub fn hover(&mut self, canvas: &Canvas, at: Option<Point>, reach: f64) -> bool {
+        let over = match at {
+            Some(at) if self.mode == Mode::Line && self.press == Press::Idle => {
+                end_at(canvas, at, &[], reach_of_magnets(reach))
+            }
+            _ => None,
+        };
+        let changed = over != self.hover;
+        self.hover = over;
+        changed
     }
 
     /// Whether the tool holds the pointer.
@@ -542,6 +589,7 @@ impl Tool {
                         }
                     };
                 }
+                self.hover = None;
                 self.press = Press::Line(line::down(pointer, canvas, point));
                 Down::Held { selected: None }
             }
@@ -714,8 +762,13 @@ impl Tool {
             &self.points,
             canvas,
         );
-        if let Press::Line(press) = &self.press {
-            show_end(&mut overlay, canvas, press.over());
+        match &self.press {
+            // A line being drawn: what it would end on.
+            Press::Line(press) => show_end(&mut overlay, canvas, press.over()),
+            // None begun yet: what one would be drawn from. Once the line
+            // appears this is shown no longer.
+            Press::Idle if self.mode == Mode::Line => show_end(&mut overlay, canvas, self.hover),
+            _ => {}
         }
         if self.mode == Mode::Magnet {
             let press = match &self.press {

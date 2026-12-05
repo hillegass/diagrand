@@ -351,6 +351,9 @@ const HANDLE: f64 = 7.0;
 /// How wide a selected line is drawn over, in pixels.
 const LINE_GLOW: f64 = 2.5;
 
+/// How thick the mark is over what a line would be drawn from or end on.
+const TARGET_GLOW: f64 = 3.0;
+
 /// The widget.
 pub struct DiagramWidget {
     list: Arc<DisplayList>,
@@ -1458,6 +1461,31 @@ impl Widget for DiagramWidget {
                     ctx.request_paint_only();
                 }
             }
+            // With the line tool in hand and no line begun, what the
+            // pointer is over that a line could be drawn from is marked
+            // (the owner's design, 5 December 2026).
+            PointerEvent::Move(PointerUpdate { current, .. }) if self.tool.mode() == Mode::Line => {
+                let now = ctx.local_position(current.position);
+                let ruler = if self.rulers.is_some() { RULER } else { 0.0 };
+                let at = (now.x >= ruler && now.y >= ruler).then(|| self.view().inverse() * now);
+                let reach = REACH / self.zoom;
+                let changed = self
+                    .canvas
+                    .as_ref()
+                    .is_some_and(|canvas| self.tool.hover(canvas, at, reach));
+                if changed {
+                    ctx.request_paint_only();
+                }
+            }
+            PointerEvent::Leave(..) => {
+                let changed = self
+                    .canvas
+                    .as_ref()
+                    .is_some_and(|canvas| self.tool.hover(canvas, None, 0.0));
+                if changed {
+                    ctx.request_paint_only();
+                }
+            }
             PointerEvent::Up(..) if self.guide.is_some() => {
                 if let (Some(guide), Some(canvas)) = (self.guide.take(), &self.canvas) {
                     // Let go over a ruler, or out of the window, it is
@@ -1728,10 +1756,21 @@ impl Widget for DiagramWidget {
                     .stroke(view * *guide, &Stroke::new(1.0), accent)
                     .draw();
             }
-            // What an end of a line being dragged would be attached to.
-            if let Some(target) = &overlay.target {
+            // What an end of a line being dragged would be attached to,
+            // and with the line tool in hand what a line would be drawn
+            // from: its outline, in the magnets' color (the owner's
+            // design, 5 December 2026; its box in blue before).
+            let marked = colors::MAGNET.with_alpha(0.7);
+            for outline in &overlay.target_outlines {
+                painter
+                    .stroke(view * outline.clone(), &Stroke::new(TARGET_GLOW), marked)
+                    .draw();
+            }
+            if let (Some(target), true) = (&overlay.target, overlay.target_outlines.is_empty()) {
                 let on_screen = view.transform_rect_bbox(Rect::from(*target));
-                painter.stroke(on_screen, &Stroke::new(3.0), accent).draw();
+                painter
+                    .stroke(on_screen, &Stroke::new(TARGET_GLOW), marked)
+                    .draw();
             }
             // Magnets, where lines attach: every one on the canvas when
             // they are shown, and those of what an end being dragged is
@@ -2268,6 +2307,75 @@ mod tests {
         harness.mouse_button_press(None);
         harness.mouse_button_release(None);
         assert_eq!(gestures(&mut harness), []);
+    }
+
+    /// With the line tool in hand, what the pointer rests over that a
+    /// line could be drawn from is drawn over in the magnets' color, and
+    /// with any other tool it is not (the owner's design, 5 December
+    /// 2026). Once the line appears the mark goes, and what the line
+    /// could end on is marked in its turn.
+    #[test]
+    fn the_line_tool_marks_what_it_is_over_in_the_magnets_color() {
+        let mut harness = editing(800, 800);
+        let (_, view) = view_of(&mut harness);
+        // Whether the picture has the magnets' pink about a point of the
+        // canvas: within a few pixels of it, the mark being some of the
+        // color over whatever is under it.
+        let pink = |harness: &mut TestHarness<DiagramWidget>, at: Point| -> bool {
+            let picture = harness.render();
+            let at = view * at;
+            (-3..=3_i32).any(|across| {
+                (-3..=3_i32).any(|down| {
+                    let [red, green, blue, _] = picture
+                        .get_pixel((at.x as i32 + across) as u32, (at.y as i32 + down) as u32)
+                        .0;
+                    red > 200 && green < 160 && blue > 110 && blue < 200 && red > blue + 40
+                })
+            })
+        };
+        // The top of the circle #1 and of the diamond #2, on their
+        // outlines.
+        let (start_top, check_top) = (Point::new(140.0, 40.0), Point::new(140.0, 180.0));
+        let on_check = Point::new(140.0, 220.0);
+        harness.mouse_move(view * START_AT);
+        assert!(
+            !pink(&mut harness, start_top),
+            "the select tool marks nothing"
+        );
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_mode(&mut widget, Mode::Line);
+        });
+        harness.mouse_move(view * (START_AT + Vec2::new(2.0, 2.0)));
+        assert!(pink(&mut harness, start_top), "the circle is marked");
+        assert!(!pink(&mut harness, check_top));
+        // Over #4 in its group, which has four magnets: each a small
+        // circle of the same color, the top one at (380,190), which
+        // stands out beyond the outline it is on.
+        let above_magnet = Point::new(380.0, 190.0 - 3.0 - MAGNET_RADIUS);
+        assert!(!pink(&mut harness, above_magnet));
+        harness.mouse_move(view * Point::new(380.0, 222.0));
+        assert!(pink(&mut harness, above_magnet), "a magnet");
+        assert!(!pink(
+            &mut harness,
+            Point::new(340.0, 190.0 - 3.0 - MAGNET_RADIUS)
+        ));
+        if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+            let file = std::path::Path::new(&directory).join("line-tool-over-a-shape.png");
+            harness.render().save(file).unwrap();
+        }
+        // Over nothing, nothing is marked.
+        harness.mouse_move(view * Point::new(600.0, 500.0));
+        assert!(!pink(&mut harness, start_top));
+        // Pressed on the circle, the line appears and the mark goes; drawn
+        // over the diamond, that is marked.
+        harness.mouse_move(view * START_AT);
+        assert!(pink(&mut harness, start_top));
+        harness.mouse_button_press(None);
+        assert!(!pink(&mut harness, start_top), "the line has begun");
+        harness.mouse_move(view * on_check);
+        assert!(pink(&mut harness, check_top), "what it would end on");
+        assert!(!pink(&mut harness, start_top));
+        harness.mouse_button_release(None);
     }
 
     #[test]

@@ -249,6 +249,7 @@ impl Win {
                     Entry::new(Command::MakeBrand, "Make Brand from Document")
                         .enabled(has_document)
                         .into(),
+                    Entry::new(Command::Brands(BrandsDo::Open), "Edit Brands…").into(),
                     Item::Separator,
                     Entry::new(Command::Export, "Export…")
                         .shortcut(Shortcut::primary('e'))

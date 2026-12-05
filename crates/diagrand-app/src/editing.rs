@@ -533,7 +533,18 @@ impl Win {
             // Neither is typed into a field of its own: the background's
             // color comes from the color panel, and the equation's words
             // are tried as they are typed (`Win::equation_typed`).
-            WindowSetting::CanvasBackground | WindowSetting::Equation => {}
+            WindowSetting::CanvasBackground
+            | WindowSetting::Equation
+            | WindowSetting::BrandText => {}
+            // What a new brand is to be called, kept until Save is
+            // pressed on the brand sheet.
+            WindowSetting::BrandName => {
+                if let Some(sheet) = &mut self.brand_sheet
+                    && sheet.naming.is_some()
+                {
+                    sheet.naming = Some(text.trim().to_owned());
+                }
+            }
         }
     }
 
@@ -641,6 +652,8 @@ impl Win {
             | WindowSetting::ExportPpi
             | WindowSetting::Search
             | WindowSetting::Equation
+            | WindowSetting::BrandText
+            | WindowSetting::BrandName
             | WindowSetting::DocumentData(_) => None,
         }
     }

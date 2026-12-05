@@ -296,9 +296,9 @@ fn driven(bench: &mut Bench, id: WindowId, steps: Vec<Step>) -> usize {
     );
     host::give_keys(harness.render_root());
     // A field asked to have the keys has them, as the host gives them.
-    for (_, label) in bench.app.focuses.take() {
+    for (_, label, whole) in bench.app.focuses.take() {
         assert!(
-            host::focus_field(harness.render_root(), label),
+            host::focus_field(harness.render_root(), label, whole),
             "no field {label} to give the keys to"
         );
     }

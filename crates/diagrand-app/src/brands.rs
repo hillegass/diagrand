@@ -96,6 +96,53 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
     std::fs::rename(&beside, path).map_err(wrong)
 }
 
+/// A brand's text with another name: the line that names it changed, or
+/// one put in before anything else it says. The name is what a brand's
+/// file may be called by: something, on one line, and not too long.
+pub(crate) fn named(text: &str, name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("a brand wants a name".into());
+    }
+    if name.chars().count() > 60 || name.chars().any(char::is_control) {
+        return Err("a brand's name is a few words on one line".into());
+    }
+    let quoted: String = name
+        .chars()
+        .flat_map(|c| match c {
+            '"' | '\\' => vec!['\\', c],
+            c => vec![c],
+        })
+        .collect();
+    let line = format!("name = \"{quoted}\"");
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    // What the brand says of itself comes before its first table.
+    let tables = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with('['))
+        .unwrap_or(lines.len());
+    let names = |line: &String| {
+        line.trim_start()
+            .strip_prefix("name")
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    };
+    match lines[..tables].iter().position(names) {
+        Some(at) => lines[at] = line,
+        None => {
+            // After the comments it begins with, if it has any.
+            let at = lines[..tables]
+                .iter()
+                .position(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+                .unwrap_or(tables);
+            lines.insert(at, line);
+            if at == tables && tables < lines.len() - 1 {
+                lines.insert(at + 1, String::new());
+            }
+        }
+    }
+    Ok(lines.join("\n") + "\n")
+}
+
 /// The folder a person's brands are kept in, on this kind of machine.
 pub(crate) fn user_folder() -> Option<PathBuf> {
     diagrand_engine::brand::user_folder()
@@ -252,10 +299,204 @@ impl Brands {
         // and must not have a stale one.
         if Self::standard_of(&current.name).is_some_and(|standard| standard == *current) {
             let _ = std::fs::remove_file(&file);
+        } else if read(&file).is_ok_and(|kept| kept == *current) {
+            // A file that already says this brand is left as it is, with
+            // whatever a person wrote in it beside: the brand sheet keeps
+            // the text as it was typed, comments and all (5 December 2026).
         } else {
             write(&file, &current.write())?;
         }
         Ok(())
+    }
+
+    /// A brand as text, for whoever edits it, by its place among them: its
+    /// own file in the user's folder as it is, comments and all, where
+    /// that says the brand as the program has it; the file it came with
+    /// the program in, where it is as it came; and otherwise the brand
+    /// written out.
+    pub(crate) fn text_of(&self, index: usize) -> Option<String> {
+        let brand = self.all.get(index)?;
+        let kept = self.folder.as_ref().and_then(|folder| {
+            let file = folder.join(file_name(&brand.name));
+            let text = std::fs::read_to_string(&file).ok()?;
+            (Brand::parse(&text, &brand.name).ok().as_ref() == Some(brand)).then_some(text)
+        });
+        Some(kept.unwrap_or_else(|| {
+            Brand::standard_text(&brand.name)
+                .filter(|text| Brand::parse(text, &brand.name).ok().as_ref() == Some(brand))
+                .map_or_else(|| brand.write(), str::to_owned)
+        }))
+    }
+
+    /// Puts what was typed in place of a brand, by its place among them,
+    /// and keeps the text as typed in the brand's file. The text must be a
+    /// brand, and of the same name: under another name it is another
+    /// brand, which [`save_new`](Self::save_new) makes.
+    pub(crate) fn overwrite(&mut self, index: usize, text: &str) -> Result<(), String> {
+        let Some(had) = self.all.get(index) else {
+            return Ok(());
+        };
+        let brand = Brand::parse(text, &had.name)?;
+        if brand.name != had.name {
+            return Err(format!(
+                "its name is now {:?}: save it as a new brand",
+                brand.name
+            ));
+        }
+        self.keep_text(&brand, text)?;
+        self.all[index] = brand;
+        self.show();
+        Ok(())
+    }
+
+    /// Makes a new brand of what was typed, under a name no brand has,
+    /// kept as typed in a file of its own but for its name. It is put
+    /// among the others, and the brand in use stays the one it was.
+    /// Returns where it is, and its text as kept.
+    pub(crate) fn save_new(&mut self, name: &str, text: &str) -> Result<(usize, String), String> {
+        let text = named(text, name)?;
+        let brand = Brand::parse(&text, name)?;
+        let file = file_name(&brand.name);
+        if let Some(taken) = self
+            .all
+            .iter()
+            .find(|had| had.name.eq_ignore_ascii_case(&brand.name) || file_name(&had.name) == file)
+        {
+            return Err(format!("there is a brand called {:?} already", taken.name));
+        }
+        self.keep_text(&brand, &text)?;
+        let at = self.put(brand);
+        self.show();
+        Ok((at, text))
+    }
+
+    /// Takes a brand away, by its place among them, and every file in the
+    /// user's folder that gives it; it cannot be had back. One that comes
+    /// with the program stays: it is put back as it came instead, from the
+    /// sheet. If it was the brand in use, the first is from then on.
+    pub(crate) fn delete(&mut self, index: usize) -> Result<(), String> {
+        let Some(brand) = self.all.get(index) else {
+            return Ok(());
+        };
+        if Self::standard_of(&brand.name).is_some() {
+            return Err(format!("{} comes with Diagrand, and stays", brand.name));
+        }
+        let name = brand.name.clone();
+        self.forget_files(&name)?;
+        self.all.remove(index);
+        let was_in_use = self.current == index;
+        if was_in_use {
+            self.current = 0;
+        } else if self.current > index {
+            self.current -= 1;
+        }
+        self.show();
+        match &self.folder {
+            Some(folder) if was_in_use => write(&folder.join(CURRENT), &self.current().name),
+            _ => Ok(()),
+        }
+    }
+
+    /// Gives a brand another name, by its place among them: its text as
+    /// kept, but for the line that names it, in a file of the new name,
+    /// and the files that gave it under the old one taken away. One that
+    /// comes with the program keeps its name, and a name that is taken is
+    /// refused. It is still the brand in use if it was. Returns where it
+    /// now is among them.
+    pub(crate) fn rename(&mut self, index: usize, name: &str) -> Result<usize, String> {
+        let (Some(had), Some(text)) = (self.all.get(index), self.text_of(index)) else {
+            return Err("there is no such brand".into());
+        };
+        if Self::standard_of(&had.name).is_some() {
+            return Err(format!(
+                "{} comes with Diagrand, and keeps its name",
+                had.name
+            ));
+        }
+        let old = had.name.clone();
+        let text = named(&text, name)?;
+        let brand = Brand::parse(&text, name)?;
+        if brand.name == old {
+            return Ok(index);
+        }
+        let file = file_name(&brand.name);
+        if let Some(taken) = self.all.iter().enumerate().find_map(|(at, other)| {
+            (at != index
+                && (other.name.eq_ignore_ascii_case(&brand.name) || file_name(&other.name) == file))
+                .then_some(&other.name)
+        }) {
+            return Err(format!("there is a brand called {taken:?} already"));
+        }
+        // The new file first: if it cannot be written, nothing is lost.
+        self.keep_text(&brand, &text)?;
+        let kept = self.folder.as_ref().map(|folder| folder.join(&file));
+        self.forget_files_but(&old, kept.as_deref())?;
+        let in_use = self.current == index;
+        self.all.remove(index);
+        if !in_use && self.current > index {
+            self.current -= 1;
+        }
+        let at = self.put(brand);
+        if in_use {
+            self.current = at;
+        }
+        self.show();
+        match &self.folder {
+            Some(folder) if in_use => {
+                write(&folder.join(CURRENT), &self.current().name)?;
+            }
+            _ => {}
+        }
+        Ok(at)
+    }
+
+    /// Takes away every file in the user's folder that gives a brand of a
+    /// name: its TOML, and a palette it was read from.
+    fn forget_files(&self, name: &str) -> Result<(), String> {
+        self.forget_files_but(name, None)
+    }
+
+    /// The same, leaving one file alone.
+    fn forget_files_but(&self, name: &str, but: Option<&Path>) -> Result<(), String> {
+        let Some(folder) = &self.folder else {
+            return Ok(());
+        };
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return Ok(());
+        };
+        for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+            let is_brand = path.extension().is_some_and(|kind| {
+                kind.eq_ignore_ascii_case("toml") || kind.eq_ignore_ascii_case("gpl")
+            });
+            if !is_brand || but == Some(path.as_path()) {
+                continue;
+            }
+            if read(&path).is_ok_and(|brand| brand.name == name) {
+                std::fs::remove_file(&path).map_err(|error| {
+                    format!(
+                        "{} could not be taken away: {error}",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    )
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps a brand's text in its file, as typed. One that came with the
+    /// program and is as it came needs no file, and must not have a stale
+    /// one. Without a folder there is nothing to do.
+    fn keep_text(&self, brand: &Brand, text: &str) -> Result<(), String> {
+        let Some(folder) = &self.folder else {
+            return Ok(());
+        };
+        let file = folder.join(file_name(&brand.name));
+        if Self::standard_of(&brand.name).is_some_and(|standard| standard == *brand) {
+            let _ = std::fs::remove_file(&file);
+            Ok(())
+        } else {
+            write(&file, text)
+        }
     }
 
     /// Takes another brand into use.
@@ -493,5 +734,164 @@ mod tests {
         assert_eq!(file_name("Acme / Brand: 2026"), "Acme _ Brand_ 2026.toml");
         assert_eq!(file_name("///"), "___.toml");
         assert_eq!(file_name(""), "brand.toml");
+    }
+    /// A brand is edited as text (the owner's design, 5 December 2026):
+    /// its text is its file's, comments and all; what is typed is kept as
+    /// typed, in place of the brand or as a new one under a name of its
+    /// own; and a color added afterwards rewrites the file only then.
+    #[test]
+    fn a_brand_is_edited_as_text_and_kept_as_typed() {
+        let folder = folder("as-text");
+        let mut brands = Brands::at(folder.clone());
+        // One that comes with the program is the file it came in.
+        let light = brands.text_of(0).unwrap();
+        assert_eq!(light, Brand::standard_text("Light").unwrap());
+        // A new brand of it, under a name of its own, the text kept but
+        // for the name; the brand in use is still Light.
+        let typed = format!("# My own note.\n{light}");
+        let (at, kept) = brands.save_new("Ours", &typed).unwrap();
+        assert_eq!(brands.shown().names, ["Light", "Dark", "Ours"]);
+        assert_eq!(brands.current().name, "Light");
+        assert!(kept.starts_with("# My own note.\n"));
+        assert!(kept.contains("name = \"Ours\""));
+        assert!(!kept.contains("name = \"Light\""));
+        assert_eq!(
+            std::fs::read_to_string(folder.join("Ours.toml")).unwrap(),
+            kept
+        );
+        assert_eq!(brands.text_of(at).unwrap(), kept);
+        // A name that is taken, or no name, or text that is no brand.
+        assert!(
+            brands
+                .save_new("ours", &typed)
+                .unwrap_err()
+                .contains("already")
+        );
+        assert!(brands.save_new("Light", &typed).is_err());
+        assert!(brands.save_new("  ", &typed).is_err());
+        assert!(brands.save_new("Other", "[[color").is_err());
+        assert_eq!(brands.shown().names.len(), 3);
+        // Typed over: a color changed, the comment kept.
+        let changed = kept.replace("#FFFFFF", "#FFFEFD");
+        brands.overwrite(at, &changed).unwrap();
+        assert_eq!(brands.get(at).unwrap().colors[0].rgb, [0xFF, 0xFE, 0xFD]);
+        assert_eq!(brands.text_of(at).unwrap(), changed);
+        // Under another name it is another brand, and is not written.
+        let renamed = changed.replace("name = \"Ours\"", "name = \"Theirs\"");
+        assert!(
+            brands
+                .overwrite(at, &renamed)
+                .unwrap_err()
+                .contains("new brand")
+        );
+        assert!(brands.overwrite(at, "[[color").is_err());
+        assert_eq!(brands.text_of(at).unwrap(), changed);
+        // Chosen, which keeps it: the file is left as it was typed.
+        brands.choose(at).unwrap();
+        brands.choose(0).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.join("Ours.toml")).unwrap(),
+            changed
+        );
+        // Read again by a program started afterwards.
+        let again = Brands::at(folder.clone());
+        assert_eq!(again.text_of(at).unwrap(), changed);
+        // One that comes with the program, typed over, is kept in the
+        // folder; typed back as it came, its file goes.
+        brands
+            .overwrite(0, &light.replace("#FFFFFF", "#FFFEFD"))
+            .unwrap();
+        assert!(folder.join("Light.toml").exists());
+        assert!(brands.shown().restorable);
+        brands.overwrite(0, &light).unwrap();
+        assert!(!folder.join("Light.toml").exists());
+        assert!(!brands.shown().restorable);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_brands_text_is_given_another_name() {
+        assert_eq!(
+            named("# Note\nname = \"Old\"\nbackground = \"#000000\"\n", "New").unwrap(),
+            "# Note\nname = \"New\"\nbackground = \"#000000\"\n"
+        );
+        // None said: put in after the comments it begins with, and a name
+        // inside a table is not the brand's.
+        assert_eq!(
+            named(
+                "# Note\n\n[[color]]\nname = \"Red\"\nhex = \"#FF0000\"\n",
+                "A \"B\""
+            )
+            .unwrap(),
+            "# Note\n\nname = \"A \\\"B\\\"\"\n\n[[color]]\nname = \"Red\"\nhex = \"#FF0000\"\n"
+        );
+        assert_eq!(
+            Brand::parse(&named("background = \"#000000\"", "X").unwrap(), "y")
+                .unwrap()
+                .name,
+            "X"
+        );
+        assert!(named("", "").is_err());
+        assert!(named("", "two\nlines").is_err());
+    }
+    /// A brand of the user's is renamed and deleted (the owner's wish,
+    /// 5 December 2026); one that comes with the program is neither.
+    #[test]
+    fn a_brand_is_renamed_and_deleted_with_its_files() {
+        let folder = folder("rename-delete");
+        let mut brands = Brands::at(folder.clone());
+        let light = brands.text_of(0).unwrap();
+        let (at, _) = brands
+            .save_new("Ours", &format!("# A note.\n{light}"))
+            .unwrap();
+        let (other, _) = brands.save_new("Zed", &light).unwrap();
+        brands.choose(at).unwrap();
+        // Renamed: a file of the new name with the note kept, the old one
+        // gone, still the brand in use, and put where its name comes.
+        assert!(brands.rename(at, "dark").unwrap_err().contains("already"));
+        assert!(brands.rename(at, "Zed").is_err());
+        assert!(brands.rename(at, " ").is_err());
+        assert!(
+            brands
+                .rename(0, "Lighter")
+                .unwrap_err()
+                .contains("comes with")
+        );
+        let now = brands.rename(at, "Yours").unwrap();
+        assert_eq!(brands.shown().names, ["Light", "Dark", "Yours", "Zed"]);
+        assert_eq!(brands.current().name, "Yours");
+        assert!(!folder.join("Ours.toml").exists());
+        let kept = std::fs::read_to_string(folder.join("Yours.toml")).unwrap();
+        assert!(kept.starts_with("# A note.\n"));
+        assert!(kept.contains("name = \"Yours\""));
+        assert_eq!(brands.text_of(now).unwrap(), kept);
+        assert_eq!(
+            std::fs::read_to_string(folder.join(CURRENT)).unwrap(),
+            "Yours"
+        );
+        // Under a name that comes later, it moves down the list.
+        let moved = brands.rename(now, "Zz").unwrap();
+        assert_eq!(brands.shown().names, ["Light", "Dark", "Zed", "Zz"]);
+        assert_eq!(moved, 3);
+        assert_eq!(brands.current().name, "Zz");
+        let _ = other;
+        // A program started afterwards finds them so.
+        assert_eq!(
+            Brands::at(folder.clone()).shown().names,
+            ["Light", "Dark", "Zed", "Zz"]
+        );
+        // Deleted: gone with its file; it was in use, and Light is now.
+        assert!(brands.delete(0).unwrap_err().contains("comes with"));
+        brands.delete(moved).unwrap();
+        assert_eq!(brands.shown().names, ["Light", "Dark", "Zed"]);
+        assert_eq!(brands.current().name, "Light");
+        assert!(!folder.join("Zz.toml").exists());
+        // One not in use, before the one in use, goes too.
+        brands.choose(1).unwrap();
+        brands.delete(2).unwrap();
+        assert_eq!(brands.shown().names, ["Light", "Dark"]);
+        assert_eq!(brands.current().name, "Dark");
+        assert_eq!(Brands::at(folder.clone()).shown().names, ["Light", "Dark"]);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

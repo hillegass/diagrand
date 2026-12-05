@@ -439,6 +439,22 @@ pub struct Preview {
     pub bytes: Option<u64>,
 }
 
+/// A small diagram drawn in a brand (`Brand::specimen`), as a picture at
+/// twice its size in points, so that it is sharp where it is shown.
+pub fn brand_sample(
+    brand: &diagrand_engine::brand::Brand,
+    text: &mut ShapeText,
+) -> Option<ImageBrush> {
+    let document = brand.specimen(&mut |family| text.fonts().has_family(family));
+    let canvas = document.canvases.first()?;
+    let list = diagrand_render::build(canvas, &Options::default(), text);
+    if list.area.is_zero_area() {
+        return None;
+    }
+    let picture = paint(&list, 2.0).ok()?;
+    Some(brush(&picture))
+}
+
 /// The box a preview is made to fit, in pixels.
 pub const PREVIEW: (f64, f64) = (560.0, 420.0);
 
@@ -716,6 +732,12 @@ pub enum Request {
         how: Exporting,
         serial: u64,
     },
+    /// Draw a small diagram in a brand, to show what it looks like.
+    /// `serial` comes back with it.
+    BrandSample {
+        brand: Arc<diagrand_engine::brand::Brand>,
+        serial: u64,
+    },
     /// Write a document back to its file.
     Save { document: Arc<Loaded> },
     /// Make a small picture of each of some graphics, drawn alone, as a
@@ -767,6 +789,11 @@ pub enum Reply {
     },
     /// The files that were written.
     Exported(Result<Vec<PathBuf>, String>),
+    /// The small diagram drawn in a brand, if it could be drawn.
+    BrandSampled {
+        serial: u64,
+        picture: Option<ImageBrush>,
+    },
     Previewed {
         serial: u64,
         preview: Option<Preview>,
@@ -808,6 +835,9 @@ impl fmt::Debug for Reply {
             Self::Opened(Err(message)) => write!(formatter, "Opened(Err({message:?}))"),
             Self::Drawn { serial, canvas, .. } => write!(formatter, "Drawn({serial}, {canvas})"),
             Self::Exported(result) => write!(formatter, "Exported({result:?})"),
+            Self::BrandSampled { serial, picture } => {
+                write!(formatter, "BrandSampled({serial}, {})", picture.is_some())
+            }
             Self::Previewed { serial, preview } => {
                 write!(formatter, "Previewed({serial}, {})", preview.is_some())
             }
@@ -914,6 +944,10 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
             serial,
             preview: text.with(|text| preview(&document, canvas, &how, text)),
         },
+        Request::BrandSample { brand, serial } => Reply::BrandSampled {
+            serial,
+            picture: text.with(|text| brand_sample(&brand, text)),
+        },
         Request::Save { document } => {
             Reply::Saved(save(&document).map(|()| document.document.clone()))
         }
@@ -989,9 +1023,15 @@ pub async fn run(proxy: MessageProxy<Reply>, mut requests: UnboundedReceiver<Req
                 continue;
             }
             Request::Wait(after) => {
+                // By a timer of the runtime's, which is given up when the
+                // program ends. A thread put to sleep is not: the runtime
+                // waits for every such thread before it goes, so that
+                // quitting within a minute of a change left the program
+                // hung, its window gone, until the minute was up (the
+                // owner, 5 December 2026).
                 let proxy = proxy.clone();
                 xilem::tokio::spawn(async move {
-                    let _ = spawn_blocking(move || std::thread::sleep(after)).await;
+                    xilem::tokio::time::sleep(after).await;
                     let _ = proxy.message(Reply::Waited);
                 });
                 continue;

@@ -91,18 +91,33 @@ impl Resizes {
 /// for it, so the driver gives them after each action
 /// (`Plan/21-suggestions-for-linebender.md`).
 #[derive(Clone, Default)]
-pub struct Focuses(Arc<Mutex<Vec<(Window, &'static str)>>>);
+pub struct Focuses(Arc<Mutex<Vec<Focus>>>);
+
+/// A window, the label of the field in it that is to have the keys, and
+/// whether all its words are to be selected.
+type Focus = (Window, &'static str, bool);
 
 impl Focuses {
-    /// Asks for the field labelled `label` in a window to have the keys.
+    /// Asks for the field labelled `label` in a window to have the keys,
+    /// with all its words selected, so that what is typed replaces them.
     pub fn ask(&self, window: Window, label: &'static str) {
         if let Ok(mut asked) = self.0.lock() {
-            asked.push((window, label));
+            asked.push((window, label, true));
         }
     }
 
-    /// What has been asked for and not yet done.
-    pub fn take(&self) -> Vec<(Window, &'static str)> {
+    /// The same, with whatever is selected in the field left so: for a
+    /// field a program has just selected some lines of (the brand's
+    /// text, 5 December 2026).
+    pub fn ask_as_it_is(&self, window: Window, label: &'static str) {
+        if let Ok(mut asked) = self.0.lock() {
+            asked.push((window, label, false));
+        }
+    }
+
+    /// What has been asked for and not yet done: the window, the field's
+    /// label, and whether all its words are to be selected.
+    pub fn take(&self) -> Vec<Focus> {
         self.0
             .lock()
             .map(|mut asked| std::mem::take(&mut *asked))
@@ -111,9 +126,10 @@ impl Focuses {
 }
 
 /// Gives the keys to the field labelled `label`, if the window has one:
-/// to the first thing in it that takes them, with all its words selected,
-/// so that what is typed replaces them. Says whether it did.
-pub fn focus_field(root: &mut RenderRoot, label: &str) -> bool {
+/// to the first thing in it that takes them, with all its words selected
+/// if `whole` says so, so that what is typed replaces them. Says whether
+/// it did.
+pub fn focus_field(root: &mut RenderRoot, label: &str, whole: bool) -> bool {
     use xilem::masonry::core::WidgetRef;
     fn takes_keys(widget: WidgetRef<'_, dyn xilem::masonry::core::Widget>) -> Option<WidgetId> {
         if widget.ctx().accepts_focus() {
@@ -139,7 +155,9 @@ pub fn focus_field(root: &mut RenderRoot, label: &str) -> bool {
         return false;
     };
     root.edit_widget(id, |mut widget| {
-        if let Some(mut area) = widget.try_downcast::<xilem::masonry::widgets::TextArea<true>>() {
+        if whole
+            && let Some(mut area) = widget.try_downcast::<xilem::masonry::widgets::TextArea<true>>()
+        {
             let end = area.widget.text().to_string().len();
             xilem::masonry::widgets::TextArea::select_byte_range(&mut area, 0, end);
         }
@@ -173,8 +191,8 @@ impl<D> Sizing<D> {
             }
             let _ = handle.request_inner_size(LogicalSize::new(width, height));
         }
-        for (window, label) in self.focuses.take() {
-            focus_field(ctx.render_root(window), label);
+        for (window, label, whole) in self.focuses.take() {
+            focus_field(ctx.render_root(window), label, whole);
         }
     }
 }

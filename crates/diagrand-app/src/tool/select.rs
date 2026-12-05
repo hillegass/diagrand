@@ -711,7 +711,7 @@ pub(super) fn overlay(
 
 /// The outline of a graphic as it is drawn, turned and flipped with it; of
 /// a group, its members'; of anything else, its box.
-fn outlines(graphic: &Graphic, canvas: &Canvas, into: &mut Vec<BezPath>) {
+pub(super) fn outlines(graphic: &Graphic, canvas: &Canvas, into: &mut Vec<BezPath>) {
     match &graphic.kind {
         GraphicKind::Group(group) => {
             for member in &group.members {

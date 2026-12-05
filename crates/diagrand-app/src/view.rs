@@ -49,6 +49,7 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
                 wide("Open…", Command::Open),
             ))
             .gap(Length::const_px(10.0)),
+            brands_sheet(win),
             recover,
         )));
     };
@@ -327,6 +328,7 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
         sheet,
         question,
         new_sheet,
+        brands_sheet(win),
         (!win.recovering.is_empty()).then(|| recover_sheet(win)),
     )))
 }
@@ -1185,7 +1187,7 @@ const QUESTION_WIDTH: f64 = 420.0;
 
 /// A sheet in the middle of the window, over a veil that keeps the pointer
 /// off everything else in it.
-fn on_veil<V: WidgetView<App>>(sheet: V) -> impl WidgetView<App> + use<V> {
+pub(crate) fn on_veil<V: WidgetView<App>>(sheet: V) -> impl WidgetView<App> + use<V> {
     let veil = flex_col(flex_row(xilem::view::FlexSpacer::Flex(1.0)).flex(1.0))
         .background_color(xilem::Color::from_rgba8(0, 0, 0, 0x40));
     // Room round the sheet takes up what the sheet does not need, so

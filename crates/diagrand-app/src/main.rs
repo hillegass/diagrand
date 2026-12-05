@@ -14,6 +14,7 @@
 
 mod app;
 mod autosave;
+mod brand_sheet;
 mod brands;
 mod canvas;
 mod choices;
@@ -66,6 +67,7 @@ use xilem::view::{
 use xilem::winit::error::EventLoopError;
 use xilem::{AppState, EventLoop, WidgetView, WindowId, WindowView, Xilem, window};
 
+use crate::brand_sheet::brands_sheet;
 use crate::canvas::{LINE, Report, ViewCommand, ZOOM_STEP, diagram};
 use crate::inspector::rgba;
 use crate::inspector::used_besides;
@@ -87,6 +89,7 @@ use crate::settings::WindowSetting;
 use crate::sidebar::{canvas_title, sidebar};
 use crate::templates::Templates;
 use crate::tool::{Gesture, Mode};
+use crate::view::on_veil;
 #[cfg(test)]
 use crate::view::view;
 use crate::view::windows;
@@ -356,6 +359,8 @@ enum Command {
     Set(&'static str, Setting),
     /// Do something with the brands colors are picked from.
     Brand(BrandDo),
+    /// Something done on the sheet brands are edited on.
+    Brands(BrandsDo),
     /// Do something on the sheet that a picture is exported from.
     Exporting(ExportDo),
     /// A tab's button in the toolbar pressed: shows the inspector at that
@@ -526,6 +531,8 @@ enum Sheet {
     /// The copies of documents with changes not saved that a Diagrand
     /// which did not end as it should left, offered back.
     Recover,
+    /// The brands, each edited as text beside a specimen of itself.
+    Brands,
 }
 
 impl Sheet {
@@ -537,6 +544,7 @@ impl Sheet {
             Self::Question => matches!(command, Command::Answer(_)),
             Self::NewDocument => matches!(command, Command::NewDoc(_)),
             Self::Recover => matches!(command, Command::Recover(_)),
+            Self::Brands => matches!(command, Command::Brands(_)),
         }
     }
 
@@ -547,6 +555,7 @@ impl Sheet {
             Self::Question => Command::Answer(Answer::Cancel),
             Self::NewDocument => Command::NewDoc(NewDo::Cancel),
             Self::Recover => Command::Recover(RecoverDo::Later),
+            Self::Brands => Command::Brands(BrandsDo::Close),
         }
     }
 
@@ -554,8 +563,127 @@ impl Sheet {
     fn enter(self) -> Option<Command> {
         match self {
             Self::NewDocument => Some(Command::NewDoc(NewDo::Create)),
-            Self::Export | Self::Question | Self::Recover => None,
+            Self::Export | Self::Question | Self::Recover | Self::Brands => None,
         }
+    }
+}
+
+/// What is done on the sheet brands are edited on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BrandsDo {
+    /// Put the sheet up, on the brand the window draws in.
+    Open,
+    /// Take up another brand, by its place among them.
+    Pick(usize),
+    /// Put the text back as it was when the brand was taken up or last
+    /// kept.
+    Discard,
+    /// Keep what was typed in place of the brand.
+    Overwrite,
+    /// Ask what a new brand is to be called.
+    Name,
+    /// Keep what was typed as a new brand, under the name asked for.
+    SaveNew,
+    /// Put the text the brand came with the program in back in the field,
+    /// to be kept or not like anything typed.
+    Original,
+    /// Ask what the brand is to be called from now on, and call it that.
+    Rename,
+    RenameTo,
+    /// Ask whether the brand is to be taken away for good, and take it.
+    Delete,
+    DeleteGo,
+    /// Select the lines of the text that something on the sheet is about,
+    /// and bring them into sight.
+    Show(BrandPlace),
+    /// Give up what was being asked, a name, whether to delete, or what to
+    /// do with changes before leaving, and go on editing.
+    Stay,
+    /// Put the sheet away, or with changes ask first what to do with them.
+    Close,
+}
+
+/// Something on the brand sheet that is about some lines of the text: a
+/// press on it selects them (the owner's wish, 5 December 2026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BrandPlace {
+    /// What is wrong with text that cannot be read.
+    Fault,
+    /// A remark, by its place among them.
+    Remark(usize),
+    /// In the specimen: the background, and a color, a font or a style by
+    /// its place in the brand.
+    Background,
+    Color(usize),
+    Font(usize),
+    Style(usize),
+}
+
+/// Lines of the brand's text to be selected and brought into sight: from
+/// one byte to another, which are lines from `first` to `last` of `lines`
+/// counting from 0, and a number that makes each asking unlike the last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BrandGo {
+    serial: u64,
+    start: usize,
+    end: usize,
+    first: usize,
+    last: usize,
+    lines: usize,
+}
+
+/// Where the brand sheet was going when it asked what to do with changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BrandLeave {
+    /// To another brand, by its name.
+    To(String),
+    /// Away.
+    Close,
+}
+
+/// The sheet brands are edited on (the owner's design, 5 December 2026):
+/// which brand is taken up, its text as typed, what that reads as, and
+/// what is being asked.
+#[derive(Clone)]
+struct BrandSheet {
+    /// The name of the brand taken up.
+    name: String,
+    /// Its text when it was taken up or last kept, and as typed since.
+    was: String,
+    text: String,
+    /// What is wrong with the text, where it cannot be read as a brand.
+    wrong: Option<String>,
+    /// What it reads as, or last did: what the specimen shows.
+    shown: Arc<Brand>,
+    /// A small picture of each of that brand's styles, in their order.
+    pictures: Arc<Vec<Option<Arc<Glyph>>>>,
+    /// What is worth saying of the text though it can be read: a font the
+    /// machine has not, a color that is none.
+    remarks: Vec<diagrand_engine::brand::Remark>,
+    /// Where in the text each thing the brand shown has is, as last read.
+    places: diagrand_engine::brand::Places,
+    /// The lines of the text last asked to be selected.
+    go: Option<BrandGo>,
+    /// A small diagram drawn in the brand shown, when the worker has
+    /// drawn it, and the number of the one last asked for.
+    sample: Option<xilem::masonry::peniko::ImageBrush>,
+    asked: u64,
+    /// The name a new brand is to have, or with `renaming` this one,
+    /// while it is asked for.
+    naming: Option<String>,
+    renaming: bool,
+    /// Whether it is asking if the brand is to be taken away for good.
+    deleting: bool,
+    /// Where it was going when it asked what to do with the changes.
+    leaving: Option<BrandLeave>,
+    /// What went wrong when the text was last to be kept.
+    failed: Option<String>,
+}
+
+impl BrandSheet {
+    /// Whether the text is other than it was.
+    fn changed(&self) -> bool {
+        self.text != self.was
     }
 }
 
@@ -989,6 +1117,11 @@ struct Win {
     /// Whether the sheet a new document is made from is up. Nothing else
     /// in the window is done until it is put away.
     new_sheet: bool,
+    /// The sheet brands are edited on, while it is up.
+    brand_sheet: Option<BrandSheet>,
+    /// How many samples of brands have been asked for: each is known by
+    /// its number, so that a late one is dropped.
+    samples: u64,
     /// How many previews the sheet has asked for.
     previews: u64,
     /// The tab of the inspector that shows.

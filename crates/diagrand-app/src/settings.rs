@@ -3,8 +3,8 @@
 //! layer's name, the grid, a layout's gaps, how far apart things are spaced,
 //! a ruler guide, the points of a
 //! line, what the sidebar is narrowed to, the export's resolution, the
-//! color panel's hex, the equation being typed, and what is said of the
-//! document.
+//! color panel's hex, the equation being typed, the brand being edited and
+//! a new brand's name, and what is said of the document.
 //!
 //! A field is known by a name, which its focus, its draft and the tests
 //! all go by; a name that is a property's is set on what is selected. Every
@@ -55,6 +55,10 @@ pub(crate) enum WindowSetting {
     Search,
     /// The LaTeX of the equation being edited, in its panel.
     Equation,
+    /// The text of the brand being edited, on its sheet, and the name a
+    /// new brand is to have.
+    BrandText,
+    BrandName,
     /// Something said of the document, by its key
     /// (`diagrand_model::DOCUMENT_DATA`).
     DocumentData(&'static str),
@@ -62,7 +66,7 @@ pub(crate) enum WindowSetting {
 
 /// The names of all but the guides and what is said of the document, which
 /// have tables of their own.
-const NAMED: [(&str, WindowSetting); 18] = [
+const NAMED: [(&str, WindowSetting); 20] = [
     ("canvas.name", WindowSetting::CanvasName),
     ("layer.name", WindowSetting::LayerName),
     ("canvas.note", WindowSetting::CanvasNote),
@@ -81,6 +85,8 @@ const NAMED: [(&str, WindowSetting); 18] = [
     ("export.ppi", WindowSetting::ExportPpi),
     ("sidebar.search", WindowSetting::Search),
     ("equation.latex", WindowSetting::Equation),
+    ("brand.toml", WindowSetting::BrandText),
+    ("brand.name", WindowSetting::BrandName),
 ];
 
 impl WindowSetting {
