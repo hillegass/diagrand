@@ -223,9 +223,9 @@ impl Stencil {
             .find(|graphic| graphic.id == piece.id)
     }
 
-    /// A piece taken off the stencil, to be put on a canvas. A picture in
-    /// it stays behind: a picture is in a document's file, and nothing
-    /// yet carries one from a stencil's file to another's.
+    /// A piece taken off the stencil, to be put on a canvas, with the
+    /// pictures its shapes are filled with: they are among the stencil's
+    /// files, and are added to the document the piece is put in.
     pub fn clip(&self, piece: &Piece) -> Result<Arc<Clip>, CommandError> {
         let canvas =
             self.document
@@ -236,14 +236,17 @@ impl Stencil {
                     count: self.document.canvases.len(),
                 })?;
         let clip = structure::copy(canvas, piece.canvas, &[piece.id], &self.document.images)?;
-        Ok(Arc::new(clip.without_images()))
+        Ok(Arc::new(clip.with_pictures(
+            &self.file.resources,
+            &self.document.added_images,
+        )))
     }
 
     /// The command that puts a piece on a canvas of another document with
     /// its top left corner at a place.
     pub fn place(&self, piece: &Piece, canvas: usize, at: Point) -> Result<Command, CommandError> {
         let clip = self.clip(piece)?;
-        Ok(put(clip, canvas, at))
+        Ok(place_clip(clip, canvas, at))
     }
 
     /// The command that puts a piece with its middle at a place.
@@ -262,8 +265,9 @@ impl Stencil {
 }
 
 /// The command that pastes a clip with the top left corner of its box at
-/// a place.
-fn put(clip: Arc<Clip>, canvas: usize, at: Point) -> Command {
+/// a place: for whoever keeps a piece's clip in hand ([`Stencil::clip`])
+/// to put it down, perhaps many times, without taking it again.
+pub fn place_clip(clip: Arc<Clip>, canvas: usize, at: Point) -> Command {
     let from = clip
         .bounds()
         .map(|bounds| Point::new(bounds.x, bounds.y))
@@ -392,6 +396,129 @@ pub fn install(from: &Path, folder: &Path) -> Result<Added, String> {
         path: to,
         already: false,
     })
+}
+
+/// Where a new stencil of a person's own, of a name, would be kept: at
+/// the top of their folder. The name is what a person typed: it may not
+/// be empty, begin with a dot or hold a slash, and no stencil of that
+/// name may be there already.
+pub fn new_path(folder: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("a stencil needs a name".to_owned());
+    }
+    if name.starts_with('.') || name.contains(['/', '\\', ':']) || name.chars().count() > 100 {
+        return Err("a stencil's name is a few plain words, with no slash or colon".to_owned());
+    }
+    if name.chars().any(char::is_control) {
+        return Err("a stencil's name is a few plain words".to_owned());
+    }
+    let path = folder.join(format!("{name}.{KIND}"));
+    if path.exists() {
+        return Err("there is a stencil of that name already: choose it, to add to it".to_owned());
+    }
+    Ok(path)
+}
+
+/// How far below what a stencil holds new pieces are put, and how far
+/// from the corner of a new one.
+const BELOW: f64 = 30.0;
+
+/// Adds pieces to a stencil's file, or makes the stencil if no file is
+/// there: what a clip holds (taken with [`Clip::with_pictures`] and
+/// [`Clip::keeping_names`], so that pictures and names come with it),
+/// each object at its top a piece. They go on the stencil's first canvas,
+/// below what is on it, on a layer that prints, since nothing on one that
+/// does not is a piece. Returns how many pieces were added.
+pub fn add_pieces(path: &Path, clip: Arc<Clip>) -> Result<usize, String> {
+    if clip.is_empty() {
+        return Err("nothing is selected to add".to_owned());
+    }
+    let file = if path.exists() {
+        read_graffle_file(path).map_err(|error| error.to_string())?
+    } else {
+        // A new one, zipped as OmniGraffle writes a document, so that it
+        // can carry pictures; its canvas grows to hold what is put on it.
+        let mut document = Document::new();
+        document.creator = Some("Diagrand".to_owned());
+        document.modifier = Some("Diagrand".to_owned());
+        Arc::make_mut(&mut document.canvases[0]).set_sizing(CanvasSizing::Flexible);
+        let mut data = document.to_plist();
+        if let Some(root) = data.as_dictionary_mut() {
+            root.insert("FileType".into(), "zipped".into());
+        }
+        GraffleFile {
+            data,
+            resources: Default::default(),
+            form: Form::ZIPPED,
+        }
+    };
+    let document = Document::from_plist(&file.data)
+        .map_err(|_| "it is not a document".to_owned())?
+        .document;
+    let (document, added) = with_pieces(&document, clip).map_err(|error| error.to_string())?;
+    let written = crate::save::file_for(&file, &document);
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    }
+    diagrand_format::graffle::write_graffle_file(&written, path)
+        .map_err(|error| error.to_string())?;
+    Ok(added)
+}
+
+/// A stencil's document with what a clip holds added to its first canvas:
+/// below what is there, or near the corner of an empty one, on the
+/// frontmost layer that prints and may be changed; a page of a set size
+/// is made taller and wider to hold it.
+fn with_pieces(document: &Document, clip: Arc<Clip>) -> Result<(Document, usize), CommandError> {
+    let canvas = document
+        .canvases
+        .first()
+        .ok_or(CommandError::NoSuchCanvas {
+            canvas: 0,
+            count: 0,
+        })?;
+    let layer = canvas
+        .layers
+        .iter()
+        .position(|layer| layer.prints && !layer.locked)
+        .ok_or_else(|| {
+            CommandError::BadValue(
+                "the stencil has no layer that prints and is not locked, to put pieces on"
+                    .to_owned(),
+            )
+        })?;
+    let there = canvas
+        .graphics()
+        .filter_map(|graphic| graphic.bounds())
+        .reduce(|all, bounds| all.union(&bounds));
+    let at = match there {
+        Some(all) => Point::new(all.x, all.y + all.height + BELOW),
+        None => Point::new(BELOW, BELOW),
+    };
+    let added = clip.len();
+    let mut session = crate::session::Session::new(document.clone());
+    if canvas.active_layer != layer {
+        session.apply(&Command::SetLayer {
+            canvas: 0,
+            layer,
+            to: crate::session::LayerSetting::Active,
+        })?;
+    }
+    session.apply(&place_clip(clip, 0, at))?;
+    let mut document = Document::clone(session.document());
+    let canvas = Arc::make_mut(&mut document.canvases[0]);
+    let all = canvas
+        .graphics()
+        .filter_map(|graphic| graphic.bounds())
+        .reduce(|all, bounds| all.union(&bounds));
+    if let (CanvasSizing::Fixed, Some(size), Some(all)) = (canvas.sizing(), canvas.size, all) {
+        canvas.size = Some(Size::new(
+            size.width.max(all.x + all.width + BELOW),
+            size.height.max(all.y + all.height + BELOW),
+        ));
+    }
+    Ok((document, added))
 }
 
 /// The paths in a folder, in the order of their names. A folder that is
@@ -1175,6 +1302,174 @@ mod tests {
                 .any(|layer| !layer.prints && !layer.graphics.is_empty());
             assert_eq!(annotated, pieces.len() < on_top, "{name}");
         }
+    }
+
+    #[test]
+    fn a_piece_with_a_picture_brings_the_picture_with_it() {
+        // The example document has a photograph in a heart: read as a
+        // stencil, the heart is a piece.
+        let example = crate::example::showcase();
+        let photograph = example.resources["image1.jpg"].clone();
+        let stencil = Stencil::of("Example", LOOSE, None, example).unwrap();
+        let heart = stencil
+            .pieces()
+            .into_iter()
+            .find(|piece| {
+                stencil
+                    .graphic(piece)
+                    .and_then(|graphic| graphic.as_shape())
+                    .is_some_and(|shape| shape.image.is_some())
+            })
+            .expect("a shape with a picture");
+        let pictured = |session: &Session| -> Vec<Option<i64>> {
+            session.document().canvases[0]
+                .graphics()
+                .map(|graphic| graphic.as_shape().and_then(|shape| shape.image))
+                .collect()
+        };
+
+        // Into a document with no pictures: it gains the one, as its
+        // first, and the shape names it.
+        let mut session = Session::new(Document::new());
+        let place = |at: f64| stencil.place(&heart, 0, Point::new(at, 20.0)).unwrap();
+        session.apply(&place(20.0)).unwrap();
+        assert_eq!(session.document().images, ["image1.jpg"]);
+        assert_eq!(*session.document().added_images["image1.jpg"], photograph);
+        assert_eq!(pictured(&session), [Some(1)]);
+        // Placed again, the picture is there already and is not doubled.
+        session.apply(&place(300.0)).unwrap();
+        assert_eq!(session.document().images, ["image1.jpg"]);
+        assert_eq!(pictured(&session), [Some(1), Some(1)]);
+        // Undone, the picture goes with the piece.
+        session.undo();
+        session.undo();
+        assert!(session.document().images.is_empty());
+        assert!(session.document().added_images.is_empty());
+
+        // Into a document that has a picture of that number already, of
+        // its own: the piece's is another, and nothing is mixed up.
+        let mut other = Document::new();
+        other.add_image("png", Arc::new(vec![1, 2, 3]));
+        let mut session = Session::new(other);
+        session.apply(&place(20.0)).unwrap();
+        assert_eq!(session.document().images, ["image1.png", "image2.jpg"]);
+        assert_eq!(pictured(&session), [Some(2)]);
+        // Written, the picture is among the document's files.
+        let flat = GraffleFile {
+            data: Document::new().to_plist(),
+            resources: Default::default(),
+            form: Form::FLAT_XML,
+        };
+        let written = crate::save::file_for(&flat, session.document());
+        assert_eq!(written.resources["image2.jpg"], photograph);
+        assert_eq!(
+            written.form.container,
+            diagrand_format::graffle::Container::Zip
+        );
+    }
+
+    #[test]
+    fn pieces_are_added_to_a_new_stencil_and_to_one_that_is_there() {
+        let scratch = std::env::temp_dir().join(format!("diagrand-pieces-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let folder = scratch.join("stencils");
+        // What is selected in a document: the heart with its photograph,
+        // given a name, and one more shape of the example's first canvas.
+        let example = crate::example::showcase();
+        let files = example.resources.clone();
+        let mut session = Session::new(Document::from_plist(&example.data).unwrap().document);
+        let heart = session.document().canvases[0]
+            .graphics()
+            .find(|graphic| {
+                graphic
+                    .as_shape()
+                    .is_some_and(|shape| shape.image.is_some())
+            })
+            .unwrap()
+            .id;
+        session
+            .apply(&Command::SetName {
+                canvas: 0,
+                graphic: heart,
+                name: Some("Earth".to_owned()),
+            })
+            .unwrap();
+        let other = session.document().canvases[0]
+            .graphics()
+            .find(|graphic| graphic.id != heart && graphic.as_shape().is_some())
+            .unwrap()
+            .id;
+        let taken = |ids: &[i64]| {
+            let clip = Clip::clone(&session.copy(0, ids).unwrap());
+            Arc::new(
+                clip.with_pictures(&files, &session.document().added_images)
+                    .keeping_names(),
+            )
+        };
+
+        // A new stencil: its folder is made, and the piece is in it with
+        // its name and its picture.
+        let path = new_path(&folder, "  Planets ").unwrap();
+        assert_eq!(path, folder.join("Planets.gstencil"));
+        assert_eq!(add_pieces(&path, taken(&[heart])), Ok(1));
+        let made = read(&path, LOOSE).unwrap();
+        let pieces = made.pieces();
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].name, "Earth");
+        assert_eq!(made.file.resources["image1.jpg"], files["image1.jpg"]);
+        // And comes out of it again, picture and all.
+        let mut target = Session::new(Document::new());
+        target
+            .apply(&made.place(&pieces[0], 0, Point::new(0.0, 0.0)).unwrap())
+            .unwrap();
+        assert_eq!(target.document().images, ["image1.jpg"]);
+
+        // Added to again: the new pieces go below what is there.
+        assert_eq!(add_pieces(&path, taken(&[heart, other])), Ok(2));
+        let again = read(&path, LOOSE).unwrap();
+        let pieces = again.pieces();
+        assert_eq!(pieces.len(), 3);
+        let first = again.graphic(&pieces[0]).unwrap().bounds().unwrap();
+        for piece in &pieces[1..] {
+            let bounds = again.graphic(piece).unwrap().bounds().unwrap();
+            assert!(bounds.y >= first.y + first.height + BELOW, "{bounds:?}");
+        }
+        assert!(new_path(&folder, "Planets").is_err(), "it is there already");
+
+        // Added to a stencil as OmniGraffle's are, whose layer in hand
+        // does not print and whose page has a set size: the pieces go on
+        // the layer that prints, and the page is made to hold them.
+        let mut like_theirs = Session::new(Document::clone(&standard()[1].document));
+        like_theirs
+            .apply(&Command::AddLayer {
+                canvas: 0,
+                name: Some("Annotations".to_owned()),
+            })
+            .unwrap();
+        like_theirs
+            .apply(&Command::SetLayer {
+                canvas: 0,
+                layer: 0,
+                to: crate::session::LayerSetting::Prints(false),
+            })
+            .unwrap();
+        let before = like_theirs.document().canvases[0].size.unwrap();
+        let (with, added) = with_pieces(like_theirs.document(), taken(&[heart])).unwrap();
+        assert_eq!(added, 1);
+        assert!(with.canvases[0].layers[0].graphics.is_empty());
+        assert_eq!(
+            with.canvases[0].layers[1].graphics.len(),
+            standard()[1].pieces().len() + 1
+        );
+        assert!(with.canvases[0].size.unwrap().height > before.height);
+
+        // Names that are no names, and nothing to add.
+        for bad in ["", "  ", ".hidden", "a/b", "a:b"] {
+            assert!(new_path(&folder, bad).is_err(), "{bad:?}");
+        }
+        assert!(add_pieces(&folder.join("Empty.gstencil"), taken(&[])).is_err());
+        assert!(!folder.join("Empty.gstencil").exists());
+        std::fs::remove_dir_all(&scratch).unwrap();
     }
 
     #[test]

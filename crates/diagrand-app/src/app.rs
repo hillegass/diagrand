@@ -197,6 +197,21 @@ impl App {
             }
             Command::Brand(what) => self.brand(id, what),
             Command::Brands(what) => self.brands_do(id, what),
+            // The sheet that adds what is selected to a stencil: where a
+            // new one is to be named, its field is given the keys.
+            Command::Stencils(StencilDo::AddSelection | StencilDo::AddTo(None)) => {
+                if let Some(win) = self.win(id) {
+                    win.run(command);
+                    if win
+                        .stencils
+                        .adding
+                        .as_ref()
+                        .is_some_and(|adding| adding.to.is_none())
+                    {
+                        self.focuses.ask(id, WindowSetting::StencilName.name());
+                    }
+                }
+            }
             Command::MakeBrand => self.make_brand(id),
             Command::DocumentBrand(index) => {
                 let name = self.brands.get(index).map(|brand| brand.name.clone());

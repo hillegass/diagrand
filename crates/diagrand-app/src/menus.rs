@@ -304,6 +304,15 @@ impl Win {
                         .shortcut(Shortcut::primary('d'))
                         .enabled(selected)
                         .into(),
+                    // What is selected kept as pieces of a stencil of a
+                    // person's own (5 December 2026); where there is no
+                    // folder for those, there is nowhere to keep them.
+                    Entry::new(
+                        Command::Stencils(StencilDo::AddSelection),
+                        "Add Selection to Stencil…",
+                    )
+                    .enabled(selected && self.stencils.folder.is_some())
+                    .into(),
                     Item::Separator,
                     Entry::new(Command::SelectAll, "Select All")
                         .shortcut(Shortcut::primary('a'))
@@ -429,6 +438,7 @@ impl Win {
                     Command::Undo
                         | Command::Redo
                         | Command::Duplicate
+                        | Command::Stencils(StencilDo::AddSelection)
                         | Command::Order(_)
                         | Command::Group
                         | Command::Ungroup

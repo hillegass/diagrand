@@ -992,6 +992,8 @@ impl Win {
             Some(Sheet::NewDocument)
         } else if self.brand_sheet.is_some() {
             Some(Sheet::Brands)
+        } else if self.stencils.adding.is_some() {
+            Some(Sheet::AddToStencil)
         } else {
             None
         }
@@ -1681,6 +1683,7 @@ impl Win {
                 }
             }
             Reply::StencilAdded(added) => self.stencil_added(added),
+            Reply::AddedToStencil(added) => self.added_to_stencil(added),
             Reply::Waited => self.autosave_now(),
             Reply::Checked { serial, findings } => {
                 let canvas = self.open.as_ref().map_or(0, |open| open.canvas);

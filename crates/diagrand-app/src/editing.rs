@@ -546,6 +546,14 @@ impl Win {
             WindowSetting::CanvasBackground
             | WindowSetting::Equation
             | WindowSetting::BrandText => {}
+            // What a new stencil is to be called, kept until Add is
+            // pressed on its sheet.
+            WindowSetting::StencilName => {
+                if let Some(adding) = &mut self.stencils.adding {
+                    adding.name = text.trim().to_owned();
+                    adding.problem = None;
+                }
+            }
             // What a new brand is to be called, kept until Save is
             // pressed on the brand sheet.
             WindowSetting::BrandName => {
@@ -662,6 +670,7 @@ impl Win {
             | WindowSetting::ExportPpi
             | WindowSetting::Search
             | WindowSetting::StencilSearch
+            | WindowSetting::StencilName
             | WindowSetting::Equation
             | WindowSetting::BrandText
             | WindowSetting::BrandName

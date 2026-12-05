@@ -540,6 +540,8 @@ enum Sheet {
     Recover,
     /// The brands, each edited as text beside a specimen of itself.
     Brands,
+    /// Which stencil what is selected is to be added to.
+    AddToStencil,
 }
 
 impl Sheet {
@@ -552,6 +554,10 @@ impl Sheet {
             Self::NewDocument => matches!(command, Command::NewDoc(_)),
             Self::Recover => matches!(command, Command::Recover(_)),
             Self::Brands => matches!(command, Command::Brands(_)),
+            Self::AddToStencil => matches!(
+                command,
+                Command::Stencils(StencilDo::AddTo(_) | StencilDo::AddGo | StencilDo::AddCancel)
+            ),
         }
     }
 
@@ -563,6 +569,7 @@ impl Sheet {
             Self::NewDocument => Command::NewDoc(NewDo::Cancel),
             Self::Recover => Command::Recover(RecoverDo::Later),
             Self::Brands => Command::Brands(BrandsDo::Close),
+            Self::AddToStencil => Command::Stencils(StencilDo::AddCancel),
         }
     }
 
@@ -570,6 +577,7 @@ impl Sheet {
     fn enter(self) -> Option<Command> {
         match self {
             Self::NewDocument => Some(Command::NewDoc(NewDo::Create)),
+            Self::AddToStencil => Some(Command::Stencils(StencilDo::AddGo)),
             Self::Export | Self::Question | Self::Recover | Self::Brands => None,
         }
     }
@@ -800,6 +808,31 @@ enum StencilDo {
     /// is put in their folder, and is there from then on (the owner's
     /// wish, 5 December 2026, for a stencil a friend sends).
     Add,
+    /// Put up the sheet that asks which stencil what is selected is to be
+    /// added to, as pieces: one of a person's own, or a new one.
+    AddSelection,
+    /// On that sheet: choose the stencil, by its place in the library, or
+    /// with `None` a new one, which is then named.
+    AddTo(Option<usize>),
+    /// Add what is selected to the stencil chosen, and put the sheet away.
+    AddGo,
+    /// Put the sheet away, adding nothing.
+    AddCancel,
+}
+
+/// The sheet that asks which stencil what is selected is to be added to.
+#[derive(Debug, Clone, PartialEq)]
+struct AddingToStencil {
+    /// The stencil chosen, by its place in the library; `None` for a new
+    /// one.
+    to: Option<usize>,
+    /// What a new one is to be called, as last given (while it is typed,
+    /// the field's words: `Win::stencil_name_now`).
+    name: String,
+    /// How many pieces what is selected will be.
+    pieces: usize,
+    /// What was wrong with what was asked, to be put right on the sheet.
+    problem: Option<String>,
 }
 
 /// The stencil library as a window shows it. The library is read again
@@ -832,13 +865,17 @@ struct StencilsPanel {
     /// How many times the library has been read: a picture or a library
     /// that answers an earlier reading is dropped.
     reading: u64,
-    /// The piece in hand, with its size, while the tool is
-    /// `Mode::Place`: what the canvas puts down where the pointer is let
-    /// go.
-    in_hand: Option<(stencils::PieceKey, (f64, f64))>,
+    /// The piece in hand while the tool is `Mode::Place`, which the
+    /// canvas puts down where the pointer is let go: which it is, its
+    /// size, and itself as taken off its stencil, with its pictures, once
+    /// for however often it is tried and placed.
+    in_hand: Option<(stencils::PieceKey, (f64, f64), Arc<Clip>)>,
     /// A stencil just added, by its file, to be the one showing once the
     /// library has been read again.
     to_show: Option<PathBuf>,
+    /// The sheet that asks which stencil what is selected is to be added
+    /// to, while it is up.
+    adding: Option<AddingToStencil>,
 }
 
 /// What can be done with the brands, which are the program's and not a

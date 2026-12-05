@@ -1164,9 +1164,18 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
         }
         Command::Paste { canvas, clip, by } => {
             canvas_at(document, *canvas)?;
+            // Pictures that come with the clip, a piece of a stencil's,
+            // join the document's own, each under a number of its own.
+            let pictures: std::collections::BTreeMap<i64, i64> = clip
+                .pictures()
+                .iter()
+                .map(|(was, (extension, bytes))| {
+                    (*was, document.add_image(extension, bytes.clone()))
+                })
+                .collect();
             let images = document.images.clone();
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
-            let (made, followed) = structure::paste(on, *canvas, clip, *by, &images)?;
+            let (made, followed) = structure::paste(on, *canvas, clip, *by, &images, &pictures)?;
             note(&mut report, *canvas, &made, "created");
             record(&mut report, *canvas, Vec::new(), followed);
         }
@@ -1480,7 +1489,15 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             target.active_layer = 0;
             let mut made = Vec::new();
             if let Some(clip) = &clip {
-                made = structure::paste(target, *to, clip, Vec2::ZERO, &images)?.0;
+                made = structure::paste(
+                    target,
+                    *to,
+                    clip,
+                    Vec2::ZERO,
+                    &images,
+                    &std::collections::BTreeMap::new(),
+                )?
+                .0;
             }
             let new = Arc::make_mut(&mut target.layers[0]);
             new.visible = visible;

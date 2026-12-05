@@ -770,6 +770,13 @@ pub enum Request {
     },
     /// Add a stencil's file to a person's own, in their folder.
     AddStencil { from: PathBuf, folder: PathBuf },
+    /// Add pieces to a stencil's file, or make the stencil if no file is
+    /// there: what was selected, taken off its canvas with its pictures
+    /// and its names.
+    AddToStencil {
+        clip: Arc<diagrand_engine::session::Clip>,
+        to: PathBuf,
+    },
     /// Make a small picture of each of some pieces of stencils, each
     /// drawn alone as its own stencil's colors and images are drawn.
     /// `reading` and each piece's key come back with them.
@@ -851,6 +858,9 @@ pub enum Reply {
     },
     /// A stencil was added to a person's own, or could not be.
     StencilAdded(Result<diagrand_engine::stencil::Added, String>),
+    /// Pieces were added to a stencil, at this place, so many of them; or
+    /// could not be.
+    AddedToStencil(Result<(PathBuf, usize), String>),
     /// A small picture of each piece asked about, by its key.
     StencilPictures {
         reading: u64,
@@ -906,6 +916,7 @@ impl fmt::Debug for Reply {
                 write!(formatter, "StencilPictures({reading}, {})", pictures.len())
             }
             Self::StencilAdded(result) => write!(formatter, "StencilAdded({result:?})"),
+            Self::AddedToStencil(result) => write!(formatter, "AddedToStencil({result:?})"),
             Self::Recovered(result, left) => {
                 write!(formatter, "Recovered({}, {:?})", result.is_ok(), left.copy)
             }
@@ -1029,6 +1040,21 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
                     diagrand_engine::shown::fit_to_show(&why, 200)
                 )
             }),
+        ),
+        Request::AddToStencil { clip, to } => Reply::AddedToStencil(
+            diagrand_engine::stencil::add_pieces(&to, clip)
+                .map(|added| (to.clone(), added))
+                .map_err(|why| {
+                    let name = to
+                        .file_stem()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    format!(
+                        "cannot add to the stencil {}: {}",
+                        diagrand_engine::shown::fit_to_show(&name, 60),
+                        diagrand_engine::shown::fit_to_show(&why, 200)
+                    )
+                }),
         ),
         Request::StencilPictures { pieces, reading } => Reply::StencilPictures {
             reading,

@@ -67,6 +67,7 @@ impl StencilsPanel {
             reading: 0,
             in_hand: None,
             to_show: None,
+            adding: None,
         }
     }
 
@@ -338,6 +339,23 @@ impl Win {
                 }
             }
             StencilDo::Take(from, canvas, id) => self.take_piece((from, canvas, id)),
+            StencilDo::AddSelection => self.ask_which_stencil(),
+            StencilDo::AddTo(to) => {
+                let own = to.is_none_or(|index| {
+                    self.stencils
+                        .library
+                        .get(index)
+                        .is_some_and(|stencil| stencil.path.is_some())
+                });
+                if let Some(adding) = &mut self.stencils.adding
+                    && own
+                {
+                    adding.to = to;
+                    adding.problem = None;
+                }
+            }
+            StencilDo::AddGo => self.add_selection_to_stencil(),
+            StencilDo::AddCancel => self.put_stencil_sheet_away(),
             StencilDo::Edit => {
                 let path = self
                     .stencils
@@ -384,6 +402,134 @@ impl Win {
         self.want_stencil_pictures();
     }
 
+    /// Puts up the sheet that asks which stencil what is selected is to be
+    /// added to: the one open in the outline, if it is one of a person's
+    /// own, or else a new one. The library is read again meanwhile, the
+    /// panel perhaps never having been opened.
+    fn ask_which_stencil(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        if self.stencils.folder.is_none() {
+            return;
+        }
+        let pieces = open
+            .session
+            .copy(open.canvas, &open.selection)
+            .map_or(0, |clip| clip.len());
+        if pieces == 0 {
+            return;
+        }
+        let to = self.stencils.opened.filter(|index| {
+            self.stencils
+                .library
+                .get(*index)
+                .is_some_and(|stencil| stencil.path.is_some())
+        });
+        self.stencils.adding = Some(AddingToStencil {
+            to,
+            name: String::new(),
+            pieces,
+            problem: None,
+        });
+        self.read_stencils();
+    }
+
+    /// What a new stencil is to be called, as it stands in its field: what
+    /// is being typed there, or else what was last given.
+    pub(crate) fn stencil_name_now(&self) -> String {
+        match &self.keys {
+            Keys::Field(Field {
+                name,
+                draft: Some(draft),
+            }) if *name == WindowSetting::StencilName.name() => draft.trim().to_owned(),
+            _ => self
+                .stencils
+                .adding
+                .as_ref()
+                .map(|adding| adding.name.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Puts that sheet away. The keys are the commands' again, if its
+    /// field had them.
+    fn put_stencil_sheet_away(&mut self) {
+        self.stencils.adding = None;
+        if matches!(
+            &self.keys,
+            Keys::Field(field) if WindowSetting::of(field.name) == Some(WindowSetting::StencilName)
+        ) {
+            self.keys = Keys::Commands;
+        }
+    }
+
+    /// Adds what is selected to the stencil the sheet has chosen, as
+    /// pieces with their names and their pictures: the worker writes the
+    /// stencil's file. What is wrong with a new one's name is said on the
+    /// sheet, which stays.
+    fn add_selection_to_stencil(&mut self) {
+        let (Some(adding), Some(folder), Some(open)) = (
+            self.stencils.adding.clone(),
+            self.stencils.folder.clone(),
+            &self.open,
+        ) else {
+            return;
+        };
+        let to = match adding.to {
+            Some(index) => self
+                .stencils
+                .library
+                .get(index)
+                .and_then(|stencil| stencil.path.clone())
+                .ok_or_else(|| "that stencil is no longer there".to_owned()),
+            None => stencil::new_path(&folder, &self.stencil_name_now()),
+        };
+        let to = match to {
+            Ok(to) => to,
+            Err(problem) => {
+                if let Some(adding) = &mut self.stencils.adding {
+                    adding.problem = Some(problem);
+                }
+                return;
+            }
+        };
+        let Ok(clip) = open.session.copy(open.canvas, &open.selection) else {
+            return;
+        };
+        let clip = Clip::clone(&clip)
+            .with_pictures(
+                &open.loaded.file.resources,
+                &open.loaded.document.added_images,
+            )
+            .keeping_names();
+        self.put_stencil_sheet_away();
+        self.send(Request::AddToStencil {
+            clip: Arc::new(clip),
+            to,
+        });
+    }
+
+    /// Pieces were added to a stencil, or could not be: the library is
+    /// read again and that stencil opened, or what was wrong is said.
+    pub(crate) fn added_to_stencil(&mut self, added: Result<(PathBuf, usize), String>) {
+        match added {
+            Ok((path, pieces)) => {
+                let name = path
+                    .file_stem()
+                    .map(|name| fit_to_show(&name.to_string_lossy(), 60))
+                    .unwrap_or_default();
+                self.news = Some(match pieces {
+                    1 => format!("Added 1 piece to the stencil {name}"),
+                    count => format!("Added {count} pieces to the stencil {name}"),
+                });
+                self.stencils.to_show = Some(path);
+                self.read_stencils();
+            }
+            Err(message) => self.message = Some(message),
+        }
+    }
+
     /// Takes a piece in hand: the canvas then shows it under the pointer
     /// and puts it down where the pointer is let go or pressed (the
     /// owner's choice, 5 December 2026: a piece in hand is a tool, as the
@@ -393,41 +539,49 @@ impl Win {
         if self.open.is_none() {
             return;
         }
-        if self.tool == Mode::Place && self.stencils.in_hand.is_some_and(|(held, _)| held == key) {
+        if self.tool == Mode::Place
+            && self
+                .stencils
+                .in_hand
+                .as_ref()
+                .is_some_and(|(held, ..)| *held == key)
+        {
             self.take_tool(Mode::Select);
             return;
         }
-        let Some(size) = self.stencils.library.get(key.0).and_then(|from| {
-            from.pieces()
+        let Some((size, clip)) = self.stencils.library.get(key.0).and_then(|from| {
+            let piece = from
+                .pieces()
                 .into_iter()
-                .find(|piece| piece.canvas == key.1 && piece.id == key.2)
-                .map(|piece| (piece.size.width, piece.size.height))
+                .find(|piece| piece.canvas == key.1 && piece.id == key.2)?;
+            let clip = from.clip(&piece).ok()?;
+            Some(((piece.size.width, piece.size.height), clip))
         }) else {
             return;
         };
         self.take_tool(Mode::Place);
-        self.stencils.in_hand = Some((key, size));
+        self.stencils.in_hand = Some((key, size, clip));
     }
 
     /// How large the piece in hand is, for the canvas, if one is.
     pub(crate) fn placing(&self) -> Option<(f64, f64)> {
         self.stencils
             .in_hand
+            .as_ref()
             .filter(|_| self.tool == Mode::Place)
-            .map(|(_, size)| size)
+            .map(|(_, size, _)| *size)
     }
 
     /// The command that puts the piece in hand on the canvas showing with
     /// its top left corner at a place.
     fn placing_change(&self, at: diagrand_model::Point) -> Option<Change> {
         let open = self.open.as_ref()?;
-        let (key, _) = self.stencils.in_hand.filter(|_| self.tool == Mode::Place)?;
-        let from = self.stencils.library.get(key.0)?;
-        let piece = from
-            .pieces()
-            .into_iter()
-            .find(|piece| piece.canvas == key.1 && piece.id == key.2)?;
-        from.place(&piece, open.canvas, at).ok()
+        let (.., clip) = self
+            .stencils
+            .in_hand
+            .as_ref()
+            .filter(|_| self.tool == Mode::Place)?;
+        Some(stencil::place_clip(clip.clone(), open.canvas, at))
     }
 
     /// Shows the piece in hand where it would be put, without putting it
@@ -534,7 +688,7 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
                         // down, and the piece is in hand from then; the
                         // one in hand has a dark edge.
                         let held = win.tool == Mode::Place
-                            && panel.in_hand.is_some_and(|(held, _)| held == *key);
+                            && panel.in_hand.as_ref().is_some_and(|(held, ..)| held == key);
                         let key = *key;
                         // A box's size is said with its padding and its
                         // edge in it.
@@ -706,4 +860,91 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
         RIGHT,
     )
     .boxed()
+}
+
+/// The sheet that asks which stencil what is selected is to be added to,
+/// over a veil as the others are: one of a person's own, or a new one,
+/// which is named there; Cancel and Add, each saying its key.
+pub(crate) fn add_to_stencil_sheet(win: &Win) -> Option<impl WidgetView<App> + use<>> {
+    let adding = win.stencils.adding.as_ref()?;
+    let id = win.id;
+    let doing = move |what: StencilDo| move |app: &mut App| app.run(id, Command::Stencils(what));
+    // A person's own, each by its category and its name; and a new one.
+    let mut places = Vec::new();
+    let mut choices: Vec<(String, Command)> = Vec::new();
+    for (index, one) in win.stencils.library.iter().enumerate() {
+        if one.path.is_some() {
+            places.push(Some(index));
+            choices.push((
+                format!(
+                    "{} ▸ {}",
+                    fit_to_show(&one.category, 24),
+                    fit_to_show(&one.name, 30)
+                ),
+                Command::Stencils(StencilDo::AddTo(Some(index))),
+            ));
+        }
+    }
+    places.push(None);
+    choices.push((
+        "New Stencil".to_owned(),
+        Command::Stencils(StencilDo::AddTo(None)),
+    ));
+    let chosen = places.iter().position(|place| *place == adding.to);
+    let which = sized_box(pick(id, choices, chosen).label("stencil.to"))
+        .fixed_width(Length::const_px(240.0));
+    let name = adding.to.is_none().then(|| {
+        named(
+            "Name",
+            typed_field_saying(
+                win,
+                WindowSetting::StencilName.name(),
+                adding.name.clone(),
+                240.0,
+                "What to call it",
+            ),
+        )
+    });
+    let says = match adding.pieces {
+        1 => "What is selected will be one piece of the stencil.".to_owned(),
+        count => format!(
+            "The {count} objects selected will be {count} pieces. To make one piece of them, \
+             group them first."
+        ),
+    };
+    let problem = adding.problem.as_ref().map(|problem| {
+        diagrand_ui_kit::elided_label(
+            crate::view::as_error(problem),
+            crate::rows::TEXT,
+            colors::TEXT,
+        )
+        .wraps(true)
+    });
+    let add = xilem::view::button(
+        label("Add (Return)").color(colors::ON_STRONG),
+        doing(StencilDo::AddGo),
+    )
+    .background_color(colors::ACCENT);
+    let whole = sized_box(
+        flex_col((
+            heading("Add Selection to Stencil"),
+            diagrand_ui_kit::elided_label(says, crate::rows::TEXT, colors::DIM).wraps(true),
+            named("Stencil", which),
+            name,
+            problem,
+            flex_row((
+                xilem::view::FlexSpacer::Flex(1.0),
+                text_button("Cancel (Esc)", doing(StencilDo::AddCancel)),
+                add,
+            )),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(12.0)),
+    )
+    .fixed_width(Length::const_px(360.0))
+    .padding(Length::const_px(16.0))
+    .background_color(colors::BAR)
+    .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+    .corner_radius(Length::const_px(10.0));
+    Some(on_veil(whole))
 }

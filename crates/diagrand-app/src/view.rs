@@ -344,6 +344,7 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
         question,
         new_sheet,
         brands_sheet(win),
+        crate::stencils::add_to_stencil_sheet(win),
         (!win.recovering.is_empty()).then(|| recover_sheet(win)),
     )))
 }
@@ -613,7 +614,12 @@ fn context_menu(
                 None,
             ],
             turns,
-            vec![Some(Command::Group), Some(Command::Ungroup)],
+            vec![
+                Some(Command::Group),
+                Some(Command::Ungroup),
+                None,
+                Some(Command::Stencils(StencilDo::AddSelection)),
+            ],
             // The brand's styles that would give something to what is
             // selected (the owner's design, 3 December 2026).
             win.brand

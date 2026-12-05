@@ -370,14 +370,26 @@ pub(crate) fn ungroup(
 
 /// Gives a graphic and everything in it new IDs, noting each change.
 fn renumber(graphic: &mut Graphic, next: &mut i64, renamed: &mut BTreeMap<i64, i64>) {
+    renumber_named(graphic, next, renamed, false);
+}
+
+/// The same, keeping its names if `named` says so.
+fn renumber_named(
+    graphic: &mut Graphic,
+    next: &mut i64,
+    renamed: &mut BTreeMap<i64, i64>,
+    named: bool,
+) {
     renamed.insert(graphic.id, *next);
     graphic.id = *next;
     *next = next.saturating_add(1);
     // A name finds one object. The copy is found by its number.
-    graphic.name = None;
+    if !named {
+        graphic.name = None;
+    }
     if let GraphicKind::Group(group) | GraphicKind::Table(group) = &mut graphic.kind {
         for member in &mut group.members {
-            renumber(Arc::make_mut(member), next, renamed);
+            renumber_named(Arc::make_mut(member), next, renamed, named);
         }
     }
 }
@@ -513,6 +525,14 @@ pub struct Clip {
     /// The names of the images of the document they came from, which the
     /// shapes among them refer to by number.
     images: Vec<String>,
+    /// The pictures its shapes are filled with, if they come with it:
+    /// each by the number its shapes name it by, with what its file's
+    /// name ends in and its bytes. Where there are any, they are added to
+    /// whatever document the clip is pasted in.
+    pictures: BTreeMap<i64, (String, Arc<Vec<u8>>)>,
+    /// Whether what it holds keeps its names when it is pasted: for
+    /// pieces put into a stencil, which are called by them.
+    named: bool,
 }
 
 impl Clip {
@@ -556,7 +576,67 @@ impl Clip {
             without_images(graphic);
         }
         self.images.clear();
+        self.pictures.clear();
         self
+    }
+
+    /// The same carrying the pictures its shapes are filled with, so that
+    /// they go with it into another document: found among the files of
+    /// the document it came from (`files`, by their names, `image7.png`
+    /// being picture 7) and among the pictures added to that document
+    /// since it was read (`added`). A shape whose picture is found in
+    /// neither loses it when pasted elsewhere.
+    pub fn with_pictures(
+        mut self,
+        files: &BTreeMap<String, Vec<u8>>,
+        added: &BTreeMap<String, Arc<Vec<u8>>>,
+    ) -> Self {
+        let mut wanted = BTreeSet::new();
+        for graphic in &self.graphics {
+            graphic.walk(0, &mut |inner: &Graphic, _| {
+                if let Some(number) = inner.as_shape().and_then(|shape| shape.image) {
+                    wanted.insert(number);
+                }
+            });
+        }
+        // A file's name may be given with the folders it sits in.
+        let parts = |name: &str| -> Option<(i64, String)> {
+            let file = name.rsplit('/').next()?;
+            let (stem, extension) = file.split_once('.')?;
+            Some((
+                stem.strip_prefix("image")?.parse().ok()?,
+                extension.to_owned(),
+            ))
+        };
+        for (name, bytes) in added {
+            if let Some((number, extension)) = parts(name)
+                && wanted.contains(&number)
+            {
+                self.pictures.insert(number, (extension, bytes.clone()));
+            }
+        }
+        for (name, bytes) in files {
+            if let Some((number, extension)) = parts(name)
+                && wanted.contains(&number)
+                && !self.pictures.contains_key(&number)
+            {
+                self.pictures
+                    .insert(number, (extension, Arc::new(bytes.clone())));
+            }
+        }
+        self
+    }
+
+    /// The same keeping its names when it is pasted.
+    pub fn keeping_names(mut self) -> Self {
+        self.named = true;
+        self
+    }
+
+    /// The pictures it carries: for whoever pastes it to add to the
+    /// document it is pasted in.
+    pub(crate) fn pictures(&self) -> &BTreeMap<i64, (String, Arc<Vec<u8>>)> {
+        &self.pictures
     }
 }
 
@@ -663,6 +743,8 @@ pub fn copy(
     Ok(Clip {
         graphics,
         images: images.to_vec(),
+        pictures: BTreeMap::new(),
+        named: false,
     })
 }
 
@@ -670,14 +752,17 @@ pub fn copy(
 /// new IDs and no names, moved by a distance from where it was copied.
 /// `images` is the list of images of the document it is put in: a shape's
 /// picture is kept only where that is the list it was copied under, since
-/// a picture is in a document's file and not in the shape. Returns the IDs
-/// made, and what followed.
+/// a picture is in a document's file and not in the shape; unless the clip
+/// carries its pictures, which whoever pastes it has then added to the
+/// document, and `pictures` says what number each has there. Returns the
+/// IDs made, and what followed.
 pub(crate) fn paste(
     canvas: &mut Canvas,
     index: usize,
     clip: &Clip,
     by: Vec2,
     images: &[String],
+    pictures: &BTreeMap<i64, i64>,
 ) -> Result<(Vec<i64>, Vec<Effect>), CommandError> {
     if !(by.x.is_finite() && by.y.is_finite()) {
         return Err(CommandError::BadValue("a distance must be a number".into()));
@@ -688,14 +773,16 @@ pub(crate) fn paste(
     let mut renamed = BTreeMap::new();
     let mut copies = clip.graphics.clone();
     for copy in &mut copies {
-        renumber(copy, &mut next, &mut renamed);
+        renumber_named(copy, &mut next, &mut renamed, clip.named);
     }
     let mut made = Vec::new();
     let mut moves = Vec::new();
     let mut lines = BTreeSet::new();
     for mut copy in copies {
         repoint(&mut copy, &renamed);
-        if !same_images {
+        if !clip.pictures.is_empty() {
+            renumber_images(&mut copy, pictures);
+        } else if !same_images {
             without_images(&mut copy);
         }
         copy.walk(0, &mut |inner: &Graphic, _| {
@@ -721,6 +808,22 @@ pub(crate) fn paste(
         .filter(|effect| !all.contains(&effect.graphic))
         .collect();
     Ok((made, followed))
+}
+
+/// Gives every shape of a graphic its picture's number in the document it
+/// now is in; a shape whose picture did not come loses it.
+fn renumber_images(graphic: &mut Graphic, pictures: &BTreeMap<i64, i64>) {
+    match &mut graphic.kind {
+        GraphicKind::Shape(shape) => {
+            shape.image = shape.image.and_then(|was| pictures.get(&was).copied());
+        }
+        GraphicKind::Group(group) | GraphicKind::Table(group) => {
+            for member in &mut group.members {
+                renumber_images(Arc::make_mut(member), pictures);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Takes the picture out of every shape of a graphic.

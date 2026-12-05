@@ -55,6 +55,9 @@ pub(crate) enum WindowSetting {
     Search,
     /// What the stencil library's pieces are narrowed to.
     StencilSearch,
+    /// What a new stencil is to be called, on the sheet that adds what is
+    /// selected to one.
+    StencilName,
     /// The LaTeX of the equation being edited, in its panel.
     Equation,
     /// The text of the brand being edited, on its sheet, and the name a
@@ -68,7 +71,7 @@ pub(crate) enum WindowSetting {
 
 /// The names of all but the guides and what is said of the document, which
 /// have tables of their own.
-const NAMED: [(&str, WindowSetting); 21] = [
+const NAMED: [(&str, WindowSetting); 22] = [
     ("canvas.name", WindowSetting::CanvasName),
     ("layer.name", WindowSetting::LayerName),
     ("canvas.note", WindowSetting::CanvasNote),
@@ -87,6 +90,7 @@ const NAMED: [(&str, WindowSetting); 21] = [
     ("export.ppi", WindowSetting::ExportPpi),
     ("sidebar.search", WindowSetting::Search),
     ("stencils.search", WindowSetting::StencilSearch),
+    ("stencil.name", WindowSetting::StencilName),
     ("equation.latex", WindowSetting::Equation),
     ("brand.toml", WindowSetting::BrandText),
     ("brand.name", WindowSetting::BrandName),
