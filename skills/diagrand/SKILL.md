@@ -258,7 +258,7 @@ right.
 - Before a risky change, write to a copy (`-o next.graffle`) and `diff` the two: it says what really changed, which is the check that you changed only what you meant to.
 - When the diagram should look uniform, run `styles`: every object ought to fall into a few styles.
 - For more than a few shapes, describe the graph in DOT and `build` it, or `connect` everything and run `layout`: it is quicker and neater than placing by hand. Place by hand (`--below`, `--right-of`, then `align` and `distribute`) when the arrangement itself means something.
-- After building, run `check`. Warnings are worth fixing. Notes (`near-miss`, `uneven-gaps`, `odd-size`, `small-text`, `crossing`, `isolated`) are worth a look: most say that something is nearly, but not quite, like its neighbours, and give the command that makes it so.
+- After building, run `check`. Warnings are worth fixing. Notes (`near-miss`, `uneven-gaps`, `odd-size`, `small-text`, `crossing`) are worth a look: most say that something is nearly, but not quite, like its neighbours, and give the command that makes it so.
 - Lines are listed with what they join (`#1 → #2`); a line shown with coordinates instead is attached to nothing.
 - To restyle many objects, one `set` with several objects and several `name=value` words.
 - Colors are `#RRGGBB`. Sizes and places are plain numbers, in points.

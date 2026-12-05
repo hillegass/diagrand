@@ -374,6 +374,19 @@ pub(crate) fn panel<Seq>(rows: Seq, width: f64) -> impl WidgetView<App> + use<Se
 where
     Seq: FlexSequence<App, ()>,
 {
+    panel_on(rows, width, colors::PANEL)
+}
+
+/// A panel as [`panel`], on a ground of another color: what is found
+/// wrong on a canvas is on the pale yellow of the band for errors.
+pub(crate) fn panel_on<Seq>(
+    rows: Seq,
+    width: f64,
+    ground: xilem::Color,
+) -> impl WidgetView<App> + use<Seq>
+where
+    Seq: FlexSequence<App, ()>,
+{
     // The column is given its width outright. Left to find it, a column
     // is as wide as the widest thing in it would like to be, and every
     // row is then stretched to that, off the side of the panel.
@@ -386,7 +399,7 @@ where
     .padding(Length::const_px(EDGE));
     sized_box(portal(column).constrain_horizontal(true))
         .fixed_width(Length::const_px(width))
-        .background_color(colors::PANEL)
+        .background_color(ground)
 }
 
 /// A panel as [`panel`], its rows given all its width but `left` at the

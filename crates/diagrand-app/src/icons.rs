@@ -203,12 +203,13 @@ glyph!(
 );
 
 glyph!(
-    /// More that can be done: three dots in a row, which open a menu.
-    MORE,
+    /// What can be done with the thing beside it: a gear, which opens a
+    /// menu. A ring, a hub and eight teeth.
+    GEAR,
     Glyph::new(24.0)
-        .fill(&ring(5.0, 12.0, 2.0))
-        .fill(&ring(12.0, 12.0, 2.0))
-        .fill(&ring(19.0, 12.0, 2.0))
+        .stroke(&ring(12.0, 12.0, 6.2))
+        .stroke(&ring(12.0, 12.0, 2.2))
+        .stroke("M18.20 12.00L21.20 12.00M16.38 16.38L18.51 18.51M12.00 18.20L12.00 21.20M7.62 16.38L5.49 18.51M5.80 12.00L2.80 12.00M7.62 7.62L5.49 5.49M12.00 5.80L12.00 2.80M16.38 7.62L18.51 5.49")
 );
 
 glyph!(
@@ -664,7 +665,7 @@ pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
         ("properties", PROPERTIES.clone()),
         ("document", DOCUMENT.clone()),
         ("stencils", STENCILS.clone()),
-        ("more", MORE.clone()),
+        ("gear", GEAR.clone()),
         ("front", FRONT.clone()),
         ("back", BACK.clone()),
         ("group", GROUP.clone()),

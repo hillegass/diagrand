@@ -154,9 +154,7 @@ fn findings_come_in_the_order_of_the_table_with_its_severities() {
     }
     let names: Vec<&str> = findings.iter().map(|finding| finding.check).collect();
     assert!(names.contains(&"overlap") && names.contains(&"off-canvas"));
-    assert!(names.contains(&"isolated"));
     assert_eq!(of(&findings, "overlap")[0].severity, Severity::Warning);
-    assert_eq!(of(&findings, "isolated")[0].severity, Severity::Note);
 }
 
 #[test]
@@ -688,19 +686,27 @@ fn things_almost_lined_up_are_found_with_the_place_that_lines_them_up() {
     assert!(about(&found(&session), "near-miss").is_empty());
 }
 
+/// A shape with no lines to or from it is common in a diagram, and is no
+/// finding (the owner's word, 5 December 2026): there was a check for it
+/// until then.
 #[test]
-fn a_shape_joined_to_nothing_is_noted_but_not_bare_text() {
+fn a_shape_joined_to_nothing_is_no_finding() {
     let mut session = flow();
+    let before = found(&session).len();
     let alone = add(
         &mut session,
         "Rectangle",
         Rect::new(500.0, 400.0, 100.0, 60.0),
         None,
     );
-    // #11 is text with no fill and no stroke: a note on the diagram.
-    assert_eq!(about(&found(&session), "isolated"), [[alone]]);
-    let (_, _) = connect(&mut session, 4, alone, None);
-    assert!(about(&found(&session), "isolated").is_empty());
+    let findings = found(&session);
+    assert_eq!(findings.len(), before);
+    assert!(
+        findings
+            .iter()
+            .all(|finding| !finding.graphics.contains(&alone))
+    );
+    assert!(CHECKS.iter().all(|check| check.name != "isolated"));
 }
 
 #[test]
@@ -730,17 +736,19 @@ fn a_shape_of_which_nothing_shows_is_noted_with_the_command_that_removes_it() {
 #[test]
 fn only_so_many_findings_of_a_kind_are_given() {
     let mut session = flow();
-    // Twenty shapes joined to nothing, in a staggered column.
+    // Twenty shapes of which nothing shows, in a staggered column.
     for index in 0..20 {
         let step = f64::from(index);
         let bounds = Rect::new(300.0 + step * 17.0, 300.0 + step * 13.0, 9.0, 7.0);
-        add(&mut session, "Rectangle", bounds, None);
+        let ghost = add(&mut session, "Rectangle", bounds, None);
+        set(&mut session, &[ghost], "fill", "none");
+        set(&mut session, &[ghost], "stroke", "none");
     }
     let findings = found(&session);
-    let isolated = of(&findings, "isolated");
-    assert_eq!(isolated.len(), 13);
-    assert_eq!(isolated[12].message, "and 8 more of the same kind");
-    assert!(isolated[12].graphics.is_empty());
+    let invisible = of(&findings, "invisible");
+    assert_eq!(invisible.len(), 13);
+    assert_eq!(invisible[12].message, "and 8 more of the same kind");
+    assert!(invisible[12].graphics.is_empty());
 }
 
 #[test]

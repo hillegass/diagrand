@@ -160,42 +160,45 @@ impl Stencil {
     /// 5 December 2026, when its stencils were first read here and their
     /// headings were offered as pieces.
     pub fn sections(&self) -> Vec<Section> {
-        self.document
-            .canvases
-            .iter()
-            .enumerate()
-            .map(|(index, canvas)| Section {
-                title: canvas.name.clone(),
-                pieces: canvas
-                    .layers
-                    .iter()
-                    .rev()
-                    .filter(|layer| layer.prints)
-                    .flat_map(|layer| &layer.graphics)
-                    .filter(|graphic| {
-                        !graphic
-                            .as_shape()
-                            .is_some_and(|shape| shape.label_of.is_some())
-                    })
-                    .filter_map(|graphic| {
-                        let bounds = graphic.bounds()?;
-                        Some(Piece {
-                            canvas: index,
-                            id: graphic.id,
-                            name: called(graphic),
-                            note: graphic
-                                .notes
-                                .as_deref()
-                                .map(diagrand_text::rtf::plain_text)
-                                .unwrap_or_default()
-                                .trim()
-                                .to_owned(),
-                            size: Size::new(bounds.width, bounds.height),
-                        })
-                    })
-                    .collect(),
-            })
+        (0..self.document.canvases.len())
+            .filter_map(|canvas| self.section(canvas))
             .collect()
+    }
+
+    /// One canvas of it, with its pieces; `None` if it has no such canvas.
+    pub fn section(&self, index: usize) -> Option<Section> {
+        let canvas = self.document.canvases.get(index)?;
+        Some(Section {
+            title: canvas.name.clone(),
+            pieces: canvas
+                .layers
+                .iter()
+                .rev()
+                .filter(|layer| layer.prints)
+                .flat_map(|layer| &layer.graphics)
+                .filter(|graphic| {
+                    !graphic
+                        .as_shape()
+                        .is_some_and(|shape| shape.label_of.is_some())
+                })
+                .filter_map(|graphic| {
+                    let bounds = graphic.bounds()?;
+                    Some(Piece {
+                        canvas: index,
+                        id: graphic.id,
+                        name: called(graphic),
+                        note: graphic
+                            .notes
+                            .as_deref()
+                            .map(diagrand_text::rtf::plain_text)
+                            .unwrap_or_default()
+                            .trim()
+                            .to_owned(),
+                        size: Size::new(bounds.width, bounds.height),
+                    })
+                })
+                .collect(),
+        })
     }
 
     /// Every piece, canvas after canvas.
@@ -398,6 +401,77 @@ pub fn install(from: &Path, folder: &Path) -> Result<Installed, String> {
     })
 }
 
+/// Whether a path is inside a folder, both as they really are once every
+/// link is followed. A path that is not there is inside nothing.
+fn inside(path: &Path, folder: &Path) -> bool {
+    match (std::fs::canonicalize(path), std::fs::canonicalize(folder)) {
+        (Ok(path), Ok(folder)) => path != folder && path.starts_with(&folder),
+        _ => false,
+    }
+}
+
+/// Makes a copy of a stencil among a person's own, to be edited: beside
+/// the stencil if it is one of theirs, in its folder, or else at the top
+/// of their folder, which is made if it is not there. The copy is called
+/// "NAME copy", or "NAME copy 2" and so on where that is taken. Returns
+/// where it is.
+pub fn duplicate(stencil: &Stencil, folder: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    let beside = stencil
+        .path
+        .as_deref()
+        .filter(|path| inside(path, folder))
+        .and_then(Path::parent);
+    let into = beside.unwrap_or(folder);
+    let name: String = stencil
+        .name
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':'))
+        .collect();
+    let name = name.trim().trim_start_matches('.');
+    let name = if name.is_empty() { "Stencil" } else { name };
+    let mut to = into.join(format!("{name} copy.{KIND}"));
+    let mut count = 1;
+    while to.exists() {
+        count += 1;
+        if count > 1000 {
+            return Err("there are too many copies of that stencil".to_owned());
+        }
+        to = into.join(format!("{name} copy {count}.{KIND}"));
+    }
+    // A stencil that is a folder (a package) is written as a zip archive
+    // anywhere but on a Mac, as one installed is.
+    let mut file = GraffleFile::clone(&stencil.file);
+    if file.form.container == diagrand_format::graffle::Container::Package
+        && !cfg!(target_os = "macos")
+    {
+        crate::save::in_form(&mut file, Form::ZIPPED);
+    }
+    diagrand_format::graffle::write_graffle_file(&file, &to).map_err(|error| error.to_string())?;
+    Ok(to)
+}
+
+/// Deletes a stencil of a person's own, for good: its file, or its folder
+/// if it is a package. Only what is a stencil by its name and is inside
+/// their folder is deleted, whatever is asked.
+pub fn delete(path: &Path, folder: &Path) -> Result<(), String> {
+    if !is_stencil(path) {
+        return Err("it is not a stencil".to_owned());
+    }
+    if !inside(path, folder) {
+        return Err("it is not among your own stencils".to_owned());
+    }
+    let is_folder = std::fs::symlink_metadata(path)
+        .map_err(|error| error.to_string())?
+        .is_dir();
+    if is_folder {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+    .map_err(|error| error.to_string())
+}
+
 /// Where a new stencil of a person's own, of a name, would be kept: at
 /// the top of their folder. The name is what a person typed: it may not
 /// be empty, begin with a dot or hold a slash, and no stencil of that
@@ -420,6 +494,44 @@ pub fn new_path(folder: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// A stencil with nothing in it yet, as a file: zipped, as OmniGraffle
+/// writes a document, so that it can carry pictures; its one canvas grows
+/// to hold what is put on it.
+fn empty_file() -> GraffleFile {
+    let mut document = Document::new();
+    document.creator = Some("Diagrand".to_owned());
+    document.modifier = Some("Diagrand".to_owned());
+    Arc::make_mut(&mut document.canvases[0]).set_sizing(CanvasSizing::Flexible);
+    let mut data = document.to_plist();
+    if let Some(root) = data.as_dictionary_mut() {
+        root.insert("FileType".into(), "zipped".into());
+    }
+    GraffleFile {
+        data,
+        resources: Default::default(),
+        form: Form::ZIPPED,
+    }
+}
+
+/// Makes a stencil with nothing in it among a person's own, at the top of
+/// their folder, which is made if it is not there: called "New Stencil",
+/// or "New Stencil 2" and so on where that is taken. Returns where it is.
+pub fn create_empty(folder: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    let mut to = folder.join(format!("New Stencil.{KIND}"));
+    let mut count = 1;
+    while to.exists() {
+        count += 1;
+        if count > 1000 {
+            return Err("there are too many new stencils".to_owned());
+        }
+        to = folder.join(format!("New Stencil {count}.{KIND}"));
+    }
+    diagrand_format::graffle::write_graffle_file(&empty_file(), &to)
+        .map_err(|error| error.to_string())?;
+    Ok(to)
+}
+
 /// How far below what a stencil holds new pieces are put, and how far
 /// from the corner of a new one.
 const BELOW: f64 = 30.0;
@@ -437,21 +549,7 @@ pub fn add_pieces(path: &Path, clip: Arc<Clip>) -> Result<usize, String> {
     let file = if path.exists() {
         read_graffle_file(path).map_err(|error| error.to_string())?
     } else {
-        // A new one, zipped as OmniGraffle writes a document, so that it
-        // can carry pictures; its canvas grows to hold what is put on it.
-        let mut document = Document::new();
-        document.creator = Some("Diagrand".to_owned());
-        document.modifier = Some("Diagrand".to_owned());
-        Arc::make_mut(&mut document.canvases[0]).set_sizing(CanvasSizing::Flexible);
-        let mut data = document.to_plist();
-        if let Some(root) = data.as_dictionary_mut() {
-            root.insert("FileType".into(), "zipped".into());
-        }
-        GraffleFile {
-            data,
-            resources: Default::default(),
-            form: Form::ZIPPED,
-        }
+        empty_file()
     };
     let document = Document::from_plist(&file.data)
         .map_err(|_| "it is not a document".to_owned())?
@@ -612,9 +710,32 @@ pub fn find(which: &str, folder: Option<&Path>) -> Result<Stencil, String> {
     read(path, LOOSE)
 }
 
-/// The pieces whose name or note holds every one of some words, whatever
-/// their case, with those of a stencil whose own name holds them all. No
-/// words find nothing.
+/// Every word there is in a piece, beside its own name and note: the
+/// names and the words of everything in it, a group's members and theirs.
+fn words_in(graphic: &Graphic) -> String {
+    let mut words = String::new();
+    graphic.walk(0, &mut |inner: &Graphic, _| {
+        if let Some(name) = &inner.name {
+            words.push_str(name);
+            words.push('\n');
+        }
+        if let Some(rtf) = inner.as_shape().and_then(|shape| shape.text.rtf.as_deref()) {
+            words.push_str(&diagrand_text::rtf::plain_text(rtf));
+            words.push('\n');
+        }
+    });
+    words
+}
+
+/// The pieces that hold every one of some words, whatever their case: in
+/// their name, their note, the words written in them (a group's members'
+/// too: the owner asked whether a search read all a stencil's words, 5
+/// December 2026, as the sidebar's reads all of an object's), or the
+/// name of their canvas or their stencil. No words find nothing.
+///
+/// What is on a layer that does not print is not read, being no part of
+/// any piece: the words OmniGraffle's stencils have under their pieces
+/// are there.
 pub fn search(stencils: &[Stencil], words: &str) -> Vec<Found> {
     let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
     if words.is_empty() {
@@ -623,16 +744,22 @@ pub fn search(stencils: &[Stencil], words: &str) -> Vec<Found> {
     let mut found = Vec::new();
     for (index, stencil) in stencils.iter().enumerate() {
         let of_stencil = stencil.name.to_lowercase();
-        for piece in stencil.pieces() {
-            let own = format!("{}\n{}", piece.name, piece.note).to_lowercase();
-            if words
-                .iter()
-                .all(|word| own.contains(word) || of_stencil.contains(word))
-            {
-                found.push(Found {
-                    stencil: index,
-                    piece,
-                });
+        for section in stencil.sections() {
+            let of_section = section.title.to_lowercase();
+            for piece in section.pieces {
+                let inside = stencil
+                    .graphic(&piece)
+                    .map(|graphic| words_in(graphic))
+                    .unwrap_or_default();
+                let own = format!("{}\n{}\n{inside}", piece.name, piece.note).to_lowercase();
+                if words.iter().all(|word| {
+                    own.contains(word) || of_section.contains(word) || of_stencil.contains(word)
+                }) {
+                    found.push(Found {
+                        stencil: index,
+                        piece,
+                    });
+                }
             }
         }
     }
@@ -1473,6 +1600,72 @@ mod tests {
     }
 
     #[test]
+    fn a_stencil_is_duplicated_among_a_persons_own_and_deleted_only_from_there() {
+        let scratch = std::env::temp_dir().join(format!("diagrand-dup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let folder = scratch.join("stencils");
+        // One that comes with the program: its copy is at the top of the
+        // folder, which is made; a second copy has another name.
+        let uml = standard().remove(2);
+        let copy = duplicate(&uml, &folder).unwrap();
+        assert_eq!(copy, folder.join("UML copy.gstencil"));
+        assert_eq!(
+            duplicate(&uml, &folder).unwrap(),
+            folder.join("UML copy 2.gstencil")
+        );
+        let read_back = read(&copy, LOOSE).unwrap();
+        assert_eq!(read_back.pieces(), uml.pieces());
+        // One of a person's own, in a category: its copy is beside it.
+        std::fs::create_dir_all(folder.join("Mine")).unwrap();
+        let own = folder.join("Mine/Boxes.gstencil");
+        diagrand_format::graffle::write_graffle_file(&uml.file, &own).unwrap();
+        let own = read(&own, "Mine").unwrap();
+        assert_eq!(
+            duplicate(&own, &folder).unwrap(),
+            folder.join("Mine/Boxes copy.gstencil")
+        );
+        assert_eq!(in_folder(&folder).0.len(), 4);
+
+        // An empty one is made there, and another beside it; each is a
+        // stencil with no pieces yet, which pieces can be added to.
+        let empty = create_empty(&folder).unwrap();
+        assert_eq!(empty, folder.join("New Stencil.gstencil"));
+        assert_eq!(
+            create_empty(&folder).unwrap(),
+            folder.join("New Stencil 2.gstencil")
+        );
+        let read_empty = read(&empty, LOOSE).unwrap();
+        assert!(read_empty.pieces().is_empty());
+        assert_eq!(read_empty.sections().len(), 1);
+        assert_eq!(delete(&empty, &folder), Ok(()));
+        assert_eq!(
+            delete(&folder.join("New Stencil 2.gstencil"), &folder),
+            Ok(())
+        );
+
+        // Deleted: only a stencil, and only from inside the folder.
+        let outside = scratch.join("Elsewhere.gstencil");
+        diagrand_format::graffle::write_graffle_file(&uml.file, &outside).unwrap();
+        assert!(delete(&outside, &folder).is_err());
+        assert!(outside.exists());
+        let not = folder.join("notes.txt");
+        std::fs::write(&not, b"mine").unwrap();
+        assert!(delete(&not, &folder).is_err());
+        assert!(delete(&folder, &folder).is_err());
+        assert!(delete(&folder.join("../stencils/Mine"), &folder).is_err());
+        assert!(delete(&folder.join("Nowhere.gstencil"), &folder).is_err());
+        assert_eq!(delete(&copy, &folder), Ok(()));
+        assert!(!copy.exists());
+        assert_eq!(
+            delete(&folder.join("Mine/Boxes copy.gstencil"), &folder),
+            Ok(())
+        );
+        assert_eq!(in_folder(&folder).0.len(), 2);
+        assert!(not.exists());
+        std::fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
     fn a_line_is_a_piece_and_keeps_its_arrowhead() {
         let stencils = standard();
         let flow = stencils[1].piece("Flow").unwrap();
@@ -1544,6 +1737,18 @@ mod tests {
         );
         assert!(search(&stencils, "   ").is_empty());
         assert!(search(&stencils, "zebra").is_empty());
+        // The words written in a piece are read, a group's members' too,
+        // and the name of its canvas: the class's "operation(): Type",
+        // which no name has, and everything on "Use cases".
+        let found = search(&stencils, "operation()");
+        let names: Vec<&str> = found.iter().map(|one| one.piece.name.as_str()).collect();
+        assert_eq!(names, ["Class", "Interface"]);
+        let on_canvas = search(&stencils, "use cases");
+        assert_eq!(
+            on_canvas.len(),
+            stencils[2].section(1).unwrap().pieces.len()
+        );
+        assert_eq!(stencils[2].section(9), None);
     }
 
     #[test]

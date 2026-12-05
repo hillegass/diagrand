@@ -126,3 +126,40 @@ fn an_icon_says_what_it_is_for_when_the_pointer_rests_on_it() {
         });
     assert!(key.is_some(), "choosing has a key, which its words give");
 }
+
+/// How narrow the window may be made (the owner, 5 December 2026:
+/// "Prevent the window from getting so small the buttons get pushed
+/// beyond the edge"): at its smallest, every button of the toolbar and of
+/// the bar along the foot is still inside it, and none lies on another.
+#[test]
+fn at_its_smallest_the_window_still_has_all_its_buttons_inside_it() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "smallest");
+    let (width, height) = (WINDOW_SMALLEST.0 as u32, WINDOW_SMALLEST.1 as u32);
+    let (_, pictures) = painted_at(&mut bench, "smallest", (width, height));
+    let place = |says: &str| {
+        pictures
+            .iter()
+            // What a picture says may end with its key: "Underline (⌘u)".
+            .find(|(said, _)| said.starts_with(says))
+            .unwrap_or_else(|| panic!("no picture that says {says:?}"))
+            .1
+    };
+    // The last of the inspector's tabs, at the right of the toolbar, and
+    // the last button before the room between them.
+    let last = place("Stencils");
+    assert!(last.x1 <= f64::from(width) - 4.0, "{last:?}");
+    let before = place("Underline");
+    assert!(before.x1 + 8.0 <= place("Object").x0, "{before:?}");
+    // And along the foot.
+    let foot = place("Actual Size");
+    assert!(foot.x1 <= f64::from(width) - 4.0, "{foot:?}");
+    assert!(foot.y1 <= f64::from(height), "{foot:?}");
+    if std::env::var_os("DIAGRAND_APP_DUMP").is_some() {
+        // How much room there is to spare, for whoever changes the bars.
+        eprintln!(
+            "smallest: {} to spare in the toolbar",
+            place("Object").x0 - before.x1
+        );
+    }
+}

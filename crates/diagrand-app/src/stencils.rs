@@ -2,15 +2,16 @@
 //! in place of an inspector. A stencil is a document whose objects are
 //! pieces; a press on a piece puts a copy of it on the canvas showing.
 //!
-//! It is one outline (the owner's design, 5 December 2026: "one outline
-//! with at most one stencil open at a time"): under a Search field, the
-//! categories, which fold; under each its stencils; and under the one
-//! stencil that is open, its pieces, three across as small pictures,
-//! canvas by canvas where it has several. Opening a stencil closes
-//! whichever was open, so the pieces are always just under the row that
-//! was pressed. A mark beside the heading opens a menu (Edit Stencil,
-//! Edit a Copy, Add Stencil…). While something is searched for, what was
-//! found takes the outline's place.
+//! It is in two parts with a bar between (the owner's design, 5 December
+//! 2026, having tried it as one outline with the pieces inside it, where
+//! opening a stencil below an open one made the outline jump): above,
+//! under a Search field, the outline of the categories, their stencils and
+//! the stencils' canvases; below, the pieces of the canvas selected, three
+//! across as small pictures. The bar between says which stencil and
+//! canvas that is and has a gear that opens a menu about that stencil
+//! (Edit, Edit Duplicate, Delete); it can be slid up and down, and begins
+//! with a third of the height above it. While something is searched for,
+//! what was found is below in the pieces' place.
 //!
 //! What a stencil's file says (its name, its canvases' and its pieces'
 //! names) is made fit to show before it is shown (`fit_to_show`).
@@ -30,8 +31,8 @@ const RIGHT: f64 = 14.0;
 /// size, for a screen of two pixels to the point.
 const ACROSS: usize = 3;
 const TILE_EDGE: f64 = 2.0;
-/// The edge a button has, which shows no color here but takes its room.
-const TILE_BORDER: f64 = 1.0;
+/// The edge of a tile, which shows only on the one in hand.
+const TILE_BORDER: f64 = 2.0;
 const PICTURE: (f64, f64) = {
     let across = ACROSS as f64;
     let wide = (INSPECTOR_WIDTH - LEFT - RIGHT - (across - 1.0) * crate::rows::GAP) / across
@@ -46,6 +47,10 @@ pub(crate) const MOST_SHOWN: usize = 300;
 /// How far in a stencil's row is set under its category's.
 const SET_IN: f64 = 14.0;
 
+/// How much of the height the outline has to begin with: the top third,
+/// the pieces having the rest (the owner's wish, 5 December 2026).
+const OUTLINE_SHARE: f64 = 1.0 / 3.0;
+
 impl StencilsPanel {
     /// The stencils that come with the program, the first showing, and
     /// nowhere to look for any other.
@@ -54,9 +59,12 @@ impl StencilsPanel {
             folder: None,
             library: Arc::new(stencil::standard()),
             unread: 0,
-            unfolded: Some(0),
+            selected: Some(0),
+            canvas: 0,
+            unfolded: [0].into(),
             folded_categories: std::collections::BTreeSet::new(),
-            folded_sections: std::collections::BTreeSet::new(),
+            found: None,
+            deleting: None,
             search: String::new(),
             pictures: std::collections::HashMap::new(),
             asked: std::collections::HashSet::new(),
@@ -79,14 +87,12 @@ impl StencilsPanel {
     }
 }
 
-/// A group of pieces under one title: a canvas of the stencil showing, or
-/// what a search found.
+/// The pieces that show below the bar, under one title: those of the
+/// canvas selected, or what a search found.
 pub(crate) struct PieceGroup {
     pub(crate) title: String,
-    /// Which canvas of the stencil showing it is, if it is one: what its
-    /// title folds away.
-    pub(crate) section: Option<usize>,
-    pub(crate) folded: bool,
+    /// Whether they are what a search found, from any stencil.
+    pub(crate) found: bool,
     pub(crate) pieces: Vec<(PieceKey, Piece)>,
     /// How many more there are than are shown.
     pub(crate) more: usize,
@@ -107,24 +113,43 @@ impl Win {
         (!words.is_empty()).then(|| words.to_owned())
     }
 
-    /// The pieces the panel shows, group by group: what a search finds in
-    /// every stencil, or the canvases of the stencil open, if one is.
-    pub(crate) fn stencil_pieces(&self) -> Vec<PieceGroup> {
+    /// What a search for some words finds: as kept, if it was these words
+    /// that were last searched for, and else found now.
+    fn found_for(&self, words: &str) -> Arc<Vec<stencil::Found>> {
+        match &self.stencils.found {
+            Some((searched, found)) if searched == words => found.clone(),
+            _ => Arc::new(stencil::search(&self.stencils.library, words)),
+        }
+    }
+
+    /// Keeps what the search finds for the words now in its field, so that
+    /// the library is not searched again each time the window is built.
+    fn keep_found(&mut self) {
+        match self.stencil_search_now() {
+            Some(words) => {
+                let found = self.found_for(&words);
+                self.stencils.found = Some((words, found));
+            }
+            None => self.stencils.found = None,
+        }
+    }
+
+    /// The pieces that show below the bar: what a search finds in every
+    /// stencil, or those of the canvas selected, if one is.
+    pub(crate) fn stencil_pieces(&self) -> Option<PieceGroup> {
         let panel = &self.stencils;
         if let Some(words) = self.stencil_search_now() {
-            let found = stencil::search(&panel.library, &words);
-            let more = found.len().saturating_sub(MOST_SHOWN);
+            let found = self.found_for(&words);
             let title = match found.len() {
                 0 => "Nothing found".to_owned(),
                 1 => "1 piece found".to_owned(),
                 count => format!("{count} pieces found"),
             };
-            return vec![PieceGroup {
+            return Some(PieceGroup {
                 title,
-                section: None,
-                folded: false,
+                found: true,
                 pieces: found
-                    .into_iter()
+                    .iter()
                     .take(MOST_SHOWN)
                     .map(|found| {
                         let key = PieceKey {
@@ -132,57 +157,44 @@ impl Win {
                             canvas: found.piece.canvas,
                             id: found.piece.id,
                         };
-                        (key, found.piece)
+                        (key, found.piece.clone())
                     })
                     .collect(),
-                more,
-            }];
+                more: found.len().saturating_sub(MOST_SHOWN),
+            });
         }
-        let Some((stencil, unfolded)) = panel
-            .unfolded
-            .and_then(|index| Some((index, panel.library.get(index)?)))
-        else {
-            return Vec::new();
+        let stencil = panel.selected?;
+        let selected = panel.library.get(stencil)?;
+        let section = selected.section(panel.canvas)?;
+        // A stencil of one canvas is called by its own name alone.
+        let title = if selected.document.canvases.len() > 1 {
+            format!(
+                "{}: {}",
+                fit_to_show(&selected.name, 30),
+                fit_to_show(&section.title, 30)
+            )
+        } else {
+            fit_to_show(&selected.name, 40)
         };
-        let mut room = MOST_SHOWN;
-        unfolded
-            .sections()
-            .into_iter()
-            .enumerate()
-            .map(|(index, section)| {
-                let folded = panel.folded_sections.contains(&index);
-                let shown = if folded {
-                    0
-                } else {
-                    section.pieces.len().min(room)
-                };
-                room -= shown;
-                let more = if folded {
-                    0
-                } else {
-                    section.pieces.len() - shown
-                };
-                PieceGroup {
-                    title: section.title,
-                    section: Some(index),
-                    folded,
-                    pieces: section
-                        .pieces
-                        .into_iter()
-                        .take(shown)
-                        .map(|piece| {
-                            let key = PieceKey {
-                                stencil,
-                                canvas: piece.canvas,
-                                id: piece.id,
-                            };
-                            (key, piece)
-                        })
-                        .collect(),
-                    more,
-                }
-            })
-            .collect()
+        let more = section.pieces.len().saturating_sub(MOST_SHOWN);
+        Some(PieceGroup {
+            title,
+            found: false,
+            pieces: section
+                .pieces
+                .into_iter()
+                .take(MOST_SHOWN)
+                .map(|piece| {
+                    let key = PieceKey {
+                        stencil,
+                        canvas: piece.canvas,
+                        id: piece.id,
+                    };
+                    (key, piece)
+                })
+                .collect(),
+            more,
+        })
     }
 
     /// Asks for the library to be read again: the worker reads a person's
@@ -199,17 +211,14 @@ impl Win {
     }
 
     /// Takes in the library as the worker read it. The stencil that was
-    /// open is open still, wherever it now is in the library; the
+    /// selected is selected still, wherever it now is in the library, and
+    /// those whose canvases were listed have them listed still; the
     /// pictures, kept by the stencils' places, are drawn again.
     pub(crate) fn library_arrived(&mut self, serial: u64, stencils: Vec<Stencil>, unread: usize) {
         let panel = &mut self.stencils;
         if serial != panel.serial {
             return;
         }
-        let was = panel
-            .unfolded
-            .and_then(|index| panel.library.get(index))
-            .map(|stencil| (stencil.category.clone(), stencil.name.clone()));
         let same = panel.library.len() == stencils.len()
             && panel.library.iter().zip(&stencils).all(|(old, new)| {
                 Arc::ptr_eq(&old.document, &new.document)
@@ -217,14 +226,32 @@ impl Win {
             });
         panel.unread = unread;
         if !same {
-            panel.unfolded = was.and_then(|(category, name)| {
+            // Each is known again by its category and its name.
+            let now = |old: &Stencil| {
                 stencils
                     .iter()
-                    .position(|stencil| stencil.category == category && stencil.name == name)
-            });
+                    .position(|new| new.category == old.category && new.name == old.name)
+            };
+            let selected = panel
+                .selected
+                .and_then(|index| panel.library.get(index))
+                .and_then(now);
+            if selected.is_none() {
+                panel.canvas = 0;
+            }
+            // Something is always selected, so that the part below is
+            // never empty: the first, if what was selected is gone.
+            panel.selected = selected.or(Some(0));
+            panel.unfolded = panel
+                .unfolded
+                .iter()
+                .filter_map(|index| panel.library.get(*index))
+                .filter_map(now)
+                .collect();
             panel.library = Arc::new(stencils);
             panel.pictures.clear();
             panel.asked.clear();
+            panel.found = None;
             // A piece in hand was known by its place in the library as it
             // was.
             if panel.in_hand.take().is_some() && self.tool == Mode::Place {
@@ -232,7 +259,7 @@ impl Win {
             }
         }
         let panel = &mut self.stencils;
-        // One just added is the one open, its category unfolded and
+        // One just added is the one selected, its category unfolded and
         // nothing searched for, so that it is seen to be there.
         if let Some(added) = panel.to_show.take()
             && let Some(index) = panel
@@ -240,8 +267,11 @@ impl Win {
                 .iter()
                 .position(|stencil| stencil.path.as_deref() == Some(added.as_path()))
         {
-            panel.unfolded = Some(index);
-            panel.folded_sections.clear();
+            panel.selected = Some(index);
+            panel.canvas = 0;
+            if panel.library[index].document.canvases.len() > 1 {
+                panel.unfolded.insert(index);
+            }
             panel.search.clear();
             let category = panel.library[index].category.clone();
             if let Some(place) = panel.categories().iter().position(|one| *one == category) {
@@ -265,7 +295,7 @@ impl Win {
                 self.news = Some(if added.already {
                     format!("{name} is among your stencils already")
                 } else {
-                    format!("Added {name} to your stencils")
+                    format!("Loaded {name} into your stencils")
                 });
                 self.stencils.to_show = Some(added.path);
                 self.ask_for_library();
@@ -288,13 +318,14 @@ impl Win {
     /// Asks for a picture of every piece showing that has not been asked
     /// for yet.
     pub(crate) fn want_stencil_pictures(&mut self) {
+        self.keep_found();
         if !(self.inspector && self.tab == Tab::Stencils) {
             return;
         }
         let mut pieces = Vec::new();
         let mut documents: std::collections::HashMap<usize, Arc<Loaded>> =
             std::collections::HashMap::new();
-        for shown in self.stencil_pieces() {
+        if let Some(shown) = self.stencil_pieces() {
             for (key, piece) in shown.pieces {
                 if self.stencils.asked.contains(&key) {
                     continue;
@@ -325,23 +356,49 @@ impl Win {
     /// Does something in the stencil library.
     pub(crate) fn stencils(&mut self, what: StencilDo) {
         match what {
-            // One at most is open: opening one closes whichever was, and
-            // the open one pressed is closed.
-            StencilDo::Unfold(index) => {
-                if index < self.stencils.library.len() {
-                    self.stencils.unfolded =
-                        (self.stencils.unfolded != Some(index)).then_some(index);
-                    self.stencils.folded_sections.clear();
+            // A stencil pressed is selected, its first canvas showing
+            // below, and if it has several canvases they are listed under
+            // it; the one selected, pressed again, has them folded away or
+            // listed again. No other row of the outline moves but those
+            // below the one pressed, so nothing jumps (the owner found the
+            // outline jumping when one stencil's opening closed another,
+            // 5 December 2026).
+            StencilDo::Select(index) => {
+                let Some(canvases) = self
+                    .stencils
+                    .library
+                    .get(index)
+                    .map(|stencil| stencil.document.canvases.len())
+                else {
+                    return;
+                };
+                let panel = &mut self.stencils;
+                if panel.selected == Some(index) {
+                    if canvases > 1 && !panel.unfolded.remove(&index) {
+                        panel.unfolded.insert(index);
+                    }
+                } else {
+                    panel.selected = Some(index);
+                    panel.canvas = 0;
+                    if canvases > 1 {
+                        panel.unfolded.insert(index);
+                    }
+                }
+            }
+            StencilDo::SelectCanvas(index, canvas) => {
+                if self
+                    .stencils
+                    .library
+                    .get(index)
+                    .is_some_and(|stencil| canvas < stencil.document.canvases.len())
+                {
+                    self.stencils.selected = Some(index);
+                    self.stencils.canvas = canvas;
                 }
             }
             StencilDo::FoldCategory(index) => {
                 if !self.stencils.folded_categories.remove(&index) {
                     self.stencils.folded_categories.insert(index);
-                }
-            }
-            StencilDo::FoldSection(index) => {
-                if !self.stencils.folded_sections.remove(&index) {
-                    self.stencils.folded_sections.insert(index);
                 }
             }
             StencilDo::Take(key) => self.take_piece(key),
@@ -363,14 +420,41 @@ impl Win {
             StencilDo::Adding(AddingDo::Add) => self.add_selection_to_stencil(),
             StencilDo::Adding(AddingDo::Cancel) => self.put_stencil_sheet_away(),
             StencilDo::Edit => {
-                let path = self
-                    .stencils
-                    .unfolded
-                    .and_then(|index| self.stencils.library.get(index))
-                    .and_then(|stencil| stencil.path.clone());
-                if let Some(path) = path {
+                if let Some(path) = self.selected_stencil().and_then(|one| one.path.clone()) {
                     self.busy = Some("opening");
                     self.send(Request::Open(path));
+                }
+            }
+            // A new one with nothing in it, made by the worker among the
+            // person's own and then opened (`stencil_made`).
+            StencilDo::CreateEmpty => {
+                if let Some(folder) = self.stencils.folder.clone() {
+                    self.send(Request::CreateStencil { folder });
+                }
+            }
+            // A copy among the person's own, made by the worker and then
+            // opened (`stencil_made`).
+            StencilDo::EditDuplicate => {
+                if let (Some(selected), Some(folder)) =
+                    (self.selected_stencil(), self.stencils.folder.clone())
+                {
+                    let stencil = Box::new(selected.clone());
+                    self.send(Request::DuplicateStencil { stencil, folder });
+                }
+            }
+            // Deleting is for good, so it is asked first, on a sheet.
+            StencilDo::Delete => {
+                if self.stencils.folder.is_some() {
+                    self.stencils.deleting =
+                        self.selected_stencil().and_then(|one| one.path.clone());
+                }
+            }
+            StencilDo::Deleting(DeletingDo::Cancel) => self.stencils.deleting = None,
+            StencilDo::Deleting(DeletingDo::Delete) => {
+                if let (Some(path), Some(folder)) =
+                    (self.stencils.deleting.take(), self.stencils.folder.clone())
+                {
+                    self.send(Request::DeleteStencil { path, folder });
                 }
             }
             // The system's dialog asks, and the answer comes back as a
@@ -379,7 +463,7 @@ impl Win {
             StencilDo::Install => {
                 if self.stencils.folder.is_some() {
                     let dialog = rfd::AsyncFileDialog::new()
-                        .set_title("Add a stencil")
+                        .set_title("Load a stencil")
                         .add_filter("OmniGraffle stencil", &[stencil::KIND, "graffle"])
                         .pick_file();
                     self.send(Request::Choose(
@@ -388,24 +472,45 @@ impl Win {
                     ));
                 }
             }
-            StencilDo::EditCopy => {
-                if let Some(unfolded) = self
-                    .stencils
-                    .unfolded
-                    .and_then(|index| self.stencils.library.get(index))
-                {
-                    // A document with no file yet, named as a stencil so
-                    // that it is saved as one.
-                    let name = fit_to_show(&unfolded.name, 60);
-                    self.arrivals.push(Loaded {
-                        name: format!("{name} copy.{}", stencil::KIND),
-                        path: None,
-                        ..loaded_of(unfolded)
-                    });
-                }
-            }
         }
         self.want_stencil_pictures();
+    }
+
+    /// The stencil selected in the outline, if one is.
+    pub(crate) fn selected_stencil(&self) -> Option<&Stencil> {
+        self.stencils
+            .selected
+            .and_then(|index| self.stencils.library.get(index))
+    }
+
+    /// A stencil was made among a person's own, a copy of another or an
+    /// empty one, or could not be: it is opened in a window, to be
+    /// edited, and the library read again with it selected.
+    pub(crate) fn stencil_made(&mut self, made: Result<PathBuf, String>) {
+        match made {
+            Ok(path) => {
+                self.stencils.to_show = Some(path.clone());
+                self.ask_for_library();
+                self.busy = Some("opening");
+                self.send(Request::Open(path));
+            }
+            Err(message) => self.message = Some(message),
+        }
+    }
+
+    /// A stencil was deleted, or could not be: the library is read again.
+    pub(crate) fn stencil_deleted(&mut self, gone: Result<PathBuf, String>) {
+        match gone {
+            Ok(path) => {
+                let name = path
+                    .file_stem()
+                    .map(|name| fit_to_show(&name.to_string_lossy(), 60))
+                    .unwrap_or_default();
+                self.news = Some(format!("Deleted the stencil {name}"));
+                self.ask_for_library();
+            }
+            Err(message) => self.message = Some(message),
+        }
     }
 
     /// Puts up the sheet that asks which stencil what is selected is to be
@@ -426,7 +531,7 @@ impl Win {
         if pieces == 0 {
             return;
         }
-        let to = self.stencils.unfolded.filter(|index| {
+        let to = self.stencils.selected.filter(|index| {
             self.stencils
                 .library
                 .get(*index)
@@ -649,8 +754,26 @@ where
         .gap(Length::const_px(1.0))
 }
 
-/// The stencil library, as the panel at the right of the window: one
-/// outline, with the pieces of the one stencil open under its row.
+/// A part of the panel that scrolls by itself: rows one under another, as
+/// wide as the panel.
+fn scrolling<Seq>(rows: Seq) -> impl WidgetView<App> + use<Seq>
+where
+    Seq: xilem::view::FlexSequence<App, ()>,
+{
+    let column = sized_box(close_rows(rows))
+        .fixed_width(Length::const_px(INSPECTOR_WIDTH))
+        .padding(xilem::masonry::properties::Padding {
+            top: Length::const_px(4.0),
+            bottom: Length::const_px(8.0),
+            left: Length::const_px(LEFT),
+            right: Length::const_px(RIGHT),
+        });
+    portal(column).constrain_horizontal(true)
+}
+
+/// The stencil library, as the panel at the right of the window: the
+/// outline above, the pieces of the canvas selected below, and between
+/// them a bar that slides.
 pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
     let id = win.id;
     let panel = &win.stencils;
@@ -663,81 +786,6 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
             &icons::UNFOLDED
         }
     };
-
-    // The pieces of a group, three across: each a white tile with its
-    // picture, its name said when the pointer rests on it.
-    let tiles = |shown: &PieceGroup| -> Vec<Box<xilem::AnyWidgetView<App, ()>>> {
-        let mut rows: Vec<Box<xilem::AnyWidgetView<App, ()>>> = shown
-            .pieces
-            .chunks(ACROSS)
-            .map(|across| {
-                let cells: Vec<_> = across
-                    .iter()
-                    .map(|(key, piece)| {
-                        let picture = panel.pictures.get(key).cloned().flatten().map(|drawn| {
-                            sized_box(image(drawn))
-                                .fixed_width(Length::const_px(PICTURE.0))
-                                .fixed_height(Length::const_px(PICTURE.1))
-                        });
-                        // In a search, a piece says which stencil it is
-                        // from as well.
-                        let mut says = fit_to_show(&piece.name, 40);
-                        if shown.section.is_none()
-                            && let Some(from) = panel.library.get(key.stencil)
-                        {
-                            says = format!("{says} ({})", fit_to_show(&from.name, 30));
-                        }
-                        // The tile is no button: a button holds the
-                        // pointer from the press to its release, and the
-                        // canvas would then hear nothing of a piece
-                        // dragged onto it. The press is heard as it goes
-                        // down, and the piece is in hand from then; the
-                        // one in hand has a dark edge.
-                        let held = win.tool == Mode::Place
-                            && panel.in_hand.as_ref().is_some_and(|held| held.key == *key);
-                        let key = *key;
-                        // A box's size is said with its padding and its
-                        // edge in it.
-                        let around = 2.0 * (TILE_EDGE + TILE_BORDER);
-                        let tile = sized_box(flex_row(picture))
-                            .fixed_width(Length::const_px(PICTURE.0 + around))
-                            .fixed_height(Length::const_px(PICTURE.1 + around))
-                            .padding(Length::const_px(TILE_EDGE))
-                            .background_color(xilem::Color::WHITE)
-                            .border(
-                                if held {
-                                    colors::STRONG
-                                } else {
-                                    xilem::Color::TRANSPARENT
-                                },
-                                Length::const_px(TILE_BORDER),
-                            );
-                        tooltip(
-                            press_watch(tile, move |app: &mut App, pressed: Pressed| {
-                                if pressed.is_primary() && !pressed.asks_for_menu() {
-                                    app.run(id, Command::Stencils(StencilDo::Take(key)));
-                                }
-                            })
-                            .on_down(),
-                            says,
-                        )
-                        .colors(TooltipColors::LIGHT)
-                    })
-                    .collect();
-                flex_row(cells)
-                    .gap(Length::const_px(crate::rows::GAP))
-                    .boxed()
-            })
-            .collect();
-        if shown.more > 0 {
-            rows.push(
-                label(format!("and {} more: search to find one", shown.more))
-                    .color(colors::DIM)
-                    .boxed(),
-            );
-        }
-        rows
-    };
     // A row of the outline, set in so many steps.
     let set_in = |steps: f64, row: Box<xilem::AnyWidgetView<App, ()>>| {
         flex_row((
@@ -747,91 +795,181 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
         .boxed()
     };
 
+    // The outline: the categories, their stencils, and under a stencil of
+    // several canvases, those. The row that is marked is the one whose
+    // pieces show below: a canvas's, or its stencil's where the canvases
+    // are not listed.
     let mut outline: Vec<Box<xilem::AnyWidgetView<App, ()>>> = Vec::new();
-    let groups = win.stencil_pieces();
-    if searching {
-        // What was found takes the outline's place.
-        for shown in &groups {
-            outline.push(label(shown.title.clone()).color(colors::DIM).boxed());
-            outline.extend(tiles(shown));
+    for (place, category) in panel.categories().into_iter().enumerate() {
+        let folded = panel.folded_categories.contains(&place);
+        outline.push(
+            tree_row(
+                Some(fold_mark(folded)),
+                fit_to_show(category, 40),
+                false,
+                true,
+                run(StencilDo::FoldCategory(place)),
+            )
+            .boxed(),
+        );
+        if folded {
+            continue;
         }
-    } else {
-        for (place, category) in panel.categories().into_iter().enumerate() {
-            let folded = panel.folded_categories.contains(&place);
-            outline.push(
-                tree_row(
-                    Some(fold_mark(folded)),
-                    fit_to_show(category, 40),
-                    false,
-                    true,
-                    run(StencilDo::FoldCategory(place)),
-                )
-                .boxed(),
-            );
-            if folded {
+        for (index, one) in panel.library.iter().enumerate() {
+            if one.category != category {
                 continue;
             }
-            for (index, one) in panel.library.iter().enumerate() {
-                if one.category != category {
-                    continue;
-                }
-                let unfolded = panel.unfolded == Some(index);
+            let selected = panel.selected == Some(index) && !searching;
+            let canvases = &one.document.canvases;
+            let listed = canvases.len() > 1 && panel.unfolded.contains(&index);
+            outline.push(set_in(
+                1.0,
+                tree_row(
+                    Some(if canvases.len() > 1 {
+                        fold_mark(!listed)
+                    } else {
+                        &icons::STENCILS
+                    }),
+                    fit_to_show(&one.name, 40),
+                    selected && !listed,
+                    false,
+                    run(StencilDo::Select(index)),
+                )
+                .boxed(),
+            ));
+            if !listed {
+                continue;
+            }
+            for (at, canvas) in canvases.iter().enumerate() {
                 outline.push(set_in(
-                    1.0,
+                    2.0,
                     tree_row(
-                        Some(fold_mark(!unfolded)),
-                        fit_to_show(&one.name, 40),
-                        unfolded,
+                        None,
+                        fit_to_show(&canvas.name, 40),
+                        selected && panel.canvas == at,
                         false,
-                        run(StencilDo::Unfold(index)),
+                        run(StencilDo::SelectCanvas(index, at)),
                     )
                     .boxed(),
                 ));
-                if !unfolded {
-                    continue;
-                }
-                // Its pieces, just under its row: canvas by canvas where
-                // it has several, each canvas's name a row that folds.
-                for shown in &groups {
-                    if groups.len() > 1
-                        && let Some(section) = shown.section
-                    {
-                        outline.push(set_in(
-                            2.0,
-                            tree_row(
-                                Some(fold_mark(shown.folded)),
-                                fit_to_show(&shown.title, 40),
-                                false,
-                                false,
-                                run(StencilDo::FoldSection(section)),
-                            )
-                            .boxed(),
-                        ));
-                    }
-                    outline.extend(tiles(shown));
-                }
             }
         }
     }
 
-    // The mark that opens the panel's menu, beside its heading, where it
-    // is whatever shows below.
-    let more = press_watch(
-        tooltip(
-            icon(icons::MORE.clone(), colors::TEXT, "Stencil Actions").side(14.0),
-            "Stencil Actions",
-        )
-        .colors(TooltipColors::LIGHT),
-        move |app: &mut App, pressed: Pressed| {
-            app.run(
-                id,
-                Command::SidebarMenu {
-                    about: ContextOf::Stencil,
-                    at: pressed.at,
-                },
+    // The pieces, three across: each a white tile with its picture, its
+    // name said when the pointer rests on it.
+    let shown = win.stencil_pieces();
+    let mut tiles: Vec<Box<xilem::AnyWidgetView<App, ()>>> = Vec::new();
+    if let Some(shown) = &shown {
+        for across in shown.pieces.chunks(ACROSS) {
+            let cells: Vec<_> = across
+                .iter()
+                .map(|(key, piece)| {
+                    let picture = panel.pictures.get(key).cloned().flatten().map(|drawn| {
+                        sized_box(image(drawn))
+                            .fixed_width(Length::const_px(PICTURE.0))
+                            .fixed_height(Length::const_px(PICTURE.1))
+                    });
+                    // What a search found says which stencil it is from
+                    // as well.
+                    let mut says = fit_to_show(&piece.name, 40);
+                    if shown.found
+                        && let Some(from) = panel.library.get(key.stencil)
+                    {
+                        says = format!("{says} ({})", fit_to_show(&from.name, 30));
+                    }
+                    // The tile is no button: a button holds the pointer
+                    // from the press to its release, and the canvas would
+                    // then hear nothing of a piece dragged onto it. The
+                    // press is heard as it goes down, and the piece is in
+                    // hand from then; the one in hand has an edge in the
+                    // color of what is selected (the owner's wish, 5
+                    // December 2026, in place of a dark one).
+                    let held = win.tool == Mode::Place
+                        && panel.in_hand.as_ref().is_some_and(|held| held.key == *key);
+                    let key = *key;
+                    // A box's size is said with its padding and its edge
+                    // in it.
+                    let around = 2.0 * (TILE_EDGE + TILE_BORDER);
+                    let tile = sized_box(flex_row(picture))
+                        .fixed_width(Length::const_px(PICTURE.0 + around))
+                        .fixed_height(Length::const_px(PICTURE.1 + around))
+                        .padding(Length::const_px(TILE_EDGE))
+                        .background_color(xilem::Color::WHITE)
+                        .border(
+                            if held {
+                                colors::ACCENT
+                            } else {
+                                xilem::Color::TRANSPARENT
+                            },
+                            Length::const_px(TILE_BORDER),
+                        );
+                    tooltip(
+                        press_watch(tile, move |app: &mut App, pressed: Pressed| {
+                            if pressed.is_primary() && !pressed.asks_for_menu() {
+                                app.run(id, Command::Stencils(StencilDo::Take(key)));
+                            }
+                        })
+                        .on_down(),
+                        says,
+                    )
+                    .colors(TooltipColors::LIGHT)
+                })
+                .collect();
+            tiles.push(
+                flex_row(cells)
+                    .gap(Length::const_px(crate::rows::GAP))
+                    .boxed(),
             );
-        },
-    );
+        }
+        if shown.more > 0 {
+            tiles.push(
+                label(format!("and {} more: search to find one", shown.more))
+                    .color(colors::DIM)
+                    .boxed(),
+            );
+        }
+    }
+
+    // The bar between the two: which stencil and canvas the pieces are
+    // of, and a gear that opens the menu of what can be done with that
+    // stencil (the owner's design, 5 December 2026: at the head of the
+    // panel it was not clear which stencil the menu was about). While
+    // something is searched for it says how much was found, and has no
+    // gear, what shows being of no one stencil.
+    let title = shown
+        .as_ref()
+        .map_or_else(String::new, |shown| shown.title.clone());
+    let gear = (!searching && panel.selected.is_some()).then(|| {
+        press_watch(
+            tooltip(
+                icon(icons::GEAR.clone(), colors::TEXT, "Stencil Actions").side(15.0),
+                "Stencil Actions",
+            )
+            .colors(TooltipColors::LIGHT),
+            move |app: &mut App, pressed: Pressed| {
+                app.run(
+                    id,
+                    Command::SidebarMenu {
+                        about: ContextOf::Stencil,
+                        at: pressed.at,
+                    },
+                );
+            },
+        )
+    });
+    let bar = flex_row((
+        diagrand_ui_kit::elided_label(title, crate::rows::TEXT, colors::TEXT)
+            .bold(true)
+            .flex(1.0),
+        gear,
+    ))
+    .padding(xilem::masonry::properties::Padding {
+        top: Length::const_px(3.0),
+        bottom: Length::const_px(3.0),
+        left: Length::const_px(LEFT),
+        right: Length::const_px(RIGHT),
+    });
 
     // How many files in a person's folder could not be read.
     let unread = (panel.unread > 0).then(|| {
@@ -844,25 +982,93 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
             colors::DIM,
         )
         .wraps(true)
+        .boxed()
     });
+    tiles.extend(unread);
 
-    panel_within(
-        (
-            flex_row((heading("Stencils").flex(1.0), more)),
-            typed_field_stretched(
-                win,
-                WindowSetting::StencilSearch.name(),
-                panel.search.clone(),
-                "Search",
-            ),
-            close_rows(outline),
-            unread,
+    // The two parts, with a bar between that slides: a third of the
+    // height above it to begin with (the owner's wish, 5 December 2026).
+    // The bar that slides is the toolkit's, a thin one; what says which
+    // stencil, with the gear, is just under it and moves with it.
+    let below = flex_col((bar, scrolling(tiles).flex(1.0)))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(0.0));
+    let parts = xilem::view::split(scrolling(outline), below)
+        .split_axis(xilem::masonry::kurbo::Axis::Vertical)
+        .split_point(OUTLINE_SHARE)
+        .min_lengths(Length::const_px(40.0), Length::const_px(90.0))
+        .bar_thickness(Length::const_px(5.0))
+        .solid_bar(false);
+    let head = flex_col((
+        heading("Stencils"),
+        typed_field_stretched(
+            win,
+            WindowSetting::StencilSearch.name(),
+            panel.search.clone(),
+            "Search",
         ),
-        INSPECTOR_WIDTH,
-        LEFT,
-        RIGHT,
+    ))
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .gap(Length::const_px(crate::rows::BETWEEN))
+    .padding(xilem::masonry::properties::Padding {
+        top: Length::const_px(8.0),
+        bottom: Length::const_px(6.0),
+        left: Length::const_px(LEFT),
+        right: Length::const_px(RIGHT),
+    });
+    sized_box(
+        flex_col((head, parts.flex(1.0)))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(Length::const_px(0.0)),
     )
+    .fixed_width(Length::const_px(INSPECTOR_WIDTH))
+    .background_color(colors::PANEL)
     .boxed()
+}
+
+/// The question whether a stencil is to be deleted, over a veil as the
+/// other sheets are: it cannot be undone, so it is asked, and Return does
+/// not answer it.
+pub(crate) fn delete_stencil_sheet(win: &Win) -> Option<impl WidgetView<App> + use<>> {
+    let path = win.stencils.deleting.as_ref()?;
+    let id = win.id;
+    let doing = move |what: DeletingDo| {
+        move |app: &mut App| app.run(id, Command::Stencils(StencilDo::Deleting(what)))
+    };
+    let name = path
+        .file_stem()
+        .map(|name| fit_to_show(&name.to_string_lossy(), 40))
+        .unwrap_or_default();
+    let delete = xilem::view::button(
+        label("Delete").color(colors::ON_STRONG),
+        doing(DeletingDo::Delete),
+    )
+    .background_color(colors::ACCENT);
+    let whole = sized_box(
+        flex_col((
+            heading(&format!("Delete the stencil “{name}”?")),
+            diagrand_ui_kit::elided_label(
+                "Its file is deleted from your stencils for good. This cannot be undone."
+                    .to_owned(),
+                crate::rows::TEXT,
+                colors::TEXT,
+            )
+            .wraps(true),
+            flex_row((
+                xilem::view::FlexSpacer::Flex(1.0),
+                text_button("Cancel (Esc)", doing(DeletingDo::Cancel)),
+                delete,
+            )),
+        ))
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .gap(Length::const_px(12.0)),
+    )
+    .fixed_width(Length::const_px(360.0))
+    .padding(Length::const_px(16.0))
+    .background_color(colors::BAR)
+    .border(colors::CONTROL_EDGE, Length::const_px(1.0))
+    .corner_radius(Length::const_px(10.0));
+    Some(on_veil(whole))
 }
 
 /// The sheet that asks which stencil what is selected is to be added to,
@@ -880,7 +1086,7 @@ pub(crate) fn add_to_stencil_sheet(win: &Win) -> Option<impl WidgetView<App> + u
             places.push(Some(index));
             choices.push((
                 format!(
-                    "{} ▸ {}",
+                    "{}: {}",
                     fit_to_show(&one.category, 24),
                     fit_to_show(&one.name, 30)
                 ),

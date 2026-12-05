@@ -1963,10 +1963,7 @@ fn check_says_what_is_wrong_and_each_fix_it_gives_works() {
     // should move is for whoever drew them to say.
     for (_, check, said, fix) in &found {
         let Some(fix) = fix else {
-            assert!(
-                matches!(check.as_str(), "overlap" | "isolated"),
-                "{check} gave no fix"
-            );
+            assert!(matches!(check.as_str(), "overlap"), "{check} gave no fix");
             continue;
         };
         let words = shell_words(fix);
@@ -2167,7 +2164,6 @@ fn check_lists_what_it_looks_for() {
         "duplicate-name",
         "crossing",
         "near-miss",
-        "isolated",
         "invisible",
         "font-missing",
     ] {
@@ -2177,7 +2173,7 @@ fn check_lists_what_it_looks_for() {
             "{name}: {list}"
         );
     }
-    assert!(list.starts_with("checks (22 in all)\n"));
+    assert!(list.starts_with("checks (21 in all)\n"));
     assert!(list.contains("--disable NAME"));
     // What OmniGraffle saved with a label off its line is found in place.
     let report = listing(&["check", &document("probes/moved2.graffle"), "--canvas", "1"]);

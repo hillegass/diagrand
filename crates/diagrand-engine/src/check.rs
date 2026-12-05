@@ -27,8 +27,6 @@ use diagrand_text::rtf;
 use diagrand_text::shape::{Setting, setting};
 use kurbo::{ParamCurve as _, ParamCurveArclen as _, ParamCurveNearest as _};
 
-use crate::graph::Graph;
-
 /// How much a finding matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -146,10 +144,6 @@ pub static CHECKS: &[Check] = &[
         "A shape is almost, but not exactly, the size of several others like it.",
     ),
     note("small-text", "Text is smaller than can be read with ease."),
-    note(
-        "isolated",
-        "A shape has no lines, in a diagram whose other shapes are joined.",
-    ),
     note(
         "invisible",
         "A shape has no fill, no stroke, no text and no image: nothing of it shows.",
@@ -654,7 +648,6 @@ pub fn check(canvas: &Canvas, fonts: Option<&mut Fonts>) -> Vec<Finding> {
     uneven_gaps(&scene, &mut all);
     odd_size(&scene, &mut all);
     small_text(&scene, &mut all);
-    isolated(&scene, &mut all);
     invisible(&scene, &mut all);
     all.extend(font_missing.unwrap_or_default());
     all
@@ -1492,26 +1485,11 @@ fn near_miss(scene: &Scene<'_>, all: &mut Vec<Finding>) {
     }
 }
 
-fn isolated(scene: &Scene<'_>, all: &mut Vec<Finding>) {
-    let mut found = Found::new("isolated", all);
-    let graph = Graph::of(scene.canvas);
-    if graph.edges.is_empty() {
-        return;
-    }
-    for id in graph.summary().isolated {
-        // Only what is showing, and what is a thing in its own right: not a
-        // member of a group that is itself joined. Text standing alone,
-        // with no fill and no outline, is a note on the diagram and not a
-        // part of it.
-        let Some(top) = scene.tops.iter().find(|top| top.id == id) else {
-            continue;
-        };
-        let bare = top.as_shape().is_some() && !top.style.fill.draws && !top.style.stroke.draws;
-        if !bare {
-            found.add(vec![id], format!("#{id} has no lines to or from it"), None);
-        }
-    }
-}
+// A shape with no lines to or from it is no finding (the owner's word, 5
+// December 2026: "it is not uncommon to have shapes with no lines to or
+// from them"). There was a check for it, `isolated`, until that day;
+// `diagrand graph` still says which shapes are unconnected, as a fact
+// about the graph.
 
 /// How unlike two gaps in a row may be and still look meant to be the
 /// same: a tenth of the gaps themselves, or four points where that is

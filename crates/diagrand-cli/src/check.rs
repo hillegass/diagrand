@@ -166,7 +166,7 @@ pub(crate) fn report_change(
     let mut findings = |canvas: &Canvas| -> Vec<Finding> {
         check(canvas, Some(&mut fonts))
             .into_iter()
-            .filter(|finding| !matches!(finding.check, "font-missing" | "isolated"))
+            .filter(|finding| finding.check != "font-missing")
             .filter(|finding| !finding.graphics.is_empty())
             .collect()
     };

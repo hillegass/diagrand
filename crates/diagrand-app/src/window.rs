@@ -994,6 +994,8 @@ impl Win {
             Some(Sheet::Brands)
         } else if self.stencils.adding.is_some() {
             Some(Sheet::AddToStencil)
+        } else if self.stencils.deleting.is_some() {
+            Some(Sheet::DeleteStencil)
         } else {
             None
         }
@@ -1684,6 +1686,8 @@ impl Win {
             }
             Reply::StencilInstalled(added) => self.stencil_installed(added),
             Reply::AddedToStencil(added) => self.added_to_stencil(added),
+            Reply::StencilMade(made) => self.stencil_made(made),
+            Reply::StencilDeleted(gone) => self.stencil_deleted(gone),
             Reply::Waited => self.autosave_now(),
             Reply::Checked { serial, findings } => {
                 let canvas = self.open.as_ref().map_or(0, |open| open.canvas);

@@ -140,6 +140,18 @@ const WINDOW_AREA: f64 = 2.0 * 800.0 * 600.0;
 const WINDOW_MOST: (f64, f64) = (1500.0, 850.0);
 const WINDOW_LEAST: (f64, f64) = (760.0, 520.0);
 
+/// How far the last button of the bar along the foot is kept from the
+/// window's corner, where the window is resized from.
+const CORNER_ROOM: f64 = 14.0;
+
+/// The smallest a window can be made by its edge: wide enough that every
+/// button of the toolbar is inside it, and tall enough for the bars and a
+/// little of the picture (the owner's wish, 5 December 2026, having made
+/// one so narrow that the buttons at the right went off its edge). A test
+/// holds that the buttons fit at this size; if a button is added to the
+/// toolbar, it says so.
+const WINDOW_SMALLEST: (f64, f64) = (680.0, 360.0);
+
 /// How tall the row of buttons along the top of a window is, near enough:
 /// its buttons and 3.5 points above and below them.
 const TOOLBAR_HEIGHT: f64 = 39.0;
@@ -542,6 +554,8 @@ enum Sheet {
     Brands,
     /// Which stencil what is selected is to be added to.
     AddToStencil,
+    /// Whether a stencil is to be deleted for good.
+    DeleteStencil,
 }
 
 impl Sheet {
@@ -555,6 +569,9 @@ impl Sheet {
             Self::Recover => matches!(command, Command::Recover(_)),
             Self::Brands => matches!(command, Command::Brands(_)),
             Self::AddToStencil => matches!(command, Command::Stencils(StencilDo::Adding(_))),
+            Self::DeleteStencil => {
+                matches!(command, Command::Stencils(StencilDo::Deleting(_)))
+            }
         }
     }
 
@@ -567,6 +584,7 @@ impl Sheet {
             Self::Recover => Command::Recover(RecoverDo::Later),
             Self::Brands => Command::Brands(BrandsDo::Close),
             Self::AddToStencil => Command::Stencils(StencilDo::Adding(AddingDo::Cancel)),
+            Self::DeleteStencil => Command::Stencils(StencilDo::Deleting(DeletingDo::Cancel)),
         }
     }
 
@@ -575,7 +593,10 @@ impl Sheet {
         match self {
             Self::NewDocument => Some(Command::NewDoc(NewDo::Create)),
             Self::AddToStencil => Some(Command::Stencils(StencilDo::Adding(AddingDo::Add))),
-            Self::Export | Self::Question | Self::Recover | Self::Brands => None,
+            // Return deletes nothing: the button must be pressed.
+            Self::Export | Self::Question | Self::Recover | Self::Brands | Self::DeleteStencil => {
+                None
+            }
         }
     }
 }
@@ -783,29 +804,39 @@ enum Tab {
 /// What is done in the stencil library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StencilDo {
-    /// Unfold a stencil in the outline, by its place in the library, so
-    /// that its pieces show under it; whichever was unfolded is folded,
-    /// and the one that is unfolded is folded by this.
-    Unfold(usize),
+    /// Select a stencil in the outline, by its place in the library: its
+    /// first canvas shows below, and if it has several they are listed
+    /// under it. The one selected, pressed again, has its canvases folded
+    /// away or listed again. Nothing else in the outline moves.
+    Select(usize),
+    /// Select a canvas of a stencil, by their places: its pieces show
+    /// below.
+    SelectCanvas(usize, usize),
     /// Fold a category's stencils away, by its place among the
     /// categories, or show them again.
     FoldCategory(usize),
-    /// Fold a canvas of the stencil showing away, or show it again.
-    FoldSection(usize),
     /// Take a piece in hand, to be put on the canvas where the pointer is
     /// next let go or pressed there.
     Take(PieceKey),
-    /// Open the file of the stencil unfolded in the outline in a window,
-    /// to be edited as any document is (the owner's word, 5 December
-    /// 2026).
+    /// Open the file of the stencil selected in a window, to be edited
+    /// as any document is (the owner's word, 5 December 2026).
     Edit,
-    /// Open a copy of that stencil, which has no file yet.
-    EditCopy,
+    /// Make a copy of the stencil selected among a person's own, and
+    /// open that in a window.
+    EditDuplicate,
+    /// Ask whether the stencil selected, one of a person's own, is to be
+    /// deleted for good.
+    Delete,
+    /// Answer that question.
+    Deleting(DeletingDo),
     /// Ask for a stencil's file, to install among a person's own: a copy
     /// of it is put in their folder, and is there from then on (the
     /// owner's wish, 5 December 2026, for a stencil a friend sends). The
-    /// menu calls it Add Stencil….
+    /// menu calls it Load Stencil….
     Install,
+    /// Make a stencil with nothing in it among a person's own, and open
+    /// it in a window: the menu's Create Empty Stencil.
+    CreateEmpty,
     /// Put up the sheet that asks which stencil what is selected is to be
     /// added to, as pieces: one of a person's own, or a new one.
     AddSelection,
@@ -822,6 +853,15 @@ enum AddingDo {
     /// Add what is selected to the stencil chosen, and put the sheet away.
     Add,
     /// Put the sheet away, adding nothing.
+    Cancel,
+}
+
+/// The answers to whether a stencil is to be deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeletingDo {
+    /// Delete its file, for good.
+    Delete,
+    /// Leave it.
     Cancel,
 }
 
@@ -874,14 +914,21 @@ struct StencilsPanel {
     library: Arc<Vec<diagrand_engine::stencil::Stencil>>,
     /// How many files in the folder could not be read as stencils.
     unread: usize,
-    /// Which stencil is unfolded in the outline, its pieces showing under
-    /// it, by its place in the library: one at most (the owner's design,
-    /// 5 December 2026).
-    unfolded: Option<usize>,
+    /// Which stencil is selected in the outline, by its place in the
+    /// library, and which of its canvases shows in the part below.
+    selected: Option<usize>,
+    canvas: usize,
+    /// The stencils whose canvases are listed under them in the outline,
+    /// by their places.
+    unfolded: std::collections::BTreeSet<usize>,
     /// The categories whose stencils are folded away, by their places.
     folded_categories: std::collections::BTreeSet<usize>,
-    /// The canvases of the stencil unfolded that are folded away.
-    folded_sections: std::collections::BTreeSet<usize>,
+    /// What the search last found, and for which words: found again only
+    /// when the words or the library change.
+    found: Option<(String, Arc<Vec<diagrand_engine::stencil::Found>>)>,
+    /// The stencil asked about, while the question whether to delete it
+    /// is up: its file.
+    deleting: Option<PathBuf>,
     /// What the pieces are narrowed to, as last given; while it is typed,
     /// the field's words (`Win::stencil_search_now`).
     search: String,

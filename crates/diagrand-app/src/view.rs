@@ -231,6 +231,11 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
         pictured(&icons::ZOOM_IN, "Zoom In", false, Command::ZoomIn),
         pictured(&icons::ACTUAL, "Actual Size", false, Command::ActualSize),
         button("Fit in Window", Command::Fit),
+        // Room between the last button and the window's corner, which
+        // is where a window is taken hold of to be resized: on a window
+        // with rounded corners the button was near enough that a person
+        // would fear pressing it (the owner's find, 5 December 2026).
+        xilem::view::FlexSpacer::Fixed(Length::const_px(CORNER_ROOM)),
     ))
     .padding(Length::const_px(5.0))
     .background_color(colors::PANEL);
@@ -345,6 +350,7 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
         new_sheet,
         brands_sheet(win),
         crate::stencils::add_to_stencil_sheet(win),
+        crate::stencils::delete_stencil_sheet(win),
         (!win.recovering.is_empty()).then(|| recover_sheet(win)),
     )))
 }
@@ -687,29 +693,41 @@ fn context_menu(
     // On a layer's name: that layer, which need not be the one in hand (the
     // owner's wish, 4 December 2026, in place of the buttons under the
     // list). A canvas keeps one layer at least.
-    // On the mark beside the panel's heading: the stencil open in the
-    // outline, if one is. It is edited as any document is, in a window
-    // (the owner's word, 5 December 2026); one that comes with the program
-    // has no file, and only a copy of it can be.
+    // On the gear of the bar between the outline and the pieces: the
+    // stencil selected, whose name is on that bar (the owner's design, 5
+    // December 2026: "Edit", "Edit Duplicate" and "Delete"). One that
+    // comes with the program has no file, to edit or to delete; a copy of
+    // it can be made and edited. Under a rule, what is about no stencil
+    // that is there (the owner's words for them, the same day): Create
+    // Empty Stencil, and Load Stencil…, which takes a stencil's file into
+    // a person's own.
     if about == ContextOf::Stencil {
-        let unfolded = win
+        let selected = win
             .stencils
-            .unfolded
+            .selected
             .and_then(|index| win.stencils.library.get(index));
-        let has_file = unfolded.is_some_and(|stencil| stencil.path.is_some());
+        let own = selected.is_some_and(|stencil| stencil.path.is_some());
+        let folder = win.stencils.folder.is_some();
         entries = vec![
-            Some(Entry::new(Command::Stencils(StencilDo::Edit), "Edit Stencil").enabled(has_file)),
+            Some(Entry::new(Command::Stencils(StencilDo::Edit), "Edit").enabled(own)),
             Some(
-                Entry::new(Command::Stencils(StencilDo::EditCopy), "Edit a Copy")
-                    .enabled(unfolded.is_some()),
+                Entry::new(
+                    Command::Stencils(StencilDo::EditDuplicate),
+                    "Edit Duplicate",
+                )
+                .enabled(selected.is_some() && folder),
             ),
+            Some(Entry::new(Command::Stencils(StencilDo::Delete), "Delete").enabled(own && folder)),
             None,
-            // A stencil from a file, copied into the folder a person's
-            // own are kept in (the owner's wish, 5 December 2026); where
-            // there is no such folder, there is nowhere to add it.
             Some(
-                Entry::new(Command::Stencils(StencilDo::Install), "Add Stencil…")
-                    .enabled(win.stencils.folder.is_some()),
+                Entry::new(
+                    Command::Stencils(StencilDo::CreateEmpty),
+                    "Create Empty Stencil",
+                )
+                .enabled(folder),
+            ),
+            Some(
+                Entry::new(Command::Stencils(StencilDo::Install), "Load Stencil…").enabled(folder),
             ),
         ];
     }
@@ -1124,7 +1142,9 @@ fn checks_panel(win: &Win, open: &Open, checking: &Checking) -> impl WidgetView<
         (1, _) => "1 thing to look at".to_owned(),
         (count, _) => format!("{count} things to look at"),
     };
-    panel(
+    // On the pale yellow of the band for errors (the owner's wish, 5
+    // December 2026): what is found wrong is news of the same kind.
+    crate::rows::panel_on(
         (
             flex_row((
                 heading("Check"),
@@ -1135,6 +1155,7 @@ fn checks_panel(win: &Win, open: &Open, checking: &Checking) -> impl WidgetView<
             rows,
         ),
         CHECKS_WIDTH,
+        colors::MESSAGE,
     )
 }
 
@@ -1625,7 +1646,12 @@ pub(crate) fn windows(app: &mut App) -> std::vec::IntoIter<WindowView<App>> {
             window(id, win.title(), view(style, win))
                 .with_base_color(theme::WINDOW)
                 .with_options(move |options| {
-                    let options = options.on_close(move |app: &mut App| app.close(id));
+                    let options = options
+                        .on_close(move |app: &mut App| app.close(id))
+                        .with_min_inner_size(xilem::dpi::LogicalSize::new(
+                            WINDOW_SMALLEST.0,
+                            WINDOW_SMALLEST.1,
+                        ));
                     let options = match size {
                         Some((width, height)) => options
                             .with_initial_inner_size(xilem::dpi::LogicalSize::new(width, height)),

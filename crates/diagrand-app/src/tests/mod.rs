@@ -189,6 +189,16 @@ impl Painted {
 
 /// The front window's contents as first built, painted with no window.
 fn painted(bench: &mut Bench, name: &str) -> Painted {
+    painted_at(bench, name, (900, 600)).0
+}
+
+/// The same in a window of a size, with where each small picture that is
+/// pressed (a tool's, a tab's) is in it, by what it says.
+fn painted_at(
+    bench: &mut Bench,
+    name: &str,
+    size: (u32, u32),
+) -> (Painted, Vec<(String, kurbo::Rect)>) {
     use masonry_testing::{TestHarness, TestHarnessParams};
     use xilem::core::View as _;
     use xilem::masonry::core::Widget as _;
@@ -206,7 +216,7 @@ fn painted(bench: &mut Bench, name: &str) -> Painted {
             .prepare()
             .with_props(Dimensions::MAX),
         TestHarnessParams::default()
-            .with_size((900, 600))
+            .with_size(size)
             .with_background(theme::WINDOW),
     );
     // A picture the window draws itself (`xilem::view::canvas`, the
@@ -239,10 +249,22 @@ fn painted(bench: &mut Bench, name: &str) -> Painted {
         let sender = sender.clone();
         bench.app.win(front).unwrap().employ(sender);
     }
-    Painted {
-        width: picture.width(),
-        pixels: picture.pixels().map(|pixel| pixel.0).collect(),
-    }
+    let mut pictures = Vec::new();
+    harness.inspect_widgets(|widget| {
+        if let Some(icon) = widget.downcast::<diagrand_ui_kit::Icon>() {
+            pictures.push((
+                icon.inner().description().to_owned(),
+                widget.ctx().bounding_box(),
+            ));
+        }
+    });
+    (
+        Painted {
+            width: picture.width(),
+            pixels: picture.pixels().map(|pixel| pixel.0).collect(),
+        },
+        pictures,
+    )
 }
 
 /// Builds a window's contents with no screen, sends them an event, and

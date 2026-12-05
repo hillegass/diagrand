@@ -770,6 +770,16 @@ pub enum Request {
     },
     /// Add a stencil's file to a person's own, in their folder.
     InstallStencil { from: PathBuf, folder: PathBuf },
+    /// Make a stencil with nothing in it among a person's own, in their
+    /// folder.
+    CreateStencil { folder: PathBuf },
+    /// Make a copy of a stencil among a person's own, in their folder.
+    DuplicateStencil {
+        stencil: Box<diagrand_engine::stencil::Stencil>,
+        folder: PathBuf,
+    },
+    /// Delete a stencil of a person's own, for good.
+    DeleteStencil { path: PathBuf, folder: PathBuf },
     /// Add pieces to a stencil's file, or make the stencil if no file is
     /// there: what was selected, taken off its canvas with its pictures
     /// and its names.
@@ -854,6 +864,11 @@ pub enum Reply {
     },
     /// A stencil was added to a person's own, or could not be.
     StencilInstalled(Result<diagrand_engine::stencil::Installed, String>),
+    /// A stencil was made among a person's own, at this place, a copy of
+    /// another or an empty one; or could not be.
+    StencilMade(Result<PathBuf, String>),
+    /// A stencil was deleted, which was at this place, or could not be.
+    StencilDeleted(Result<PathBuf, String>),
     /// Pieces were added to a stencil, at this place, so many of them; or
     /// could not be.
     AddedToStencil(Result<(PathBuf, usize), String>),
@@ -913,6 +928,8 @@ impl fmt::Debug for Reply {
             }
             Self::StencilInstalled(result) => write!(formatter, "StencilInstalled({result:?})"),
             Self::AddedToStencil(result) => write!(formatter, "AddedToStencil({result:?})"),
+            Self::StencilMade(result) => write!(formatter, "StencilMade({result:?})"),
+            Self::StencilDeleted(result) => write!(formatter, "StencilDeleted({result:?})"),
             Self::Recovered(result, left) => {
                 write!(formatter, "Recovered({}, {:?})", result.is_ok(), left.copy)
             }
@@ -1036,6 +1053,38 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
                     diagrand_engine::shown::fit_to_show(&why, 200)
                 )
             }),
+        ),
+        Request::CreateStencil { folder } => Reply::StencilMade(
+            diagrand_engine::stencil::create_empty(&folder).map_err(|why| {
+                format!(
+                    "cannot make a new stencil: {}",
+                    diagrand_engine::shown::fit_to_show(&why, 200)
+                )
+            }),
+        ),
+        Request::DuplicateStencil { stencil, folder } => Reply::StencilMade(
+            diagrand_engine::stencil::duplicate(&stencil, &folder).map_err(|why| {
+                format!(
+                    "cannot duplicate the stencil {}: {}",
+                    diagrand_engine::shown::fit_to_show(&stencil.name, 60),
+                    diagrand_engine::shown::fit_to_show(&why, 200)
+                )
+            }),
+        ),
+        Request::DeleteStencil { path, folder } => Reply::StencilDeleted(
+            diagrand_engine::stencil::delete(&path, &folder)
+                .map(|()| path.clone())
+                .map_err(|why| {
+                    let name = path
+                        .file_stem()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    format!(
+                        "cannot delete the stencil {}: {}",
+                        diagrand_engine::shown::fit_to_show(&name, 60),
+                        diagrand_engine::shown::fit_to_show(&why, 200)
+                    )
+                }),
         ),
         Request::AddToStencil { clip, to } => Reply::AddedToStencil(
             diagrand_engine::stencil::add_pieces(&to, clip)
