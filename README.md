@@ -235,6 +235,35 @@ about what has not been tried.
 Issues are welcome. The project is moving fast, so please open an issue
 before sending a large change.
 
+## Thanks
+
+**To The Omni Group, for OmniGraffle.** OmniGraffle is one of the great
+pieces of software, and Diagrand exists because it does. Everything Diagrand
+knows of OmniGraffle it learned from the files OmniGraffle writes: we read
+many of them closely, documents of our own made and saved in OmniGraffle to
+see what it would write, and the stencils, templates and samples that come
+with it, which the tests read where OmniGraffle is installed and which are
+never copied here. We also read its manual, and watched what it does with a
+document opened and saved again. We never inspected OmniGraffle itself: no
+disassembly, no class dumps, no strings taken from its binaries.
+
+**To [Linebender](https://linebender.org), for their amazing libraries.**
+Diagrand's window and much of its drawing stand on them:
+
+- [Xilem](https://github.com/linebender/xilem), the reactive UI framework
+  the window is written in, and Masonry beneath it, the widgets Xilem
+  builds on
+- [Vello](https://github.com/linebender/vello), which draws the window on
+  the GPU, and Vello CPU, which draws Diagrand's PNG pictures
+- [Parley](https://github.com/linebender/parley), which lays out text, and
+  Fontique, which finds the fonts for it
+- [Kurbo](https://github.com/linebender/kurbo), the curves and shapes
+  under every outline and route
+- [Peniko](https://github.com/linebender/peniko) and
+  [Color](https://github.com/linebender/color), for brushes and colors
+- [resvg](https://github.com/linebender/resvg), which Masonry uses to
+  draw SVG
+
 ## License and names
 
 Diagrand is released under the MIT license; see `LICENSE`.
