@@ -71,9 +71,9 @@ Adding a property to the model means adding a row; the inspector field, the
 | **Line** | Routing type; tail and head arrowheads with sizes; reverse (*sizes and reverse built, 4 December 2026*); curve radius; line hops | 2; hops 3 |
 | **Image** | Set, remove (*built*), link or embed; opacity; natural, stretch or tile; scale (*built, 4 December 2026*); offset (*built, 4 December 2026*); image details. Later: mask. | 2; mask 4 |
 | **Font** | Family, typeface, size, color, kerning, leading (*kerning and leading built, 4 December 2026*) | 2 |
-| **Text Position** | Vertical and horizontal alignment; fit mode (*built, 4 December 2026*); wrap to shape; padding (*built, 4 December 2026*). Later: custom text area, text rotation. | 2; extras 4 |
-| **Geometry** | Position, size, rotation, flip (*built, 4 December 2026*); scaling behaviour; for labels, position along the line, offset and orientation | 2 |
-| **Alignment** | Align six ways to the first-selected object, the selection or the canvas; spread; set spacing; align to grid (*built, 4 December 2026, but for the selection as a whole and a set spacing; the grid is in the Arrange menu*) | 2 |
+| **Text Position** | Vertical and horizontal alignment; fit mode (*built, 4 December 2026*); wrap to shape; padding (*built, 4 December 2026*); *all as pictures to press, as OmniGraffle has them, 5 December 2026*. Later: custom text area, text rotation. | 2; extras 4 |
+| **Geometry** | Position, size, rotation (*a field and a slider: the owner does not want OmniGraffle's knob, 5 December 2026*), flip (*built, 4 December 2026; two buttons since 5 December*); scaling behaviour (*not built*); for labels, position along the line, offset and orientation | 2 |
+| **Alignment** | Align six ways to the first-selected object, the selection or the canvas; spread; set spacing; align to grid (*built, 4 December 2026, but for the selection as a whole; laid out as OmniGraffle's, with a set spacing each way and Align to Grid, 5 December 2026; not built: the middle put on the grid, and spreading over the canvas*) | 2 |
 
 ## Properties inspectors
 

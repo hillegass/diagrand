@@ -73,10 +73,10 @@ use crate::inspector::{colors_of, inspector};
 use crate::rich::Clip as WordsClip;
 use crate::rich::Format as TextFormat;
 use crate::rows::SQUARES_ACROSS;
+use crate::rows::{Picture, command_icon_if, icon_choice, pictured_row, segments};
 use crate::rows::{
-    choice, command_button, command_button_if, group, lines_field, named, named_in, panel,
-    panel_within, pick, row, sharing, small_icon_button, squares, stepped_field, table_row,
-    typed_field,
+    choice, command_button, group, lines_field, named, named_in, panel, panel_within, pick, row,
+    small_icon_button, squares, stepped_field, table_row, typed_field,
 };
 use crate::rows::{
     edge_across, edge_down, folding, folding_with, heading, icon_button, icon_button_if,
@@ -235,6 +235,9 @@ enum Command {
     Align(Along),
     /// Space what is selected evenly, in a row or a column.
     Distribute(Axis),
+    /// Set what is selected so far apart, in a row or a column: by the gap
+    /// the Alignment part has for that way, the first staying where it is.
+    SpaceBy(Axis),
     /// Make what is selected as wide (across) or as tall (down) as the
     /// largest of it.
     SameSize(Axis),
@@ -964,6 +967,9 @@ struct Win {
     /// Whether the Alignment part lines things up with the canvas, and
     /// not with the first of them selected.
     align_to_canvas: bool,
+    /// How far apart the Alignment part sets what is selected, across
+    /// and down.
+    space_by: (f64, f64),
     /// The panel an equation is edited in, if it is open.
     equation_panel: Option<EquationPanel>,
     /// The menu of what can be done to what was pressed on with the

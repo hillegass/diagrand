@@ -568,6 +568,68 @@ fn the_sidebar_is_searched() {
     assert_eq!(rows(&mut bench), all);
 }
 
+/// The search finds a word anywhere in an object's words, whatever its
+/// style, and not only in as many of them as the object's row shows (the
+/// owner could not find "bold" in the showcase's "Ordinary words in a
+/// shape: some bold, …", 5 December 2026): a row has the first 24
+/// characters, and the row of an object with a name none of them.
+#[test]
+fn the_search_finds_words_its_rows_do_not_show() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "search-words");
+    bench.run(Command::Sidebar);
+    // A shape with a name, whose row is its name, and one without.
+    for (id, words) in [
+        (1, "Ordinary words in a shape: some bold, some italic"),
+        (
+            3,
+            "A long line of words that ends, a good way on, with underlined",
+        ),
+    ] {
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(vec![id])));
+        bench.run(Command::Set("text", Setting::To(words)));
+        bench.run(Command::Format(TextFormat::Bold));
+    }
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(Vec::new())));
+    let listed = |bench: &mut Bench, query: &str| -> Vec<i64> {
+        bench
+            .front_mut()
+            .field_typed(WindowSetting::Search.name(), query.to_owned());
+        let win = bench.front();
+        let open = win.open.as_ref().unwrap();
+        let query = query.to_lowercase();
+        open.loaded.document.canvases[open.canvas]
+            .graphics()
+            .filter(|graphic| crate::sidebar::found(graphic, &query))
+            .map(|graphic| graphic.id)
+            .collect()
+    };
+    assert!(listed(&mut bench, "italic").contains(&1));
+    assert!(listed(&mut bench, "some BOLD").contains(&1));
+    assert!(listed(&mut bench, "underlined").contains(&3));
+    assert!(!listed(&mut bench, "underlined").contains(&1));
+    painted(&mut bench, "sidebar-searched-words");
+    // The showcase's own shape, where the owner looked: words of several
+    // styles, each found.
+    let file = diagrand_engine::example::showcase();
+    let document = diagrand_model::Document::from_plist(&file.data)
+        .unwrap()
+        .document;
+    for word in ["ordinary", "bold", "italic", "underlined"] {
+        let holding = document
+            .canvases
+            .iter()
+            .flat_map(|canvas| canvas.graphics())
+            .filter(|graphic| crate::sidebar::found(graphic, word))
+            .count();
+        assert!(holding >= 1, "{word} is in the showcase");
+    }
+}
+
 #[test]
 fn a_label_is_chosen_from_its_row() {
     let mut bench = Bench::new();

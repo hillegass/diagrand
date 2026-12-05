@@ -105,7 +105,7 @@ window's line tool draws them curved); `diagrand canvas FILE background
 COLOR`; the handles of OmniGraffle's Bezier lines, shown and dragged at a
 point chosen; a tool in which brands are edited (pruning and naming styles,
 loading, saving, restoring; `BrandDo::Load`, `SaveAs` and `Restore` work and
-wait for it); and, offered on 3 December 2026 and put aside for magnets, the
+wait for it); what OmniGraffle's Geometry and Alignment have that ours have not (5 December 2026: what a resize scales, the middle put on the grid, spreading over the canvas; `Plan/notes/window.md`, "The inspector"); and, offered on 3 December 2026 and put aside for magnets, the
 rest of the window's list in `Plan/17-roadmap.md` (submenus, export at
 several sizes, handles for turned groups; print the owner set aside on
 4 December 2026).
@@ -244,10 +244,11 @@ and home path, and for a picture of OmniGraffle's own shapes (see `Plan/notes/dr
 See `Plan/notes/standing.md` and `Plan/17-roadmap.md`, "What to do next".
 As things stood late on 4 December 2026, on Linux:
 
-- **Everything is committed and pushed**; 838 tests pass. What was built that day, and that the owner has tried with a mouse almost none of what came after the error band, is in `Plan/notes/standing.md`, its two paragraphs for that evening.
+- **Everything of 4 December is committed and pushed.** What was built that day, and that the owner has tried with a mouse almost none of what came after the error band, is in `Plan/notes/standing.md`, its two paragraphs for that evening.
+- **On 5 December 2026, on the Mac, the inspector's Text Position, Geometry and Alignment were laid out as OmniGraffle's are** (`Plan/notes/window.md`, "The inspector"), **and the sidebar's search made to read all of an object's words**; 842 tests pass. Committed and pushed that day, and tried by nobody with a mouse.
 - **The window, as use directs**, is the standing work (the roadmap's 7): the owner tries things and says what is wrong in a sentence. A session at the mouse is owed: Check Diagram, the style buttons while typing, the layer's menu, autosave after a crash (change something, wait a minute, `pkill diagrand-app`, start it again).
 - **`Plan/23-what-diagrand-could-become.md`** is the owner's list of where Diagrand might go; 1 (the command line kept whole), 3 (Check Diagram) and 6 (autosave) are built, and nothing else in it is agreed. Do not build from it unasked.
 - **The command line has every engine command**, held by `parity.rs`: a new engine command does not compile until it is given its form there or said to be the window's alone.
 - **Waiting for the owner's word, and not to be started unasked**: a run of the evaluation tasks; CI, which is disabled on GitHub at the owner's word (`gh workflow enable CI` turns it on again).
 - **Set aside by the owner** (4 December 2026): the style tray, and printing (a PDF is exported and printed).
-- **At the next sitting at the Mac, first run the tests over OmniGraffle's own documents** (`cargo test --workspace` there): writing was made faster on 4 December 2026 on Linux (`Plan/notes/model.md`, its last rules), and the 80 documents that must pass through unchanged are only on the Mac. Then what is saved up in `Plan/17-roadmap.md`, "Saved up for OmniGraffle": what key a canvas's note is kept under, and how a background picture is kept; line hops and inner shadows; a double line drawn with an arrowhead; whether Natural Size and Make Same Size keep the middle; whether a group turned over turns its magnets; pictures and reversed lines as Diagrand now writes them; what "Route from object centers" writes; whether OmniGraffle opens a package Diagrand wrote. None is pressing.
+- **The tests over OmniGraffle's own documents were run on the Mac on 5 December 2026 and passed**, after writing was made faster on Linux the day before (`Plan/notes/model.md`, its last rules). **At the next sitting at the Mac with OmniGraffle open**, what is saved up in `Plan/17-roadmap.md`, "Saved up for OmniGraffle": what key a canvas's note is kept under, and how a background picture is kept; line hops and inner shadows; a double line drawn with an arrowhead; whether Natural Size and Make Same Size keep the middle; whether a group turned over turns its magnets; pictures and reversed lines as Diagrand now writes them; what "Route from object centers" writes; whether OmniGraffle opens a package Diagrand wrote. None is pressing.

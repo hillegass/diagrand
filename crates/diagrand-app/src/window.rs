@@ -49,6 +49,7 @@ impl Win {
             row_places: diagrand_ui_kit::RowPlaces::default(),
             search: String::new(),
             align_to_canvas: false,
+            space_by: (36.0, 36.0),
             equation_panel: None,
             context_menu: None,
             brand,
@@ -1253,6 +1254,7 @@ impl Win {
             | Command::Ungroup
             | Command::Align(_)
             | Command::Distribute(_)
+            | Command::SpaceBy(_)
             | Command::SameSize(_)
             | Command::SameSizeBoth
             | Command::AlignToGrid => self.arrange(command),

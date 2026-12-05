@@ -107,6 +107,104 @@ where
     .colors(TooltipColors::LIGHT)
 }
 
+/// One of the window's pictures, as `icons.rs` keeps them.
+pub(crate) type Picture = &'static std::sync::LazyLock<std::sync::Arc<Glyph>>;
+
+/// How big the picture of one of several set close together is.
+const SEGMENT: f64 = 16.0;
+
+/// One of several things, chosen by pressing its picture: the pictures
+/// side by side and close set, the one in force dark, as the tool in hand
+/// is in the toolbar, and none dark where what it is about has several
+/// (`chosen` is then `None`). Each has the words that say what it does and
+/// the command it runs. OmniGraffle's inspector has these where ours had
+/// pop-up lists (the owner's wish, 5 December 2026).
+pub(crate) fn segments(
+    id: WindowId,
+    options: Vec<(Picture, &str, Command)>,
+    chosen: Option<usize>,
+) -> impl WidgetView<App> + use<> {
+    let buttons: Vec<_> = options
+        .into_iter()
+        .enumerate()
+        .map(|(index, (glyph, says, command))| {
+            let (ink, behind) = if chosen == Some(index) {
+                (colors::ON_STRONG, colors::STRONG)
+            } else {
+                (colors::TEXT, colors::CONTROL)
+            };
+            tooltip(
+                xilem::view::button(
+                    icon((**glyph).clone(), ink, says).side(SEGMENT),
+                    move |app: &mut App| app.run(id, command),
+                )
+                .background_color(behind)
+                .padding(Length::const_px(2.0)),
+                says,
+            )
+            .colors(TooltipColors::LIGHT)
+        })
+        .collect();
+    flex_row(buttons).gap(Length::const_px(1.0))
+}
+
+/// One of several values for a property, chosen by pressing its picture:
+/// each with the words that say what it is and the value as `diagrand set`
+/// takes it. `now` is the value in force, or `None` where what is
+/// selected has several.
+pub(crate) fn icon_choice(
+    id: WindowId,
+    name: &'static str,
+    now: Option<&str>,
+    options: &[(Picture, &'static str, &'static str)],
+) -> impl WidgetView<App> + use<> {
+    let chosen = options.iter().position(|(_, _, value)| now == Some(*value));
+    let options = options
+        .iter()
+        .map(|(glyph, says, value)| (*glyph, *says, Command::Set(name, Setting::To(value))))
+        .collect();
+    segments(id, options, chosen)
+}
+
+/// A button with a picture on it that runs a command in a window, dimmed
+/// where `enabled` says the command would not work now.
+pub(crate) fn command_icon_if(
+    id: WindowId,
+    glyph: Picture,
+    says: &str,
+    command: Command,
+    enabled: bool,
+) -> impl WidgetView<App> + use<> {
+    icon_button_if(glyph, says, false, enabled, move |app: &mut App| {
+        app.run(id, command);
+    })
+}
+
+/// Two numbers side by side, each named by a picture in place of a
+/// letter: the picture, then its field filling what room it has, twice
+/// over. `says` is what each picture stands for, shown when the pointer
+/// rests on it.
+pub(crate) fn pictured_row<A, B>(
+    first: (Picture, &str, A),
+    second: (Picture, &str, B),
+) -> impl WidgetView<App> + use<A, B>
+where
+    A: WidgetView<App>,
+    B: WidgetView<App>,
+{
+    let picture = |glyph: Picture, says: &str| {
+        tooltip(icon((**glyph).clone(), colors::TEXT, says).side(18.0), says)
+            .colors(TooltipColors::LIGHT)
+    };
+    flex_row((
+        picture(first.0, first.1),
+        first.2.flex(1.0),
+        picture(second.0, second.1),
+        second.2.flex(1.0),
+    ))
+    .gap(Length::const_px(GAP))
+}
+
 /// A small button with a picture on it, for a row of a list, which it
 /// does not make taller: a "+" beside a canvas's name.
 pub(crate) fn small_icon_button<F>(
@@ -338,16 +436,6 @@ where
     flex_row(things).gap(Length::const_px(GAP))
 }
 
-/// Things side by side that share the width of their row between them, so
-/// that however many there are they do not run off the side.
-pub(crate) fn sharing<V>(things: Vec<V>) -> impl WidgetView<App> + use<V>
-where
-    V: WidgetView<App>,
-{
-    let shares: Vec<_> = things.into_iter().map(|thing| thing.flex(1.0)).collect();
-    flex_row(shares).gap(Length::const_px(GAP))
-}
-
 /// A row that begins with a name, in a column of its own so that what
 /// follows the names lines up, and gives what follows the rest of the row.
 pub(crate) fn named<V>(name: &str, control: V) -> impl WidgetView<App> + use<V>
@@ -385,20 +473,6 @@ pub(crate) fn command_button(
     command: Command,
 ) -> impl WidgetView<App> + use<> {
     text_button(title.to_owned(), move |app: &mut App| app.run(id, command))
-}
-
-/// A button that runs a command, dimmed where `enabled` says the command
-/// would not work now.
-pub(crate) fn command_button_if(
-    id: WindowId,
-    title: &str,
-    command: Command,
-    enabled: bool,
-) -> impl WidgetView<App> + use<> {
-    xilem::view::button(label(title.to_owned()), move |app: &mut App| {
-        app.run(id, command)
-    })
-    .disabled(!enabled)
 }
 
 /// One of several values for a property, chosen from a pop-up list of

@@ -407,51 +407,69 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
             ),
         )
     });
+    // As OmniGraffle's Text Position has it: pictures to press, where
+    // ours had pop-up lists (the owner's wish, 5 December 2026). Where
+    // the words lie down the shape and across it, in one row; then what
+    // happens when they need more room than the shape has; whether they
+    // wrap; and the room kept clear round them.
     let text_position = has("text.align").then(|| {
         folding(
             win,
             "Text Position",
             (
-                // A third as wide as the room beside their names (the
-                // owner's wish, 3 December 2026).
-                named(
-                    "Align",
-                    narrow(one_of(
-                        "text.align",
-                        &[("Left", "left"), ("Center", "center"), ("Right", "right")],
-                    )),
-                ),
-                named(
-                    "Vertical",
-                    narrow(one_of(
+                flex_row((
+                    icon_choice(
+                        id,
                         "text.placement",
-                        &[("Top", "top"), ("Middle", "middle"), ("Bottom", "bottom")],
-                    )),
-                ),
-                named(
-                    "Wrap",
-                    narrow(one_of("text.wrap", &[("Yes", "yes"), ("No", "no")])),
-                ),
-                // What happens when the words need more room than the shape
-                // has (4 December 2026).
+                        read("text.placement").as_deref(),
+                        &[
+                            (&icons::TEXT_TOP, "Text at Top", "top"),
+                            (&icons::TEXT_MIDDLE, "Text in Middle", "middle"),
+                            (&icons::TEXT_BOTTOM, "Text at Bottom", "bottom"),
+                        ],
+                    ),
+                    icon_choice(
+                        id,
+                        "text.align",
+                        read("text.align").as_deref(),
+                        &[
+                            (&icons::TEXT_LEFT, "Align Text Left", "left"),
+                            (&icons::TEXT_CENTER, "Center Text", "center"),
+                            (&icons::TEXT_RIGHT, "Align Text Right", "right"),
+                            (&icons::TEXT_JUSTIFY, "Justify Text", "justify"),
+                        ],
+                    ),
+                ))
+                .gap(Length::const_px(BETWEEN_CHOICES)),
                 has("text.fit").then(|| {
-                    named(
-                        "Fit",
-                        narrow(one_of(
-                            "text.fit",
-                            &[
-                                ("Overflow", "overflow"),
-                                ("Clip", "clip"),
-                                ("Grow", "grow"),
-                                ("Fit", "fit"),
-                                ("Follow", "follow"),
-                            ],
-                        )),
+                    row(icon_choice(
+                        id,
+                        "text.fit",
+                        read("text.fit").as_deref(),
+                        &[
+                            (&icons::FIT_OVERFLOW, "Overflow", "overflow"),
+                            (&icons::FIT_CLIP, "Clip", "clip"),
+                            (&icons::FIT_GROW, "Grow Taller to Fit", "grow"),
+                            (&icons::FIT_FIT, "Resize to Fit", "fit"),
+                            (&icons::FIT_FOLLOW, "Follow Shape's Outline", "follow"),
+                        ],
+                    ))
+                }),
+                tick("Wrap to Shape", "text.wrap"),
+                has("text.padding.x").then(|| {
+                    pictured_row(
+                        (
+                            &icons::PAD_SIDES,
+                            "Side Margins",
+                            stepped("text.padding.x", 1.0),
+                        ),
+                        (
+                            &icons::PAD_ENDS,
+                            "Top and Bottom Margins",
+                            stepped("text.padding.y", 1.0),
+                        ),
                     )
                 }),
-                // The room kept clear round the words (4 December 2026).
-                number("Pad X", "text.padding.x", 1.0),
-                number("Pad Y", "text.padding.y", 1.0),
             ),
         )
     });
@@ -517,10 +535,27 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
                 pair(("X", "x"), ("Y", "y")),
                 has("width").then(|| pair(("W", "width"), ("H", "height"))),
                 has("rotation").then(|| named("Turn", turn_row(win, canvas))),
-                // Turned over, as OmniGraffle's Geometry has it (4 December
-                // 2026).
-                tick("Flip horizontally", "flip.horizontal"),
-                tick("Flip vertically", "flip.vertical"),
+                // Turned over, as OmniGraffle's Geometry has it: a button
+                // each way, dark where everything selected is turned over
+                // that way, which pressing then undoes (5 December 2026;
+                // ticks before). Its knob for the turn is not wanted (the
+                // owner, the same day): the field and the slider stay.
+                has("flip.horizontal").then(|| {
+                    let flip = |glyph: Picture, says: &'static str, name: &'static str| {
+                        let on = read(name).as_deref() == Some("yes");
+                        icon_button(glyph, says, on, move |app: &mut App| {
+                            let to = if on { "no" } else { "yes" };
+                            app.run(id, Command::Set(name, Setting::To(to)));
+                        })
+                    };
+                    named(
+                        "Flip",
+                        row((
+                            flip(&icons::FLIP_ACROSS, "Flip Horizontally", "flip.horizontal"),
+                            flip(&icons::FLIP_DOWN, "Flip Vertically", "flip.vertical"),
+                        )),
+                    )
+                }),
             ),
         )
     });
@@ -608,13 +643,26 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
         )
     });
     // Lining up and spacing out what is selected, with the first of it or
-    // with the canvas (Plan/10's Alignment; 4 December 2026).
+    // with the canvas (Plan/10's Alignment; 4 December 2026), laid out as
+    // OmniGraffle's Alignment is (the owner's wish, 5 December 2026):
+    // which of the two, as two pictures; the edges and middles that move
+    // things up and down in a row, with spacing evenly down beside them;
+    // those that move things across in the next, with spacing evenly
+    // across; and under them spacing by a gap that is typed, each way.
     let alignment = (!template && !selected.is_empty()).then(|| {
-        let to = pick(
+        let to = segments(
             id,
             vec![
-                ("First Selected".to_owned(), Command::AlignTo(false)),
-                ("Canvas".to_owned(), Command::AlignTo(true)),
+                (
+                    &icons::TO_FIRST,
+                    "Align with First Selected",
+                    Command::AlignTo(false),
+                ),
+                (
+                    &icons::TO_CANVAS,
+                    "Align with Canvas",
+                    Command::AlignTo(true),
+                ),
             ],
             Some(usize::from(win.align_to_canvas)),
         );
@@ -633,38 +681,82 @@ pub(crate) fn inspector(win: &Win, open: &Open) -> Box<xilem::AnyWidgetView<App,
         } else {
             offered.contains(&Command::Align(Along::Left))
         };
-        let ways = |ways: [(&str, Along); 3]| {
-            sharing(
-                ways.iter()
-                    .map(|(title, along)| {
-                        command_button_if(id, title, Command::AlignAs(*along), can_align)
-                    })
-                    .collect(),
+        let way = |glyph: Picture, says: &str, along: Along| {
+            command_icon_if(id, glyph, says, Command::AlignAs(along), can_align)
+        };
+        let space = |glyph: Picture, says: &str, axis: Axis| {
+            let command = Command::Distribute(axis);
+            command_icon_if(id, glyph, says, command, offered.contains(&command))
+        };
+        // By a gap, two that are not lines are enough: the first stays.
+        let not_lines = selected
+            .iter()
+            .filter(|graphic| graphic.as_line().is_none())
+            .count();
+        let by = |glyph: Picture, says: &str, axis: Axis| {
+            command_icon_if(id, glyph, says, Command::SpaceBy(axis), not_lines >= 2)
+        };
+        let gap = |setting: WindowSetting, now: f64| {
+            stepped_field(
+                win,
+                setting.name(),
+                format!("{}", (now * 100.0).round() / 100.0),
+                "",
+                1.0,
+                Command::StepTyped,
             )
         };
-        let space = |title: &str, axis: Axis| {
-            let command = Command::Distribute(axis);
-            command_button_if(id, title, command, offered.contains(&command))
+        // The gap's field beside its button, a row to each way: both in
+        // one row, as OmniGraffle has them, leave no room for a number of
+        // three figures in a panel as narrow as ours.
+        let apart = || xilem::view::FlexSpacer::Fixed(Length::const_px(2.0));
+        let spaced = |glyph: Picture, says: &str, axis: Axis, setting, now| {
+            row((
+                by(glyph, says, axis),
+                sized_box(gap(setting, now)).fixed_width(Length::const_px(GAP_FIELD)),
+            ))
         };
         folding(
             win,
             "Alignment",
             (
-                named("To", to),
-                ways([
-                    ("Left", Along::Left),
-                    ("Center", Along::Center),
-                    ("Right", Along::Right),
-                ]),
-                ways([
-                    ("Top", Along::Top),
-                    ("Middle", Along::Middle),
-                    ("Bottom", Along::Bottom),
-                ]),
-                sharing(vec![
-                    space("Space Across", Axis::Across),
-                    space("Space Down", Axis::Down),
-                ]),
+                row(to),
+                row((
+                    way(&icons::ALIGN_TOP, "Align Top Edges", Along::Top),
+                    way(&icons::ALIGN_MIDDLE, "Align Middles", Along::Middle),
+                    way(&icons::ALIGN_BOTTOM, "Align Bottom Edges", Along::Bottom),
+                    apart(),
+                    space(&icons::SPACE_DOWN, "Space Evenly Down", Axis::Down),
+                    apart(),
+                    command_icon_if(
+                        id,
+                        &icons::ALIGN_GRID,
+                        "Align to Grid",
+                        Command::AlignToGrid,
+                        offered.contains(&Command::AlignToGrid),
+                    ),
+                )),
+                row((
+                    way(&icons::ALIGN_LEFT, "Align Left Edges", Along::Left),
+                    way(&icons::ALIGN_CENTER, "Align Centers", Along::Center),
+                    way(&icons::ALIGN_RIGHT, "Align Right Edges", Along::Right),
+                    apart(),
+                    space(&icons::SPACE_ACROSS, "Space Evenly Across", Axis::Across),
+                )),
+                spaced(
+                    &icons::GAP_ACROSS,
+                    "Space Across by This Gap",
+                    Axis::Across,
+                    WindowSetting::SpacingAcross,
+                    win.space_by.0,
+                ),
+                spaced(
+                    &icons::GAP_DOWN,
+                    "Space Down by This Gap",
+                    Axis::Down,
+                    WindowSetting::SpacingDown,
+                    win.space_by.1,
+                ),
             ),
         )
     });
@@ -1458,8 +1550,15 @@ const OUTLINE_CHOICE: f64 = ROOM * 0.93;
 const SHORT_CHOICE: f64 = ROOM * 0.58;
 const LINE_CHOICE: f64 = SHORT_CHOICE * 0.85;
 
-/// A pop-up list of one short word beside its name, as in Text Position.
+/// A pop-up list of one short word beside its name, as the Image part's
+/// Fit.
 const NARROW_CHOICE: f64 = BESIDE_NAME * 0.7;
+
+/// The room between one set of pictures to press and the next in a row.
+const BETWEEN_CHOICES: f64 = 8.0;
+
+/// A gap's field and stepper together, beside the button that spaces by it.
+const GAP_FIELD: f64 = 76.0;
 
 /// A number's field and stepper together, beside its name.
 const NUMBER: f64 = BESIDE_NAME * 0.9;

@@ -300,6 +300,338 @@ glyph!(
         .stroke("M5 20.5h14")
 );
 
+/// A box with square corners, from one corner to the other.
+fn square(left: f64, top: f64, right: f64, bottom: f64) -> String {
+    format!("M{left} {top}H{right}V{bottom}H{left}z")
+}
+
+glyph!(
+    /// Words at the top of their shape: an edge, and lines under it.
+    TEXT_TOP,
+    Glyph::new(24.0)
+        .weight(2.5)
+        .stroke("M4 4.5h16")
+        .stroke("M7 10h10")
+        .stroke("M7 14.5h10")
+);
+
+glyph!(
+    /// Words in the middle of their shape: a line half way down, and a
+    /// line of words over it and under it.
+    TEXT_MIDDLE,
+    Glyph::new(24.0)
+        .weight(2.5)
+        .stroke("M7 6.5h10")
+        .stroke("M4 12h16")
+        .stroke("M7 17.5h10")
+);
+
+glyph!(
+    /// Words at the bottom of their shape: lines, and an edge under them.
+    TEXT_BOTTOM,
+    Glyph::new(24.0)
+        .weight(2.5)
+        .stroke("M7 9.5h10")
+        .stroke("M7 14h10")
+        .stroke("M4 19.5h16")
+);
+
+glyph!(
+    /// Words set to the left: lines that begin together.
+    TEXT_LEFT,
+    Glyph::new(24.0)
+        .stroke("M4 6h16")
+        .stroke("M4 10h9")
+        .stroke("M4 14h16")
+        .stroke("M4 18h9")
+);
+
+glyph!(
+    /// Words set in the middle: lines about one middle.
+    TEXT_CENTER,
+    Glyph::new(24.0)
+        .stroke("M4 6h16")
+        .stroke("M7.5 10h9")
+        .stroke("M4 14h16")
+        .stroke("M7.5 18h9")
+);
+
+glyph!(
+    /// Words set to the right: lines that end together.
+    TEXT_RIGHT,
+    Glyph::new(24.0)
+        .stroke("M4 6h16")
+        .stroke("M11 10h9")
+        .stroke("M4 14h16")
+        .stroke("M11 18h9")
+);
+
+glyph!(
+    /// Words set to both sides: lines all of a length.
+    TEXT_JUSTIFY,
+    Glyph::new(24.0)
+        .stroke("M4 6h16")
+        .stroke("M4 10h16")
+        .stroke("M4 14h16")
+        .stroke("M4 18h16")
+);
+
+glyph!(
+    /// Words that run past their shape: a box, and lines on below it.
+    FIT_OVERFLOW,
+    Glyph::new(24.0)
+        .stroke(&frame(4.0, 3.0, 20.0, 13.0))
+        .stroke("M8 8h8")
+        .stroke("M8 17h8")
+        .stroke("M8 21h8")
+);
+
+glyph!(
+    /// Words cut off at their shape's edge: a box, and under it what is
+    /// not shown, in dots.
+    FIT_CLIP,
+    Glyph::new(24.0)
+        .stroke(&frame(4.0, 3.0, 20.0, 15.0))
+        .stroke("M8 7.5h8")
+        .stroke("M8 11h8")
+        .stroke("M8 19.5h.5")
+        .stroke("M11.75 19.5h.5")
+        .stroke("M15.5 19.5h.5")
+);
+
+glyph!(
+    /// A shape that grows taller to hold its words: a box, and an arrow
+    /// down from it.
+    FIT_GROW,
+    Glyph::new(24.0)
+        .stroke(&frame(4.0, 3.0, 20.0, 13.0))
+        .stroke("M8 8h8")
+        .stroke("M12 15.5v5.5")
+        .stroke("M9.5 18.5l2.5 2.5l2.5-2.5")
+);
+
+glyph!(
+    /// A shape made as big as its words: a box, and arrows down and
+    /// across from it.
+    FIT_FIT,
+    Glyph::new(24.0)
+        .stroke(&frame(3.0, 3.0, 14.0, 12.0))
+        .stroke("M6.5 7.5h4")
+        .stroke("M8.5 14.5v6")
+        .stroke("M6 18l2.5 2.5L11 18")
+        .stroke("M16.5 7.5h5")
+        .stroke("M19 5l2.5 2.5L19 10")
+);
+
+glyph!(
+    /// Words set within their shape's outline: a round shape, its lines
+    /// as long as it is wide where they lie.
+    FIT_FOLLOW,
+    Glyph::new(24.0)
+        .stroke(&ring(12.0, 12.0, 9.0))
+        .stroke("M9.5 8.5h5")
+        .stroke("M7 12h10")
+        .stroke("M9.5 15.5h5")
+);
+
+glyph!(
+    /// The room kept clear at the sides of words: a box, an upright line
+    /// inside each side, and words between.
+    PAD_SIDES,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke(&frame(2.5, 4.0, 21.5, 20.0))
+        .stroke("M7 8v8")
+        .stroke("M17 8v8")
+        .stroke("M10.5 10h3")
+        .stroke("M10.5 14h3")
+);
+
+glyph!(
+    /// The room kept clear above and below words: a box, a level line
+    /// inside its top and its bottom, and words between.
+    PAD_ENDS,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke(&frame(2.5, 4.0, 21.5, 20.0))
+        .stroke("M7 8h10")
+        .stroke("M7 16h10")
+        .stroke("M9 12h6")
+);
+
+glyph!(
+    /// Turned over left to right: a shape and its image in a mirror that
+    /// stands upright.
+    FLIP_ACROSS,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke("M12 3v2")
+        .stroke("M12 8.5v2")
+        .stroke("M12 14v2")
+        .stroke("M12 19.5v1.5")
+        .stroke("M9 7L3.5 17H9z")
+        .fill("M15 7l5.5 10H15z")
+        .stroke("M15 7l5.5 10H15z")
+);
+
+glyph!(
+    /// Turned over top to bottom: a shape and its image in a mirror that
+    /// lies flat.
+    FLIP_DOWN,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke("M3 12h2")
+        .stroke("M8.5 12h2")
+        .stroke("M14 12h2")
+        .stroke("M19.5 12h1.5")
+        .stroke("M7 9L17 3.5V9z")
+        .fill("M7 15l10 5.5V15z")
+        .stroke("M7 15l10 5.5V15z")
+);
+
+glyph!(
+    /// Left edges in line: two boxes against a line at their left.
+    ALIGN_LEFT,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke("M4 3v18")
+        .stroke(&square(7.0, 6.0, 19.0, 10.0))
+        .stroke(&square(7.0, 14.0, 14.0, 18.0))
+);
+
+glyph!(
+    /// Middles in line across: two boxes on an upright line.
+    ALIGN_CENTER,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke("M12 3v3")
+        .stroke("M12 10v4")
+        .stroke("M12 18v3")
+        .stroke(&square(5.0, 6.0, 19.0, 10.0))
+        .stroke(&square(8.0, 14.0, 16.0, 18.0))
+);
+
+glyph!(
+    /// Right edges in line: two boxes against a line at their right.
+    ALIGN_RIGHT,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke("M20 3v18")
+        .stroke(&square(5.0, 6.0, 17.0, 10.0))
+        .stroke(&square(10.0, 14.0, 17.0, 18.0))
+);
+
+glyph!(
+    /// Top edges in line: two boxes hung from a line.
+    ALIGN_TOP,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke("M3 4h18")
+        .stroke(&square(6.0, 7.0, 10.0, 19.0))
+        .stroke(&square(14.0, 7.0, 18.0, 14.0))
+);
+
+glyph!(
+    /// Middles in line down: two boxes on a level line.
+    ALIGN_MIDDLE,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke("M3 12h3")
+        .stroke("M10 12h4")
+        .stroke("M18 12h3")
+        .stroke(&square(6.0, 5.0, 10.0, 19.0))
+        .stroke(&square(14.0, 8.0, 18.0, 16.0))
+);
+
+glyph!(
+    /// Bottom edges in line: two boxes standing on a line.
+    ALIGN_BOTTOM,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke("M3 20h18")
+        .stroke(&square(6.0, 5.0, 10.0, 17.0))
+        .stroke(&square(14.0, 10.0, 18.0, 17.0))
+);
+
+glyph!(
+    /// Spaced evenly across: the two at the ends stay, and one is set
+    /// half way between.
+    SPACE_ACROSS,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .fill(&square(3.0, 5.0, 6.0, 19.0))
+        .fill(&square(18.0, 5.0, 21.0, 19.0))
+        .stroke(&square(10.0, 7.0, 14.0, 17.0))
+);
+
+glyph!(
+    /// Spaced evenly down: the two at the ends stay, and one is set half
+    /// way between.
+    SPACE_DOWN,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .fill(&square(5.0, 3.0, 19.0, 6.0))
+        .fill(&square(5.0, 18.0, 19.0, 21.0))
+        .stroke(&square(7.0, 10.0, 17.0, 14.0))
+);
+
+glyph!(
+    /// Set so far apart across: two boxes, and between them the gap,
+    /// measured.
+    GAP_ACROSS,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke(&square(2.5, 5.0, 6.5, 19.0))
+        .stroke(&square(17.5, 5.0, 21.5, 19.0))
+        .stroke("M9 12h6")
+        .stroke("M10.5 10L8.5 12l2 2")
+        .stroke("M13.5 10l2 2l-2 2")
+);
+
+glyph!(
+    /// Set so far apart down: two boxes, and between them the gap,
+    /// measured.
+    GAP_DOWN,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke(&square(5.0, 2.5, 19.0, 6.5))
+        .stroke(&square(5.0, 17.5, 19.0, 21.5))
+        .stroke("M12 9v6")
+        .stroke("M10 10.5L12 8.5l2 2")
+        .stroke("M10 13.5l2 2l2-2")
+);
+
+glyph!(
+    /// Lined up with the first selected: a solid box, and another that
+    /// has come into line under it.
+    TO_FIRST,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .fill(&square(5.0, 3.5, 13.0, 10.5))
+        .stroke(&square(5.0, 3.5, 13.0, 10.5))
+        .stroke(&square(5.0, 13.5, 19.0, 20.5))
+);
+
+glyph!(
+    /// Lined up with the canvas: a sheet, and a box inside it.
+    TO_CANVAS,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke(&frame(3.0, 3.0, 21.0, 21.0))
+        .fill(&square(6.5, 6.5, 13.0, 12.0))
+);
+
+glyph!(
+    /// On the grid: two lines of it crossing, and a box with its corner
+    /// where they cross.
+    ALIGN_GRID,
+    Glyph::new(24.0)
+        .weight(1.5)
+        .stroke("M8 3v18")
+        .stroke("M3 8h18")
+        .fill(&square(8.0, 8.0, 18.0, 18.0))
+);
+
 /// Every icon, by name: for the picture that shows them all.
 #[cfg(test)]
 pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
@@ -333,5 +665,34 @@ pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
         ("unlock", UNLOCK.clone()),
         ("print", PRINT.clone()),
         ("print off", PRINT_OFF.clone()),
+        ("text top", TEXT_TOP.clone()),
+        ("text middle", TEXT_MIDDLE.clone()),
+        ("text bottom", TEXT_BOTTOM.clone()),
+        ("text left", TEXT_LEFT.clone()),
+        ("text center", TEXT_CENTER.clone()),
+        ("text right", TEXT_RIGHT.clone()),
+        ("text justify", TEXT_JUSTIFY.clone()),
+        ("fit overflow", FIT_OVERFLOW.clone()),
+        ("fit clip", FIT_CLIP.clone()),
+        ("fit grow", FIT_GROW.clone()),
+        ("fit fit", FIT_FIT.clone()),
+        ("fit follow", FIT_FOLLOW.clone()),
+        ("pad sides", PAD_SIDES.clone()),
+        ("pad ends", PAD_ENDS.clone()),
+        ("flip across", FLIP_ACROSS.clone()),
+        ("flip down", FLIP_DOWN.clone()),
+        ("align left", ALIGN_LEFT.clone()),
+        ("align center", ALIGN_CENTER.clone()),
+        ("align right", ALIGN_RIGHT.clone()),
+        ("align top", ALIGN_TOP.clone()),
+        ("align middle", ALIGN_MIDDLE.clone()),
+        ("align bottom", ALIGN_BOTTOM.clone()),
+        ("space across", SPACE_ACROSS.clone()),
+        ("space down", SPACE_DOWN.clone()),
+        ("gap across", GAP_ACROSS.clone()),
+        ("gap down", GAP_DOWN.clone()),
+        ("to first", TO_FIRST.clone()),
+        ("to canvas", TO_CANVAS.clone()),
+        ("align grid", ALIGN_GRID.clone()),
     ]
 }

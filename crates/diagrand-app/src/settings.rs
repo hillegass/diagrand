@@ -1,6 +1,7 @@
 //! What the window's fields and wells set that is not a property of
 //! graphics: the canvas's name, size, scale, note and background, the
-//! layer's name, the grid, a layout's gaps, a ruler guide, the points of a
+//! layer's name, the grid, a layout's gaps, how far apart things are spaced,
+//! a ruler guide, the points of a
 //! line, what the sidebar is narrowed to, the export's resolution, the
 //! color panel's hex, the equation being typed, and what is said of the
 //! document.
@@ -34,6 +35,10 @@ pub(crate) enum WindowSetting {
     /// The gaps a layout leaves, which are the window's to remember.
     LayoutRank,
     LayoutGap,
+    /// How far apart the Alignment part sets what is selected, across and
+    /// down, which are the window's to remember.
+    SpacingAcross,
+    SpacingDown,
     /// A ruler guide, by which way it runs and its place among those.
     Guide {
         upright: bool,
@@ -57,7 +62,7 @@ pub(crate) enum WindowSetting {
 
 /// The names of all but the guides and what is said of the document, which
 /// have tables of their own.
-const NAMED: [(&str, WindowSetting); 16] = [
+const NAMED: [(&str, WindowSetting); 18] = [
     ("canvas.name", WindowSetting::CanvasName),
     ("layer.name", WindowSetting::LayerName),
     ("canvas.note", WindowSetting::CanvasNote),
@@ -68,6 +73,8 @@ const NAMED: [(&str, WindowSetting); 16] = [
     ("grid.spacing", WindowSetting::GridSpacing),
     ("layout.rank", WindowSetting::LayoutRank),
     ("layout.gap", WindowSetting::LayoutGap),
+    ("spacing.across", WindowSetting::SpacingAcross),
+    ("spacing.down", WindowSetting::SpacingDown),
     ("point.x", WindowSetting::PointX),
     ("point.y", WindowSetting::PointY),
     ("color.hex", WindowSetting::ColorHex),

@@ -1377,47 +1377,186 @@ fn the_font_part_sets_the_space_between_letters_and_lines() {
     assert_eq!(styles(&bench), before, "its other styles kept");
 }
 
+/// Whether the button with a picture that says `says` is dimmed: found
+/// by what it says, not by where it is.
+fn dimmed(bench: &mut Bench, says: &'static str) -> bool {
+    bench.work();
+    let id = bench.app.front;
+    let found = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let into = found.clone();
+    driven(
+        bench,
+        id,
+        vec![Box::new(move |harness| {
+            harness.inspect_widgets(|widget| {
+                let icon = widget.downcast::<diagrand_ui_kit::Icon>();
+                if icon.is_some_and(|icon| icon.inner().description() == says) {
+                    *into.lock().unwrap() = Some(widget.ctx().is_disabled());
+                }
+            });
+        })],
+    );
+    let shown = *found.lock().unwrap();
+    shown.unwrap_or_else(|| panic!("no button that says {says:?}"))
+}
+
+/// Presses the button with a picture that says `says`, the inspector
+/// first scrolled, with the wheel over it, until the button is in sight:
+/// a part far down the panel is under the foot of a test's window.
+fn press_picture(says: &'static str) -> Step {
+    Box::new(move |harness| {
+        let find = |harness: &mut Shown| {
+            let mut found = None;
+            harness.inspect_widgets(|widget| {
+                let icon = widget.downcast::<diagrand_ui_kit::Icon>();
+                if icon.is_some_and(|icon| icon.inner().description() == says) && found.is_none() {
+                    found = Some(widget.ctx().bounding_box().center());
+                }
+            });
+            found.unwrap_or_else(|| panic!("no button that says {says:?}"))
+        };
+        let mut at = find(harness);
+        // The window is 600 tall, and its foot a bar of its own; the
+        // panel scrolls no further than its last row.
+        let below = at.y - 500.0;
+        if below > 0.0 {
+            harness.mouse_move((at.x, 300.0));
+            harness.mouse_wheel(kurbo::Vec2::new(0.0, -below));
+            at = find(harness);
+            assert!(at.y <= 545.0, "{says:?} was not scrolled into sight");
+        }
+        harness.mouse_move(at);
+        harness.mouse_button_press(Some(xilem::masonry::core::PointerButton::Primary));
+        harness.mouse_button_release(Some(xilem::masonry::core::PointerButton::Primary));
+    })
+}
+
 /// The Alignment part's buttons are dimmed where they would not work (the
 /// owner's wish, 4 December 2026): lining up with the first selected
-/// wants two things, spacing out three, and lining up with the canvas one
-/// shape on a canvas with edges.
+/// wants two things, spacing out evenly three, spacing by a gap two, and
+/// lining up with the canvas one shape on a canvas with edges.
 #[test]
 fn alignment_buttons_that_would_not_work_are_dimmed() {
-    fn dimmed(bench: &mut Bench, words: &'static str) -> bool {
-        bench.work();
-        let id = bench.app.front;
-        let found = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let into = found.clone();
-        driven(
-            bench,
-            id,
-            vec![Box::new(move |harness| {
-                harness.inspect_widgets(|widget| {
-                    let label = widget.downcast::<xilem::masonry::widgets::Label>();
-                    if label.is_some_and(|label| label.inner().text().as_ref() == words) {
-                        *into.lock().unwrap() = Some(widget.ctx().is_disabled());
-                    }
-                });
-            })],
-        );
-        let shown = *found.lock().unwrap();
-        shown.unwrap_or_else(|| panic!("no button {words:?}"))
-    }
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "alignment-dimmed");
     open_only(&mut bench, &["Alignment"]);
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1])));
-    assert!(dimmed(&mut bench, "Left"), "one thing, with the first");
-    assert!(dimmed(&mut bench, "Space Across"));
+    assert!(
+        dimmed(&mut bench, "Align Left Edges"),
+        "one thing, with the first"
+    );
+    assert!(dimmed(&mut bench, "Space Evenly Across"));
+    assert!(dimmed(&mut bench, "Space Across by This Gap"));
     painted(&mut bench, "alignment-dimmed");
     bench.run(Command::AlignTo(true));
-    assert!(!dimmed(&mut bench, "Left"), "one shape, with the canvas");
+    assert!(
+        !dimmed(&mut bench, "Align Left Edges"),
+        "one shape, with the canvas"
+    );
     bench.run(Command::AlignTo(false));
     bench
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1, 2])));
-    assert!(!dimmed(&mut bench, "Left"));
-    assert!(dimmed(&mut bench, "Space Down"), "two, to space out");
+    assert!(!dimmed(&mut bench, "Align Left Edges"));
+    assert!(
+        dimmed(&mut bench, "Space Evenly Down"),
+        "two, to space out evenly"
+    );
+    assert!(
+        !dimmed(&mut bench, "Space Down by This Gap"),
+        "two, to set so far apart"
+    );
+}
+
+/// The Alignment part sets what is selected so far apart, by the gap typed
+/// beside the button, the first staying where it is (as OmniGraffle's
+/// has it; 5 December 2026). The buttons are pressed with the pointer.
+#[test]
+fn the_alignment_part_spaces_by_a_gap_that_is_typed() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "alignment-gap");
+    open_only(&mut bench, &["Alignment"]);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 2])));
+    bench.work();
+    let id = bench.app.front;
+    let (first, second) = (where_is(&bench, 1), where_is(&bench, 2));
+    let (upper, lower) = if first.y <= second.y { (1, 2) } else { (2, 1) };
+    let top = where_is(&bench, upper);
+    // 36 until another is typed, and stepped by its stepper's command.
+    driven(
+        &mut bench,
+        id,
+        vec![press_picture("Space Down by This Gap")],
+    );
+    assert_eq!(where_is(&bench, upper), top, "the first stays");
+    assert_eq!(where_is(&bench, lower).y, top.y + top.height + 36.0);
+    bench.front_mut().set_as_typed("spacing.down", "10");
+    bench.run(Command::StepTyped("spacing.down", 2.0));
+    driven(
+        &mut bench,
+        id,
+        vec![press_picture("Space Down by This Gap")],
+    );
+    assert_eq!(where_is(&bench, lower).y, top.y + top.height + 12.0);
+    // Across has a gap of its own.
+    bench.front_mut().set_as_typed("spacing.across", "20");
+    driven(
+        &mut bench,
+        id,
+        vec![press_picture("Space Across by This Gap")],
+    );
+    let (one, other) = (where_is(&bench, 1), where_is(&bench, 2));
+    let (left, right) = if one.x <= other.x {
+        (one, other)
+    } else {
+        (other, one)
+    };
+    assert_eq!(right.x, left.x + left.width + 20.0);
+    painted(&mut bench, "inspector-alignment-gap");
+    // Each press was one step.
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 1), first);
+    assert_eq!(where_is(&bench, 2), second);
+    // A gap that is no gap is refused, and the one before kept.
+    bench.front_mut().set_as_typed("spacing.across", "-4");
+    assert_eq!(bench.front().typed_number("spacing.across"), Some(20.0));
+}
+
+/// Text Position is pictures to press, as OmniGraffle's is (the owner's
+/// wish, 5 December 2026): where the words lie down the shape and across
+/// it, and what happens when they need more room; and Geometry turns a
+/// shape over by a button each way, which pressed again turns it back.
+#[test]
+fn text_position_and_flipping_are_pictures_to_press() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "text-position-pictures");
+    open_only(&mut bench, &["Text Position", "Geometry"]);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    bench.work();
+    let id = bench.app.front;
+    let press = |bench: &mut Bench, says: &'static str| {
+        driven(bench, id, vec![press_picture(says)]);
+        bench.work();
+    };
+    for (says, name, value) in [
+        ("Text at Bottom", "text.placement", "bottom"),
+        ("Align Text Right", "text.align", "right"),
+        ("Justify Text", "text.align", "justify"),
+        ("Clip", "text.fit", "clip"),
+        ("Flip Horizontally", "flip.horizontal", "yes"),
+        ("Flip Vertically", "flip.vertical", "yes"),
+        ("Flip Horizontally", "flip.horizontal", "no"),
+    ] {
+        press(&mut bench, says);
+        assert_eq!(read_property(&bench, 1, name), value, "{says}");
+    }
+    painted(&mut bench, "inspector-text-position");
 }

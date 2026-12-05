@@ -650,12 +650,27 @@ fn search_now(win: &Win) -> Option<String> {
 }
 
 /// Whether an object, or anything in it, is what is looked for: its name,
-/// its kind and words as its row says them, or its note, holding `query`
+/// its kind as its row says it, its words, or its note, holding `query`
 /// (small already), whatever their case.
-fn found(graphic: &diagrand_model::Graphic, query: &str) -> bool {
+///
+/// All of its words, whatever their styles, and not only as many as its
+/// row has room for: a row shows the first 24 characters, and for an
+/// object with a name none, so that "bold" was not found in "Ordinary
+/// words in a shape: some bold, …" (the owner, 5 December 2026, who took
+/// it for the styles).
+pub(crate) fn found(graphic: &diagrand_model::Graphic, query: &str) -> bool {
     let holds = |text: &str| text.to_lowercase().contains(query);
     holds(&object_title(graphic))
         || graphic.name.as_deref().is_some_and(holds)
+        || graphic
+            .as_shape()
+            .and_then(|shape| shape.text.rtf.as_deref())
+            .is_some_and(|rtf| {
+                // Parted by one space each, as a row's are, so that words
+                // on two lines are found as they would be typed.
+                let words = diagrand_text::rtf::plain_text(rtf);
+                holds(&words.split_whitespace().collect::<Vec<_>>().join(" "))
+            })
         || graphic
             .notes
             .as_deref()

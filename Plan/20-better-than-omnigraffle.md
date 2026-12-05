@@ -34,6 +34,7 @@ which side of that rule it is on.
 | An edit changes only its own keys | A document Diagrand edits differs from the original only where it was edited, so a diff of two versions shows the edit. OmniGraffle rewrites the whole file. | Done |
 | Deleting a shape takes its lines | OmniGraffle leaves a line that was attached to a deleted shape where it was, joined to nothing. Diagrand deletes it with the shape (the owner's rule, 1 December 2026), in the window and in `diagrand delete`; `--keep-lines` gives the other behaviour. One undo brings everything back. | Done |
 | Palettes to keep to | A named set of colors, picked from in the inspector: now brands (3 December 2026): two that come with the program (`Light`, `Dark`) and any number of the user's, each a TOML file of colors, fonts, named styles and a background, a GIMP palette file being read as a brand of colors alone that other programs read and write, so a company's colors are loaded once and offered in every document. OmniGraffle leans on the Mac's color panel and its lists, which are the machine's and no use on Linux. | Done |
+| Turning a shape | OmniGraffle's Geometry has a small knob to drag round, which the owner does not like (5 December 2026). Diagrand has a field to type the angle in and a slider beside it, tried on the drawing as it is dragged. | Done |
 | Open source | MIT. | Done |
 
 ## 2. Better without breaking anything

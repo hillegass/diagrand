@@ -501,19 +501,26 @@ impl Win {
             | WindowSetting::CanvasHeight
             | WindowSetting::GridSpacing
             | WindowSetting::LayoutRank
-            | WindowSetting::LayoutGap => {
+            | WindowSetting::LayoutGap
+            | WindowSetting::SpacingAcross
+            | WindowSetting::SpacingDown => {
                 let Ok(value) = text.trim().parse::<f64>() else {
                     self.message = Some(format!("{} is a number of points", setting.name()));
                     return;
                 };
                 match setting {
-                    WindowSetting::LayoutRank | WindowSetting::LayoutGap
+                    WindowSetting::LayoutRank
+                    | WindowSetting::LayoutGap
+                    | WindowSetting::SpacingAcross
+                    | WindowSetting::SpacingDown
                         if !(0.0..=10_000.0).contains(&value) =>
                     {
                         self.message = Some("a gap is nought or more".to_owned());
                     }
                     WindowSetting::LayoutRank => self.layout.rank_gap = value,
                     WindowSetting::LayoutGap => self.layout.gap = value,
+                    WindowSetting::SpacingAcross => self.space_by.0 = value,
+                    WindowSetting::SpacingDown => self.space_by.1 = value,
                     WindowSetting::CanvasWidth => {
                         self.run(Command::SetCanvas(CanvasSetting::Width(value)));
                     }
@@ -611,6 +618,8 @@ impl Win {
             WindowSetting::GridSpacing => Some(canvas.grid.spacing.unwrap_or(0.0)),
             WindowSetting::LayoutRank => Some(self.layout.rank_gap),
             WindowSetting::LayoutGap => Some(self.layout.gap),
+            WindowSetting::SpacingAcross => Some(self.space_by.0),
+            WindowSetting::SpacingDown => Some(self.space_by.1),
             WindowSetting::Guide { upright, index } => {
                 let guides = if upright {
                     &canvas.vertical_guides
@@ -1900,6 +1909,18 @@ impl Win {
                     graphics,
                     axis,
                     gap: None,
+                });
+            }
+            Command::SpaceBy(axis) => {
+                let gap = match axis {
+                    Axis::Across => self.space_by.0,
+                    Axis::Down => self.space_by.1,
+                };
+                self.change(&Change::Distribute {
+                    canvas,
+                    graphics,
+                    axis,
+                    gap: Some(gap),
                 });
             }
             Command::SameSizeBoth => {
