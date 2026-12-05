@@ -275,6 +275,8 @@ enum Command {
     /// Do something with the copies a Diagrand that did not end as it
     /// should left, from the sheet that offers them at launch.
     Recover(RecoverDo),
+    /// Do something with the panel of what is found wrong on the canvas.
+    Checks(CheckDo),
     /// Show the menu of what can be done to a canvas or a layer, pressed
     /// on by its name in the sidebar with the second button: at a point of
     /// the window.
@@ -469,6 +471,30 @@ struct StylesPanel {
 
 /// The most styles the panel offers.
 const MOST_STYLES: usize = 16;
+
+/// What can be done with the panel of what is found wrong on the canvas
+/// (Arrange ▸ Check Diagram), each finding by its place in the list shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckDo {
+    /// Open it, or close it if it is open.
+    Toggle,
+    /// Select what a finding is about, and bring it into sight.
+    Show(usize),
+    /// Carry out what a finding says would put it right, as one step.
+    Fix(usize),
+    /// Leave a finding out from now on, for as long as the program runs.
+    Dismiss(usize),
+}
+
+/// The panel of what is found wrong on the canvas showing, while it is
+/// open.
+struct Checking {
+    /// What was found, less what was dismissed, as last worked out.
+    findings: Vec<diagrand_engine::check::Finding>,
+    /// The number of the last check asked for, and of the one shown.
+    asked: u64,
+    shown: u64,
+}
 
 /// What can be done with the copies left over, on the sheet that offers
 /// them.
@@ -869,6 +895,12 @@ struct Win {
     untitled: usize,
     /// The copies left over that are offered on the sheet, while it is up.
     recovering: Vec<autosave::LeftOver>,
+    /// The panel of what is found wrong, while it is open.
+    checking: Option<Checking>,
+    /// What was dismissed from it, by the check, the canvas and the
+    /// graphics it was about: for as long as the program runs (the
+    /// owner's decision, 4 December 2026), and not written anywhere.
+    dismissed: Vec<(&'static str, usize, Vec<i64>)>,
     /// Counts the things that change how a canvas is drawn: another
     /// document, the grid switched on or off. A drawing that comes back
     /// with an older number is for something no longer wanted.

@@ -28,7 +28,7 @@ which side of that rule it is on.
 |---|---|---|
 | Runs on Linux, and without a screen | The core has no window system; the command-line tool does everything the window does to a document. | Done |
 | A diagram can be read and built as text | `describe`, `graph`, `add`, `connect`, `set`, `apply`. OmniGraffle's automation needs the application running on a Mac. | Done |
-| It looks for mistakes | `diagrand check` finds text too long for its shape, overlaps, hidden shapes, lines through shapes, loose ends, labels over shapes, near misses, and gives the command that fixes each where one command would. OmniGraffle has nothing of the kind, as far as we have seen. | Done |
+| It looks for mistakes | `diagrand check` finds text too long for its shape, overlaps, hidden shapes, lines through shapes, loose ends, labels over shapes, near misses, and gives the command that fixes each where one command would. OmniGraffle has nothing of the kind, as far as we have seen. In the window too, since 4 December 2026: Arrange ▸ Check Diagram, a panel with Show, Fix and Dismiss. | Done |
 | A document is only data | Nothing in a document is ever run, sizes are capped, and everything printed from a document is quoted ([19-security.md](19-security.md)). OmniGraffle documents can carry actions and scripts. | Done |
 | A long word in a shape that follows its outline | Where text follows a circle or a triangle, Diagrand moves a word that does not fit down to where the shape is wide enough. In a plain text area it breaks the word, as OmniGraffle does. | Done |
 | An edit changes only its own keys | A document Diagrand edits differs from the original only where it was edited, so a diff of two versions shows the edit. OmniGraffle rewrites the whole file. | Done |

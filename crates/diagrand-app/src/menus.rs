@@ -180,6 +180,14 @@ impl Win {
                 .shortcut(Shortcut::primary('l').with_shift())
                 .enabled(locks.0)
                 .into(),
+            Item::Separator,
+            // What is found wrong on the canvas, in a panel of its own,
+            // only when asked for (the owner's design, 4 December 2026).
+            Entry::new(Command::Checks(CheckDo::Toggle), "Check Diagram")
+                .shortcut(Shortcut::primary('k').with_shift())
+                .checked(self.checking.is_some())
+                .enabled(has_document)
+                .into(),
         ];
         // The tools, the one in hand ticked. A letter alone takes one.
         let mut tools: Vec<Item<Command>> = vec![

@@ -747,6 +747,13 @@ pub enum Request {
     /// Read a copy that a Diagrand which did not end as it should left,
     /// as the document it was a copy of.
     Recover(crate::autosave::LeftOver),
+    /// Look for what is wrong on a canvas, as `diagrand check` does.
+    /// `serial` comes back with what was found.
+    Check {
+        document: Arc<Loaded>,
+        canvas: usize,
+        serial: u64,
+    },
 }
 
 /// What came of a request.
@@ -784,6 +791,11 @@ pub enum Reply {
     /// A copy left over, read as its document, which then has no file of
     /// its own until it is saved to the one it was a copy of.
     Recovered(Result<Box<Loaded>, String>, crate::autosave::LeftOver),
+    /// What was found wrong on a canvas.
+    Checked {
+        serial: u64,
+        findings: Vec<diagrand_engine::check::Finding>,
+    },
 }
 
 impl fmt::Debug for Reply {
@@ -809,6 +821,9 @@ impl fmt::Debug for Reply {
             Self::PictureSizes(sizes) => write!(formatter, "PictureSizes({sizes:?})"),
             Self::Waited => write!(formatter, "Waited"),
             Self::Autosaved(copy, result) => write!(formatter, "Autosaved({copy:?}, {result:?})"),
+            Self::Checked { serial, findings } => {
+                write!(formatter, "Checked({serial}, {})", findings.len())
+            }
             Self::Recovered(result, left) => {
                 write!(formatter, "Recovered({}, {:?})", result.is_ok(), left.copy)
             }
@@ -851,6 +866,19 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
             let written = crate::autosave::write(&copy, &note, &file);
             Reply::Autosaved(copy, written)
         }
+        Request::Check {
+            document,
+            canvas,
+            serial,
+        } => Reply::Checked {
+            serial,
+            findings: document
+                .document
+                .canvases
+                .get(canvas)
+                .map(|on| text.with(|text| diagrand_engine::check::check(on, Some(text.fonts()))))
+                .unwrap_or_default(),
+        },
         Request::Recover(left) => {
             let read = read(&left.copy).map(|mut loaded| {
                 loaded.path = left.note.original.clone();

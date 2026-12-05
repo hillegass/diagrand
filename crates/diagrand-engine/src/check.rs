@@ -1818,6 +1818,96 @@ fn invisible(scene: &Scene<'_>, all: &mut Vec<Finding>) {
     }
 }
 
+/// The engine's commands that a finding's fix stands for, to be carried
+/// out as one step in a window, where the words a command line would take
+/// cannot be. `None` for a fix in words this does not know, or that names
+/// what is not on the canvas. It reads the fixes the checks above give:
+/// `set`, `move --to`, `resize --width --height`, `order --front`, `bend
+/// --via`, `distribute`, `delete`.
+pub fn fix_commands(
+    fix: &[String],
+    canvas: &Canvas,
+    index: usize,
+) -> Option<Vec<crate::session::Command>> {
+    use crate::session::Command;
+    let id = |word: &String| word.strip_prefix('#')?.parse::<i64>().ok();
+    let pair = |word: &String| {
+        let (x, y) = word.split_once(',')?;
+        Some(Point::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+    };
+    let (verb, rest) = fix.split_first()?;
+    let commands = match (verb.as_str(), rest) {
+        ("set", [graphic, settings @ ..]) if !settings.is_empty() => {
+            let graphic = id(graphic)?;
+            canvas.find(graphic)?;
+            settings
+                .iter()
+                .map(|setting| {
+                    let (name, value) = setting.split_once('=')?;
+                    let property = crate::properties::find(name)?;
+                    Some(Command::Set {
+                        canvas: index,
+                        graphics: vec![graphic],
+                        property: name.to_owned(),
+                        value: property.parse(value).ok()?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?
+        }
+        ("move", [graphic, to, place]) if to == "--to" => {
+            let graphic = id(graphic)?;
+            let from = canvas.find(graphic)?.bounds()?;
+            let place = pair(place)?;
+            vec![Command::Move {
+                canvas: index,
+                graphics: vec![graphic],
+                by: diagrand_model::Vec2::new(place.x - from.x, place.y - from.y),
+            }]
+        }
+        ("resize", [graphic, width_word, width, height_word, height])
+            if width_word == "--width" && height_word == "--height" =>
+        {
+            let graphic = id(graphic)?;
+            let old = canvas.find(graphic)?.bounds()?;
+            vec![Command::SetBounds {
+                canvas: index,
+                graphic,
+                bounds: Rect::new(old.x, old.y, width.parse().ok()?, height.parse().ok()?),
+            }]
+        }
+        ("order", [graphic, front]) if front == "--front" => vec![Command::Order {
+            canvas: index,
+            graphics: vec![id(graphic)?],
+            to: crate::structure::Depth::Front,
+        }],
+        ("bend", [line, via, place]) if via == "--via" => vec![Command::SetLineVia {
+            canvas: index,
+            line: id(line)?,
+            via: vec![pair(place)?],
+        }],
+        ("distribute", [graphics @ .., way]) if graphics.len() >= 3 => {
+            let axis = match way.as_str() {
+                "--across" => crate::arrange::Axis::Across,
+                "--down" => crate::arrange::Axis::Down,
+                _ => return None,
+            };
+            vec![Command::Distribute {
+                canvas: index,
+                graphics: graphics.iter().map(id).collect::<Option<Vec<_>>>()?,
+                axis,
+                gap: None,
+            }]
+        }
+        ("delete", [graphic]) => vec![Command::Delete {
+            canvas: index,
+            graphics: vec![id(graphic)?],
+            keep_lines: false,
+        }],
+        _ => return None,
+    };
+    Some(commands)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

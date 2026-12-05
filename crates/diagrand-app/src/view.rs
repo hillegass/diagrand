@@ -273,6 +273,10 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
     // A panel at each side, with a line between it and the picture.
     let side = win.sidebar.then(|| (sidebar(win, open), edge_down()));
     let inspect = win.inspector.then(|| (edge_down(), inspector(win, open)));
+    let checks = win
+        .checking
+        .as_ref()
+        .map(|checking| (edge_down(), checks_panel(win, open, checking)));
     let sheet = win
         .exporting
         .as_ref()
@@ -285,7 +289,7 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
         flex_col((
             toolbar,
             edge_across(),
-            flex_row((side, picture.flex(1.0), inspect))
+            flex_row((side, picture.flex(1.0), checks, inspect))
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
                 .gap(Length::const_px(0.0))
                 .flex(1.0),
@@ -1020,6 +1024,103 @@ fn recover_sheet(win: &Win) -> impl WidgetView<App> + use<> {
     .border(colors::CONTROL_EDGE, Length::const_px(1.0))
     .corner_radius(Length::const_px(10.0));
     on_veil(whole)
+}
+
+/// The panel of what is found wrong on the canvas showing (Arrange ▸
+/// Check Diagram; the owner's design, 4 December 2026): each finding in
+/// words, the things it is about by their names, with Show, Fix where
+/// there is a fix, and Dismiss. It is worked out by the worker, again
+/// after each change.
+fn checks_panel(win: &Win, open: &Open, checking: &Checking) -> impl WidgetView<App> + use<> {
+    let id = win.id;
+    let doing = move |what: CheckDo| move |app: &mut App| app.run(id, Command::Checks(what));
+    let canvas = &open.loaded.document.canvases[open.canvas];
+    let rows: Vec<_> = checking
+        .findings
+        .iter()
+        .enumerate()
+        .map(|(at, finding)| {
+            let fixable = finding.fix.as_deref().is_some_and(|fix| {
+                diagrand_engine::check::fix_commands(fix, canvas, open.canvas).is_some()
+            });
+            let (kind, color) = match finding.severity {
+                diagrand_engine::check::Severity::Warning => ("Warning", colors::TEXT),
+                diagrand_engine::check::Severity::Note => ("Note", colors::DIM),
+            };
+            flex_col((
+                diagrand_ui_kit::elided_label(kind, crate::rows::TEXT, color).bold(true),
+                diagrand_ui_kit::elided_label(
+                    finding_words(finding, canvas),
+                    crate::rows::TEXT,
+                    colors::TEXT,
+                )
+                .wraps(true),
+                flex_row((
+                    text_button("Show", doing(CheckDo::Show(at))),
+                    fixable.then(|| text_button("Fix", doing(CheckDo::Fix(at)))),
+                    xilem::view::FlexSpacer::Flex(1.0),
+                    text_button("Dismiss", doing(CheckDo::Dismiss(at))),
+                ))
+                .gap(Length::const_px(6.0)),
+                edge_across(),
+            ))
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .gap(Length::const_px(4.0))
+        })
+        .collect();
+    let looking = checking.shown < checking.asked;
+    let said = match (checking.findings.len(), looking) {
+        (0, true) => "Looking…".to_owned(),
+        (0, false) => "Nothing to look at on this canvas.".to_owned(),
+        (1, _) => "1 thing to look at".to_owned(),
+        (count, _) => format!("{count} things to look at"),
+    };
+    panel(
+        (
+            flex_row((
+                heading("Check"),
+                xilem::view::FlexSpacer::Flex(1.0),
+                text_button("Close", doing(CheckDo::Toggle)),
+            )),
+            label(said).color(colors::DIM),
+            rows,
+        ),
+        CHECKS_WIDTH,
+    )
+}
+
+/// How wide the panel of what is found wrong is.
+const CHECKS_WIDTH: f64 = 250.0;
+
+/// A finding in words, each thing it names by number named by its name or
+/// kind (as the sidebar names it), and the words from the document it is
+/// about, if any, after it in quotes.
+pub(crate) fn finding_words(
+    finding: &diagrand_engine::check::Finding,
+    canvas: &diagrand_model::Canvas,
+) -> String {
+    let mut words = String::new();
+    let mut rest = finding.message.as_str();
+    while let Some(at) = rest.find('#') {
+        words.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let digits = after.chars().take_while(char::is_ascii_digit).count();
+        let named = after[..digits]
+            .parse::<i64>()
+            .ok()
+            .and_then(|id| canvas.find(id))
+            .map(|graphic| format!("“{}”", menu_words(&crate::sidebar::object_title(graphic))));
+        match named {
+            Some(named) => words.push_str(&named),
+            None => words.push_str(&rest[at..at + 1 + digits]),
+        }
+        rest = &after[digits..];
+    }
+    words.push_str(rest);
+    if let Some(subject) = &finding.subject {
+        words.push_str(&format!(" “{}”", menu_words(subject)));
+    }
+    words
 }
 
 /// How wide the sheet that offers back copies left over is.

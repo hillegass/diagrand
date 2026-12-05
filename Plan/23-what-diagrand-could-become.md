@@ -56,7 +56,7 @@ a day; large: several days), and whether it touches what OmniGraffle sees.
 
 ### Claude's half, in the window
 
-3. **`check` in the window.** *Taken up on 4 December 2026, the owner's design: run from a menu item, a panel listing the findings with Show, Fix and Dismiss, dismissals kept for the session only; not yet built.* The engine finds text too long for its shape,
+3. **`check` in the window.** *Taken up on 4 December 2026, the owner's design: run from a menu item, a panel listing the findings with Show, Fix and Dismiss, dismissals kept for the session only. Built the same day: Arrange ▸ Check Diagram (`Plan/notes/window.md`).* The engine finds text too long for its shape,
    lines through shapes, labels over shapes, near misses, loose ends, low
    contrast and more, each with the command that mends it. Shown in the
    window as small marks on the canvas, with the mending command one click

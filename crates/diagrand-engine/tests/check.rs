@@ -70,7 +70,19 @@ fn set(session: &mut Session, graphics: &[i64], name: &str, value: &str) {
 
 /// What is found on the first canvas, without measuring text.
 fn found(session: &Session) -> Vec<Finding> {
-    check(&session.document().canvases[0], None)
+    let canvas = &session.document().canvases[0];
+    let findings = check(canvas, None);
+    // Every fix found is one the window can carry out (`fix_commands`).
+    for finding in &findings {
+        if let Some(fix) = &finding.fix {
+            let commands = diagrand_engine::check::fix_commands(fix, canvas, 0)
+                .unwrap_or_else(|| panic!("{fix:?} is not understood"));
+            Session::new(Document::clone(session.document()))
+                .apply_all(&commands)
+                .unwrap_or_else(|error| panic!("{fix:?} cannot be carried out: {error}"));
+        }
+    }
+    findings
 }
 
 fn of<'a>(findings: &'a [Finding], name: &str) -> Vec<&'a Finding> {
@@ -861,4 +873,119 @@ fn a_font_the_machine_lacks_is_noted_once_with_who_asks_for_it() {
     assert_eq!(missing[0].graphics, [a, b]);
     assert!(missing[0].message.contains("2 objects ask"));
     assert_eq!(missing[0].severity, Severity::Note);
+}
+
+/// Every fix a check gives, over every document of the repository's, is
+/// one `fix_commands` turns into the engine's commands, which can be
+/// carried out; and carried out, nearly every one puts its finding right
+/// (4 December 2026, for the window, which cannot run a command line's
+/// words). A fix that leaves its finding is counted, and there are few.
+#[test]
+fn every_fix_a_check_gives_is_one_the_engine_can_carry_out() {
+    use diagrand_engine::check::fix_commands;
+    let mut fonts = Fonts::system();
+    let (mut fixes, mut righted) = (0, 0);
+    for path in diagrand_corpus::repository_documents() {
+        let Ok(file) = read_graffle_file(&path) else {
+            continue;
+        };
+        let Ok(loaded) = Document::from_plist(&file.data) else {
+            continue;
+        };
+        let document = loaded.document;
+        for (index, canvas) in document.canvases.iter().enumerate() {
+            for finding in check(canvas, Some(&mut fonts)) {
+                let Some(fix) = &finding.fix else {
+                    continue;
+                };
+                fixes += 1;
+                let commands = fix_commands(fix, canvas, index)
+                    .unwrap_or_else(|| panic!("{}: {fix:?} is not understood", path.display()));
+                let mut session = Session::new(document.clone());
+                session.apply_all(&commands).unwrap_or_else(|error| {
+                    panic!("{}: {fix:?} cannot be carried out: {error}", path.display())
+                });
+                let after = check(&session.document().canvases[index], Some(&mut fonts));
+                if !after
+                    .iter()
+                    .any(|other| other.check == finding.check && other.graphics == finding.graphics)
+                {
+                    righted += 1;
+                }
+            }
+        }
+    }
+    assert!(fixes >= 8, "{fixes} fixes found");
+    assert!(
+        righted * 10 >= fixes * 8,
+        "only {righted} of {fixes} fixes put their finding right"
+    );
+    eprintln!("{righted} of {fixes} fixes put their finding right");
+}
+
+/// The fixes no document of the repository's calls for are carried out
+/// too: a shape a little off the size of three like it is resized, a row
+/// spaced a little unevenly is spaced out, and a line laid over another is
+/// bent aside; each then put right.
+#[test]
+fn resizing_spacing_and_bending_fixes_are_carried_out() {
+    use diagrand_engine::check::fix_commands;
+    let mut session = Session::new(Document::new());
+    let row: Vec<i64> = [0.0, 140.0, 280.0, 423.0]
+        .iter()
+        .map(|x| {
+            add(
+                &mut session,
+                "Rectangle",
+                Rect::new(*x, 0.0, 100.0, 60.0),
+                None,
+            )
+        })
+        .collect();
+    let odd = add(
+        &mut session,
+        "Rectangle",
+        Rect::new(0.0, 300.0, 104.0, 60.0),
+        None,
+    );
+    let (a, b) = (
+        add(
+            &mut session,
+            "Circle",
+            Rect::new(0.0, 500.0, 40.0, 40.0),
+            None,
+        ),
+        add(
+            &mut session,
+            "Circle",
+            Rect::new(300.0, 500.0, 40.0, 40.0),
+            None,
+        ),
+    );
+    connect(&mut session, a, b, None);
+    connect(&mut session, a, b, None);
+    let findings = found(&session);
+    for (name, verb) in [
+        ("odd-size", "resize"),
+        ("uneven-gaps", "distribute"),
+        ("doubled-line", "bend"),
+    ] {
+        let finding = of(&findings, name)
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("no {name} in {findings:#?}"));
+        let fix = finding.fix.clone().unwrap();
+        assert_eq!(fix[0], verb, "{fix:?}");
+        let canvas = &session.document().canvases[0];
+        let commands = fix_commands(&fix, canvas, 0).unwrap();
+        let mut fixed = Session::new(Document::clone(session.document()));
+        fixed.apply_all(&commands).unwrap();
+        assert!(
+            !of(&found(&fixed), name)
+                .iter()
+                .any(|after| after.graphics == finding.graphics),
+            "{name} is still found after {fix:?}"
+        );
+    }
+    let _ = (row, odd);
 }

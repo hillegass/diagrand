@@ -19,6 +19,8 @@ impl Win {
             autosaved: None,
             untitled: 0,
             recovering: Vec::new(),
+            checking: None,
+            dismissed: Vec::new(),
             drawing: 0,
             accept_from: 0,
             in_flight: 0,
@@ -622,6 +624,91 @@ impl Win {
         self.redraw();
         self.want_drawing();
         self.autosave_soon();
+        self.check_again();
+    }
+
+    /// Asks the worker to look again for what is wrong on the canvas
+    /// showing, if the panel that shows it is open.
+    pub(crate) fn check_again(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let Some(checking) = &mut self.checking else {
+            return;
+        };
+        checking.asked += 1;
+        let request = Request::Check {
+            document: open.loaded.clone(),
+            canvas: open.canvas,
+            serial: checking.asked,
+        };
+        self.send(request);
+    }
+
+    /// Does something with the panel of what is found wrong.
+    pub(crate) fn checks(&mut self, what: CheckDo) {
+        let finding = |win: &Win, at: usize| {
+            win.checking
+                .as_ref()
+                .and_then(|checking| checking.findings.get(at))
+                .cloned()
+        };
+        match what {
+            CheckDo::Toggle => {
+                if self.checking.take().is_none() && self.open.is_some() {
+                    self.checking = Some(Checking {
+                        findings: Vec::new(),
+                        asked: 0,
+                        shown: 0,
+                    });
+                    self.check_again();
+                }
+            }
+            CheckDo::Show(at) => {
+                let (Some(finding), Some(open)) = (finding(self, at), &self.open) else {
+                    return;
+                };
+                let canvas = &open.loaded.document.canvases[open.canvas];
+                let extent = finding
+                    .graphics
+                    .iter()
+                    .filter_map(|id| canvas.find(*id))
+                    .filter_map(|graphic| {
+                        diagrand_geom::Frame::of(graphic)
+                            .map(|frame| frame.extent())
+                            .or_else(|| graphic.bounds())
+                    })
+                    .reduce(|all, one| all.union(&one));
+                self.pressed(Report::Done(Gesture::Select(finding.graphics.clone())));
+                if let Some(extent) = extent {
+                    self.ask(ViewCommand::Reveal(kurbo::Rect::from(extent)));
+                }
+            }
+            CheckDo::Fix(at) => {
+                let (Some(finding), Some(open)) = (finding(self, at), &self.open) else {
+                    return;
+                };
+                let canvas = &open.loaded.document.canvases[open.canvas];
+                let commands = finding
+                    .fix
+                    .as_deref()
+                    .and_then(|fix| diagrand_engine::check::fix_commands(fix, canvas, open.canvas));
+                if let Some(commands) = commands {
+                    self.change(&Change::Together(commands));
+                }
+            }
+            CheckDo::Dismiss(at) => {
+                let Some(finding) = finding(self, at) else {
+                    return;
+                };
+                let canvas = self.open.as_ref().map_or(0, |open| open.canvas);
+                self.dismissed
+                    .push((finding.check, canvas, finding.graphics.clone()));
+                if let Some(checking) = &mut self.checking {
+                    checking.findings.remove(at);
+                }
+            }
+        }
     }
 
     /// Opens a document read from a copy left over, as one with changes
@@ -734,6 +821,7 @@ impl Win {
             self.unfolded_layers.clear();
             self.unfolded_groups.clear();
             self.want_drawing();
+            self.check_again();
         }
     }
 
@@ -1360,6 +1448,7 @@ impl Win {
                 }
             }
             Command::Recover(what) => self.recover(what),
+            Command::Checks(what) => self.checks(what),
             // The program's affair: it may need another window.
             Command::New
             | Command::NewExample
@@ -1530,6 +1619,25 @@ impl Win {
             Reply::Picture(_, Err(message)) => self.message = Some(message),
             Reply::PictureSizes(sizes) => self.give_natural_sizes(&sizes),
             Reply::Waited => self.autosave_now(),
+            Reply::Checked { serial, findings } => {
+                let canvas = self.open.as_ref().map_or(0, |open| open.canvas);
+                let dismissed = &self.dismissed;
+                if let Some(checking) = &mut self.checking
+                    && serial == checking.asked
+                {
+                    checking.shown = serial;
+                    checking.findings = findings
+                        .into_iter()
+                        .filter(|finding| {
+                            !dismissed.iter().any(|(check, on, graphics)| {
+                                *check == finding.check
+                                    && *on == canvas
+                                    && *graphics == finding.graphics
+                            })
+                        })
+                        .collect();
+                }
+            }
             Reply::Autosaved(copy, Ok(())) => {
                 // Saved, or left with no changes, or kept under another
                 // name since it was asked for: the copy is not wanted.

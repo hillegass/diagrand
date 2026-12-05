@@ -2,6 +2,7 @@
 
 mod branding;
 mod canvas_tab;
+mod checking;
 mod drawing;
 mod equations;
 mod inspecting;

@@ -68,6 +68,12 @@ impl ShapeText {
         Self::new(Fonts::system())
     }
 
+    /// The fonts it sets words in, for whatever else measures words with
+    /// them: checking a canvas, in a window's worker.
+    pub fn fonts(&mut self) -> &mut Fonts {
+        &mut self.fonts
+    }
+
     pub fn new(fonts: Fonts) -> Self {
         Self {
             fonts,
