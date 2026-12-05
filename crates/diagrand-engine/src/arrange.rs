@@ -1504,14 +1504,24 @@ fn lines(canvas: &Canvas) -> Vec<(i64, Option<i64>, Option<i64>)> {
     all
 }
 
-/// Whether a graphic, or a group it is in, is among those that changed.
-fn touched(canvas: &Canvas, changed: &BTreeSet<i64>, id: i64) -> bool {
-    changed.contains(&id)
-        || changed.iter().any(|&other| {
-            canvas
-                .find(other)
-                .is_some_and(|other| other.id != id && other.contains(id))
-        })
+/// Every graphic that changed, or that is in a group that changed: those
+/// whose lines are to follow. One walk of the canvas, so that a canvas of
+/// thousands of lines is not searched once for each end of each.
+fn within(canvas: &Canvas, changed: &BTreeSet<i64>) -> BTreeSet<i64> {
+    fn visit(graphic: &Graphic, inside: bool, changed: &BTreeSet<i64>, out: &mut BTreeSet<i64>) {
+        let inside = inside || changed.contains(&graphic.id);
+        if inside {
+            out.insert(graphic.id);
+        }
+        for member in graphic.members() {
+            visit(member, inside, changed, out);
+        }
+    }
+    let mut out = changed.clone();
+    for graphic in canvas.graphics() {
+        visit(graphic, false, changed, &mut out);
+    }
+    out
 }
 
 /// Where an end attached to a shape is aimed: the magnet it names, or the
@@ -1553,6 +1563,7 @@ pub(crate) fn settle(canvas: &mut Canvas, changed: &BTreeSet<i64>) -> Vec<Effect
     let mut aimed: BTreeSet<i64> = BTreeSet::new();
 
     for _ in 0..MOST_PASSES {
+        let touched = within(canvas, &changed);
         let due: Vec<i64> = lines(canvas)
             .into_iter()
             .filter(|(id, tail, head)| {
@@ -1561,7 +1572,7 @@ pub(crate) fn settle(canvas: &mut Canvas, changed: &BTreeSet<i64>) -> Vec<Effect
                         || [tail, head]
                             .into_iter()
                             .flatten()
-                            .any(|target| touched(canvas, &changed, *target)))
+                            .any(|target| touched.contains(target)))
             })
             .map(|(id, ..)| id)
             .collect();

@@ -679,7 +679,7 @@ fn text(scene: &Scene<'_>, fonts: &mut Fonts, all: &mut Vec<Finding>) -> Vec<Fin
             let Some(source) = shape.text.rtf.as_deref() else {
                 continue;
             };
-            let rich = rtf::read_attributed(source);
+            let rich = rtf::read_shared(source);
             if rich.attributed.text.trim().is_empty() {
                 continue;
             }
@@ -698,7 +698,7 @@ fn text(scene: &Scene<'_>, fonts: &mut Fonts, all: &mut Vec<Finding>) -> Vec<Fin
                     (equation.width, equation.height(), false)
                 }
                 None => {
-                    let layout = fonts.layout(&rich.attributed, &options);
+                    let layout = fonts.measure(source, &rich.attributed, &options);
                     for substitution in &layout.substitutions {
                         lacking
                             .entry(substitution.requested.clone())
@@ -971,7 +971,25 @@ fn line_through_shape(scene: &Scene<'_>, all: &mut Vec<Finding>) {
         let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else {
             continue;
         };
+        // The box round the line's points: a shape it does not reach holds
+        // none of them, and is passed over without trying each (a canvas of
+        // thousands of lines and shapes took most of a second, 4 December
+        // 2026).
+        let (low, high) = points.iter().fold((first, first), |(low, high), point| {
+            (
+                Point::new(low.x.min(point.x), low.y.min(point.y)),
+                Point::new(high.x.max(point.x), high.y.max(point.y)),
+            )
+        });
         for solid in &scene.solids {
+            let extent = &solid.extent;
+            if high.x <= extent.x
+                || low.x >= extent.max_x()
+                || high.y <= extent.y
+                || low.y >= extent.max_y()
+            {
+                continue;
+            }
             let id = solid.graphic.id;
             if attached.contains(&id) || attached_tops.contains(&solid.top) {
                 continue;

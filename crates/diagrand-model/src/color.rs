@@ -81,7 +81,7 @@ impl Color {
         raw::dictionary(dict, key).and_then(Self::read)
     }
 
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         match self.components {
             Components::Rgb { r, g, b } => {

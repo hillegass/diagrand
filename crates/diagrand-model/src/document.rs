@@ -236,7 +236,7 @@ impl Document {
         }
     }
 
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let strings = |values: &[String]| {
             Value::Array(values.iter().map(|value| value.as_str().into()).collect())
         };

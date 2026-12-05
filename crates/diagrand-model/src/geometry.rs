@@ -112,9 +112,29 @@ fn parse_number(text: &str) -> Option<f64> {
 /// trailing zeros removed, which is C's `%.17g`. `0.1` becomes
 /// `0.10000000000000001`.
 pub fn format_number(value: f64) -> String {
+    let mut text = String::new();
+    push_number(&mut text, value);
+    text
+}
+
+/// Writes a number as `format_number` does, onto the end of `text`.
+fn push_number(text: &mut String, value: f64) {
     if value == 0.0 || !value.is_finite() {
-        return "0".into();
+        text.push('0');
+        return;
     }
+    // A whole number, as most in a document are, is written as one: below
+    // 10^16 it has fewer than seventeen digits, so rounding to seventeen
+    // leaves it as it is (4 December 2026, to spare the allocations below).
+    if value.fract() == 0.0 && value.abs() < 1e16 {
+        write!(text, "{}", value as i64).expect("writing to a string cannot fail");
+        return;
+    }
+    text.push_str(&format_fraction(value));
+}
+
+/// `format_number` for a number that is not whole.
+fn format_fraction(value: f64) -> String {
     let scientific = format!("{value:.16e}");
     let (mantissa, exponent) = scientific
         .split_once('e')
@@ -143,21 +163,54 @@ fn trim_zeros(mut text: String) -> String {
 
 /// Writes `{a, b}`.
 pub fn format_pair(a: f64, b: f64) -> String {
-    format!("{{{}, {}}}", format_number(a), format_number(b))
+    let mut text = String::with_capacity(16);
+    push_pair(&mut text, a, b);
+    text
+}
+
+fn push_pair(text: &mut String, a: f64, b: f64) {
+    text.push('{');
+    push_number(text, a);
+    text.push_str(", ");
+    push_number(text, b);
+    text.push('}');
 }
 
 /// Writes `{{x, y}, {w, h}}`.
 pub fn format_rect(rect: &Rect) -> String {
-    format!(
-        "{{{}, {}}}",
-        format_pair(rect.x, rect.y),
-        format_pair(rect.width, rect.height)
-    )
+    let mut text = String::with_capacity(32);
+    text.push('{');
+    push_pair(&mut text, rect.x, rect.y);
+    text.push_str(", ");
+    push_pair(&mut text, rect.width, rect.height);
+    text.push('}');
+    text
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_numbers_are_written_as_seventeen_digits_would_write_them() {
+        let mut wholes: Vec<f64> = vec![1.0, -1.0, 7.0, 10.0, 612.0, -40_000.0, 1e15, -1e15];
+        wholes.extend((0..64).map(|power| (2f64).powi(power).min(9.999_999_999_999_998e15)));
+        wholes.extend((1..2000).map(|n| f64::from(n * 37 - 30_000)));
+        wholes.push(9_999_999_999_999_998.0);
+        for value in wholes {
+            assert_eq!(format_number(value), format_fraction(value), "{value}");
+        }
+        // Past the fast way, and not whole: the same as ever.
+        assert_eq!(format_number(1e16), "10000000000000000");
+        assert_eq!(format_number(1e17), "1e+17");
+        assert_eq!(format_number(0.1), "0.10000000000000001");
+        assert_eq!(format_number(-2.5), "-2.5");
+        assert_eq!(format_pair(3.0, -0.5), "{3, -0.5}");
+        assert_eq!(
+            format_rect(&Rect::new(0.0, 1.5, 100.0, 2.0)),
+            "{{0, 1.5}, {100, 2}}"
+        );
+    }
 
     #[test]
     fn parses_pairs() {

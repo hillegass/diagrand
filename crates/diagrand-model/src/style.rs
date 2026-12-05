@@ -69,7 +69,7 @@ impl Style {
 
     pub(crate) fn write(&self) -> Option<Written> {
         // A style has no fields of its own, only its three parts.
-        let mut written = raw::merge(&self.source, |_| Dictionary::new(), Dictionary::new());
+        let mut written = raw::merge(&self.source, |_| Fields::default(), Fields::default());
         written.child("fill", self.fill.write());
         written.child("stroke", self.stroke.write());
         written.child("shadow", self.shadow.write());
@@ -195,7 +195,7 @@ impl Fill {
         }
     }
 
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         fields.yes_no_unless("Draws", self.draws, true);
         if let Some(code) = self.kind.code() {
@@ -407,7 +407,7 @@ impl Stroke {
         }
     }
 
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         fields.yes_no_unless("Draws", self.draws, true);
         fields.real_unless("Width", self.width, 1.0);
@@ -514,7 +514,7 @@ impl Shadow {
         })
     }
 
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         fields.yes_no_unless("Draws", self.draws, true);
         if self.offset != Self::DEFAULT_OFFSET {

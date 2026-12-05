@@ -108,7 +108,34 @@ pub struct Fonts {
     alone: HashMap<String, Option<String>>,
     /// The families of [`LAST_RESORTS`] that are here, in that order.
     last_resorts: Vec<String>,
+    /// What each text measured came to, by its source and how it was set
+    /// (`Fonts::measure`).
+    measured: HashMap<MeasureKey, Measure>,
 }
+
+/// How large a text is when set, and the fonts it asked for and lacked:
+/// what checking a canvas wants of a layout, without its glyphs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measure {
+    pub width: f64,
+    pub height: f64,
+    pub substitutions: Vec<Substitution>,
+}
+
+/// A text measured, by its source and the options it was set with, the
+/// numbers by their bits.
+#[derive(PartialEq, Eq, Hash)]
+struct MeasureKey {
+    source: Box<str>,
+    max_width: Option<u64>,
+    default_font: String,
+    default_size: u64,
+    default_color: [u32; 4],
+    default_alignment: Alignment,
+}
+
+/// The most measures remembered before they are all forgotten.
+const MEASURES_REMEMBERED: usize = 20_000;
 
 /// What a PostScript name came to: a family and the traits that pick a face
 /// of it.
@@ -371,6 +398,7 @@ impl Fonts {
     fn with(mut collection: Collection) -> Self {
         Self {
             last_resorts: last_resorts(&mut collection),
+            measured: HashMap::new(),
             context: FontContext {
                 collection,
                 source_cache: SourceCache::default(),
@@ -518,6 +546,41 @@ impl Fonts {
     /// Sets a text in lines.
     pub fn layout(&mut self, text: &AttributedText, options: &LayoutOptions) -> Layout {
         self.set_all(text, options, None)
+    }
+
+    /// How large a text is when set as [`Fonts::layout`] sets it, and the
+    /// fonts it lacked, remembered by `source`, which must say the text
+    /// (its RTF, as a document holds it): the same text set the same way
+    /// again is not set again. Checking a canvas before an edit and after
+    /// it measures nearly every text twice (4 December 2026).
+    pub fn measure(
+        &mut self,
+        source: &str,
+        text: &AttributedText,
+        options: &LayoutOptions,
+    ) -> Measure {
+        let key = MeasureKey {
+            source: source.into(),
+            max_width: options.max_width.map(f64::to_bits),
+            default_font: options.default_font.clone(),
+            default_size: options.default_size.to_bits(),
+            default_color: options.default_color.map(f32::to_bits),
+            default_alignment: options.default_alignment,
+        };
+        if let Some(measure) = self.measured.get(&key) {
+            return measure.clone();
+        }
+        let layout = self.layout(text, options);
+        let measure = Measure {
+            width: layout.width,
+            height: layout.height,
+            substitutions: layout.substitutions,
+        };
+        if self.measured.len() >= MEASURES_REMEMBERED {
+            self.measured.clear();
+        }
+        self.measured.insert(key, measure.clone());
+        measure
     }
 
     /// Sets a text in lines that each have their own room, as text does

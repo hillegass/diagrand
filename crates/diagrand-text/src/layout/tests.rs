@@ -1484,3 +1484,25 @@ fn a_family_is_listed_once_whatever_its_weights() {
             .all(|(_, postscript)| !postscript.is_empty())
     );
 }
+
+/// A text measured is the size its layout is, and measured again the same
+/// way is remembered; set another way it is measured afresh (4 December
+/// 2026).
+#[test]
+fn a_text_measured_is_its_layouts_size_and_is_remembered() {
+    let mut fonts = fonts();
+    let text = AttributedText::plain("Save the record and go on");
+    let wide = LayoutOptions::default();
+    let narrow = LayoutOptions {
+        max_width: Some(60.0),
+        ..LayoutOptions::default()
+    };
+    let laid = fonts.layout(&text, &wide);
+    let measured = fonts.measure("one", &text, &wide);
+    assert_eq!((measured.width, measured.height), (laid.width, laid.height));
+    assert_eq!(measured.substitutions, laid.substitutions);
+    assert_eq!(fonts.measure("one", &text, &wide), measured);
+    let wrapped = fonts.layout(&text, &narrow);
+    let measured = fonts.measure("one", &text, &narrow);
+    assert_eq!((measured.width, measured.height), (wrapped.width, wrapped.height));
+}

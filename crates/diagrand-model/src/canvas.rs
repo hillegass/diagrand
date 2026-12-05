@@ -168,13 +168,7 @@ impl Canvas {
 
     /// The graphic with an ID, at any level of nesting.
     pub fn find(&self, id: i64) -> Option<&Graphic> {
-        let mut found = None;
-        self.walk(|graphic, _| {
-            if graphic.id == id && found.is_none() {
-                found = Some(graphic);
-            }
-        });
-        found
+        self.graphics().find_map(|graphic| graphic.find(id))
     }
 
     /// Edits the graphic with an ID, at any level of nesting. Returns whether
@@ -345,7 +339,7 @@ impl Canvas {
         self
     }
 
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         fields.integer("UniqueID", self.id);
         fields.string("SheetTitle", &self.name);
@@ -480,7 +474,7 @@ impl Layer {
             && !self.artboard
     }
 
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         fields.string("Name", &self.name);
         fields.boolean("View", self.visible);
@@ -526,7 +520,7 @@ impl Node for CanvasOwn {
 }
 
 impl CanvasOwn {
-    fn canonical(note: Option<&str>) -> Dictionary {
+    fn canonical(note: Option<&str>) -> Fields {
         let mut fields = Fields::default();
         fields.optional_string(CANVAS_NOTE_KEY, note);
         fields.finish()
@@ -595,7 +589,7 @@ impl Node for Grid {
 }
 
 impl Grid {
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         fields.optional_real("GridSpacing", self.spacing);
         if let Some(major_every) = self.major_every {

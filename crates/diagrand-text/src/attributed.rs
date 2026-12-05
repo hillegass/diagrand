@@ -101,7 +101,7 @@ pub struct ParagraphAttributes {
 }
 
 /// How the lines of a paragraph sit between the edges.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Alignment {
     /// Whatever suits the direction of the text, or whatever the shape says.
     /// This is also what a paragraph has when the document states nothing.

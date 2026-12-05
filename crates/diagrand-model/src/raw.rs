@@ -26,6 +26,14 @@ use diagrand_format::plist_io::{Dictionary, Value};
 
 use crate::geometry::{self, BezPath, Point, Rect, Size};
 
+thread_local! {
+    /// Whether nodes are being parsed only to learn their fields (`merge`'s
+    /// canonical form of what was read), so that `Source::read` need not
+    /// copy the dictionary each reads. Writing a large document spent a
+    /// fifth of its allocations on those copies (4 December 2026).
+    static FIELDS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Where a node came from.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) enum Source {
@@ -48,6 +56,11 @@ impl Source {
     /// Records a dictionary that has been read. `is_child` says which entries
     /// became child nodes; those are left out, as the children hold them.
     pub(crate) fn read(dict: &Dictionary, is_child: impl Fn(&str, &Value) -> bool) -> Self {
+        // A node parsed only for its canonical form, by `merge`, has no use
+        // for a copy of what it was read from.
+        if FIELDS_ONLY.get() {
+            return Self::New;
+        }
         let mut rest = Dictionary::new();
         let mut taken = Vec::new();
         for (key, value) in dict {
@@ -146,14 +159,14 @@ impl Written {
 /// new entry replaces it.
 pub(crate) fn merge(
     source: &Source,
-    canonical: impl FnOnce(&Dictionary) -> Dictionary,
-    new: Dictionary,
+    canonical: impl FnOnce(&Dictionary) -> Fields,
+    new: Fields,
 ) -> Written {
     let empty = Dictionary::new();
     let base = match source {
         Source::New => {
             return Written {
-                dict: new,
+                dict: new.into_dictionary(),
                 changed: true,
             };
         }
@@ -161,16 +174,18 @@ pub(crate) fn merge(
         Source::Read { rest, .. } => rest,
     };
 
+    let was = FIELDS_ONLY.replace(true);
     let old = canonical(base);
+    FIELDS_ONLY.set(was);
     let mut dict = base.clone();
     let mut changed = false;
-    for (key, value) in &new {
+    for (key, value) in new.iter() {
         if old.get(key) != Some(value) {
-            dict.insert(key.clone(), value.clone());
+            dict.insert(key.to_owned(), value.clone());
             changed = true;
         }
     }
-    for key in old.keys() {
+    for (key, _) in old.iter() {
         if !new.contains_key(key) {
             dict.remove(key);
             changed = true;
@@ -351,89 +366,125 @@ pub(crate) fn as_dictionaries(value: &Value) -> Option<Vec<&Dictionary>> {
 }
 
 /// Builds the canonical form of a node's fields.
-#[derive(Default)]
-pub(crate) struct Fields(Dictionary);
+///
+/// The keys are the format's own, known when the code is written, so they
+/// are kept as they are and not allocated: a canonical form is only
+/// compared, and its keys become the dictionary's only where they are
+/// written (4 December 2026: a document's keys were a third of what writing
+/// it allocated).
+#[derive(Default, Debug, Clone, PartialEq)]
+pub(crate) struct Fields(Vec<(&'static str, Value)>);
 
 impl Fields {
-    pub(crate) fn finish(self) -> Dictionary {
+    pub(crate) fn finish(self) -> Fields {
+        self
+    }
+
+    /// The value under a key.
+    pub(crate) fn get(&self, key: &str) -> Option<&Value> {
         self.0
+            .iter()
+            .find(|(known, _)| *known == key)
+            .map(|(_, value)| value)
     }
 
-    pub(crate) fn value(&mut self, key: &str, value: impl Into<Value>) {
-        self.0.insert(key.into(), value.into());
+    pub(crate) fn contains_key(&self, key: &str) -> bool {
+        self.get(key).is_some()
     }
 
-    pub(crate) fn real(&mut self, key: &str, value: f64) {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'static str, &Value)> {
+        self.0.iter().map(|(key, value)| (*key, value))
+    }
+
+    /// As a dictionary, in the order the fields were given.
+    pub(crate) fn into_dictionary(self) -> Dictionary {
+        self.0
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect()
+    }
+
+    pub(crate) fn value(&mut self, key: &'static str, value: impl Into<Value>) {
+        let value = value.into();
+        // A key given twice keeps its place and takes the later value, as a
+        // dictionary would.
+        match self.0.iter_mut().find(|(known, _)| *known == key) {
+            Some((_, old)) => *old = value,
+            None => self.0.push((key, value)),
+        }
+    }
+
+    pub(crate) fn real(&mut self, key: &'static str, value: f64) {
         self.value(key, Value::Real(value));
     }
 
-    pub(crate) fn real_unless(&mut self, key: &str, value: f64, default: f64) {
+    pub(crate) fn real_unless(&mut self, key: &'static str, value: f64, default: f64) {
         if value != default {
             self.real(key, value);
         }
     }
 
-    pub(crate) fn integer(&mut self, key: &str, value: i64) {
+    pub(crate) fn integer(&mut self, key: &'static str, value: i64) {
         self.value(key, value);
     }
 
-    pub(crate) fn integer_unless(&mut self, key: &str, value: i64, default: i64) {
+    pub(crate) fn integer_unless(&mut self, key: &'static str, value: i64, default: i64) {
         if value != default {
             self.integer(key, value);
         }
     }
 
-    pub(crate) fn string(&mut self, key: &str, value: &str) {
+    pub(crate) fn string(&mut self, key: &'static str, value: &str) {
         self.value(key, value);
     }
 
-    pub(crate) fn optional_string(&mut self, key: &str, value: Option<&str>) {
+    pub(crate) fn optional_string(&mut self, key: &'static str, value: Option<&str>) {
         if let Some(value) = value {
             self.string(key, value);
         }
     }
 
-    pub(crate) fn optional_real(&mut self, key: &str, value: Option<f64>) {
+    pub(crate) fn optional_real(&mut self, key: &'static str, value: Option<f64>) {
         if let Some(value) = value {
             self.real(key, value);
         }
     }
 
     /// Writes a real boolean.
-    pub(crate) fn boolean(&mut self, key: &str, value: bool) {
+    pub(crate) fn boolean(&mut self, key: &'static str, value: bool) {
         self.value(key, value);
     }
 
     /// Writes a real `true`, for a key that is only ever written when set.
-    pub(crate) fn boolean_if_set(&mut self, key: &str, value: bool) {
+    pub(crate) fn boolean_if_set(&mut self, key: &'static str, value: bool) {
         if value {
             self.boolean(key, true);
         }
     }
 
     /// Writes a real boolean, but only when the value is not the default.
-    pub(crate) fn boolean_unless(&mut self, key: &str, value: bool, default: bool) {
+    pub(crate) fn boolean_unless(&mut self, key: &'static str, value: bool, default: bool) {
         if value != default {
             self.boolean(key, value);
         }
     }
 
     /// Writes `"YES"` or `"NO"`, but only when the value is not the default.
-    pub(crate) fn yes_no_unless(&mut self, key: &str, value: bool, default: bool) {
+    pub(crate) fn yes_no_unless(&mut self, key: &'static str, value: bool, default: bool) {
         if value != default {
             self.string(key, if value { "YES" } else { "NO" });
         }
     }
 
-    pub(crate) fn pair(&mut self, key: &str, a: f64, b: f64) {
+    pub(crate) fn pair(&mut self, key: &'static str, a: f64, b: f64) {
         self.value(key, geometry::format_pair(a, b));
     }
 
-    pub(crate) fn rect(&mut self, key: &str, rect: &Rect) {
+    pub(crate) fn rect(&mut self, key: &'static str, rect: &Rect) {
         self.value(key, geometry::format_rect(rect));
     }
 
-    pub(crate) fn points(&mut self, key: &str, points: &[Point]) {
+    pub(crate) fn points(&mut self, key: &'static str, points: &[Point]) {
         let points = points
             .iter()
             .map(|point| Value::String(geometry::format_pair(point.x, point.y)))
@@ -441,7 +492,7 @@ impl Fields {
         self.value(key, Value::Array(points));
     }
 
-    pub(crate) fn reals(&mut self, key: &str, values: &[f64]) {
+    pub(crate) fn reals(&mut self, key: &'static str, values: &[f64]) {
         self.value(
             key,
             Value::Array(values.iter().copied().map(Value::Real).collect()),
@@ -476,7 +527,7 @@ mod tests {
     }
 
     /// A node with one sparse field, `Width`, whose default is 1.
-    fn canonical(width: f64) -> Dictionary {
+    fn canonical(width: f64) -> Fields {
         let mut fields = Fields::default();
         fields.real_unless("Width", width, 1.0);
         fields.finish()

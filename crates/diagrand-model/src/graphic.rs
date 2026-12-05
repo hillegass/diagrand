@@ -99,7 +99,7 @@ impl Node for OwnData {
 }
 
 impl OwnData {
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         let words = self.angle_to_line.map(|angle| format!("{angle}"));
         fields.optional_string(RELATIVE_ANGLE_KEY, words.as_deref());
@@ -381,7 +381,7 @@ impl Node for ShapeData {
 }
 
 impl ShapeData {
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         if !self.unit_points.is_empty() {
             fields.points("UnitPoints", &self.unit_points);
@@ -530,7 +530,7 @@ impl Connection {
         }
     }
 
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         fields.integer("ID", self.target);
         if let Some(magnet) = self.magnet {
@@ -611,7 +611,7 @@ impl LabelAttachment {
         }
     }
 
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         fields.integer("ID", self.line);
         fields.real_unless("Position", self.position, 0.0);
@@ -701,7 +701,7 @@ impl Node for TextBlock {
 impl TextBlock {
     pub const DEFAULT_PADDING: f64 = 5.0;
 
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         fields.optional_string("Text", self.rtf.as_deref());
         fields.integer_unless(
@@ -791,7 +791,7 @@ impl FontInfo {
         self.size.unwrap_or(Self::DEFAULT_SIZE)
     }
 
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         fields.optional_string("Font", self.font.as_deref());
         fields.optional_real("Size", self.size);
@@ -881,6 +881,15 @@ impl Graphic {
         for member in self.members() {
             member.walk(depth + 1, visit);
         }
+    }
+
+    /// This graphic, or the first nested in it, with an ID: the first in
+    /// the order `walk` visits them, found without visiting the rest.
+    pub fn find(&self, id: i64) -> Option<&Graphic> {
+        if self.id == id {
+            return Some(self);
+        }
+        self.members().iter().find_map(|member| member.find(id))
     }
 
     /// Whether this graphic, or one nested in it, has an ID.
@@ -1097,7 +1106,7 @@ impl Graphic {
     }
 
     /// The canonical form of the graphic's own fields.
-    fn canonical(&self) -> Dictionary {
+    fn canonical(&self) -> Fields {
         let mut fields = Fields::default();
         match &self.kind {
             GraphicKind::Shape(shape) => fields.string("Class", shape.class.name()),
