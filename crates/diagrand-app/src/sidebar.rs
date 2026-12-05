@@ -14,13 +14,10 @@ pub(crate) fn canvas_title(index: usize, name: &str) -> String {
 /// The canvases and the layers down the side, as one list: each canvas a
 /// row, and under the one showing its layers, each with a small picture,
 /// its name, and marks to press for whether it shows, is printed and is
-/// locked. Under the list, the names of the canvas showing and of the
-/// layer in hand, and the means to be rid of them and to reorder layers.
+/// locked. A canvas's or a layer's name has a menu, which deletes it, and
+/// rows are dragged to reorder them.
 pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
     let id = win.id;
-    let button = move |title: String, command: Command| {
-        text_button(title, move |app: &mut App| app.run(id, command))
-    };
     let canvas = &open.loaded.document.canvases[open.canvas];
     let thumbnails = open.drawn[open.canvas]
         .as_ref()
@@ -90,7 +87,7 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                         },
                     ),
                     Renaming::Layer,
-                    None,
+                    ContextOf::Layer(index),
                 ))
             };
             // A mark to show or hide its objects under it.
@@ -191,7 +188,7 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                                     move |app: &mut App| app.run(id, command),
                                 ),
                                 Renaming::Canvas,
-                                Some(index),
+                                ContextOf::Canvas(index),
                             ))
                         }
                         .flex(1.0),
@@ -207,7 +204,6 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
             ))
         })
         .collect();
-    let several_layers = canvas.layers.len() > 1;
     // Half the margin at the left that other panels have, and the "+"
     // a few pixels in from the scroll bar (the owner's wish, 4 December
     // 2026).
@@ -230,28 +226,9 @@ pub(crate) fn sidebar(win: &Win, open: &Open) -> impl WidgetView<App> + use<> {
                 colors::STRONG,
                 move |app: &mut App, dropped| app.run(id, Command::DropRow(dropped)),
             ),
-            edge_across(),
-            // The layer in hand: its place among the others, and the means
-            // to be rid of it.
-            several_layers.then(|| {
-                group((
-                    label("Layer").color(colors::DIM),
-                    row((button("Delete Layer".to_owned(), Command::DeleteLayer),)),
-                    several_layers.then(|| {
-                        sharing(vec![
-                            button("Top".to_owned(), Command::Layer(active, LayerDo::Place(0))),
-                            button(
-                                "Up".to_owned(),
-                                Command::Layer(active, LayerDo::Place(active.saturating_sub(1))),
-                            ),
-                            button(
-                                "Down".to_owned(),
-                                Command::Layer(active, LayerDo::Place(active + 1)),
-                            ),
-                        ])
-                    }),
-                ))
-            }),
+            // A layer is deleted from the menu of its name, and moved by
+            // dragging its row: the buttons that were here are gone (the
+            // owner's wish, 4 December 2026).
         ),
         SIDEBAR_WIDTH,
         SIDEBAR_LEFT,
@@ -264,21 +241,20 @@ fn renamed_by_double_click<V>(
     id: WindowId,
     row: V,
     what: Renaming,
-    canvas: Option<usize>,
+    menu: ContextOf,
 ) -> impl WidgetView<App> + use<V>
 where
     V: WidgetView<App>,
 {
     press_watch(row, move |app: &mut App, pressed: Pressed| {
-        // A canvas's row pressed with the second button, or with Control,
-        // shows the canvas and its menu (the owner's wish, 4 December 2026).
-        if let Some(canvas) = canvas
-            && pressed.asks_for_menu()
-        {
+        // A canvas's or a layer's row pressed with the second button, or
+        // with Control, shows its menu (the owner's wishes, 4 December
+        // 2026).
+        if pressed.asks_for_menu() {
             app.run(
                 id,
-                Command::CanvasMenu {
-                    canvas,
+                Command::SidebarMenu {
+                    about: menu,
                     at: pressed.at,
                 },
             );

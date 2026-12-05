@@ -1119,7 +1119,7 @@ impl Win {
                 }
             }
             Command::AddLayer(_)
-            | Command::DeleteLayer
+            | Command::DeleteLayer(_)
             | Command::AddCanvas
             | Command::DeleteCanvas
             | Command::DeleteCanvasAt(_)
@@ -1158,8 +1158,8 @@ impl Win {
             // What was typed is dropped before the field goes, so that its
             // losing the keys gives nothing.
             // The canvas showing stays: the menu is beside the name pressed.
-            Command::CanvasMenu { canvas, at } => {
-                self.context_menu = Some((at, false, ContextOf::Canvas(canvas)));
+            Command::SidebarMenu { about, at } => {
+                self.context_menu = Some((at, false, about));
             }
             // As the second button on the canvas: what was chosen already
             // stays so, and anything else is chosen in its place.

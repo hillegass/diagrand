@@ -63,15 +63,19 @@ fn the_sidebar_manages_layers_and_canvases() {
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![made])));
     bench.run(Command::Layer(1, LayerDo::Lock(false)));
-    // Another is taken in hand, and moved to the front.
+    // Another is taken in hand, and moved to the front, as dragging its
+    // row does.
     bench.run(Command::Layer(2, LayerDo::Activate));
     assert_eq!(active(&bench), 2);
-    bench.run(Command::Layer(2, LayerDo::Place(0)));
+    bench.front_mut().change(&Change::MoveLayer {
+        canvas: 0,
+        layer: 2,
+        to: 0,
+    });
     assert_eq!(layers(&bench), ["Flow", "Sketches", "Notes"]);
     assert_eq!(active(&bench), 0);
-    // The layer in hand is deleted, with what is on it.
-    bench.run(Command::Layer(1, LayerDo::Activate));
-    bench.run(Command::DeleteLayer);
+    // A layer is deleted, with what is on it, from the menu of its name.
+    bench.run(Command::DeleteLayer(1));
     assert_eq!(layers(&bench), ["Flow", "Notes"]);
     bench.work();
 
@@ -913,4 +917,72 @@ fn canvases_and_layers_are_renamed_in_their_rows() {
     assert_eq!(layer(&bench), was);
     // There are no fields for names below the list any more.
     painted(&mut bench, "sidebar-after-renaming");
+}
+
+/// A layer is deleted from the menu of its name, which need not be the
+/// layer in hand; there are no buttons under the list (the owner's wish, 4
+/// December 2026: "this ugly layer editing space at the bottom").
+#[test]
+fn a_layer_is_deleted_from_the_menu_of_its_name() {
+    use xilem::masonry::core::PointerButton;
+    use xilem::masonry::core::keyboard::Modifiers;
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "layer-menu");
+    let front = bench.app.front;
+    bench.run(Command::Sidebar);
+    let layers = |bench: &Bench| -> Vec<String> {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[open.canvas]
+            .layers
+            .iter()
+            .map(|layer| layer.name.clone())
+            .collect()
+    };
+    assert_eq!(layers(&bench), ["Notes", "Flow"]);
+    let in_hand = bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0]
+        .active_layer;
+    driven(
+        &mut bench,
+        front,
+        vec![press_words(
+            "Notes",
+            1,
+            Modifiers::empty(),
+            PointerButton::Secondary,
+        )],
+    );
+    let (_, _, about) = bench.front().context_menu.unwrap();
+    assert_eq!(about, ContextOf::Layer(0));
+    assert_eq!(
+        bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0]
+            .active_layer,
+        in_hand,
+        "the layer in hand stays"
+    );
+    painted(&mut bench, "sidebar-layer-menu");
+    bench.run(Command::DeleteLayer(0));
+    assert_eq!(layers(&bench), ["Flow"]);
+    assert!(bench.front().context_menu.is_none());
+    // With one layer left, the menu offers it greyed.
+    bench.run(Command::SidebarMenu {
+        about: ContextOf::Layer(0),
+        at: kurbo::Point::new(40.0, 120.0),
+    });
+    painted(&mut bench, "sidebar-layer-menu-last");
+    bench.run(Command::DeleteLayer(0));
+    assert_eq!(layers(&bench), ["Flow"], "a canvas keeps a layer");
 }

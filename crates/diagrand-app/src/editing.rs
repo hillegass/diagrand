@@ -4,6 +4,20 @@
 
 use super::*;
 
+/// The words of a shape that the Format menu and the toolbar's style
+/// buttons may restyle: none for what is not a shape, has no words, or is
+/// locked or on a locked layer, which the engine would refuse (the owner's
+/// question, 4 December 2026: what of a locked shape selected?).
+fn words_to_style(canvas: &diagrand_model::Canvas, id: i64) -> Option<&str> {
+    if !diagrand_engine::may_change(canvas, id) {
+        return None;
+    }
+    canvas
+        .find(id)
+        .and_then(Graphic::as_shape)
+        .and_then(|shape| shape.text.rtf.as_deref())
+}
+
 impl Win {
     /// What is selected, all but labels: a label goes where its line
     /// goes, and is not moved, copied or arranged by itself.
@@ -156,12 +170,43 @@ impl Win {
             return false;
         };
         let canvas = &open.loaded.document.canvases[open.canvas];
-        self.chosen().iter().any(|id| {
-            canvas
-                .find(*id)
-                .and_then(Graphic::as_shape)
-                .is_some_and(|shape| shape.text.rtf.is_some())
-        })
+        self.chosen()
+            .iter()
+            .any(|id| words_to_style(canvas, *id).is_some())
+    }
+
+    /// Whether the words the Format menu would act on are bold, italic or
+    /// underlined (`format` one of those): `None` where there are no words
+    /// to act on, so that its button is dimmed; `Some(true)` where all of
+    /// them are, so that it shows dark; `Some(false)` where none or only
+    /// some are (the owner's design, 4 December 2026). While words are
+    /// typed, the words selected, or the style of what is typed next;
+    /// otherwise all the words of what is selected.
+    pub(crate) fn format_state(&self, format: TextFormat) -> Option<bool> {
+        use crate::rich::Rich;
+        if let Some(words) = &self.words {
+            let range = words.selection.clone();
+            return Some(match (&words.typing, range.is_empty()) {
+                (Some(typing), true) => Rich::styled(typing, format),
+                _ => Rich::has(&words.text, range, format),
+            });
+        }
+        let open = self.open.as_ref()?;
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let mut any = false;
+        let mut all = true;
+        for id in self.chosen() {
+            let Some(rtf) = words_to_style(canvas, id) else {
+                continue;
+            };
+            let rich = diagrand_text::rtf::read_shared(rtf);
+            if rich.attributed.text.is_empty() {
+                continue;
+            }
+            any = true;
+            all &= Rich::has(&rich.attributed, 0..rich.attributed.text.len(), format);
+        }
+        any.then_some(all)
     }
 
     /// Changes how words are set, from the Format menu: while words are
@@ -181,9 +226,10 @@ impl Win {
             .chosen()
             .iter()
             .filter_map(|id| {
+                let rtf = words_to_style(on, *id)?;
                 let graphic = on.find(*id)?;
                 let shape = graphic.as_shape()?;
-                let words = diagrand_text::rtf::read_attributed(shape.text.rtf.as_deref()?);
+                let words = diagrand_text::rtf::read_attributed(rtf);
                 if words.attributed.text.is_empty() {
                     return None;
                 }
@@ -1700,19 +1746,13 @@ impl Win {
             return;
         };
         let canvas = open.canvas;
-        let on = &open.loaded.document.canvases[canvas];
-        let active = on.active_layer.min(on.layers.len().saturating_sub(1));
         let change = match command {
             Command::AddLayer(to) => Change::AddLayer {
                 canvas: to,
                 name: None,
             },
-            Command::DeleteLayer => Change::DeleteLayer {
-                canvas,
-                layer: active,
-            },
+            Command::DeleteLayer(layer) => Change::DeleteLayer { canvas, layer },
             Command::Layer(layer, what) => match what {
-                LayerDo::Place(to) => Change::MoveLayer { canvas, layer, to },
                 LayerDo::Activate => Change::SetLayer {
                     canvas,
                     layer,

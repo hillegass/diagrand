@@ -2689,7 +2689,7 @@ fn a_layer_command_that_makes_no_sense_says_what_would() {
         ),
         (
             vec!["layer", path, "hide", "1", "--back"],
-            "--to, --front and --back say where to move a layer",
+            "--to, --front, --back and --to-canvas say where to move a layer",
             "diagrand layer FILE move Notes --back",
         ),
         (
@@ -4638,4 +4638,97 @@ fn canvases_are_sized_shapes_made_alike_labels_added_and_paragraphs_aligned() {
     assert!(wrong.status != 0 && wrong.errors.contains("snap, no-snap"));
     let wrong = run(&["style", path, "@a", "align=middle"]);
     assert!(wrong.status != 0 && wrong.errors.contains("left, center, right or justify"));
+}
+
+/// What the engine could do and the command line could not, until 4
+/// December 2026: a canvas's background color and picture, objects put
+/// into a group that is there, and a layer moved or copied to another
+/// canvas.
+#[test]
+fn the_command_line_colors_and_pictures_a_canvas_fills_a_group_and_moves_a_layer() {
+    use diagrand_format::graffle::read_graffle_file;
+    use diagrand_model::Document;
+    let directory = scratch("caught-up");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    let read = || {
+        Document::from_plist(&read_graffle_file(&copy).unwrap().data)
+            .unwrap()
+            .document
+    };
+    let earth = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../diagrand-engine/assets/earth.jpg"
+    );
+
+    let said = listing(&["canvas", path, "background", "1", "#1E1E1E"]);
+    assert!(said.contains("colored canvas 1 \"Flow\" #1E1E1E"), "{said}");
+    assert_eq!(
+        diagrand_engine::brand::background_of(&read().canvases[0]),
+        Some([0x1E, 0x1E, 0x1E])
+    );
+    listing(&["canvas", path, "background", "1", "brand"]);
+    assert_eq!(
+        diagrand_engine::brand::background_of(&read().canvases[0]),
+        Some([255, 255, 255]),
+        "Light's, which is white"
+    );
+    listing(&[
+        "canvas",
+        path,
+        "background",
+        "1",
+        "--picture",
+        earth,
+        "--fit",
+        "tile",
+    ]);
+    let shape = |document: &Document| {
+        document.canvases[0]
+            .background
+            .as_ref()
+            .and_then(|graphic| graphic.as_shape().cloned())
+            .unwrap()
+    };
+    let pictured = shape(&read());
+    assert!(pictured.image.is_some());
+    assert_eq!(pictured.image_sizing, diagrand_model::ImageSizing::Tiled);
+    listing(&["canvas", path, "background", "1", "--no-picture"]);
+    assert_eq!(shape(&read()).image, None);
+    let refused = run(&["canvas", path, "note", "1", "x", "--fit", "tile"]);
+    assert_eq!(refused.status, 1);
+    assert!(
+        refused.errors.contains("for a canvas's background"),
+        "{}",
+        refused.errors
+    );
+
+    // Into a group that is there.
+    listing(&["group", path, "#1", "#2", "--name", "pair"]);
+    let said = listing(&["group", path, "#3", "--into", "@pair"]);
+    assert!(said.contains("put 1 object into"), "{said}");
+    let document = read();
+    let group = document.canvases[0]
+        .layers
+        .iter()
+        .flat_map(|layer| &layer.graphics)
+        .find(|graphic| graphic.name.as_deref() == Some("pair"))
+        .unwrap();
+    assert_eq!(group.members().len(), 3);
+
+    // A layer copied, then moved, to the second canvas.
+    let layers = |document: &Document, canvas: usize| document.canvases[canvas].layers.len();
+    let (first, second) = (layers(&read(), 0), layers(&read(), 1));
+    listing(&["layer", path, "move", "Notes", "--to-canvas", "2", "--copy"]);
+    assert_eq!(
+        (layers(&read(), 0), layers(&read(), 1)),
+        (first, second + 1)
+    );
+    listing(&["layer", path, "move", "Notes", "--to-canvas", "2"]);
+    assert_eq!(
+        (layers(&read(), 0), layers(&read(), 1)),
+        (first - 1, second + 2)
+    );
+    let refused = run(&["layer", path, "move", "Flow", "--to-canvas", "2", "--front"]);
+    assert_eq!(refused.status, 1);
 }

@@ -375,3 +375,160 @@ fn words_and_the_height_they_need_are_one_step_to_undo() {
     assert_eq!(where_is(&bench, 3), was);
     assert_eq!(words(&bench), before);
 }
+
+/// Bold, Italic and Underline are buttons in the toolbar too, which do what
+/// the Format menu does (the owner's wish, 4 December 2026).
+#[test]
+fn bold_italic_and_underline_are_buttons_in_the_toolbar() {
+    use xilem::masonry::core::PointerButton;
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "format-buttons");
+    let front = bench.app.front;
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1])));
+    let runs = |bench: &Bench| {
+        let canvas = &bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0];
+        let rtf = canvas
+            .find(1)
+            .and_then(|graphic| graphic.as_shape())
+            .and_then(|shape| shape.text.rtf.clone())
+            .unwrap();
+        diagrand_text::rtf::read_attributed(&rtf).attributed.runs
+    };
+    let press = |words: &'static str| -> Vec<Step> {
+        vec![
+            point_at(words),
+            Box::new(|harness: &mut Shown| {
+                harness.mouse_button_press(Some(PointerButton::Primary));
+                harness.mouse_button_release(Some(PointerButton::Primary));
+            }),
+        ]
+    };
+    driven(&mut bench, front, press("Bold"));
+    assert!(runs(&bench).iter().all(|run| run.attributes.bold));
+    driven(&mut bench, front, press("Italic"));
+    assert!(runs(&bench).iter().all(|run| run.attributes.italic));
+    driven(&mut bench, front, press("Underline"));
+    assert!(runs(&bench).iter().all(|run| run.attributes.underline));
+    // Pressed again, bold is taken off.
+    driven(&mut bench, front, press("Bold"));
+    assert!(runs(&bench).iter().all(|run| !run.attributes.bold));
+}
+
+/// A style's button is dark where all the words it would act on have the
+/// style, light where none or only some do, and dimmed where there are no
+/// words to act on (the owner's design, 4 December 2026).
+#[test]
+fn a_style_button_shows_whether_the_words_have_it() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "format-state");
+    let state = |bench: &Bench| bench.front().format_state(TextFormat::Bold);
+    assert_eq!(state(&bench), None, "nothing selected");
+    let select = |bench: &mut Bench, ids: Vec<i64>| {
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(ids)));
+    };
+    select(&mut bench, vec![5]);
+    assert_eq!(state(&bench), None, "a line has no words");
+    select(&mut bench, vec![1]);
+    assert_eq!(state(&bench), Some(false));
+    painted(&mut bench, "format-buttons-off");
+    bench.run(Command::Format(TextFormat::Bold));
+    assert_eq!(state(&bench), Some(true));
+    painted(&mut bench, "format-buttons-bold");
+    // Two shapes, one bold and one not: mixed, and so not dark.
+    select(&mut bench, vec![1, 2]);
+    assert_eq!(state(&bench), Some(false));
+    // While words are typed: the words selected, or the style of what is
+    // typed next.
+    let rtf = bench
+        .front()
+        .open
+        .as_ref()
+        .unwrap()
+        .loaded
+        .document
+        .canvases[0]
+        .find(1)
+        .and_then(|graphic| graphic.as_shape())
+        .and_then(|shape| shape.text.rtf.clone())
+        .unwrap();
+    let text = diagrand_text::rtf::read_attributed(&rtf).attributed;
+    bench.front_mut().pressed(Report::Typing(true));
+    bench.front_mut().pressed(Report::Words {
+        on: Some(1),
+        text: text.clone(),
+        selection: 0..2,
+        typing: None,
+    });
+    assert_eq!(state(&bench), Some(true));
+    bench.front_mut().pressed(Report::Words {
+        on: Some(1),
+        text,
+        selection: 2..2,
+        typing: Some(Box::default()),
+    });
+    assert_eq!(state(&bench), Some(false), "what is typed next is not bold");
+}
+
+/// A locked shape's words are not restyled: alone, the style buttons and
+/// the Format menu's entries are dimmed; beside one that is not locked,
+/// that one's words are styled and the locked one's left as they are, with
+/// nothing said of it (the owner's question, 4 December 2026).
+#[test]
+fn a_locked_shapes_words_are_not_styled() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "format-locked");
+    let select = |bench: &mut Bench, ids: Vec<i64>| {
+        bench
+            .front_mut()
+            .pressed(Report::Done(Gesture::Select(ids)));
+    };
+    let bold = |bench: &Bench, id: i64| {
+        let canvas = &bench
+            .front()
+            .open
+            .as_ref()
+            .unwrap()
+            .loaded
+            .document
+            .canvases[0];
+        let rtf = canvas
+            .find(id)
+            .and_then(|graphic| graphic.as_shape())
+            .and_then(|shape| shape.text.rtf.clone())
+            .unwrap();
+        diagrand_text::rtf::read_attributed(&rtf)
+            .attributed
+            .runs
+            .iter()
+            .all(|run| run.attributes.bold)
+    };
+    select(&mut bench, vec![2]);
+    bench.run(Command::Lock(true));
+    select(&mut bench, vec![2]);
+    assert_eq!(bench.front().format_state(TextFormat::Bold), None);
+    assert!(!enabled(&bench, Command::Format(TextFormat::Bold)));
+    painted(&mut bench, "format-buttons-locked");
+    select(&mut bench, vec![1, 2]);
+    assert_eq!(bench.front().format_state(TextFormat::Bold), Some(false));
+    bench.run(Command::Format(TextFormat::Bold));
+    assert!(bold(&bench, 1));
+    assert!(!bold(&bench, 2), "the locked one is left as it was");
+    assert!(
+        bench.front().message.is_none(),
+        "{:?}",
+        bench.front().message
+    );
+    // All the words that can be styled are bold now: the button is dark.
+    assert_eq!(bench.front().format_state(TextFormat::Bold), Some(true));
+}

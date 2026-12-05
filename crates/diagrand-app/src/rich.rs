@@ -305,6 +305,46 @@ impl Rich {
     /// what is typed next will be. `size` is the size of words that state
     /// none. Bold, italic and underline are turned on unless all of it has
     /// them already, when they are turned off.
+    /// Whether all of a range of words is bold, italic or underlined, as
+    /// `format` judges it before turning the style on or off: by the style
+    /// itself or by the name of the font (`HelveticaNeue-Bold`). An empty
+    /// range is judged by the style at it. Any other format is never had.
+    pub fn has(text: &AttributedText, range: Range<usize>, format: Format) -> bool {
+        match format {
+            Format::Bold => text.all(range, Self::is_bold),
+            Format::Italic => text.all(range, Self::is_italic),
+            Format::Underline => text.all(range, |attributes| attributes.underline),
+            _ => false,
+        }
+    }
+
+    /// Whether a style is bold, or italic, or underlined, as `has` judges
+    /// a range.
+    pub fn styled(attributes: &CharacterAttributes, format: Format) -> bool {
+        match format {
+            Format::Bold => Self::is_bold(attributes),
+            Format::Italic => Self::is_italic(attributes),
+            Format::Underline => attributes.underline,
+            _ => false,
+        }
+    }
+
+    fn is_bold(attributes: &CharacterAttributes) -> bool {
+        attributes.bold
+            || attributes
+                .font
+                .as_deref()
+                .is_some_and(|font| font.contains("Bold"))
+    }
+
+    fn is_italic(attributes: &CharacterAttributes) -> bool {
+        attributes.italic
+            || attributes
+                .font
+                .as_deref()
+                .is_some_and(|font| font.contains("Italic") || font.contains("Oblique"))
+    }
+
     pub fn format(&mut self, format: Format, size: f64) {
         let range = self.selection();
         if let Format::Align(alignment) = format {
@@ -312,26 +352,7 @@ impl Rich {
                 .restyle_paragraphs(range, |paragraph| paragraph.alignment = alignment);
             return;
         }
-        let bold = |attributes: &CharacterAttributes| {
-            attributes.bold
-                || attributes
-                    .font
-                    .as_deref()
-                    .is_some_and(|font| font.contains("Bold"))
-        };
-        let italic = |attributes: &CharacterAttributes| {
-            attributes.italic
-                || attributes
-                    .font
-                    .as_deref()
-                    .is_some_and(|font| font.contains("Italic") || font.contains("Oblique"))
-        };
-        let on = match format {
-            Format::Bold => !self.text.all(range.clone(), bold),
-            Format::Italic => !self.text.all(range.clone(), italic),
-            Format::Underline => !self.text.all(range.clone(), |a| a.underline),
-            _ => true,
-        };
+        let on = !Self::has(&self.text, range.clone(), format);
         let change = |attributes: &mut CharacterAttributes| match format {
             Format::Bold => {
                 attributes.bold = on;

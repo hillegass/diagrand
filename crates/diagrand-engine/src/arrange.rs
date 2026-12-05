@@ -224,6 +224,13 @@ pub(crate) fn editable(canvas: &Canvas, index: usize, id: i64) -> Result<&Graphi
     Ok(graphic)
 }
 
+/// Whether a graphic may be changed at all: whether it is there, and
+/// neither it nor its layer is locked. What the engine refuses of a locked
+/// graphic, a front end can grey before it is asked.
+pub fn may_change(canvas: &Canvas, id: i64) -> bool {
+    editable(canvas, 0, id).is_ok()
+}
+
 /// Checks that a graphic may be moved or resized, and returns it.
 pub(crate) fn movable(canvas: &Canvas, index: usize, id: i64) -> Result<&Graphic, CommandError> {
     let graphic = editable(canvas, index, id)?;

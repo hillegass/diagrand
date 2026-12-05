@@ -78,8 +78,8 @@ use crate::rows::{
     typed_field,
 };
 use crate::rows::{
-    edge_across, edge_down, folding, folding_with, heading, icon_button, icon_toggle, label,
-    text_button, tree_row,
+    edge_across, edge_down, folding, folding_with, heading, icon_button, icon_button_if,
+    icon_toggle, label, text_button, tree_row,
 };
 use crate::rows::{typed_field_saying, typed_field_stretched};
 use crate::settings::WindowSetting;
@@ -257,10 +257,10 @@ enum Command {
     /// spacing, the gaps of a layout), made so much more or less.
     StepTyped(&'static str, f64),
     /// Add a layer to a canvas, by its place in the document, which is
-    /// then the one showing; or a canvas to the document; or take away
-    /// the layer in hand, or the canvas showing.
+    /// then the one showing; or a canvas to the document; or take away a
+    /// layer of the canvas showing, by its place, or the canvas showing.
     AddLayer(usize),
-    DeleteLayer,
+    DeleteLayer(usize),
     AddCanvas,
     DeleteCanvas,
     /// Do something to a layer of the canvas showing, counting from 0 at
@@ -271,11 +271,11 @@ enum Command {
     Rename(Renaming),
     /// Stop renaming in the sidebar, leaving the name as it was: Escape.
     CancelRename,
-    /// Show the menu of what can be done to a canvas, pressed on by its
-    /// name in the sidebar with the second button: at a point of the
-    /// window.
-    CanvasMenu {
-        canvas: usize,
+    /// Show the menu of what can be done to a canvas or a layer, pressed
+    /// on by its name in the sidebar with the second button: at a point of
+    /// the window.
+    SidebarMenu {
+        about: ContextOf,
         at: kurbo::Point,
     },
     /// Delete a canvas by its place, which need not be the one showing:
@@ -404,6 +404,8 @@ pub(crate) enum ContextOf {
     Drawing,
     /// A canvas, by its place, pressed on by its name in the sidebar.
     Canvas(usize),
+    /// A layer of the canvas showing, by its place, pressed on likewise.
+    Layer(usize),
 }
 
 /// What is being renamed in the sidebar.
@@ -697,8 +699,6 @@ enum LayerDo {
     Lock(bool),
     /// Have what is on it printed and exported, or left out.
     Print(bool),
-    /// Put it at a place among the layers, 0 being the front.
-    Place(usize),
 }
 
 /// A value for a property, as the inspector gives one.

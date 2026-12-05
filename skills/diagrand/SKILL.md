@@ -196,15 +196,19 @@ Changing:
 | `same-size FILE OBJECTS --width` and/or `--height` | each as wide or as tall as the largest, its middle staying put; lines are passed over |
 | `order FILE OBJECTS --front` (or `--back --forward --backward`) | which is drawn on top |
 | `group FILE OBJECTS [--name N]`, `ungroup FILE GROUP` | groups |
+| `group FILE OBJECTS --into GROUP` | objects put into a group that is there already, in front of what is in it |
 | `duplicate FILE OBJECTS [--by DX,DY]` | copies |
 | `layer FILE add [NAME]`, `layer FILE delete LAYER`, `rename LAYER NAME`, `show`, `hide`, `lock`, `unlock`, `print`, `no-print`, `activate LAYER` | a canvas's layers |
 | `layer FILE move LAYER --front` (or `--back`, `--to N`) | which layer is in front of which |
+| `layer FILE move LAYER --to-canvas CANVAS [--copy]` | a layer, with what is on it, to another canvas, in front of its layers; with `--copy` it stays here too. What goes is pasted there with new IDs, and lines attached to what stays go |
 | `relayer FILE OBJECTS --to LAYER` | objects to another layer, in front of what is on it; with `--in-front-of OBJECT` just in front of that object there, with `--back` behind everything there |
 | `relayer FILE OBJECTS --to-canvas CANVAS` | objects to another canvas, onto its layer in hand, as cutting and pasting would: lines attached to what stays go, and what is made there has new IDs |
 | `canvas FILE add [NAME] [--like CANVAS]`, `canvas FILE delete CANVAS`, `canvas FILE rename CANVAS NAME`, `canvas FILE move CANVAS POSITION` | a document's canvases |
 | `canvas FILE size CANVAS W H` (or `fit`, `infinite`), `canvas FILE grid CANVAS [SPACING] [snap\|no-snap] [show\|hide]` | a canvas's page and grid |
 | `canvas FILE note CANVAS "WORDS"` | a note kept with a canvas, drawn nowhere; `""` takes it away |
 | `canvas FILE scale CANVAS "1 in = 1 ft"` | what a canvas is measured in and to what scale: what its rulers say; it changes no geometry |
+| `canvas FILE background CANVAS '#RRGGBB'` (or `brand`, the background of the brand the document was made in) | the color of a canvas's background |
+| `canvas FILE background CANVAS --picture FILE [--fit stretch\|tile\|natural]`, `--no-picture` | a picture behind everything on a canvas, over its color; `--fit` alone changes how it is fitted |
 | `layout FILE [OBJECTS]` | shapes placed in ranks by the lines between them |
 | `build GRAPH.dot -o FILE` | a new document from a graph in DOT, laid out |
 | `delete FILE OBJECTS` | removes them, and the lines attached to them (`--keep-lines` leaves those, let go) |

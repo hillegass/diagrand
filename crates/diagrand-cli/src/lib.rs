@@ -19,6 +19,8 @@ mod edit;
 mod graph;
 mod info;
 mod new;
+#[cfg(test)]
+mod parity;
 mod raw;
 mod relations;
 mod render;
@@ -665,8 +667,12 @@ struct GroupArgs {
     #[arg(required = true, value_name = "OBJECTS")]
     objects: Vec<String>,
     /// A name to find the group by afterwards, as @NAME.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "into")]
     name: Option<String>,
+    /// Put them into this group, which is there already, in front of what is in it:
+    /// '#ID' or @name.
+    #[arg(long, value_name = "GROUP")]
+    into: Option<String>,
     #[command(flatten)]
     write: WriteOptions,
 }
@@ -719,6 +725,13 @@ struct LayerArgs {
     /// For move: behind every other layer.
     #[arg(long)]
     back: bool,
+    /// For move: to another canvas, by position (1 is the first) or by title, in front
+    /// of its layers, with what is on it.
+    #[arg(long, value_name = "CANVAS")]
+    to_canvas: Option<String>,
+    /// With --to-canvas: copy it there, and leave it here as well.
+    #[arg(long, requires = "to_canvas")]
+    copy: bool,
     #[command(flatten)]
     write: WriteOptions,
 }
@@ -909,13 +922,25 @@ pub(crate) enum CanvasAction {
     Move,
     Scale,
     Note,
+    Background,
+}
+
+/// How a canvas's background picture is fitted to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum Fit {
+    /// Stretched over the whole canvas.
+    Stretch,
+    /// At its own size, repeated to cover the canvas.
+    Tile,
+    /// At its own size, once, in the middle.
+    Natural,
 }
 
 /// What `canvas` is told.
 #[derive(clap::Args)]
 struct CanvasArgs {
     file: PathBuf,
-    /// What to do: add, delete, rename, size, grid, move, scale or note.
+    /// What to do: add, delete, rename, size, grid, move, scale, note or background.
     action: CanvasAction,
     /// The canvas, by position (1 is the first) or by title; for rename, the new title
     /// after it; for add, the new canvas's title, if it is to have one. For size, after it
@@ -923,12 +948,24 @@ struct CanvasArgs {
     /// edges). For grid, after it any of: the spacing in points, snap or no-snap, show or
     /// hide. For move, after it the position it is to have. For scale, after it what its
     /// rulers are to say, as "1 in = 1 ft" or "1 cm = 1 cm" (its units and scale). For
-    /// note, after it the note kept with it, words drawn nowhere; "" takes it away.
+    /// note, after it the note kept with it, words drawn nowhere; "" takes it away. For
+    /// background, after it a color as #RRGGBB, or brand for the background of the brand
+    /// the document was made in; or nothing, with --picture, --no-picture or --fit.
     #[arg(value_name = "CANVAS")]
     words: Vec<String>,
     /// For add: a canvas whose size and grid the new one is to have.
     #[arg(long, value_name = "CANVAS")]
     like: Option<String>,
+    /// For background: a picture behind everything on the canvas, a PNG, JPEG, TIFF or PDF
+    /// file.
+    #[arg(long, value_name = "PICTURE")]
+    picture: Option<PathBuf>,
+    /// For background: take the canvas's picture away.
+    #[arg(long, conflicts_with = "picture")]
+    no_picture: bool,
+    /// For background: how its picture is fitted to the canvas.
+    #[arg(long, value_enum)]
+    fit: Option<Fit>,
     #[command(flatten)]
     write: WriteOptions,
 }
@@ -1361,7 +1398,10 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             };
             edit::step_order(edit, &told.objects, to)
         }
-        Command::Group(told) => edit::step_group(edit, &told.objects, told.name.as_deref()),
+        Command::Group(told) => match &told.into {
+            Some(group) => edit::step_into_group(edit, &told.objects, group),
+            None => edit::step_group(edit, &told.objects, told.name.as_deref()),
+        },
         Command::Ungroup(told) => edit::step_ungroup(edit, &told.objects),
         Command::Duplicate(told) => edit::step_duplicate(edit, &told.objects, &told.by),
         Command::Layer(told) => {
@@ -1369,6 +1409,8 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
                 to: told.to,
                 front: told.front,
                 back: told.back,
+                to_canvas: told.to_canvas.as_deref(),
+                copy: told.copy,
             };
             edit::step_layer(edit, told.action, &told.words, &place)
         }
@@ -1381,7 +1423,18 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             (None, None) => unreachable!("clap asks for --to or --to-canvas"),
         },
         Command::Canvas(told) => {
-            edit::step_canvas(edit, told.action, &told.words, told.like.as_deref())
+            let background = edit::Background {
+                picture: told.picture.as_deref(),
+                no_picture: told.no_picture,
+                fit: told.fit,
+            };
+            edit::step_canvas(
+                edit,
+                told.action,
+                &told.words,
+                told.like.as_deref(),
+                &background,
+            )
         }
         _ => Err(
             Failure::new("that command does not change a document").hint(

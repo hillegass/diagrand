@@ -77,13 +77,29 @@ pub(crate) fn icon_button<F>(
 where
     F: Fn(&mut App) + Send + Sync + 'static,
 {
-    let (ink, behind) = if chosen {
-        (colors::ON_STRONG, colors::STRONG)
-    } else {
-        (colors::TEXT, colors::CONTROL)
+    icon_button_if(glyph, says, chosen, true, callback)
+}
+
+/// The same, dimmed and not to be pressed where `enabled` says what it
+/// does cannot be done now.
+pub(crate) fn icon_button_if<F>(
+    glyph: &std::sync::Arc<Glyph>,
+    says: &str,
+    chosen: bool,
+    enabled: bool,
+    callback: F,
+) -> impl WidgetView<App> + use<F>
+where
+    F: Fn(&mut App) + Send + Sync + 'static,
+{
+    let (ink, behind) = match (enabled, chosen) {
+        (false, _) => (colors::DIM, colors::CONTROL),
+        (true, true) => (colors::ON_STRONG, colors::STRONG),
+        (true, false) => (colors::TEXT, colors::CONTROL),
     };
     tooltip(
         xilem::view::button(icon(glyph.clone(), ink, says), callback)
+            .disabled(!enabled)
             .background_color(behind)
             .padding(Length::const_px(4.0)),
         says,

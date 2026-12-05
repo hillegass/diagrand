@@ -214,7 +214,7 @@ menus as they were. It took a day to find.
 **Suggestion:** say in the documentation of `MessageResult` which of them has
 the application's state read again, with the case of a view that has changed
 the state through a callback. Perhaps a name that says more than
-`RequestRebuild`. **Where:** `told` in `crates/diagrand-app/src/tests.rs`
+`RequestRebuild`. **Where:** `told` in `crates/diagrand-app/src/tests/mod.rs`
 holds every view of ours to it. **State:** to check.
 
 ### A checkbox does not say whether it is ticked
@@ -223,7 +223,7 @@ holds every view of ours to it. **State:** to check.
 |---|---|
 | **Seen at** | Masonry at the pin, on Linux, 4 December 2026 |
 | **What happens** | `widgets::Checkbox` can be set ticked or not (`set_checked`) but has no way to be asked which it is, so a test that finds a checkbox cannot say what it shows. |
-| **What we do** | Our test reads the property the tick stands for instead (`a_line_shows_what_may_connect_in_the_properties_tab` in `crates/diagrand-app/src/tests.rs`). |
+| **What we do** | Our test reads the property the tick stands for instead (`a_line_shows_what_may_connect_in_the_properties_tab` in `crates/diagrand-app/src/tests/inspecting.rs`). |
 | **Suggestion** | A `checked()` getter, as the slider and the text input have their values. |
 | **State** | to check |
 
@@ -233,7 +233,7 @@ holds every view of ours to it. **State:** to check.
 |---|---|
 | **Seen at** | Xilem at the pin, on Linux, 4 December 2026 |
 | **What happens** | `xilem::view::canvas` calls its drawing closure in `rebuild` and not in `build`, so what it shows the first time it is built is nothing; it asks to be built again when it learns its size (`CanvasSizeChanged`, answered `MessageResult::RequestRebuild`), and in the running program that comes at once. A test that builds a view and renders it sees an empty canvas, and a test that passes the widgets' actions to the views gets an answer that is not an action. |
-| **What we do** | The tests' `painted` builds the window once more after laying it out, and `driven` lets that answer pass (`crates/diagrand-app/src/tests.rs`). |
+| **What we do** | The tests' `painted` builds the window once more after laying it out, and `driven` lets that answer pass (`crates/diagrand-app/src/tests/mod.rs`). |
 | **Suggestion** | Draw in `build` too, with whatever size is known, or say in the view's documentation that the first picture comes with the first rebuild. |
 | **Where** | The equation panel's picture, `equation_panel` in `crates/diagrand-app/src/view.rs` |
 | **State** | to check |
@@ -336,6 +336,16 @@ runs pass between them only because the font data type they share happens
 to be the same. Nothing to suggest but that the toolkit re-export the
 version it uses, if it does not, so an application can match it.
 **State:** to check.
+
+### Fontique: finding a family by name loads every font in it
+
+| | |
+|---|---|
+| **Seen at** | Fontique 0.13.0, on Linux (fontconfig), 4 December 2026 |
+| **What happens** | `Collection::family_by_name` reads every font file of the family the first time it is asked for, so going through `family_names()` and asking for each, to find a face by its PostScript name, took 0.15 to 0.2 s on a machine of 306 families: most of what any command that set text cost, for a document whose fonts the machine lacks. `family_names()` itself is cheap, which is not plain from the two names. |
+| **What we do** | Look through every face only when some family's name could be in the PostScript name asked for (`Fonts::might_have` in `crates/diagrand-text/src/layout.rs`); otherwise fall back at once. |
+| **Suggestion** | Say in the documentation of `family_by_name` that it loads the family's fonts; and a way to find a face by its PostScript name without loading every family, as fontconfig itself can (`FC_POSTSCRIPT_NAME`). |
+| **State** | to check |
 
 ## What worked well
 

@@ -1329,6 +1329,32 @@ pub(crate) fn step_group(
     Ok(format!("grouped {}", count(ids.len(), "object", "objects")))
 }
 
+/// `group --into`: objects put into a group that is there, in front of
+/// what is in it.
+pub(crate) fn step_into_group(
+    edit: &mut Edit<'_>,
+    objects: &[String],
+    group: &str,
+) -> Result<String, Failure> {
+    let ids = resolve(edit.canvas(), objects)?;
+    let groups = resolve(edit.canvas(), std::slice::from_ref(&group.to_owned()))?;
+    let [group] = groups.as_slice() else {
+        return Err(
+            Failure::new("--into names one group").hint("diagrand group FILE @note --into @legend")
+        );
+    };
+    edit.on_bad_value = "name objects on a layer that is not locked, and a group on the same canvas that holds none of them";
+    edit.apply(&Command::IntoGroup {
+        canvas: edit.canvas,
+        graphics: ids.clone(),
+        group: *group,
+    })?;
+    Ok(format!(
+        "put {} into #{group}",
+        count(ids.len(), "object", "objects")
+    ))
+}
+
 /// `ungroup`: groups taken apart.
 pub(crate) fn step_ungroup(edit: &mut Edit<'_>, objects: &[String]) -> Result<String, Failure> {
     let ids = resolve(edit.canvas(), objects)?;
@@ -1884,9 +1910,6 @@ pub(crate) fn step_image(
     picture: Option<&std::path::Path>,
     remove: bool,
 ) -> Result<String, Failure> {
-    use diagrand_engine::session::NewImage;
-    /// The largest picture read: a photograph of a good many megapixels.
-    const MOST: u64 = 64 << 20;
     let example = "diagrand image FILE @logo --picture logo.png, or --remove";
     if remove == picture.is_some() {
         return Err(Failure::new(if remove {
@@ -1896,33 +1919,7 @@ pub(crate) fn step_image(
         })
         .hint(example));
     }
-    let image = match picture {
-        None => None,
-        Some(path) => {
-            let shown = crate::text::quote(&path.display().to_string());
-            let size = std::fs::metadata(path)
-                .map_err(|error| Failure::new(format!("cannot read {shown}: {error}")))?
-                .len();
-            if size > MOST {
-                return Err(Failure::new(format!(
-                    "{shown} is larger than a picture is let be ({} MB)",
-                    MOST >> 20
-                )));
-            }
-            let bytes = std::fs::read(path)
-                .map_err(|error| Failure::new(format!("cannot read {shown}: {error}")))?;
-            let kind = diagrand_render::picture_kind(&bytes).ok_or_else(|| {
-                Failure::new(format!("{shown} is not a picture"))
-                    .hint("a picture is a PNG, JPEG, TIFF or PDF file")
-            })?;
-            diagrand_render::Bitmap::decode(&bytes)
-                .map_err(|error| Failure::new(format!("{shown} cannot be drawn: {error}")))?;
-            Some(NewImage {
-                extension: kind.to_owned(),
-                bytes: std::sync::Arc::new(bytes),
-            })
-        }
-    };
+    let image = picture.map(read_picture).transpose()?;
     let ids = resolve(edit.canvas(), objects)?;
     edit.on_bad_value = "diagrand describe FILE lists the shapes";
     edit.apply(&Command::SetImage {
@@ -1935,6 +1932,35 @@ pub(crate) fn step_image(
         format!("took the pictures from {shapes}")
     } else {
         format!("filled {shapes} with a picture")
+    })
+}
+
+/// A picture read from a file and checked: no larger than a photograph of
+/// a good many megapixels, a kind a document holds, and one that draws.
+fn read_picture(path: &std::path::Path) -> Result<diagrand_engine::session::NewImage, Failure> {
+    /// The largest picture read.
+    const MOST: u64 = 64 << 20;
+    let shown = crate::text::quote(&path.display().to_string());
+    let size = std::fs::metadata(path)
+        .map_err(|error| Failure::new(format!("cannot read {shown}: {error}")))?
+        .len();
+    if size > MOST {
+        return Err(Failure::new(format!(
+            "{shown} is larger than a picture is let be ({} MB)",
+            MOST >> 20
+        )));
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|error| Failure::new(format!("cannot read {shown}: {error}")))?;
+    let kind = diagrand_render::picture_kind(&bytes).ok_or_else(|| {
+        Failure::new(format!("{shown} is not a picture"))
+            .hint("a picture is a PNG, JPEG, TIFF or PDF file")
+    })?;
+    diagrand_render::Bitmap::decode(&bytes)
+        .map_err(|error| Failure::new(format!("{shown} cannot be drawn: {error}")))?;
+    Ok(diagrand_engine::session::NewImage {
+        extension: kind.to_owned(),
+        bytes: std::sync::Arc::new(bytes),
     })
 }
 
@@ -2036,10 +2062,13 @@ pub(crate) fn words(line: &str) -> Result<Vec<String>, String> {
 }
 
 /// Where `layer move` is told to put a layer.
-pub(crate) struct LayerPlace {
+pub(crate) struct LayerPlace<'a> {
     pub to: Option<usize>,
     pub front: bool,
     pub back: bool,
+    /// Another canvas to move the layer to, or with `copy` to copy it to.
+    pub to_canvas: Option<&'a str>,
+    pub copy: bool,
 }
 
 /// The layer of a canvas that a word names: by its number, 1 being the one
@@ -2091,16 +2120,18 @@ pub(crate) fn step_layer(
     edit: &mut Edit<'_>,
     action: LayerAction,
     words: &[String],
-    place: &LayerPlace,
+    place: &LayerPlace<'_>,
 ) -> Result<String, Failure> {
     let canvas = edit.canvas;
     edit.on_bad_value = "diagrand describe FILE lists the layers of each canvas";
     let usage = |what: &str, example: &str| {
         Failure::new(what.to_owned()).hint(format!("diagrand layer FILE {example}"))
     };
-    if action != LayerAction::Move && (place.to.is_some() || place.front || place.back) {
+    if action != LayerAction::Move
+        && (place.to.is_some() || place.front || place.back || place.to_canvas.is_some())
+    {
         return Err(usage(
-            "--to, --front and --back say where to move a layer",
+            "--to, --front, --back and --to-canvas say where to move a layer",
             "move Notes --back",
         ));
     }
@@ -2181,6 +2212,26 @@ pub(crate) fn step_layer(
             set(LayerSetting::Active),
             format!("new objects now go on {called}"),
         ),
+        LayerAction::Move if place.to_canvas.is_some() => {
+            if place.to.is_some() || place.front || place.back {
+                return Err(usage(
+                    "a layer goes to the front of another canvas's layers; --to, --front and \
+                     --back are for a place on its own",
+                    "move Notes --to-canvas 2",
+                ));
+            }
+            let to = choose_canvas(edit.session.document(), place.to_canvas)?;
+            let verb = if place.copy { "copied" } else { "moved" };
+            (
+                Command::LayerToCanvas {
+                    canvas,
+                    layer,
+                    to,
+                    keep: place.copy,
+                },
+                format!("{verb} {called} to canvas {}, in front", to + 1),
+            )
+        }
         LayerAction::Move => {
             let last = edit.canvas().layers.len() - 1;
             let to = match (place.to, place.front, place.back) {
@@ -2289,12 +2340,26 @@ pub(crate) fn step_to_canvas(
     ))
 }
 
-/// `canvas`: add, delete, rename.
+/// What `canvas background` is told besides its color.
+pub(crate) struct Background<'a> {
+    pub picture: Option<&'a std::path::Path>,
+    pub no_picture: bool,
+    pub fit: Option<crate::Fit>,
+}
+
+impl Background<'_> {
+    fn says_anything(&self) -> bool {
+        self.picture.is_some() || self.no_picture || self.fit.is_some()
+    }
+}
+
+/// `canvas`: add, delete, rename, size, grid, move, scale, note, background.
 pub(crate) fn step_canvas(
     edit: &mut Edit<'_>,
     action: CanvasAction,
     words: &[String],
     like: Option<&str>,
+    background: &Background<'_>,
 ) -> Result<String, Failure> {
     edit.on_bad_value = "diagrand info FILE lists the canvases";
     let usage = |what: &str, example: &str| {
@@ -2315,7 +2380,92 @@ pub(crate) fn step_canvas(
             "add Appendix --like 1",
         ));
     }
+    if action != CanvasAction::Background && background.says_anything() {
+        return Err(usage(
+            "--picture, --no-picture and --fit are for a canvas's background",
+            "background 1 --picture map.png --fit natural",
+        ));
+    }
     match (action, words) {
+        (CanvasAction::Background, [which, rest @ ..])
+            if rest.len() <= 1 && (!rest.is_empty() || background.says_anything()) =>
+        {
+            use diagrand_engine::session::CanvasSetting;
+            let canvas = choose_canvas(edit.session.document(), Some(which))?;
+            let called = titled(edit, canvas);
+            let mut did = Vec::new();
+            if let [color] = rest {
+                let rgb = if color == "brand" {
+                    let named = edit
+                        .session
+                        .document()
+                        .brand()
+                        .unwrap_or("Light")
+                        .to_owned();
+                    let brand = crate::discover::load_brand(&named)?;
+                    brand.background.unwrap_or([255, 255, 255])
+                } else {
+                    let property =
+                        diagrand_engine::properties::find("fill.color").expect("a property");
+                    match property.parse(color) {
+                        Ok(diagrand_engine::properties::Value::Color(parts)) => {
+                            let [red, green, blue, _] =
+                                parts.map(|part| (part.clamp(0.0, 1.0) * 255.0).round() as u8);
+                            [red, green, blue]
+                        }
+                        _ => {
+                            return Err(usage(
+                                &format!("{} is no color: #RRGGBB, or brand", quote(color)),
+                                "background 1 #1E1E1E",
+                            ));
+                        }
+                    }
+                };
+                edit.apply(&Command::SetCanvas {
+                    canvas,
+                    to: CanvasSetting::Background(rgb),
+                })?;
+                let [red, green, blue] = rgb;
+                did.push(format!("colored {called} #{red:02X}{green:02X}{blue:02X}"));
+            }
+            if let Some(path) = background.picture {
+                let image = read_picture(path)?;
+                edit.apply(&Command::SetCanvasImage {
+                    canvas,
+                    image: Some(image),
+                })?;
+                did.push(format!("gave {called} a picture behind everything"));
+            }
+            if background.no_picture {
+                edit.apply(&Command::SetCanvasImage {
+                    canvas,
+                    image: None,
+                })?;
+                did.push(format!("took the picture from {called}"));
+            }
+            if let Some(fit) = background.fit {
+                let sizing = match fit {
+                    crate::Fit::Stretch => diagrand_model::ImageSizing::Stretched,
+                    crate::Fit::Tile => diagrand_model::ImageSizing::Tiled,
+                    crate::Fit::Natural => diagrand_model::ImageSizing::Manual,
+                };
+                edit.apply(&Command::SetCanvas {
+                    canvas,
+                    to: CanvasSetting::BackgroundSizing(sizing),
+                })?;
+                let how = match fit {
+                    crate::Fit::Stretch => "stretched over it",
+                    crate::Fit::Tile => "tiled",
+                    crate::Fit::Natural => "at its own size",
+                };
+                did.push(format!("the picture of {called} is {how}"));
+            }
+            Ok(did.join("; "))
+        }
+        (CanvasAction::Background, _) => Err(usage(
+            "say which canvas, and its color, or --picture, --no-picture or --fit",
+            "background 1 #1E1E1E",
+        )),
         (CanvasAction::Add, [] | [_]) => {
             // A new canvas is like the one being worked on, unless told
             // to be like another: one like nothing has no size or grid.

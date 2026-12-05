@@ -47,4 +47,5 @@ mod structure;
 pub mod styles;
 
 /// A shape's words set as the equation they are marked to be.
+pub use arrange::may_change;
 pub use create::equation_of;

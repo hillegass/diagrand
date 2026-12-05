@@ -1219,7 +1219,19 @@ impl Fonts {
 
         // Some names do not lead to their family: `ArialMT` is in Arial,
         // `Arial-Black` is not, and `STHeitiSC-Light` is in Heiti SC. For
-        // those, look through everything.
+        // those, look through everything; but only where some family here
+        // has a name the font's could hold, which looking through every
+        // font file on the machine costs a fifth of a second to find out
+        // otherwise (4 December 2026: a document from a Mac, its fonts
+        // all missing here, paid that at every command on Linux).
+        if self.index.is_none() && !self.might_have(base) {
+            return nearest.unwrap_or(Face {
+                family: None,
+                alone: None,
+                traits,
+                exact: false,
+            });
+        }
         let context = &mut self.context;
         let index = self.index.get_or_insert_with(|| every_face(context));
         if let Some(found) = index.get(&name.to_lowercase()).cloned() {
@@ -1230,6 +1242,27 @@ impl Fonts {
             alone: None,
             traits,
             exact: false,
+        })
+    }
+
+    /// Whether a family here could hold a face whose PostScript name begins
+    /// so: whether, in small letters and digits alone, some family's name
+    /// is in it (`heitisc` in `stheitisc`, `arial` in `arialmt`), or it
+    /// begins one (`arial` of `arialblack`).
+    fn might_have(&mut self, base: &str) -> bool {
+        let squash = |name: &str| -> String {
+            name.chars()
+                .filter(char::is_ascii_alphanumeric)
+                .map(|c| c.to_ascii_lowercase())
+                .collect()
+        };
+        let wanted = squash(base);
+        if wanted.is_empty() {
+            return true;
+        }
+        self.context.collection.family_names().any(|family| {
+            let family = squash(family);
+            !family.is_empty() && (wanted.contains(&family) || family.starts_with(&wanted))
         })
     }
 

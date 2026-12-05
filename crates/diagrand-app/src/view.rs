@@ -56,21 +56,40 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
     // commonest of the arranging commands. What opens and saves is in the menus.
     // Each says what it does, and the key that does the same if there is
     // one, as the menus have it now.
-    let pictured = |glyph: &Arc<Glyph>, says: &str, chosen: bool, command: Command| {
-        let key = menus
+    let key_of = |command: Command| {
+        menus
             .iter()
             .flat_map(|menu| menu.items.iter())
             .find_map(|item| match item {
                 Item::Entry(entry) if entry.command == command => entry.shortcut,
                 _ => None,
-            });
-        let says = match key {
+            })
+    };
+    let pictured = |glyph: &Arc<Glyph>, says: &str, chosen: bool, command: Command| {
+        let says = match key_of(command) {
             Some(key) => format!("{says} ({})", key.label(Platform::here())),
             None => says.to_owned(),
         };
         icon_button(glyph, &says, chosen, move |app: &mut App| {
             app.run(id, command)
         })
+    };
+    // Bold, italic and underline: dark where all the words they would act
+    // on have the style, dimmed where there are no words to act on.
+    let styling = |glyph: &Arc<Glyph>, says: &str, format: TextFormat| {
+        let command = Command::Format(format);
+        let says = match key_of(command) {
+            Some(key) => format!("{says} ({})", key.label(Platform::here())),
+            None => says.to_owned(),
+        };
+        let state = win.format_state(format);
+        icon_button_if(
+            glyph,
+            &says,
+            state == Some(true),
+            state.is_some(),
+            move |app: &mut App| app.run(id, command),
+        )
     };
     // A tool is taken for one use by a click, and kept by a double click
     // or a click with Shift; a kept tool's button stays dark. The
@@ -160,6 +179,16 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
             Command::Order(Depth::Back),
         ),
         pictured(&icons::GROUP, "Group", false, Command::Group),
+        // The words' style, as the Format menu sets it: of the words being
+        // typed, or of all the words of what is selected (the owner's wish,
+        // 4 December 2026).
+        xilem::view::FlexSpacer::Fixed(Length::const_px(18.0)),
+        flex_row((
+            styling(&icons::BOLD, "Bold", TextFormat::Bold),
+            styling(&icons::ITALIC, "Italic", TextFormat::Italic),
+            styling(&icons::UNDERLINE, "Underline", TextFormat::Underline),
+        ))
+        .gap(Length::const_px(2.0)),
         xilem::view::FlexSpacer::Flex(1.0),
         // The inspector's tabs, here and not over the inspector, where
         // they scrolled away with it; the one showing is dark, and pressed
@@ -537,7 +566,7 @@ fn context_menu(
     // Turning, only where a shape is chosen (the owner's wish, 3 December
     // 2026).
     let turnable = entry(Command::Turn(90.0)).is_some_and(|entry| entry.enabled);
-    let commands: Vec<Option<Command>> = if let ContextOf::Canvas(_) = about {
+    let commands: Vec<Option<Command>> = if about != ContextOf::Drawing {
         Vec::new()
     } else if open.selection.is_empty() {
         vec![Some(Command::Paste), None, Some(Command::SelectAll)]
@@ -623,6 +652,15 @@ fn context_menu(
         let several = open.loaded.document.canvases.len() > 1;
         entries = vec![Some(
             Entry::new(Command::DeleteCanvasAt(canvas), "Delete Canvas").enabled(several),
+        )];
+    }
+    // On a layer's name: that layer, which need not be the one in hand (the
+    // owner's wish, 4 December 2026, in place of the buttons under the
+    // list). A canvas keeps one layer at least.
+    if let ContextOf::Layer(layer) = about {
+        let several = open.loaded.document.canvases[open.canvas].layers.len() > 1;
+        entries = vec![Some(
+            Entry::new(Command::DeleteLayer(layer), "Delete Layer").enabled(several),
         )];
     }
     let rows: Vec<_> = entries

@@ -271,6 +271,35 @@ glyph!(
         .stroke("M4 3.5l16 17")
 );
 
+glyph!(
+    /// Bold: a heavy capital B.
+    BOLD,
+    Glyph::new(24.0)
+        .weight(3.0)
+        .stroke("M7.5 4.5v15")
+        .stroke("M7.5 4.5h5a3.75 3.75 0 0 1 0 7.5h-5")
+        .stroke("M7.5 12h6a3.75 3.75 0 0 1 0 7.5h-6")
+);
+
+glyph!(
+    /// Italic: a capital I that leans.
+    ITALIC,
+    Glyph::new(24.0)
+        .weight(2.0)
+        .stroke("M10 4.5h8")
+        .stroke("M6 19.5h8")
+        .stroke("M15 4.5L9 19.5")
+);
+
+glyph!(
+    /// Underline: a capital U with a line under it.
+    UNDERLINE,
+    Glyph::new(24.0)
+        .weight(2.0)
+        .stroke("M7 4v7a5 5 0 0 0 10 0V4")
+        .stroke("M5 20.5h14")
+);
+
 /// Every icon, by name: for the picture that shows them all.
 #[cfg(test)]
 pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
@@ -286,6 +315,9 @@ pub(crate) fn all() -> Vec<(&'static str, Arc<Glyph>)> {
         ("front", FRONT.clone()),
         ("back", BACK.clone()),
         ("group", GROUP.clone()),
+        ("bold", BOLD.clone()),
+        ("italic", ITALIC.clone()),
+        ("underline", UNDERLINE.clone()),
         ("zoom out", ZOOM_OUT.clone()),
         ("zoom in", ZOOM_IN.clone()),
         ("actual", ACTUAL.clone()),
