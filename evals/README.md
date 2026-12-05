@@ -30,7 +30,7 @@ Each is a folder in `tasks/`:
 - `task.md` is what Claude is given, after `preamble.md`, which says what it has to work with and how it will be judged.
 - `start.txt`, where there is one, is the commands that make the document the task begins from. No document is kept here: each is made when wanted, and is the same every time.
 - `expect.txt` is what must be true afterwards, a thing to a line. Everything in it is asked of the tool itself (`check`, `graph`, `describe` with a selector, `diff`), so a task can ask only for what the tool can tell. `Task::score` in `crates/diagrand-evals/src/lib.rs` says what a line may be.
-- `solution.txt` is commands that do the task. It is there to prove the task can be done and the expectations met, and is not shown to whoever attempts it.
+- `solution.txt` is commands that do the task. It is there to prove the task can be done and the expectations met, and is not shown to whoever attempts it. **The solutions are not in the repository** (since 5 December 2026, when it was made public; git passes them over, and they were taken out of its history): they are kept beside the tasks on the owner's machines. Without them `diagrand-evals solve` says so, and the tests skip what needs them.
 
 ## Making a run
 
@@ -50,7 +50,7 @@ the tool said; it exits 0 if all hold and 1 if not.
 
 What a fair run needs:
 
-- **The folder holds nothing but the document.** Not this repository: the solutions are in it.
+- **The folder holds nothing but the document.** Not a clone of this repository that has the solutions beside its tasks.
 - **Claude has the tool and the skill, and no other way to read or write the document.** No pictures unless it renders them itself.
 - **One attempt per task, from a fresh start**, with what Claude typed and what the tool answered kept, since the transcript of a failure is the useful part.
 

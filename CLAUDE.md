@@ -140,7 +140,7 @@ crates, paths, the stem of environment variables).
 One thing still carries the old name, on purpose, and one did until lately:
 
 - The test documents in `corpus/` say `Creator: diagrat`, and so does `corpus/make_fixtures.py`, so that the documents stay byte for byte as they are and the copies OmniGraffle saved of them still match. Leave them.
-- The GitHub repository was `diagrat` until the owner renamed it `Diagrand` (found on 4 December 2026, when a push said it had moved). A clone made before then still has the old URL, which GitHub forwards: `git remote set-url origin` with `Diagrand.git` in place of `diagrat.git` mends it, as was done on the Mac that day.
+- The GitHub repository was `diagrat`, then `Diagrand`, and **since 5 December 2026 it is `hillegass/diagrand`, and public**: the owner deleted the old one and made a new one that day, written small because a repository's name is typed. A clone's remote is `git@github.com:hillegass/diagrand.git`; GitHub does not mind the case of the old URL, but a clone made before that day has the old history and is to be made again ("Git").
 
 ## Decisions that are settled
 
@@ -148,7 +148,7 @@ These are the owner's decisions. Do not reopen them.
 
 - Build the GUI on Xilem's `main` branch, at a pinned commit.
 - OmniGraffle's shape and arrowhead outlines are **not** reused, and its bundled documents (stencils, templates, samples) are **never** copied into the repository, nor is anything derived from them (listings, pictures). Tests read them in place from `/Applications/OmniGraffle.app` and skip where it is not installed.
-- MIT licence. The repository is private.
+- MIT licence. The repository is public (since 5 December 2026).
 - Diagrand may be better than OmniGraffle where the two could differ, provided documents still pass between them unchanged in appearance.
 - Text layout need not match OmniGraffle's exactly.
 - Pictures need to be close to OmniGraffle's, not identical. Get the kind of thing, its place and its size right; do not chase the last pixel or the exact curve.
@@ -223,7 +223,7 @@ Commit and push only when asked, and then directly on `master`; there are no
 feature branches or pull requests here. Commit messages end with the
 co-author line the session gives.
 
-**History was rewritten on 5 December 2026**, at the owner's word, before the repository was made public: every commit's author and committer address is now the owner's GitHub no-reply address (`188895+hillegass@users.noreply.github.com`), where it had been a real one. Nothing else changed, but every commit has a new ID, so an ID written down before that day names nothing; the three the notes cited were changed to the new ones. **Commits are made with the no-reply address from now on**: this clone's own `user.email` says so (`git config user.email`, set in the repository, the machine's own setting left alone), and a clone anywhere else must be given the same before anything is committed there. **The clone on the Linux machine has the old history**: clone it again, do not pull into it and never push from it. The owner chose that day to leave the home folder's path in the history of `Plan/research/file-format.md`.
+**History was rewritten on 5 December 2026**, at the owner's word, before the repository was made public: every commit's author and committer address is now the owner's GitHub no-reply address (`188895+hillegass@users.noreply.github.com`), where it had been a real one. Nothing else changed, but every commit has a new ID, so an ID written down before that day names nothing; the three the notes cited were changed to the new ones. **Commits are made with the no-reply address from now on**: this clone's own `user.email` says so (`git config user.email`, set in the repository, the machine's own setting left alone), and a clone anywhere else must be given the same before anything is committed there. **The clone on the Linux machine has the old history**: clone it again, do not pull into it and never push from it. **It was rewritten a second time the same day**, before the first push to the new, public repository: the ten solutions of the evaluation tasks were taken out of every commit, and so were the rows of a table in `Plan/research/file-format.md` that listed OmniGraffle's bundled documents by path (and with them the home folder's path, which three of the rows had). The solutions are on the owner's machines, beside their tasks, in files git passes over (`evals/README.md`). **The repository is public: nothing private, and nothing derived from OmniGraffle's documents, goes into a commit, since a commit can no longer be taken back.** Two backups of the history as it was are beside the repository on the Mac (`diagrand-before-address-rewrite.bundle`, `diagrand-before-second-rewrite.bundle`), for the owner to delete.
 
 `corpus/features/imagetest.graffle` is the owner's own test document, with a
 personal photograph in it. It is left untracked on purpose: do not add it to
@@ -238,7 +238,7 @@ showed how magnets beyond a shape's outline are met; the test that holds
 that has its numbers and does not need the file. Take it back out of a
 `git add -A` the same way.
 
-**A copy OmniGraffle saved was committed with the owner's name in it**: `corpus/probes/moved-routed2.graffle` had it as `Modifier` from commit `0ddf5e9` until it was found and changed on 4 December 2026. It is still in that file's history, and in `test.graffle`'s, which the owner chose to leave ("Working with the owner"). The check that found it: `git ls-files | while read f; do grep -a -l -i NAME "$f"; done`, with the owner's surname for NAME; run it before every commit that adds a document.
+**A copy OmniGraffle saved was committed with the owner's name in it**: `corpus/probes/moved-routed2.graffle` had it as `Modifier` from commit `11038bb` until it was found and changed on 4 December 2026. It is still in that file's history, and in `test.graffle`'s, which the owner chose to leave ("Working with the owner"). The check that found it: `git ls-files | while read f; do grep -a -l -i NAME "$f"; done`, with the owner's surname for NAME; run it before every commit that adds a document.
 
 Before committing a document OmniGraffle saved, run `corpus/clean_copy.py`
 over it, which takes out the home folder's path, and check it for the owner's name

@@ -6,3 +6,8 @@
 # What the showcase example writes, for the owner to scribble on
 # (cargo run -p diagrand-cli --example showcase).
 /examples/
+
+# What does each evaluation task: kept beside the tasks on the owner's
+# machines and out of the repository, which is public, so that nobody who
+# attempts a task has been shown how it is done (evals/README.md).
+/evals/tasks/*/solution.txt

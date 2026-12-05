@@ -997,10 +997,16 @@ Not determinable from these samples:
 
 ## Appendix A. Sample inventory
 
-All 88 files found; 60 are used for the statistics (the three sample documents are counted once, from `de.lproj`; one hand-written synthetic file is excluded). `#` is the index used by the analysis scripts.
+88 files were found; 60 were used for the statistics (the three sample documents counted once, from `de.lproj`; one hand-written synthetic file excluded). 80 of them are inside OmniGraffle's application bundle and 8 elsewhere.
 
-| # | Container | data.plist form | GraphDocumentVersion | ApplicationVersion | FileType | Sheets | Graphics | In stats | Path |
-|---|---|---|---|---|---|---|---|---|---|
+The table that listed each file, with its path, is not kept in this repository, nor in its history: it was a listing of OmniGraffle's bundled documents, and nothing derived from them is kept here (taken out on 5 December 2026, before the repository was made public). In sum:
+
+| | |
+|---|---|
+| Container | 49 packages, 31 zipped, 8 flat |
+| Form of `data.plist` | 52 gzip-compressed XML, 35 XML, 1 binary |
+| `GraphDocumentVersion` | 16 in 80 files; 15, 13 and 8 in one each; 6 in three; 4 in two |
+
 
 ## Appendix B. Key frequency tables
 

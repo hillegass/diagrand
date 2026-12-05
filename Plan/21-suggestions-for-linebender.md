@@ -68,9 +68,10 @@ at it would find it.
 
 **Two versions made to be sent** (the owner's word, 5 December 2026): `21a-for-linebender-summary.md`, one page, and `21b-for-linebender-issues.md`, each fault and gap as an issue for Xilem's tracker with its lines in the source at 0.5.0, the comments to add to issues that exist, and what is held back. They are written in the projects' own words (focus, Ctrl+V, subwindow) and not in ours. This file stays the working record. Nothing has been sent.
 
-**What a reader outside cannot use:** every **Where** points into our
-repository, which is private; and the list is in the order we met things,
-not the order that matters to them.
+**What a reader outside will find hard:** the list is in the order we met
+things, not the order that matters to them. (Every **Where** points into
+our repository, which was private when this was written and is public
+since that afternoon: `github.com/hillegass/diagrand`.)
 
 ## Faults
 

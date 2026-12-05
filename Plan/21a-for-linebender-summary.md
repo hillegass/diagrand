@@ -4,8 +4,8 @@ We are building Diagrand, a diagram editor for macOS and Linux (Wayland), on
 Xilem. It has several windows, a canvas, an inspector, menus, sheets and a
 rich text editor; the window alone is about 50,000 lines of Rust. These are the things we think
 you would want to hear. Everything below was read against 0.5.0 (`0762143`);
-we build at `0703de2`, nine commits earlier. The repository is private for
-now; we can share any file or a small reproduction on request.
+we build at `0703de2`, nine commits earlier. The code is at
+https://github.com/hillegass/diagrand.
 
 ## What worked well
 

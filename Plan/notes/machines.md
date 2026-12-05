@@ -36,7 +36,7 @@ How to work on the window there:
 
 ### After 5 December 2026: clone again on Linux
 
-History was rewritten on the Mac that day (`CLAUDE.md`, "Git"): every commit has a new ID. The clone on the Linux machine has the old ones. **Do not pull into it and never push from it**: move what is not in git out of it (`examples/`, `corpus/local/`, the owner's two untracked documents), clone the repository afresh, put those back, and in the new clone `git config user.email 188895+hillegass@users.noreply.github.com` before anything is committed.
+History was rewritten on the Mac that day (`CLAUDE.md`, "Git"): every commit has a new ID. The clone on the Linux machine has the old ones. **Do not pull into it and never push from it**: move what is not in git out of it (`examples/`, `corpus/local/`, the owner's two untracked documents, and **the ten `evals/tasks/*/solution.txt`, which are no longer in the repository**), clone the repository afresh from `git@github.com:hillegass/diagrand.git`, put those back, and in the new clone `git config user.email 188895+hillegass@users.noreply.github.com` before anything is committed.
 
 ### Coming back to Linux after a day at the Mac
 

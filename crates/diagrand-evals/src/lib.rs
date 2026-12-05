@@ -38,7 +38,11 @@ pub struct Task {
     pub prompt: String,
     start: Option<String>,
     expect: String,
-    solution: String,
+    /// Commands that do the task, where they are at hand: the solutions
+    /// are not in the repository, which is public (5 December 2026), so
+    /// that nobody attempting a task has been shown one. They are kept
+    /// beside the tasks on the owner's machines, in files git passes over.
+    solution: Option<String>,
 }
 
 /// One thing that was to be true, and whether it is.
@@ -300,7 +304,7 @@ impl Task {
             prompt: read("task.md")?,
             start: read("start.txt").ok(),
             expect: read("expect.txt")?,
-            solution: read("solution.txt")?,
+            solution: read("solution.txt").ok(),
         })
     }
 
@@ -356,7 +360,18 @@ impl Task {
     /// Does the task as `solution.txt` does it, to the document in a
     /// folder that [`Task::prepare`] made.
     pub fn solve(&self, file: &Path) -> Result<(), String> {
-        self.carry_out(&self.solution, file)
+        match &self.solution {
+            Some(solution) => self.carry_out(solution, file),
+            None => Err(format!(
+                "{} has no solution here: the solutions are not kept in the repository",
+                self.name
+            )),
+        }
+    }
+
+    /// Whether its solution is at hand.
+    pub fn has_solution(&self) -> bool {
+        self.solution.is_some()
     }
 
     /// Says of each line of `expect.txt` whether it holds of a document.

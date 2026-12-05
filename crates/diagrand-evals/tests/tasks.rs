@@ -50,6 +50,13 @@ fn every_task_can_be_done_and_none_is_done_before_it_is_begun() {
         }
 
         // Done as its own solution does it, everything asked for holds.
+        // The solutions are not in the repository: where they are not at
+        // hand, that much is not tried, as with OmniGraffle's own
+        // documents where it is not installed.
+        if !task.has_solution() {
+            eprintln!("skipped: {} has no solution here", task.name);
+            continue;
+        }
         task.solve(&file).unwrap_or_else(|why| panic!("{why}"));
         let after = task.score(&file, Fonts::Any);
         assert!(
@@ -77,6 +84,10 @@ fn every_task_can_be_done_and_none_is_done_before_it_is_begun() {
 fn half_a_solution_is_not_a_solution() {
     // Each solution less its last command leaves something undone.
     for task in tasks().unwrap() {
+        if !task.has_solution() {
+            eprintln!("skipped: {} has no solution here", task.name);
+            continue;
+        }
         let folder = folder(&format!("{}-half", task.name));
         let file = task.prepare(&folder).unwrap();
         let text = std::fs::read_to_string(
