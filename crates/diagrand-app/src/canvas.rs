@@ -476,8 +476,8 @@ impl DiagramWidget {
     }
 
     /// Says how large what is in hand to be placed is, or that nothing is.
-    pub fn set_placing(this: &mut WidgetMut<'_, Self>, size: Option<(f64, f64)>) {
-        this.widget.tool.set_placing(size);
+    pub fn set_placing_size(this: &mut WidgetMut<'_, Self>, size: Option<(f64, f64)>) {
+        this.widget.tool.set_placing_size(size);
     }
 
     /// With something in hand to place, shows it where it would be put
@@ -1920,7 +1920,7 @@ where
         editing: None,
         mode: Mode::Select,
         new_words: None,
-        placing: None,
+        placing_size: None,
         refit_until: None,
         on_gesture: None,
         on_zoom,
@@ -1947,7 +1947,7 @@ pub struct Diagram<State, Action, F> {
     /// How new words are set.
     new_words: Option<Arc<diagrand_model::Graphic>>,
     /// How large what is in hand to be placed is.
-    placing: Option<(f64, f64)>,
+    placing_size: Option<(f64, f64)>,
     /// Until when the picture is fitted to every size the widget comes to.
     refit_until: Option<std::time::Instant>,
     /// The canvas the picture is of and what is selected on it, if what is
@@ -1999,8 +1999,8 @@ impl<State, Action, F> Diagram<State, Action, F> {
 
     /// Says how large what is in hand to be placed is, with
     /// [`Mode::Place`]: a piece of a stencil.
-    pub fn placing(mut self, size: Option<(f64, f64)>) -> Self {
-        self.placing = size;
+    pub fn placing_size(mut self, size: Option<(f64, f64)>) -> Self {
+        self.placing_size = size;
         self
     }
 
@@ -2047,7 +2047,7 @@ where
                     widget = widget.with_editing(canvas.clone(), selection.clone());
                 }
                 widget.new_words = self.new_words.clone();
-                widget.tool.set_placing(self.placing);
+                widget.tool.set_placing_size(self.placing_size);
                 widget.magnets = self.magnets;
                 widget.tool.set_points(self.points.clone());
                 ctx.create_pod(widget)
@@ -2076,8 +2076,8 @@ where
         if prev.mode != self.mode {
             DiagramWidget::set_mode(&mut element, self.mode);
         }
-        if prev.placing != self.placing {
-            DiagramWidget::set_placing(&mut element, self.placing);
+        if prev.placing_size != self.placing_size {
+            DiagramWidget::set_placing_size(&mut element, self.placing_size);
         }
         let same = |a: &Option<Arc<_>>, b: &Option<Arc<_>>| match (a, b) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -2579,7 +2579,7 @@ mod tests {
         let (_, view) = view_of(&mut harness);
         harness.edit_root_widget(|mut widget| {
             DiagramWidget::set_mode(&mut widget, Mode::Place);
-            DiagramWidget::set_placing(&mut widget, Some((100.0, 60.0)));
+            DiagramWidget::set_placing_size(&mut widget, Some((100.0, 60.0)));
         });
         reports(&mut harness);
         let placed = |x: f64, y: f64| Gesture::Place {
@@ -2622,7 +2622,7 @@ mod tests {
 
         // With nothing in hand the tool places nothing.
         harness.edit_root_widget(|mut widget| {
-            DiagramWidget::set_placing(&mut widget, None);
+            DiagramWidget::set_placing_size(&mut widget, None);
         });
         harness.mouse_move(view * Point::new(300.0, 300.0));
         harness.mouse_button_release(None);

@@ -236,7 +236,7 @@ impl Stencil {
                     count: self.document.canvases.len(),
                 })?;
         let clip = structure::copy(canvas, piece.canvas, &[piece.id], &self.document.images)?;
-        Ok(Arc::new(clip.with_pictures(
+        Ok(Arc::new(clip.with_image_files(
             &self.file.resources,
             &self.document.added_images,
         )))
@@ -316,7 +316,7 @@ pub fn read(path: &Path, category: &str) -> Result<Stencil, String> {
 
 /// A stencil added to a person's own.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Added {
+pub struct Installed {
     /// Where it now is, in their folder.
     pub path: PathBuf,
     /// Whether it was there already, the same in every byte, so that
@@ -332,7 +332,7 @@ pub struct Added {
 /// and so on. A stencil that is a folder (a package) is written anew
 /// from what was read of it, as a zip archive anywhere but on a Mac,
 /// where alone a folder is taken for one document.
-pub fn install(from: &Path, folder: &Path) -> Result<Added, String> {
+pub fn install(from: &Path, folder: &Path) -> Result<Installed, String> {
     let file = read_graffle_file(from).map_err(|error| error.to_string())?;
     if Document::from_plist(&file.data).is_err() {
         return Err("it is not a document".to_owned());
@@ -362,7 +362,7 @@ pub fn install(from: &Path, folder: &Path) -> Result<Added, String> {
     let mut count = 1;
     while to.exists() {
         if same(&to) {
-            return Ok(Added {
+            return Ok(Installed {
                 path: to,
                 already: true,
             });
@@ -392,7 +392,7 @@ pub fn install(from: &Path, folder: &Path) -> Result<Added, String> {
         }
         copied?;
     }
-    Ok(Added {
+    Ok(Installed {
         path: to,
         already: false,
     })
@@ -425,7 +425,7 @@ pub fn new_path(folder: &Path, name: &str) -> Result<PathBuf, String> {
 const BELOW: f64 = 30.0;
 
 /// Adds pieces to a stencil's file, or makes the stencil if no file is
-/// there: what a clip holds (taken with [`Clip::with_pictures`] and
+/// there: what a clip holds (taken with [`Clip::with_image_files`] and
 /// [`Clip::keeping_names`], so that pictures and names come with it),
 /// each object at its top a piece. They go on the stencil's first canvas,
 /// below what is on it, on a layer that prints, since nothing on one that
@@ -1402,7 +1402,7 @@ mod tests {
         let taken = |ids: &[i64]| {
             let clip = Clip::clone(&session.copy(0, ids).unwrap());
             Arc::new(
-                clip.with_pictures(&files, &session.document().added_images)
+                clip.with_image_files(&files, &session.document().added_images)
                     .keeping_names(),
             )
         };
@@ -1580,7 +1580,7 @@ mod tests {
         // beside it; and one added from the folder itself is itself.
         assert_eq!(
             install(&sent, &folder).unwrap(),
-            Added {
+            Installed {
                 path: folder.join("Circuits.gstencil"),
                 already: true
             }

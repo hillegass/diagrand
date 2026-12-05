@@ -260,7 +260,7 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
             .page(open.canvas)
             .refit_until(win.settling)
             .mode(win.tool)
-            .placing(win.placing())
+            .placing_size(win.placing_size())
             .new_words(win.templates.of(Mode::Text).cloned())
             // The canvas as the picture shows it, so that what is drawn
             // over the picture agrees with it.
@@ -692,23 +692,23 @@ fn context_menu(
     // (the owner's word, 5 December 2026); one that comes with the program
     // has no file, and only a copy of it can be.
     if about == ContextOf::Stencil {
-        let open_one = win
+        let unfolded = win
             .stencils
-            .opened
+            .unfolded
             .and_then(|index| win.stencils.library.get(index));
-        let has_file = open_one.is_some_and(|stencil| stencil.path.is_some());
+        let has_file = unfolded.is_some_and(|stencil| stencil.path.is_some());
         entries = vec![
             Some(Entry::new(Command::Stencils(StencilDo::Edit), "Edit Stencil").enabled(has_file)),
             Some(
                 Entry::new(Command::Stencils(StencilDo::EditCopy), "Edit a Copy")
-                    .enabled(open_one.is_some()),
+                    .enabled(unfolded.is_some()),
             ),
             None,
             // A stencil from a file, copied into the folder a person's
             // own are kept in (the owner's wish, 5 December 2026); where
             // there is no such folder, there is nowhere to add it.
             Some(
-                Entry::new(Command::Stencils(StencilDo::Add), "Add Stencil…")
+                Entry::new(Command::Stencils(StencilDo::Install), "Add Stencil…")
                     .enabled(win.stencils.folder.is_some()),
             ),
         ];

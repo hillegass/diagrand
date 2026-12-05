@@ -88,15 +88,19 @@ fn a_piece_taken_in_hand_is_put_where_the_pointer_lets_it_go() {
             .unwrap();
         (uml, panel.library[uml].piece("Class").unwrap())
     };
-    let take = Command::Stencils(StencilDo::Take(uml, class.canvas, class.id));
+    let take = Command::Stencils(StencilDo::Take(PieceKey {
+        stencil: uml,
+        canvas: class.canvas,
+        id: class.id,
+    }));
 
     // Taken in hand, it is the tool: the canvas is told how large it is,
     // and the panel stays, a piece having no style for an inspector.
-    assert_eq!(bench.front().placing(), None);
+    assert_eq!(bench.front().placing_size(), None);
     bench.run(take);
     assert_eq!(bench.front().tool, Mode::Place);
     assert_eq!(
-        bench.front().placing(),
+        bench.front().placing_size(),
         Some((class.size.width, class.size.height))
     );
     assert_eq!(bench.front().tab, Tab::Stencils);
@@ -148,7 +152,7 @@ fn a_piece_taken_in_hand_is_put_where_the_pointer_lets_it_go() {
     );
     assert!(open.tried.is_none());
     assert_eq!(bench.front().tool, Mode::Select);
-    assert_eq!(bench.front().placing(), None);
+    assert_eq!(bench.front().placing_size(), None);
     // One step to undo.
     bench.run(Command::Undo);
     assert_eq!(on_canvas(&bench), before);
@@ -180,11 +184,16 @@ fn a_piece_taken_in_hand_is_put_where_the_pointer_lets_it_go() {
     assert!(bench.front().stencils.in_hand.is_none());
     bench.run(take);
     bench.run(Command::Select);
-    assert_eq!(bench.front().placing(), None);
+    assert_eq!(bench.front().placing_size(), None);
 
     // A piece that is not there is not taken.
-    bench.run(Command::Stencils(StencilDo::Take(uml, 0, 9999)));
-    bench.run(Command::Stencils(StencilDo::Take(99, 0, 1)));
+    for (stencil, id) in [(uml, 9999), (99, 1)] {
+        bench.run(Command::Stencils(StencilDo::Take(PieceKey {
+            stencil,
+            canvas: 0,
+            id,
+        })));
+    }
     assert_eq!(bench.front().tool, Mode::Select);
 }
 
@@ -225,13 +234,13 @@ fn a_press_on_a_tile_takes_its_piece_and_a_release_on_the_canvas_puts_it_down() 
         })],
     );
     assert_eq!(bench.front().tool, Mode::Place);
-    let (key, size, _) = bench
+    let InHand { key, size, .. } = bench
         .front()
         .stencils
         .in_hand
         .clone()
         .expect("a piece in hand");
-    assert_eq!(key.0, 0, "of the stencil showing, Shapes");
+    assert_eq!(key.stencil, 0, "of the stencil unfolded, Shapes");
     assert_eq!(size, (110.0, 70.0), "its first piece, the rectangle");
     painted(&mut bench, "stencils-tile-held");
     assert_eq!(on_canvas(&bench), before);
@@ -272,15 +281,15 @@ fn one_stencil_at_most_is_open_and_it_is_folded_and_searched() {
     bench.work();
     // The first is open to begin with. Opening another closes it; the
     // one open, pressed, is closed, and then none is and no pieces show.
-    assert_eq!(bench.front().stencils.opened, Some(0));
-    bench.run(Command::Stencils(StencilDo::Open(3)));
-    assert_eq!(bench.front().stencils.opened, Some(3));
+    assert_eq!(bench.front().stencils.unfolded, Some(0));
+    bench.run(Command::Stencils(StencilDo::Unfold(3)));
+    assert_eq!(bench.front().stencils.unfolded, Some(3));
     assert_eq!(showing(&bench)[0].0, "Network");
-    bench.run(Command::Stencils(StencilDo::Open(3)));
-    assert_eq!(bench.front().stencils.opened, None);
+    bench.run(Command::Stencils(StencilDo::Unfold(3)));
+    assert_eq!(bench.front().stencils.unfolded, None);
     assert!(showing(&bench).is_empty());
-    bench.run(Command::Stencils(StencilDo::Open(99)));
-    assert_eq!(bench.front().stencils.opened, None);
+    bench.run(Command::Stencils(StencilDo::Unfold(99)));
+    assert_eq!(bench.front().stencils.unfolded, None);
     // With none open there is none to edit, nor to copy.
     bench.run(Command::Stencils(StencilDo::EditCopy));
     bench.run(Command::Stencils(StencilDo::Edit));
@@ -288,16 +297,16 @@ fn one_stencil_at_most_is_open_and_it_is_folded_and_searched() {
     assert_eq!(bench.app.windows.len(), 1);
     painted(&mut bench, "stencils-none-open");
     bench.work();
-    bench.run(Command::Stencils(StencilDo::Open(2)));
+    bench.run(Command::Stencils(StencilDo::Unfold(2)));
     assert_eq!(bench.work(), 1, "the pictures of the stencil now showing");
     let groups = showing(&bench);
     let titles: Vec<&str> = groups.iter().map(|(title, _)| title.as_str()).collect();
     assert_eq!(titles, ["Classes", "Use cases", "States", "Relations"]);
     assert!(groups[1].1.contains(&"Actor".to_owned()));
     // Chosen again, nothing more is asked for.
-    bench.run(Command::Stencils(StencilDo::Open(0)));
+    bench.run(Command::Stencils(StencilDo::Unfold(0)));
     bench.work();
-    bench.run(Command::Stencils(StencilDo::Open(2)));
+    bench.run(Command::Stencils(StencilDo::Unfold(2)));
     assert_eq!(bench.work(), 0);
 
     // A canvas of it is folded away, and shown again.
@@ -307,9 +316,9 @@ fn one_stencil_at_most_is_open_and_it_is_folded_and_searched() {
     assert!(!showing(&bench)[1].1.is_empty());
     // A category's stencils are folded away: the list has only its name.
     bench.run(Command::Stencils(StencilDo::FoldCategory(0)));
-    assert!(bench.front().stencils.folded.contains(&0));
+    assert!(bench.front().stencils.folded_categories.contains(&0));
     bench.run(Command::Stencils(StencilDo::FoldCategory(0)));
-    assert!(bench.front().stencils.folded.is_empty());
+    assert!(bench.front().stencils.folded_categories.is_empty());
 
     // Searching narrows to pieces of every stencil, as it is typed.
     let field = WindowSetting::StencilSearch.name();
@@ -336,7 +345,7 @@ fn one_stencil_at_most_is_open_and_it_is_folded_and_searched() {
     // What was found is taken in hand and placed as any piece is.
     let before = on_canvas(&bench).len();
     let (key, _) = bench.front().stencil_pieces()[0].pieces[0].clone();
-    bench.run(Command::Stencils(StencilDo::Take(key.0, key.1, key.2)));
+    bench.run(Command::Stencils(StencilDo::Take(key)));
     bench.front_mut().pressed(Report::Done(Gesture::Place {
         at: diagrand_model::Point::new(300.0, 300.0),
     }));
@@ -366,7 +375,7 @@ fn a_persons_own_stencils_are_read_from_their_folder_and_edited_as_documents() {
     assert_eq!(panel.unread, 1);
     let own = panel.library.len() - 1;
     assert_eq!(panel.library[own].name, "Boxes");
-    bench.run(Command::Stencils(StencilDo::Open(own)));
+    bench.run(Command::Stencils(StencilDo::Unfold(own)));
     bench.work();
     assert_eq!(showing(&bench)[0].1[1], "Process");
     painted(&mut bench, "stencils-own");
@@ -377,7 +386,7 @@ fn a_persons_own_stencils_are_read_from_their_folder_and_edited_as_documents() {
     bench.run(Command::InspectorTab(Tab::Stencils));
     assert_eq!(bench.work(), 1, "only the reading");
     assert_eq!(bench.front().stencils.pictures.len(), drawn);
-    assert_eq!(bench.front().stencils.opened, Some(own));
+    assert_eq!(bench.front().stencils.unfolded, Some(own));
 
     // The mark beside its name opens a menu; Edit Stencil opens its file
     // in a window of its own, as any document.
@@ -399,7 +408,9 @@ fn a_persons_own_stencils_are_read_from_their_folder_and_edited_as_documents() {
     // Edit a Copy opens one with no file, named as a stencil; of one that
     // comes with the program too, which has no file to edit.
     let first = bench.app.windows[0].id;
-    bench.app.run(first, Command::Stencils(StencilDo::Open(0)));
+    bench
+        .app
+        .run(first, Command::Stencils(StencilDo::Unfold(0)));
     bench.app.run(first, Command::Stencils(StencilDo::Edit));
     bench.work();
     bench.app.settle();
@@ -442,7 +453,7 @@ fn a_stencil_from_a_file_is_added_to_a_persons_own_and_shown() {
 
     // The dialog's answer: the file is copied into the folder, the
     // library read again, and the new stencil is the one showing.
-    bench.heard(Reply::Chosen(Purpose::AddStencil, Some(sent.clone())));
+    bench.heard(Reply::Chosen(Purpose::InstallStencil, Some(sent.clone())));
     bench.work();
     let added = folder.join("Machines.gstencil");
     assert_eq!(
@@ -452,13 +463,13 @@ fn a_stencil_from_a_file_is_added_to_a_persons_own_and_shown() {
     let panel = &bench.front().stencils;
     assert_eq!(panel.library.len(), 5);
     assert_eq!(panel.categories(), ["Diagrand", "Miscellaneous"]);
-    assert_eq!(panel.library[panel.opened.unwrap()].name, "Machines");
+    assert_eq!(panel.library[panel.unfolded.unwrap()].name, "Machines");
     assert_eq!(
-        panel.library[panel.opened.unwrap()].path.as_deref(),
+        panel.library[panel.unfolded.unwrap()].path.as_deref(),
         Some(added.as_path())
     );
     assert_eq!(panel.search, "");
-    assert!(!panel.folded.contains(&1));
+    assert!(!panel.folded_categories.contains(&1));
     assert_eq!(
         bench.front().news.as_deref(),
         Some("Added Machines to your stencils")
@@ -470,12 +481,12 @@ fn a_stencil_from_a_file_is_added_to_a_persons_own_and_shown() {
     painted(&mut bench, "stencils-added");
 
     // Added again, it is there already and nothing more is written.
-    bench.run(Command::Stencils(StencilDo::Open(0)));
-    bench.heard(Reply::Chosen(Purpose::AddStencil, Some(sent.clone())));
+    bench.run(Command::Stencils(StencilDo::Unfold(0)));
+    bench.heard(Reply::Chosen(Purpose::InstallStencil, Some(sent.clone())));
     bench.work();
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
     let panel = &bench.front().stencils;
-    assert_eq!(panel.library[panel.opened.unwrap()].name, "Machines");
+    assert_eq!(panel.library[panel.unfolded.unwrap()].name, "Machines");
     assert_eq!(
         bench.front().news.as_deref(),
         Some("Machines is among your stencils already")
@@ -485,14 +496,14 @@ fn a_stencil_from_a_file_is_added_to_a_persons_own_and_shown() {
     // away does nothing.
     let letter = scratch.join("Letter.gstencil");
     std::fs::write(&letter, b"Dear friend").unwrap();
-    bench.heard(Reply::Chosen(Purpose::AddStencil, Some(letter)));
+    bench.heard(Reply::Chosen(Purpose::InstallStencil, Some(letter)));
     bench.work();
     let message = bench.front().message.clone().unwrap();
     assert!(
         message.starts_with("cannot add Letter.gstencil to your stencils: "),
         "{message}"
     );
-    bench.heard(Reply::Chosen(Purpose::AddStencil, None));
+    bench.heard(Reply::Chosen(Purpose::InstallStencil, None));
     assert_eq!(bench.work(), 0);
     assert_eq!(bench.front().stencils.library.len(), 5);
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
@@ -528,7 +539,7 @@ fn omnigraffles_own_stencils_show_in_the_panel() {
     assert_eq!(bench.front().stencils.unread, 0);
     assert!(bench.front().stencils.categories().len() > 3);
     for index in 4..count {
-        bench.run(Command::Stencils(StencilDo::Open(index)));
+        bench.run(Command::Stencils(StencilDo::Unfold(index)));
         bench.work();
         let panel = &bench.front().stencils;
         let name = panel.library[index].name.clone();
@@ -595,7 +606,7 @@ fn what_is_selected_is_added_to_a_new_stencil_and_then_to_that_one() {
     bench.run(Command::Delete);
     assert_eq!(on_canvas(&bench), before);
     // A new stencil wants a name: said on the sheet, which stays.
-    bench.run(Command::Stencils(StencilDo::AddGo));
+    bench.run(Command::Stencils(StencilDo::Adding(AddingDo::Add)));
     let adding = bench.front().stencils.adding.clone().unwrap();
     assert_eq!(adding.problem.as_deref(), Some("a stencil needs a name"));
     assert_eq!(bench.work(), 0);
@@ -609,9 +620,9 @@ fn what_is_selected_is_added_to_a_new_stencil_and_then_to_that_one() {
     // is in the library, open, with the two pieces by their names.
     assert_eq!(
         Sheet::AddToStencil.enter(),
-        Some(Command::Stencils(StencilDo::AddGo))
+        Some(Command::Stencils(StencilDo::Adding(AddingDo::Add)))
     );
-    bench.run(Command::Stencils(StencilDo::AddGo));
+    bench.run(Command::Stencils(StencilDo::Adding(AddingDo::Add)));
     assert_eq!(bench.front().sheet(), None);
     assert!(!bench.front().is_typing());
     bench.work();
@@ -622,7 +633,7 @@ fn what_is_selected_is_added_to_a_new_stencil_and_then_to_that_one() {
         Some("Added 2 pieces to the stencil Flow parts")
     );
     let panel = &bench.front().stencils;
-    let made = panel.opened.expect("the new stencil is open");
+    let made = panel.unfolded.expect("the new stencil is open");
     assert_eq!(panel.library[made].path.as_deref(), Some(file.as_path()));
     let names: Vec<String> = panel.library[made]
         .pieces()
@@ -641,20 +652,22 @@ fn what_is_selected_is_added_to_a_new_stencil_and_then_to_that_one() {
     bench.run(add);
     bench.work();
     let adding = bench.front().stencils.adding.clone().unwrap();
-    let made = bench.front().stencils.opened.unwrap();
+    let made = bench.front().stencils.unfolded.unwrap();
     assert_eq!((adding.to, adding.pieces), (Some(made), 1));
     // One that comes with the program cannot be chosen: it has no file.
-    bench.run(Command::Stencils(StencilDo::AddTo(Some(0))));
+    bench.run(Command::Stencils(StencilDo::Adding(AddingDo::Target(
+        Some(0),
+    ))));
     assert_eq!(
         bench.front().stencils.adding.as_ref().unwrap().to,
         Some(made)
     );
-    bench.run(Command::Stencils(StencilDo::AddTo(None)));
+    bench.run(Command::Stencils(StencilDo::Adding(AddingDo::Target(None))));
     assert_eq!(bench.front().stencils.adding.as_ref().unwrap().to, None);
     // A new one of a name there is already is refused, on the sheet.
     bench.front_mut().field_focus(field, true);
     bench.front_mut().field_entered(field, "Flow parts");
-    bench.run(Command::Stencils(StencilDo::AddGo));
+    bench.run(Command::Stencils(StencilDo::Adding(AddingDo::Add)));
     assert!(
         bench
             .front()
@@ -666,11 +679,13 @@ fn what_is_selected_is_added_to_a_new_stencil_and_then_to_that_one() {
             .as_ref()
             .is_some_and(|problem| problem.contains("already")),
     );
-    bench.run(Command::Stencils(StencilDo::AddTo(Some(made))));
-    bench.run(Command::Stencils(StencilDo::AddGo));
+    bench.run(Command::Stencils(StencilDo::Adding(AddingDo::Target(
+        Some(made),
+    ))));
+    bench.run(Command::Stencils(StencilDo::Adding(AddingDo::Add)));
     bench.work();
     let panel = &bench.front().stencils;
-    let made = panel.opened.unwrap();
+    let made = panel.unfolded.unwrap();
     assert_eq!(panel.library[made].pieces().len(), 3);
     assert_eq!(
         bench.front().news.as_deref(),
@@ -681,9 +696,9 @@ fn what_is_selected_is_added_to_a_new_stencil_and_then_to_that_one() {
     bench.run(add);
     assert_eq!(
         Sheet::AddToStencil.escape(),
-        Command::Stencils(StencilDo::AddCancel)
+        Command::Stencils(StencilDo::Adding(AddingDo::Cancel))
     );
-    bench.run(Command::Stencils(StencilDo::AddCancel));
+    bench.run(Command::Stencils(StencilDo::Adding(AddingDo::Cancel)));
     assert_eq!(bench.front().sheet(), None);
     assert_eq!(bench.work(), 1, "only the library read when it went up");
     std::fs::remove_dir_all(&folder).unwrap();

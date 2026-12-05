@@ -19,10 +19,6 @@ use super::*;
 use diagrand_engine::shown::fit_to_show;
 use diagrand_engine::stencil::{self, Piece, Stencil};
 
-/// What a piece is known by: its stencil's place in the library, its
-/// canvas in the stencil, and its ID there.
-pub(crate) type PieceKey = (usize, usize, i64);
-
 /// The room at the panel's left, and at its right, where the scroll bar
 /// is.
 const LEFT: f64 = 8.0;
@@ -58,13 +54,13 @@ impl StencilsPanel {
             folder: None,
             library: Arc::new(stencil::standard()),
             unread: 0,
-            opened: Some(0),
-            folded: std::collections::BTreeSet::new(),
+            unfolded: Some(0),
+            folded_categories: std::collections::BTreeSet::new(),
             folded_sections: std::collections::BTreeSet::new(),
             search: String::new(),
             pictures: std::collections::HashMap::new(),
             asked: std::collections::HashSet::new(),
-            reading: 0,
+            serial: 0,
             in_hand: None,
             to_show: None,
             adding: None,
@@ -85,7 +81,7 @@ impl StencilsPanel {
 
 /// A group of pieces under one title: a canvas of the stencil showing, or
 /// what a search found.
-pub(crate) struct Shown {
+pub(crate) struct PieceGroup {
     pub(crate) title: String,
     /// Which canvas of the stencil showing it is, if it is one: what its
     /// title folds away.
@@ -113,7 +109,7 @@ impl Win {
 
     /// The pieces the panel shows, group by group: what a search finds in
     /// every stencil, or the canvases of the stencil open, if one is.
-    pub(crate) fn stencil_pieces(&self) -> Vec<Shown> {
+    pub(crate) fn stencil_pieces(&self) -> Vec<PieceGroup> {
         let panel = &self.stencils;
         if let Some(words) = self.stencil_search_now() {
             let found = stencil::search(&panel.library, &words);
@@ -123,7 +119,7 @@ impl Win {
                 1 => "1 piece found".to_owned(),
                 count => format!("{count} pieces found"),
             };
-            return vec![Shown {
+            return vec![PieceGroup {
                 title,
                 section: None,
                 folded: false,
@@ -131,23 +127,25 @@ impl Win {
                     .into_iter()
                     .take(MOST_SHOWN)
                     .map(|found| {
-                        (
-                            (found.stencil, found.piece.canvas, found.piece.id),
-                            found.piece,
-                        )
+                        let key = PieceKey {
+                            stencil: found.stencil,
+                            canvas: found.piece.canvas,
+                            id: found.piece.id,
+                        };
+                        (key, found.piece)
                     })
                     .collect(),
                 more,
             }];
         }
-        let Some((opened, chosen)) = panel
-            .opened
+        let Some((stencil, unfolded)) = panel
+            .unfolded
             .and_then(|index| Some((index, panel.library.get(index)?)))
         else {
             return Vec::new();
         };
         let mut room = MOST_SHOWN;
-        chosen
+        unfolded
             .sections()
             .into_iter()
             .enumerate()
@@ -164,7 +162,7 @@ impl Win {
                 } else {
                     section.pieces.len() - shown
                 };
-                Shown {
+                PieceGroup {
                     title: section.title,
                     section: Some(index),
                     folded,
@@ -172,7 +170,14 @@ impl Win {
                         .pieces
                         .into_iter()
                         .take(shown)
-                        .map(|piece| ((opened, piece.canvas, piece.id), piece))
+                        .map(|piece| {
+                            let key = PieceKey {
+                                stencil,
+                                canvas: piece.canvas,
+                                id: piece.id,
+                            };
+                            (key, piece)
+                        })
                         .collect(),
                     more,
                 }
@@ -182,11 +187,11 @@ impl Win {
 
     /// Asks for the library to be read again: the worker reads a person's
     /// own stencils, which may be many.
-    pub(crate) fn read_stencils(&mut self) {
-        self.stencils.reading += 1;
+    pub(crate) fn ask_for_library(&mut self) {
+        self.stencils.serial += 1;
         let request = Request::Stencils {
             folder: self.stencils.folder.clone(),
-            reading: self.stencils.reading,
+            serial: self.stencils.serial,
         };
         self.send(request);
         // What shows meanwhile is still to have its pictures.
@@ -196,13 +201,13 @@ impl Win {
     /// Takes in the library as the worker read it. The stencil that was
     /// open is open still, wherever it now is in the library; the
     /// pictures, kept by the stencils' places, are drawn again.
-    pub(crate) fn stencils_read(&mut self, reading: u64, stencils: Vec<Stencil>, unread: usize) {
+    pub(crate) fn library_arrived(&mut self, serial: u64, stencils: Vec<Stencil>, unread: usize) {
         let panel = &mut self.stencils;
-        if reading != panel.reading {
+        if serial != panel.serial {
             return;
         }
         let was = panel
-            .opened
+            .unfolded
             .and_then(|index| panel.library.get(index))
             .map(|stencil| (stencil.category.clone(), stencil.name.clone()));
         let same = panel.library.len() == stencils.len()
@@ -212,7 +217,7 @@ impl Win {
             });
         panel.unread = unread;
         if !same {
-            panel.opened = was.and_then(|(category, name)| {
+            panel.unfolded = was.and_then(|(category, name)| {
                 stencils
                     .iter()
                     .position(|stencil| stencil.category == category && stencil.name == name)
@@ -235,12 +240,12 @@ impl Win {
                 .iter()
                 .position(|stencil| stencil.path.as_deref() == Some(added.as_path()))
         {
-            panel.opened = Some(index);
+            panel.unfolded = Some(index);
             panel.folded_sections.clear();
             panel.search.clear();
             let category = panel.library[index].category.clone();
             if let Some(place) = panel.categories().iter().position(|one| *one == category) {
-                panel.folded.remove(&place);
+                panel.folded_categories.remove(&place);
             }
         }
         self.want_stencil_pictures();
@@ -249,7 +254,7 @@ impl Win {
     /// A stencil was added to a person's own, or could not be: the
     /// library is read again and the new one shown, or what was wrong is
     /// said.
-    pub(crate) fn stencil_added(&mut self, added: Result<stencil::Added, String>) {
+    pub(crate) fn stencil_installed(&mut self, added: Result<stencil::Installed, String>) {
         match added {
             Ok(added) => {
                 let name = added
@@ -263,7 +268,7 @@ impl Win {
                     format!("Added {name} to your stencils")
                 });
                 self.stencils.to_show = Some(added.path);
-                self.read_stencils();
+                self.ask_for_library();
             }
             Err(message) => self.message = Some(message),
         }
@@ -272,10 +277,10 @@ impl Win {
     /// Takes in pictures of pieces.
     pub(crate) fn stencil_pictures_drawn(
         &mut self,
-        reading: u64,
+        serial: u64,
         pictures: Vec<(PieceKey, Option<xilem::masonry::peniko::ImageBrush>)>,
     ) {
-        if reading == self.stencils.reading {
+        if serial == self.stencils.serial {
             self.stencils.pictures.extend(pictures);
         }
     }
@@ -294,14 +299,14 @@ impl Win {
                 if self.stencils.asked.contains(&key) {
                     continue;
                 }
-                let Some(from) = self.stencils.library.get(key.0) else {
+                let Some(from) = self.stencils.library.get(key.stencil) else {
                     continue;
                 };
                 let Some(graphic) = from.graphic(&piece) else {
                     continue;
                 };
                 let document = documents
-                    .entry(key.0)
+                    .entry(key.stencil)
                     .or_insert_with(|| Arc::new(loaded_of(from)))
                     .clone();
                 pieces.push((key, document, graphic.clone()));
@@ -313,8 +318,8 @@ impl Win {
         self.stencils
             .asked
             .extend(pieces.iter().map(|(key, ..)| *key));
-        let reading = self.stencils.reading;
-        self.send(Request::StencilPictures { pieces, reading });
+        let serial = self.stencils.serial;
+        self.send(Request::StencilPictures { pieces, serial });
     }
 
     /// Does something in the stencil library.
@@ -322,15 +327,16 @@ impl Win {
         match what {
             // One at most is open: opening one closes whichever was, and
             // the open one pressed is closed.
-            StencilDo::Open(index) => {
+            StencilDo::Unfold(index) => {
                 if index < self.stencils.library.len() {
-                    self.stencils.opened = (self.stencils.opened != Some(index)).then_some(index);
+                    self.stencils.unfolded =
+                        (self.stencils.unfolded != Some(index)).then_some(index);
                     self.stencils.folded_sections.clear();
                 }
             }
             StencilDo::FoldCategory(index) => {
-                if !self.stencils.folded.remove(&index) {
-                    self.stencils.folded.insert(index);
+                if !self.stencils.folded_categories.remove(&index) {
+                    self.stencils.folded_categories.insert(index);
                 }
             }
             StencilDo::FoldSection(index) => {
@@ -338,9 +344,9 @@ impl Win {
                     self.stencils.folded_sections.insert(index);
                 }
             }
-            StencilDo::Take(from, canvas, id) => self.take_piece((from, canvas, id)),
+            StencilDo::Take(key) => self.take_piece(key),
             StencilDo::AddSelection => self.ask_which_stencil(),
-            StencilDo::AddTo(to) => {
+            StencilDo::Adding(AddingDo::Target(to)) => {
                 let own = to.is_none_or(|index| {
                     self.stencils
                         .library
@@ -354,12 +360,12 @@ impl Win {
                     adding.problem = None;
                 }
             }
-            StencilDo::AddGo => self.add_selection_to_stencil(),
-            StencilDo::AddCancel => self.put_stencil_sheet_away(),
+            StencilDo::Adding(AddingDo::Add) => self.add_selection_to_stencil(),
+            StencilDo::Adding(AddingDo::Cancel) => self.put_stencil_sheet_away(),
             StencilDo::Edit => {
                 let path = self
                     .stencils
-                    .opened
+                    .unfolded
                     .and_then(|index| self.stencils.library.get(index))
                     .and_then(|stencil| stencil.path.clone());
                 if let Some(path) = path {
@@ -370,31 +376,31 @@ impl Win {
             // The system's dialog asks, and the answer comes back as a
             // file chosen (`heard`). A stencil OmniGraffle wrote may be
             // called a document, so both endings are offered.
-            StencilDo::Add => {
+            StencilDo::Install => {
                 if self.stencils.folder.is_some() {
                     let dialog = rfd::AsyncFileDialog::new()
                         .set_title("Add a stencil")
                         .add_filter("OmniGraffle stencil", &[stencil::KIND, "graffle"])
                         .pick_file();
                     self.send(Request::Choose(
-                        Purpose::AddStencil,
+                        Purpose::InstallStencil,
                         Box::pin(async move { dialog.await.map(|file| file.path().to_owned()) }),
                     ));
                 }
             }
             StencilDo::EditCopy => {
-                if let Some(chosen) = self
+                if let Some(unfolded) = self
                     .stencils
-                    .opened
+                    .unfolded
                     .and_then(|index| self.stencils.library.get(index))
                 {
                     // A document with no file yet, named as a stencil so
                     // that it is saved as one.
-                    let name = fit_to_show(&chosen.name, 60);
+                    let name = fit_to_show(&unfolded.name, 60);
                     self.arrivals.push(Loaded {
                         name: format!("{name} copy.{}", stencil::KIND),
                         path: None,
-                        ..loaded_of(chosen)
+                        ..loaded_of(unfolded)
                     });
                 }
             }
@@ -420,7 +426,7 @@ impl Win {
         if pieces == 0 {
             return;
         }
-        let to = self.stencils.opened.filter(|index| {
+        let to = self.stencils.unfolded.filter(|index| {
             self.stencils
                 .library
                 .get(*index)
@@ -432,7 +438,7 @@ impl Win {
             pieces,
             problem: None,
         });
-        self.read_stencils();
+        self.ask_for_library();
     }
 
     /// What a new stencil is to be called, as it stands in its field: what
@@ -498,7 +504,7 @@ impl Win {
             return;
         };
         let clip = Clip::clone(&clip)
-            .with_pictures(
+            .with_image_files(
                 &open.loaded.file.resources,
                 &open.loaded.document.added_images,
             )
@@ -524,7 +530,7 @@ impl Win {
                     count => format!("Added {count} pieces to the stencil {name}"),
                 });
                 self.stencils.to_show = Some(path);
-                self.read_stencils();
+                self.ask_for_library();
             }
             Err(message) => self.message = Some(message),
         }
@@ -544,44 +550,44 @@ impl Win {
                 .stencils
                 .in_hand
                 .as_ref()
-                .is_some_and(|(held, ..)| *held == key)
+                .is_some_and(|held| held.key == key)
         {
             self.take_tool(Mode::Select);
             return;
         }
-        let Some((size, clip)) = self.stencils.library.get(key.0).and_then(|from| {
+        let Some((size, clip)) = self.stencils.library.get(key.stencil).and_then(|from| {
             let piece = from
                 .pieces()
                 .into_iter()
-                .find(|piece| piece.canvas == key.1 && piece.id == key.2)?;
+                .find(|piece| piece.canvas == key.canvas && piece.id == key.id)?;
             let clip = from.clip(&piece).ok()?;
             Some(((piece.size.width, piece.size.height), clip))
         }) else {
             return;
         };
         self.take_tool(Mode::Place);
-        self.stencils.in_hand = Some((key, size, clip));
+        self.stencils.in_hand = Some(InHand { key, size, clip });
     }
 
     /// How large the piece in hand is, for the canvas, if one is.
-    pub(crate) fn placing(&self) -> Option<(f64, f64)> {
+    pub(crate) fn placing_size(&self) -> Option<(f64, f64)> {
         self.stencils
             .in_hand
             .as_ref()
             .filter(|_| self.tool == Mode::Place)
-            .map(|(_, size, _)| *size)
+            .map(|held| held.size)
     }
 
     /// The command that puts the piece in hand on the canvas showing with
     /// its top left corner at a place.
     fn placing_change(&self, at: diagrand_model::Point) -> Option<Change> {
         let open = self.open.as_ref()?;
-        let (.., clip) = self
+        let held = self
             .stencils
             .in_hand
             .as_ref()
             .filter(|_| self.tool == Mode::Place)?;
-        Some(stencil::place_clip(clip.clone(), open.canvas, at))
+        Some(stencil::place_clip(held.clip.clone(), open.canvas, at))
     }
 
     /// Shows the piece in hand where it would be put, without putting it
@@ -634,7 +640,7 @@ fn loaded_of(from: &Stencil) -> Loaded {
 }
 
 /// Rows one under another, close together, as the sidebar's are.
-fn close<Seq>(rows: Seq) -> impl WidgetView<App> + use<Seq>
+fn close_rows<Seq>(rows: Seq) -> impl WidgetView<App> + use<Seq>
 where
     Seq: xilem::view::FlexSequence<App, ()>,
 {
@@ -660,7 +666,7 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
 
     // The pieces of a group, three across: each a white tile with its
     // picture, its name said when the pointer rests on it.
-    let tiles = |shown: &Shown| -> Vec<Box<xilem::AnyWidgetView<App, ()>>> {
+    let tiles = |shown: &PieceGroup| -> Vec<Box<xilem::AnyWidgetView<App, ()>>> {
         let mut rows: Vec<Box<xilem::AnyWidgetView<App, ()>>> = shown
             .pieces
             .chunks(ACROSS)
@@ -677,7 +683,7 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
                         // from as well.
                         let mut says = fit_to_show(&piece.name, 40);
                         if shown.section.is_none()
-                            && let Some(from) = panel.library.get(key.0)
+                            && let Some(from) = panel.library.get(key.stencil)
                         {
                             says = format!("{says} ({})", fit_to_show(&from.name, 30));
                         }
@@ -688,7 +694,7 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
                         // down, and the piece is in hand from then; the
                         // one in hand has a dark edge.
                         let held = win.tool == Mode::Place
-                            && panel.in_hand.as_ref().is_some_and(|(held, ..)| held == key);
+                            && panel.in_hand.as_ref().is_some_and(|held| held.key == *key);
                         let key = *key;
                         // A box's size is said with its padding and its
                         // edge in it.
@@ -709,10 +715,7 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
                         tooltip(
                             press_watch(tile, move |app: &mut App, pressed: Pressed| {
                                 if pressed.is_primary() && !pressed.asks_for_menu() {
-                                    app.run(
-                                        id,
-                                        Command::Stencils(StencilDo::Take(key.0, key.1, key.2)),
-                                    );
+                                    app.run(id, Command::Stencils(StencilDo::Take(key)));
                                 }
                             })
                             .on_down(),
@@ -754,7 +757,7 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
         }
     } else {
         for (place, category) in panel.categories().into_iter().enumerate() {
-            let folded = panel.folded.contains(&place);
+            let folded = panel.folded_categories.contains(&place);
             outline.push(
                 tree_row(
                     Some(fold_mark(folded)),
@@ -772,19 +775,19 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
                 if one.category != category {
                     continue;
                 }
-                let open = panel.opened == Some(index);
+                let unfolded = panel.unfolded == Some(index);
                 outline.push(set_in(
                     1.0,
                     tree_row(
-                        Some(fold_mark(!open)),
+                        Some(fold_mark(!unfolded)),
                         fit_to_show(&one.name, 40),
-                        open,
+                        unfolded,
                         false,
-                        run(StencilDo::Open(index)),
+                        run(StencilDo::Unfold(index)),
                     )
                     .boxed(),
                 ));
-                if !open {
+                if !unfolded {
                     continue;
                 }
                 // Its pieces, just under its row: canvas by canvas where
@@ -852,7 +855,7 @@ pub(crate) fn stencils_panel(win: &Win) -> Box<xilem::AnyWidgetView<App, ()>> {
                 panel.search.clone(),
                 "Search",
             ),
-            close(outline),
+            close_rows(outline),
             unread,
         ),
         INSPECTOR_WIDTH,
@@ -881,14 +884,14 @@ pub(crate) fn add_to_stencil_sheet(win: &Win) -> Option<impl WidgetView<App> + u
                     fit_to_show(&one.category, 24),
                     fit_to_show(&one.name, 30)
                 ),
-                Command::Stencils(StencilDo::AddTo(Some(index))),
+                Command::Stencils(StencilDo::Adding(AddingDo::Target(Some(index)))),
             ));
         }
     }
     places.push(None);
     choices.push((
         "New Stencil".to_owned(),
-        Command::Stencils(StencilDo::AddTo(None)),
+        Command::Stencils(StencilDo::Adding(AddingDo::Target(None))),
     ));
     let chosen = places.iter().position(|place| *place == adding.to);
     let which = sized_box(pick(id, choices, chosen).label("stencil.to"))
@@ -922,7 +925,7 @@ pub(crate) fn add_to_stencil_sheet(win: &Win) -> Option<impl WidgetView<App> + u
     });
     let add = xilem::view::button(
         label("Add (Return)").color(colors::ON_STRONG),
-        doing(StencilDo::AddGo),
+        doing(StencilDo::Adding(AddingDo::Add)),
     )
     .background_color(colors::ACCENT);
     let whole = sized_box(
@@ -934,7 +937,7 @@ pub(crate) fn add_to_stencil_sheet(win: &Win) -> Option<impl WidgetView<App> + u
             problem,
             flex_row((
                 xilem::view::FlexSpacer::Flex(1.0),
-                text_button("Cancel (Esc)", doing(StencilDo::AddCancel)),
+                text_button("Cancel (Esc)", doing(StencilDo::Adding(AddingDo::Cancel))),
                 add,
             )),
         ))

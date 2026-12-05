@@ -299,7 +299,7 @@ pub struct Tool {
     /// over that a line pressed there would be drawn from.
     hover: Option<EndPlace>,
     /// How wide and how tall what is in hand to be placed is.
-    placing: Option<(f64, f64)>,
+    placing_size: Option<(f64, f64)>,
 }
 
 impl Default for Tool {
@@ -318,7 +318,7 @@ impl Default for Tool {
             },
             mode: Mode::Select,
             hover: None,
-            placing: None,
+            placing_size: None,
         }
     }
 }
@@ -627,15 +627,15 @@ impl Tool {
     }
 
     /// Says how large what is in hand to be placed is, or that nothing is.
-    pub fn set_placing(&mut self, size: Option<(f64, f64)>) {
-        self.placing = size;
+    pub fn set_placing_size(&mut self, size: Option<(f64, f64)>) {
+        self.placing_size = size;
     }
 
     /// With something in hand to place, what putting it down with the
     /// pointer at a point of the canvas would come to: its middle there,
     /// its corner on the grid where the canvas snaps.
     pub fn place_at(&self, canvas: &Canvas, point: Point) -> Option<Gesture> {
-        let size = self.placing.filter(|_| self.mode == Mode::Place)?;
+        let size = self.placing_size.filter(|_| self.mode == Mode::Place)?;
         Some(place::at(size, point, grid_of(canvas)))
     }
 

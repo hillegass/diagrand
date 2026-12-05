@@ -1164,10 +1164,10 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
         }
         Command::Paste { canvas, clip, by } => {
             canvas_at(document, *canvas)?;
-            // Pictures that come with the clip, a piece of a stencil's,
+            // Image files that come with the clip, a piece of a stencil's,
             // join the document's own, each under a number of its own.
-            let pictures: std::collections::BTreeMap<i64, i64> = clip
-                .pictures()
+            let image_numbers: std::collections::BTreeMap<i64, i64> = clip
+                .image_files()
                 .iter()
                 .map(|(was, (extension, bytes))| {
                     (*was, document.add_image(extension, bytes.clone()))
@@ -1175,7 +1175,8 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
                 .collect();
             let images = document.images.clone();
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
-            let (made, followed) = structure::paste(on, *canvas, clip, *by, &images, &pictures)?;
+            let (made, followed) =
+                structure::paste(on, *canvas, clip, *by, &images, &image_numbers)?;
             note(&mut report, *canvas, &made, "created");
             record(&mut report, *canvas, Vec::new(), followed);
         }

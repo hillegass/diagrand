@@ -1367,7 +1367,7 @@ fn what_is_in_hand_is_placed_by_its_middle_on_the_grid_or_on_whole_points() {
     let mut tool = Tool::default();
     // Nothing in hand, or another tool: nothing to place.
     assert_eq!(tool.place_at(&free.canvases[0], NOWHERE), None);
-    tool.set_placing(Some((100.0, 60.0)));
+    tool.set_placing_size(Some((100.0, 60.0)));
     assert_eq!(tool.place_at(&free.canvases[0], NOWHERE), None);
     tool.set_mode(Mode::Place);
     // Its middle where the pointer is, its corner on a whole point.
@@ -1390,6 +1390,6 @@ fn what_is_in_hand_is_placed_by_its_middle_on_the_grid_or_on_whole_points() {
     assert_eq!(down, Down::Held { selected: None });
     assert!(!tool.is_pressed());
     assert_eq!(tool.up(), None);
-    tool.set_placing(None);
+    tool.set_placing_size(None);
     assert_eq!(tool.place_at(&free.canvases[0], NOWHERE), None);
 }

@@ -554,10 +554,7 @@ impl Sheet {
             Self::NewDocument => matches!(command, Command::NewDoc(_)),
             Self::Recover => matches!(command, Command::Recover(_)),
             Self::Brands => matches!(command, Command::Brands(_)),
-            Self::AddToStencil => matches!(
-                command,
-                Command::Stencils(StencilDo::AddTo(_) | StencilDo::AddGo | StencilDo::AddCancel)
-            ),
+            Self::AddToStencil => matches!(command, Command::Stencils(StencilDo::Adding(_))),
         }
     }
 
@@ -569,7 +566,7 @@ impl Sheet {
             Self::NewDocument => Command::NewDoc(NewDo::Cancel),
             Self::Recover => Command::Recover(RecoverDo::Later),
             Self::Brands => Command::Brands(BrandsDo::Close),
-            Self::AddToStencil => Command::Stencils(StencilDo::AddCancel),
+            Self::AddToStencil => Command::Stencils(StencilDo::Adding(AddingDo::Cancel)),
         }
     }
 
@@ -577,7 +574,7 @@ impl Sheet {
     fn enter(self) -> Option<Command> {
         match self {
             Self::NewDocument => Some(Command::NewDoc(NewDo::Create)),
-            Self::AddToStencil => Some(Command::Stencils(StencilDo::AddGo)),
+            Self::AddToStencil => Some(Command::Stencils(StencilDo::Adding(AddingDo::Add))),
             Self::Export | Self::Question | Self::Recover | Self::Brands => None,
         }
     }
@@ -786,38 +783,69 @@ enum Tab {
 /// What is done in the stencil library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StencilDo {
-    /// Open a stencil in the outline, by its place in the library, so
-    /// that its pieces show under it; whichever was open is closed, and
-    /// the one that is open is closed by this.
-    Open(usize),
+    /// Unfold a stencil in the outline, by its place in the library, so
+    /// that its pieces show under it; whichever was unfolded is folded,
+    /// and the one that is unfolded is folded by this.
+    Unfold(usize),
     /// Fold a category's stencils away, by its place among the
     /// categories, or show them again.
     FoldCategory(usize),
     /// Fold a canvas of the stencil showing away, or show it again.
     FoldSection(usize),
     /// Take a piece in hand, to be put on the canvas where the pointer is
-    /// next let go or pressed there: the stencil's place in the library,
-    /// the piece's canvas in it and its ID there.
-    Take(usize, usize, i64),
-    /// Open the file of the stencil open in the outline in a window, to
-    /// be edited as any document is (the owner's word, 5 December 2026).
+    /// next let go or pressed there.
+    Take(PieceKey),
+    /// Open the file of the stencil unfolded in the outline in a window,
+    /// to be edited as any document is (the owner's word, 5 December
+    /// 2026).
     Edit,
     /// Open a copy of that stencil, which has no file yet.
     EditCopy,
-    /// Ask for a stencil's file, to add to a person's own: a copy of it
-    /// is put in their folder, and is there from then on (the owner's
-    /// wish, 5 December 2026, for a stencil a friend sends).
-    Add,
+    /// Ask for a stencil's file, to install among a person's own: a copy
+    /// of it is put in their folder, and is there from then on (the
+    /// owner's wish, 5 December 2026, for a stencil a friend sends). The
+    /// menu calls it Add Stencil….
+    Install,
     /// Put up the sheet that asks which stencil what is selected is to be
     /// added to, as pieces: one of a person's own, or a new one.
     AddSelection,
-    /// On that sheet: choose the stencil, by its place in the library, or
-    /// with `None` a new one, which is then named.
-    AddTo(Option<usize>),
+    /// Does something on that sheet.
+    Adding(AddingDo),
+}
+
+/// What is done on the sheet that adds what is selected to a stencil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AddingDo {
+    /// Choose the stencil, by its place in the library, or with `None` a
+    /// new one, which is then named.
+    Target(Option<usize>),
     /// Add what is selected to the stencil chosen, and put the sheet away.
-    AddGo,
+    Add,
     /// Put the sheet away, adding nothing.
-    AddCancel,
+    Cancel,
+}
+
+/// What a piece is known by in the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct PieceKey {
+    /// Its stencil's place in the library.
+    stencil: usize,
+    /// Its canvas in the stencil.
+    canvas: usize,
+    /// Its ID on that canvas.
+    id: i64,
+}
+
+/// A piece in hand, which the canvas puts down where the pointer is let
+/// go.
+#[derive(Debug, Clone, PartialEq)]
+struct InHand {
+    key: PieceKey,
+    /// How wide and how tall it is.
+    size: (f64, f64),
+    /// Itself as taken off its stencil, with its pictures, once for
+    /// however often it is tried and placed.
+    clip: Arc<Clip>,
 }
 
 /// The sheet that asks which stencil what is selected is to be added to.
@@ -846,30 +874,25 @@ struct StencilsPanel {
     library: Arc<Vec<diagrand_engine::stencil::Stencil>>,
     /// How many files in the folder could not be read as stencils.
     unread: usize,
-    /// Which stencil is open in the outline, its pieces showing under
+    /// Which stencil is unfolded in the outline, its pieces showing under
     /// it, by its place in the library: one at most (the owner's design,
     /// 5 December 2026).
-    opened: Option<usize>,
+    unfolded: Option<usize>,
     /// The categories whose stencils are folded away, by their places.
-    folded: std::collections::BTreeSet<usize>,
-    /// The canvases of the stencil showing that are folded away.
+    folded_categories: std::collections::BTreeSet<usize>,
+    /// The canvases of the stencil unfolded that are folded away.
     folded_sections: std::collections::BTreeSet<usize>,
     /// What the pieces are narrowed to, as last given; while it is typed,
     /// the field's words (`Win::stencil_search_now`).
     search: String,
-    /// The small pictures of pieces drawn so far, each by its stencil's
-    /// place, its canvas and its ID; and those asked for.
-    pictures:
-        std::collections::HashMap<stencils::PieceKey, Option<xilem::masonry::peniko::ImageBrush>>,
-    asked: std::collections::HashSet<stencils::PieceKey>,
+    /// The small pictures of pieces drawn so far, and those asked for.
+    pictures: std::collections::HashMap<PieceKey, Option<xilem::masonry::peniko::ImageBrush>>,
+    asked: std::collections::HashSet<PieceKey>,
     /// How many times the library has been read: a picture or a library
     /// that answers an earlier reading is dropped.
-    reading: u64,
-    /// The piece in hand while the tool is `Mode::Place`, which the
-    /// canvas puts down where the pointer is let go: which it is, its
-    /// size, and itself as taken off its stencil, with its pictures, once
-    /// for however often it is tried and placed.
-    in_hand: Option<(stencils::PieceKey, (f64, f64), Arc<Clip>)>,
+    serial: u64,
+    /// The piece in hand, while the tool is `Mode::Place`.
+    in_hand: Option<InHand>,
     /// A stencil just added, by its file, to be the one showing once the
     /// library has been read again.
     to_show: Option<PathBuf>,

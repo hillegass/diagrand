@@ -700,8 +700,8 @@ pub enum Purpose {
     Picture,
     /// A picture for the canvas showing, behind everything on it.
     Background,
-    /// A stencil's file to add to a person's own.
-    AddStencil,
+    /// A stencil's file to install among a person's own.
+    InstallStencil,
 }
 
 /// A file dialog that is open: it ends with the file chosen, or with none.
@@ -762,14 +762,14 @@ pub enum Request {
     /// Read a picture from a file, and see that it can be drawn.
     ReadPicture(Purpose, PathBuf),
     /// Read the stencils there are: those that come with the program and
-    /// a person's own, from a folder if one is given. `reading` comes back
+    /// a person's own, from a folder if one is given. `serial` comes back
     /// with them.
     Stencils {
         folder: Option<PathBuf>,
-        reading: u64,
+        serial: u64,
     },
     /// Add a stencil's file to a person's own, in their folder.
-    AddStencil { from: PathBuf, folder: PathBuf },
+    InstallStencil { from: PathBuf, folder: PathBuf },
     /// Add pieces to a stencil's file, or make the stencil if no file is
     /// there: what was selected, taken off its canvas with its pictures
     /// and its names.
@@ -779,14 +779,10 @@ pub enum Request {
     },
     /// Make a small picture of each of some pieces of stencils, each
     /// drawn alone as its own stencil's colors and images are drawn.
-    /// `reading` and each piece's key come back with them.
+    /// `serial` and each piece's key come back with them.
     StencilPictures {
-        pieces: Vec<(
-            crate::stencils::PieceKey,
-            Arc<Loaded>,
-            Arc<diagrand_model::Graphic>,
-        )>,
-        reading: u64,
+        pieces: Vec<(crate::PieceKey, Arc<Loaded>, Arc<diagrand_model::Graphic>)>,
+        serial: u64,
     },
     /// Find the size each of some shapes' pictures has of itself, in
     /// points, for Natural Size.
@@ -852,19 +848,19 @@ pub enum Reply {
     /// The stencils there are, and how many files among a person's own
     /// could not be read as one.
     Stencils {
-        reading: u64,
+        serial: u64,
         stencils: Vec<diagrand_engine::stencil::Stencil>,
         unread: usize,
     },
     /// A stencil was added to a person's own, or could not be.
-    StencilAdded(Result<diagrand_engine::stencil::Added, String>),
+    StencilInstalled(Result<diagrand_engine::stencil::Installed, String>),
     /// Pieces were added to a stencil, at this place, so many of them; or
     /// could not be.
     AddedToStencil(Result<(PathBuf, usize), String>),
     /// A small picture of each piece asked about, by its key.
     StencilPictures {
-        reading: u64,
-        pictures: Vec<(crate::stencils::PieceKey, Option<ImageBrush>)>,
+        serial: u64,
+        pictures: Vec<(crate::PieceKey, Option<ImageBrush>)>,
     },
     /// The time waited for has passed.
     Waited,
@@ -910,12 +906,12 @@ impl fmt::Debug for Reply {
                 write!(formatter, "Checked({serial}, {})", findings.len())
             }
             Self::Stencils {
-                reading, stencils, ..
-            } => write!(formatter, "Stencils({reading}, {})", stencils.len()),
-            Self::StencilPictures { reading, pictures } => {
-                write!(formatter, "StencilPictures({reading}, {})", pictures.len())
+                serial, stencils, ..
+            } => write!(formatter, "Stencils({serial}, {})", stencils.len()),
+            Self::StencilPictures { serial, pictures } => {
+                write!(formatter, "StencilPictures({serial}, {})", pictures.len())
             }
-            Self::StencilAdded(result) => write!(formatter, "StencilAdded({result:?})"),
+            Self::StencilInstalled(result) => write!(formatter, "StencilInstalled({result:?})"),
             Self::AddedToStencil(result) => write!(formatter, "AddedToStencil({result:?})"),
             Self::Recovered(result, left) => {
                 write!(formatter, "Recovered({}, {:?})", result.is_ok(), left.copy)
@@ -1020,15 +1016,15 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
             canvas,
             graphics,
         } => Reply::PictureSizes(picture_sizes(&document, canvas, &graphics)),
-        Request::Stencils { folder, reading } => {
+        Request::Stencils { folder, serial } => {
             let (stencils, unread) = diagrand_engine::stencil::library(folder.as_deref());
             Reply::Stencils {
-                reading,
+                serial,
                 stencils,
                 unread: unread.len(),
             }
         }
-        Request::AddStencil { from, folder } => Reply::StencilAdded(
+        Request::InstallStencil { from, folder } => Reply::StencilInstalled(
             diagrand_engine::stencil::install(&from, &folder).map_err(|why| {
                 let name = from
                     .file_name()
@@ -1056,8 +1052,8 @@ pub fn carry_out(request: Request, text: &Type) -> Option<Reply> {
                     )
                 }),
         ),
-        Request::StencilPictures { pieces, reading } => Reply::StencilPictures {
-            reading,
+        Request::StencilPictures { pieces, serial } => Reply::StencilPictures {
+            serial,
             pictures: text.with(|text| {
                 pieces
                     .iter()

@@ -1306,7 +1306,7 @@ impl Win {
                 // The library is read again each time it is opened, so
                 // that a stencil saved since is there.
                 if self.inspector && self.tab == Tab::Stencils {
-                    self.read_stencils();
+                    self.ask_for_library();
                 }
             }
             Command::Stencils(what) => self.stencils(what),
@@ -1668,21 +1668,21 @@ impl Win {
             Reply::Picture(_, Err(message)) => self.message = Some(message),
             Reply::PictureSizes(sizes) => self.give_natural_sizes(&sizes),
             Reply::Stencils {
-                reading,
+                serial,
                 stencils,
                 unread,
-            } => self.stencils_read(reading, stencils, unread),
-            Reply::StencilPictures { reading, pictures } => {
-                self.stencil_pictures_drawn(reading, pictures);
+            } => self.library_arrived(serial, stencils, unread),
+            Reply::StencilPictures { serial, pictures } => {
+                self.stencil_pictures_drawn(serial, pictures);
             }
             // A stencil's file chosen to be added: copied away from the
             // window, into the folder a person's own are kept in.
-            Reply::Chosen(Purpose::AddStencil, Some(from)) => {
+            Reply::Chosen(Purpose::InstallStencil, Some(from)) => {
                 if let Some(folder) = self.stencils.folder.clone() {
-                    self.send(Request::AddStencil { from, folder });
+                    self.send(Request::InstallStencil { from, folder });
                 }
             }
-            Reply::StencilAdded(added) => self.stencil_added(added),
+            Reply::StencilInstalled(added) => self.stencil_installed(added),
             Reply::AddedToStencil(added) => self.added_to_stencil(added),
             Reply::Waited => self.autosave_now(),
             Reply::Checked { serial, findings } => {

@@ -199,7 +199,9 @@ impl App {
             Command::Brands(what) => self.brands_do(id, what),
             // The sheet that adds what is selected to a stencil: where a
             // new one is to be named, its field is given the keys.
-            Command::Stencils(StencilDo::AddSelection | StencilDo::AddTo(None)) => {
+            Command::Stencils(
+                StencilDo::AddSelection | StencilDo::Adding(AddingDo::Target(None)),
+            ) => {
                 if let Some(win) = self.win(id) {
                     win.run(command);
                     if win
