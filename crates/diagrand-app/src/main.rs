@@ -196,6 +196,8 @@ enum Command {
     Rulers,
     /// Shows or hides every magnet on the canvas.
     Magnets,
+    /// Turns the smart guides on or off.
+    SmartGuides,
     Sidebar,
     /// Move the view over the picture by so many steps across and down.
     Pan(f64, f64),
@@ -1281,6 +1283,10 @@ struct Win {
     /// Whether every magnet on the canvas is shown (View ▸ Magnets). They
     /// show while a line's end is dragged near them whether or not.
     magnets: bool,
+    /// Whether what is moved, resized or put down is lined up with what
+    /// is round it (View ▸ Smart Guides). The window's, and a new window
+    /// takes it from the one it was opened from; no document keeps it.
+    smart_guides: bool,
     sidebar: bool,
     /// Whether the panel that says how what is selected is drawn shows.
     inspector: bool,

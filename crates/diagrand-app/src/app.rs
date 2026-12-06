@@ -518,13 +518,14 @@ impl App {
             let from = &mut self.windows[index];
             let arrivals = std::mem::take(&mut from.arrivals);
             let recovered = std::mem::take(&mut from.recovered);
-            // A new window takes the grid and the rulers of the one it was
-            // opened from; its sidebar begins closed, as every window's does.
-            let (grid, rulers) = (from.grid, from.rulers);
+            // A new window takes the grid, the rulers and the smart guides
+            // of the one it was opened from; its sidebar begins closed, as
+            // every window's does.
+            let (grid, rulers, guides) = (from.grid, from.rulers, from.smart_guides);
             for loaded in arrivals {
                 let mut win = Win::new(self.opened);
                 self.opened += 1;
-                (win.grid, win.rulers) = (grid, rulers);
+                (win.grid, win.rulers, win.smart_guides) = (grid, rulers, guides);
                 win.can_paste = self.clipboard.is_some();
                 win.show(loaded);
                 // A new window comes up in front.
@@ -534,7 +535,7 @@ impl App {
             for loaded in recovered {
                 let mut win = Win::new(self.opened);
                 self.opened += 1;
-                (win.grid, win.rulers) = (grid, rulers);
+                (win.grid, win.rulers, win.smart_guides) = (grid, rulers, guides);
                 win.can_paste = self.clipboard.is_some();
                 win.autosaves.clone_from(&self.autosaves);
                 win.show_recovered(loaded);

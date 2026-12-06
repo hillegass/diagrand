@@ -17,6 +17,7 @@
 //! names) is made fit to show before it is shown (`fit_to_show`).
 
 use super::*;
+use crate::tool::place::Under;
 use diagrand_engine::shown::fit_to_show;
 use diagrand_engine::stencil::{self, Piece, Stencil};
 
@@ -700,15 +701,7 @@ impl Win {
         // pointer is, which is the piece's middle.
         let middle = diagrand_model::Point::new(at.x + held.size.0 / 2.0, at.y + held.size.1 / 2.0);
         let canvas = &open.session.document().canvases[open.canvas];
-        let under = diagrand_engine::hit::hit(canvas, middle, 0.0)
-            .and_then(|id| canvas.find(id))
-            .filter(|under| {
-                under.as_line().is_none()
-                    && !under
-                        .as_shape()
-                        .is_some_and(|shape| shape.label_of.is_some())
-            });
-        // A line as a piece takes nothing's place.
+        // A line as a piece takes nothing's place and goes into nothing.
         let takes_places = self
             .stencils
             .library
@@ -716,25 +709,20 @@ impl Win {
             .and_then(|from| from.document.canvases.get(held.key.canvas))
             .and_then(|canvas| canvas.find(held.key.id))
             .is_some_and(|piece| piece.as_line().is_none());
-        if let (Some(under), true) = (under, takes_places) {
-            return Some(stencil::replace_with(
-                held.clip.clone(),
-                open.canvas,
-                under.id,
-            ));
-        }
         // Put down on a line, it goes into the line, which becomes two
         // joined to it (the owner's design, 5 December 2026). A line is
         // thin, so as near as a press on one counts; the nearest the
         // front is taken. Only a piece put down does this, never a shape
         // moved over a line: "It would be annoying if I were just moving
-        // a shape around and all the lines kept jumping to it."
+        // a shape around and all the lines kept jumping to it." The tool
+        // asks the same of the same place, to know whether to line the
+        // piece up with what is round it (`Tool::place_at`).
         let reach = crate::canvas::REACH / self.zoom.max(f64::MIN_POSITIVE);
-        let line = diagrand_engine::hit::hits(canvas, middle, reach, false)
-            .into_iter()
-            .find(|id| canvas.find(*id).is_some_and(|on| on.as_line().is_some()));
-        Some(match line {
-            Some(line) if takes_places => Change::Insert {
+        Some(match crate::tool::place::under(canvas, middle, reach) {
+            Under::Thing(thing) if takes_places => {
+                stencil::replace_with(held.clip.clone(), open.canvas, thing)
+            }
+            Under::Line(line) if takes_places => Change::Insert {
                 canvas: open.canvas,
                 line,
                 clip: held.clip.clone(),

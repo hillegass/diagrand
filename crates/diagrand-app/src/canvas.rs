@@ -345,6 +345,40 @@ fn style_of_words(
 /// pixels.
 pub(crate) const REACH: f64 = 5.0;
 
+/// How a smart guide is drawn: how strongly, of the selection's blue (the
+/// rest of it is what is under it, showing through); how wide, in
+/// pixels; the dashes of a line through edges that meet; and, for a line
+/// along a gap or a size, how far short of the shapes it stops and how
+/// long the stroke across each of its ends is.
+const GUIDE_STRENGTH: f32 = 0.6;
+const GUIDE_WIDTH: f64 = 1.5;
+const GUIDE_DASHES: [f64; 2] = [5.0, 3.0];
+const GUIDE_SHORT: f64 = 4.0;
+const GUIDE_END: f64 = 7.0;
+
+/// The strokes that show a gap or a size, for the line along it in
+/// pixels: the line itself, stopped a little short of each end so that it
+/// does not touch the shapes the gap is between (the owner's wish, 5
+/// December 2026), and a short stroke across it where it then begins and
+/// ends. A gap too small to be short of both ends by so much is short by a
+/// quarter of itself; a line of no length has no strokes.
+fn measure_strokes(line: Line) -> [Option<Line>; 3] {
+    let along = line.p1 - line.p0;
+    let length = along.hypot();
+    if length <= 0.0 {
+        return [None; 3];
+    }
+    let along = along / length;
+    let short = GUIDE_SHORT.min(length / 4.0);
+    let (from, to) = (line.p0 + along * short, line.p1 - along * short);
+    let side = Vec2::new(-along.y, along.x) * (GUIDE_END / 2.0);
+    [
+        Some(Line::new(from, to)),
+        Some(Line::new(from - side, from + side)),
+        Some(Line::new(to - side, to + side)),
+    ]
+}
+
 /// How big a handle is drawn, in pixels.
 const HANDLE: f64 = 7.0;
 
@@ -484,6 +518,12 @@ impl DiagramWidget {
         this.widget.tool.set_placing_size(size);
     }
 
+    /// Turns the smart guides on or off.
+    pub fn set_smart_guides(this: &mut WidgetMut<'_, Self>, on: bool) {
+        this.widget.tool.set_smart_guides(on);
+        this.ctx.request_render();
+    }
+
     /// With something in hand to place, shows it where it would be put
     /// were it let go with the pointer at a place of the widget, or with
     /// `None`, the pointer being elsewhere, shows it no longer. It is
@@ -491,6 +531,8 @@ impl DiagramWidget {
     /// what comes of it.
     fn show_placing(&mut self, ctx: &mut EventCtx<'_>, now: Option<Point>) {
         let gesture = now.and_then(|now| self.placing_at(now));
+        // What it is lined up with is drawn here, over the picture.
+        ctx.request_render();
         if gesture != self.trying {
             self.trying = gesture.clone();
             ctx.submit_action::<CanvasAction>(CanvasAction::Press(Report::Trying(gesture)));
@@ -499,14 +541,18 @@ impl DiagramWidget {
 
     /// What putting down what is in hand at a place of the widget would
     /// come to: nothing in a ruler or off the widget.
-    fn placing_at(&self, now: Point) -> Option<Gesture> {
+    fn placing_at(&mut self, now: Point) -> Option<Gesture> {
         let ruler = if self.rulers.is_some() { RULER } else { 0.0 };
         let inside = now.x >= ruler
             && now.y >= ruler
             && now.x <= self.size.width
             && now.y <= self.size.height;
-        let canvas = self.canvas.as_ref().filter(|_| inside)?;
-        self.tool.place_at(canvas, self.view().inverse() * now)
+        let Some(canvas) = self.canvas.clone().filter(|_| inside) else {
+            self.tool.place_nowhere();
+            return None;
+        };
+        let point = self.view().inverse() * now;
+        self.tool.place_at(&canvas, point, REACH / self.zoom)
     }
 
     /// Shows rulers along the top and the left, or takes them away.
@@ -1467,7 +1513,9 @@ impl Widget for DiagramWidget {
                     }
                     None => {}
                 }
-                ctx.request_paint_only();
+                // Put down, it is lined up with nothing any more.
+                self.tool.place_nowhere();
+                ctx.request_render();
             }
             // While a line is drawn a point at a time, the pointer is
             // followed with no button held.
@@ -1829,12 +1877,24 @@ impl Widget for DiagramWidget {
                 let square = Rect::from_center_size(view * *at, (HANDLE, HANDLE));
                 painter.fill(square, accent).draw();
             }
-            // What a shape being moved has been lined up with: a thin line
-            // through the edges or the middles that now meet.
+            // What a shape being moved, resized or put down has been lined
+            // up with, in the selection's blue with what is under it
+            // showing through, and of two kinds told apart (the owner, 5
+            // December 2026: "It is hard to tell alignment lines from gap
+            // lines"). **Dashed**, through the edges or the middles that
+            // now meet. **Solid**, along a gap or a size that is now the
+            // same as another: it stops a couple of pixels short of the
+            // shapes and has a short stroke across each end.
+            let faint = accent.with_alpha(GUIDE_STRENGTH);
+            let dashed = Stroke::new(GUIDE_WIDTH).with_dashes(0.0, GUIDE_DASHES);
+            let solid = Stroke::new(GUIDE_WIDTH);
             for guide in &overlay.guides {
-                painter
-                    .stroke(view * *guide, &Stroke::new(1.0), accent)
-                    .draw();
+                painter.stroke(view * *guide, &dashed, faint).draw();
+            }
+            for measure in &overlay.measures {
+                for stroke in measure_strokes(view * *measure).into_iter().flatten() {
+                    painter.stroke(stroke, &solid, faint).draw();
+                }
             }
             // What an end of a line being dragged would be attached to,
             // and with the line tool in hand what a line would be drawn
@@ -1925,6 +1985,7 @@ where
         mode: Mode::Select,
         new_words: None,
         placing_size: None,
+        smart_guides: true,
         refit_until: None,
         on_gesture: None,
         on_zoom,
@@ -1952,6 +2013,7 @@ pub struct Diagram<State, Action, F> {
     new_words: Option<Arc<diagrand_model::Graphic>>,
     /// How large what is in hand to be placed is.
     placing_size: Option<(f64, f64)>,
+    smart_guides: bool,
     /// Until when the picture is fitted to every size the widget comes to.
     refit_until: Option<std::time::Instant>,
     /// The canvas the picture is of and what is selected on it, if what is
@@ -2008,6 +2070,13 @@ impl<State, Action, F> Diagram<State, Action, F> {
         self
     }
 
+    /// Says whether what is moved, resized or put down is lined up with
+    /// what is round it: View ▸ Smart Guides.
+    pub fn smart_guides(mut self, on: bool) -> Self {
+        self.smart_guides = on;
+        self
+    }
+
     /// Says which of several pictures this is.
     pub fn page(mut self, page: usize) -> Self {
         self.page = page;
@@ -2052,6 +2121,7 @@ where
                 }
                 widget.new_words = self.new_words.clone();
                 widget.tool.set_placing_size(self.placing_size);
+                widget.tool.set_smart_guides(self.smart_guides);
                 widget.magnets = self.magnets;
                 widget.tool.set_points(self.points.clone());
                 ctx.create_pod(widget)
@@ -2082,6 +2152,9 @@ where
         }
         if prev.placing_size != self.placing_size {
             DiagramWidget::set_placing_size(&mut element, self.placing_size);
+        }
+        if prev.smart_guides != self.smart_guides {
+            DiagramWidget::set_smart_guides(&mut element, self.smart_guides);
         }
         let same = |a: &Option<Arc<_>>, b: &Option<Arc<_>>| match (a, b) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -2282,6 +2355,12 @@ mod tests {
     fn dragging_a_shape_asks_for_it_to_be_moved() {
         let mut harness = editing(400, 400);
         let (zoom, view) = view_of(&mut harness);
+        // Without the smart guides, which would have it first: at this
+        // size a few pixels are as many points as the grid's lines are
+        // apart.
+        harness.edit_root_widget(|mut widget| {
+            DiagramWidget::set_smart_guides(&mut widget, false);
+        });
         gestures(&mut harness);
         let grabbed = view * START_AT;
         harness.mouse_move(grabbed);
@@ -2584,6 +2663,8 @@ mod tests {
         harness.edit_root_widget(|mut widget| {
             DiagramWidget::set_mode(&mut widget, Mode::Place);
             DiagramWidget::set_placing_size(&mut widget, Some((100.0, 60.0)));
+            // Without the smart guides, which have a test of their own.
+            DiagramWidget::set_smart_guides(&mut widget, false);
         });
         reports(&mut harness);
         let placed = |x: f64, y: f64| Gesture::Place {
@@ -3319,19 +3400,86 @@ mod tests {
                 .save(std::path::Path::new(&directory).join("canvas-guides.png"))
                 .unwrap();
         }
-        // The guide runs down x = 140, between the shapes as well as
-        // through them: just below the circle's old place, where nothing
-        // else is drawn, it shows.
-        let on_guide = view * Point::new(140.0, 170.0);
-        let found = (-1..=1).any(|across| {
-            accented(
-                picture
-                    .get_pixel((on_guide.x as i32 + across) as u32, on_guide.y as u32)
-                    .0,
-            )
-        });
-        assert!(found, "no guide at {on_guide:?}");
+        // What is drawn of the guides is bluer than anything under it.
+        let bluish = |pixel: [u8; 4]| pixel[2] > pixel[0].saturating_add(40) && pixel[2] > pixel[1];
+        // How many pixels down a run of a picture, a pixel either side
+        // counting, are of a guide, and how many are not.
+        let down = |read: &dyn Fn(f64, f64) -> [u8; 4], at: Point, to: Point| {
+            let rows = (at.y as i32 + 1)..(to.y as i32);
+            let blue = rows
+                .clone()
+                .filter(|y| {
+                    (-1..=1).any(|across| bluish(read(at.x + f64::from(across), f64::from(*y))))
+                })
+                .count();
+            (blue, rows.count() - blue)
+        };
+        // **A line through middles that meet is dashed.** It runs down
+        // x = 140, between the shapes as well as through them: between
+        // the circle's old place and the diamond some of it is drawn and
+        // some is not.
+        let read = |x: f64, y: f64| picture.get_pixel(x as u32, y as u32).0;
+        let (blue, bare) = down(
+            &read,
+            view * Point::new(140.0, 125.0),
+            view * Point::new(140.0, 175.0),
+        );
+        assert!(blue >= 6 && bare >= 4, "dashed: {blue} drawn, {bare} not");
         harness.mouse_button_release(None);
+
+        // **A line along a gap is solid, and has ends.** The circle is
+        // dragged up to where it is as far from the diamond as the diamond
+        // is from the box under it, 70 points: the second of the two gaps
+        // runs down x = 140 from 260 to 330.
+        harness.mouse_move(view * START_AT);
+        harness.mouse_button_press(None);
+        // (Far enough to count as a drag at this size, and 2 points past
+        // the place.)
+        harness.mouse_move(view * (START_AT + Vec2::new(0.0, -12.0)));
+        let picture = harness.render();
+        if let Some(directory) = std::env::var_os("DIAGRAND_APP_DUMP") {
+            picture
+                .save(std::path::Path::new(&directory).join("canvas-guides-gap.png"))
+                .unwrap();
+        }
+        let read = |x: f64, y: f64| picture.get_pixel(x as u32, y as u32).0;
+        let (from, to) = (
+            view * Point::new(140.0, 260.0),
+            view * Point::new(140.0, 330.0),
+        );
+        let (blue, bare) = down(&read, from + Vec2::new(0.0, 6.0), to - Vec2::new(0.0, 6.0));
+        assert!(blue >= 10 && bare == 0, "solid: {blue} drawn, {bare} not");
+        // A short stroke across it where it does begin: three pixels to
+        // the side there is blue near the end, and none in the middle of
+        // the gap.
+        let beside = |y: f64| (0..=6).any(|more| bluish(read(from.x + 3.0, y + f64::from(more))));
+        assert!(beside(from.y), "no stroke across the end at {from:?}");
+        assert!(!beside((from.y + to.y) / 2.0), "the stroke is short");
+        harness.mouse_button_release(None);
+    }
+
+    #[test]
+    fn a_line_along_a_gap_stops_short_of_the_shapes_and_has_ends() {
+        // A gap of 40 pixels across: the line is 4 short at each end, and
+        // a stroke 7 long crosses it there.
+        let [Some(line), Some(first), Some(last)] =
+            measure_strokes(Line::new((100.0, 50.0), (140.0, 50.0)))
+        else {
+            panic!("three strokes");
+        };
+        assert_eq!(line, Line::new((104.0, 50.0), (136.0, 50.0)));
+        assert_eq!(first, Line::new((104.0, 46.5), (104.0, 53.5)));
+        assert_eq!(last, Line::new((136.0, 46.5), (136.0, 53.5)));
+        // A gap of 8 pixels has not room for that: a quarter of it.
+        let [Some(line), ..] = measure_strokes(Line::new((0.0, 0.0), (0.0, 8.0))) else {
+            panic!("a line");
+        };
+        assert_eq!(line, Line::new((0.0, 2.0), (0.0, 6.0)));
+        // And no gap at all has nothing to show.
+        assert_eq!(
+            measure_strokes(Line::new((5.0, 5.0), (5.0, 5.0))),
+            [None; 3]
+        );
     }
 
     #[test]

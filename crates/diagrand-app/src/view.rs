@@ -266,6 +266,7 @@ pub(crate) fn body(win: &Win, menus: &[Menu<Command>], top: f64) -> impl WidgetV
             .refit_until(win.settling)
             .mode(win.tool)
             .placing_size(win.placing_size())
+            .smart_guides(win.smart_guides)
             .new_words(win.templates.of(Mode::Text).cloned())
             // The canvas as the picture shows it, so that what is drawn
             // over the picture agrees with it.

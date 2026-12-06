@@ -440,11 +440,12 @@ fn dragging_moves_what_is_selected_by_whole_points() {
     tool.drag(ON_START + Vec2::new(2.0, 1.0), false);
     assert_eq!(tool.trying(), None);
     assert_eq!(tool.clone().up(), None);
-    // Farther is, and what it would come to is known as it goes.
-    tool.drag(ON_START + Vec2::new(30.4, -12.6), false);
+    // Farther is, and what it would come to is known as it goes: to
+    // whole points, where it is lined up with nothing.
+    tool.drag(ON_START + Vec2::new(30.4, -27.6), false);
     let moved = Gesture::Move {
         graphics: vec![1],
-        by: Vec2::new(30.0, -13.0),
+        by: Vec2::new(30.0, -28.0),
     };
     assert_eq!(tool.trying(), Some(moved.clone()));
     assert_eq!(tool.up(), Some(moved));
@@ -1138,13 +1139,200 @@ fn a_shape_moved_near_others_is_lined_up_with_them() {
     assert_eq!(by.x, 0.0);
     tool.cancel();
 
-    // Where the canvas snaps to its grid, the grid is what it lands on,
-    // and there are no guides.
+    // With the smart guides off it goes where it is dragged, and nothing
+    // is shown.
+    tool.set_smart_guides(false);
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(ON_START + Vec2::new(3.0, 50.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved");
+    };
+    assert_eq!(by, Vec2::new(3.0, 50.0));
+    assert!(tool.overlay(canvas).guides.is_empty());
+    tool.cancel();
+    tool.set_smart_guides(true);
+
+    // **Where the canvas snaps to its grid, a guide within reach still
+    // wins** (the owner's rule, 5 December 2026; until then the grid came
+    // first and there were no guides), and the way no guide is met the
+    // grid has it: across it comes onto the others' middle, and down,
+    // where it is near nothing, onto the grid of 10.
     let document = snapping();
     let canvas = &document.canvases[0];
     tool.down(canvas, ON_START, 4.0, false, 1);
-    tool.drag(ON_START + Vec2::new(3.0, 50.0), false);
+    tool.drag(ON_START + Vec2::new(3.0, 47.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved");
+    };
+    assert_eq!(by, Vec2::new(0.0, 50.0));
+    let guides = tool.overlay(canvas).guides;
+    assert!(
+        guides
+            .iter()
+            .any(|guide| guide.p0.x == 140.0 && guide.p1.x == 140.0),
+        "{guides:?}"
+    );
+    // And with the guides off the grid has both ways.
+    tool.cancel();
+    tool.set_smart_guides(false);
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(ON_START + Vec2::new(13.0, 47.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved");
+    };
+    assert_eq!(by, Vec2::new(10.0, 50.0));
     assert!(tool.overlay(canvas).guides.is_empty());
+}
+
+#[test]
+fn a_shape_moved_to_an_even_gap_is_held_there() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // Down the middle: the circle #1 ends at 120, the diamond #2 runs
+    // from 180 to 260 and #3 begins at 330. The diamond and #3 are 70
+    // apart. The circle dragged up 8 is 68 from the diamond: 2 more and
+    // the two gaps are the same, and a line runs along each.
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(ON_START + Vec2::new(0.0, -8.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved: {:?}", tool.trying());
+    };
+    assert_eq!(by, Vec2::new(0.0, -10.0));
+    let guides = tool.overlay(canvas).measures;
+    for (from, to) in [(110.0, 180.0), (260.0, 330.0)] {
+        assert!(
+            guides.contains(&kurbo::Line::new((140.0, from), (140.0, to))),
+            "{from} to {to}: {guides:?}"
+        );
+    }
+    tool.cancel();
+
+    // Across: the diamond ends at 200 and the group #12 begins at 300,
+    // 100 apart, both level with a circle put at y = 190. The circle, 80
+    // wide, dragged to 212 across is 12 from the one and 8 from the
+    // other: 2 back and it is 10 from each.
+    tool.down(canvas, ON_START, 4.0, false, 1);
+    tool.drag(ON_START + Vec2::new(112.0, 150.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved: {:?}", tool.trying());
+    };
+    assert_eq!(by, Vec2::new(110.0, 150.0));
+    let guides = tool.overlay(canvas).measures;
+    for (from, to) in [(200.0, 210.0), (290.0, 300.0)] {
+        assert!(
+            guides.contains(&kurbo::Line::new((from, 230.0), (to, 230.0))),
+            "{from} to {to}: {guides:?}"
+        );
+    }
+    // Out of reach of an even gap, it stays where it is dragged.
+    tool.drag(ON_START + Vec2::new(105.0, 150.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved");
+    };
+    assert_eq!(by.x, 105.0);
+}
+
+#[test]
+fn an_edge_dragged_to_anothers_size_is_held_there() {
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    // #3 is at (60,330), 160 by 60. The circle and the diamond are 80
+    // tall. Its bottom dragged down 18 makes it 78 tall, near no other
+    // edge: 2 more and it is as tall as they are.
+    tool.down(canvas, Point::new(140.0, 360.0), 4.0, false, 1);
+    tool.up();
+    tool.down(canvas, Point::new(140.0, 390.0), 4.0, false, 1);
+    tool.drag(Point::new(140.0, 408.0), false);
+    let Some(Gesture::Resize { graphic: 3, bounds }) = tool.trying() else {
+        panic!("not resized: {:?}", tool.trying());
+    };
+    assert_eq!((bounds.y, bounds.height), (330.0, 80.0), "{bounds:?}");
+    // A line down the side of each, a little way off: its own, and the
+    // nearer of the two it is now as tall as, the diamond, from 180 to
+    // 260.
+    let guides = tool.overlay(canvas).measures;
+    let down = |from: f64, to: f64| {
+        guides
+            .iter()
+            .any(|guide| guide.p0.x == guide.p1.x && guide.p0.y == from && guide.p1.y == to)
+    };
+    assert!(down(330.0, 410.0) && down(180.0, 260.0), "{guides:?}");
+    assert_eq!(guides.len(), 2, "{guides:?}");
+    // Far from any other's size, it is as tall as it is dragged.
+    tool.drag(Point::new(140.0, 440.0), false);
+    let Some(Gesture::Resize { bounds, .. }) = tool.trying() else {
+        panic!("not resized");
+    };
+    assert_eq!(bounds.height, 110.0);
+    assert!(tool.overlay(canvas).measures.is_empty());
+}
+
+#[test]
+fn what_is_in_hand_is_lined_up_with_what_is_round_it() {
+    let shows_nothing = |tool: &Tool, canvas: &Canvas| {
+        let overlay = tool.overlay(canvas);
+        overlay.guides.is_empty() && overlay.measures.is_empty()
+    };
+    let document = flow();
+    let canvas = &document.canvases[0];
+    let mut tool = Tool::default();
+    tool.set_placing_size(Some((80.0, 80.0)));
+    tool.set_mode(Mode::Place);
+    let placed = |x: f64, y: f64| {
+        Some(Gesture::Place {
+            at: Point::new(x, y),
+        })
+    };
+    // Held between the diamond and the group, its corner at (212,188):
+    // 2 down and its top is level with the group's, and 2 back and it is
+    // as far from the one as from the other.
+    assert_eq!(
+        tool.place_at(canvas, Point::new(252.0, 228.0), 5.0),
+        placed(210.0, 190.0)
+    );
+    // The two gaps are shown as gaps, and the tops that meet as a line
+    // through them.
+    let overlay = tool.overlay(canvas);
+    for (from, to) in [(200.0, 210.0), (290.0, 300.0)] {
+        assert!(
+            overlay
+                .measures
+                .contains(&kurbo::Line::new((from, 230.0), (to, 230.0))),
+            "{from} to {to}: {:?}",
+            overlay.measures
+        );
+    }
+    assert!(
+        overlay
+            .guides
+            .iter()
+            .any(|guide| guide.p0.y == 190.0 && guide.p1.y == 190.0),
+        "{:?}",
+        overlay.guides
+    );
+    // Over a shape, whose place it would take, it is lined up with
+    // nothing: its middle is where the pointer is.
+    assert_eq!(tool.place_at(canvas, ON_CHECK, 5.0), placed(100.0, 180.0));
+    assert!(shows_nothing(&tool, canvas));
+    // Nor over a line, which it would go into: #7 runs level at y = 220.
+    assert_eq!(
+        tool.place_at(canvas, Point::new(252.0, 222.0), 5.0),
+        placed(212.0, 182.0)
+    );
+    assert!(shows_nothing(&tool, canvas));
+    // Shown nowhere, it is lined up with nothing.
+    tool.place_at(canvas, Point::new(252.0, 228.0), 5.0);
+    tool.place_nowhere();
+    assert!(shows_nothing(&tool, canvas));
+    // And with the guides off it goes where the pointer is.
+    tool.set_smart_guides(false);
+    assert_eq!(
+        tool.place_at(canvas, Point::new(252.0, 228.0), 5.0),
+        placed(212.0, 188.0)
+    );
+    assert!(shows_nothing(&tool, canvas));
 }
 
 #[test]
@@ -1366,20 +1554,20 @@ fn what_is_in_hand_is_placed_by_its_middle_on_the_grid_or_on_whole_points() {
     let snapped = snapping();
     let mut tool = Tool::default();
     // Nothing in hand, or another tool: nothing to place.
-    assert_eq!(tool.place_at(&free.canvases[0], NOWHERE), None);
+    assert_eq!(tool.place_at(&free.canvases[0], NOWHERE, 5.0), None);
     tool.set_placing_size(Some((100.0, 60.0)));
-    assert_eq!(tool.place_at(&free.canvases[0], NOWHERE), None);
+    assert_eq!(tool.place_at(&free.canvases[0], NOWHERE, 5.0), None);
     tool.set_mode(Mode::Place);
     // Its middle where the pointer is, its corner on a whole point.
     assert_eq!(
-        tool.place_at(&free.canvases[0], Point::new(503.4, 398.2)),
+        tool.place_at(&free.canvases[0], Point::new(503.4, 398.2), 5.0),
         Some(Gesture::Place {
             at: Point::new(453.0, 368.0)
         })
     );
     // Where the canvas snaps, its corner on the grid of 10.
     assert_eq!(
-        tool.place_at(&snapped.canvases[0], Point::new(503.4, 398.2)),
+        tool.place_at(&snapped.canvases[0], Point::new(503.4, 398.2), 5.0),
         Some(Gesture::Place {
             at: Point::new(450.0, 370.0)
         })
@@ -1391,5 +1579,5 @@ fn what_is_in_hand_is_placed_by_its_middle_on_the_grid_or_on_whole_points() {
     assert!(!tool.is_pressed());
     assert_eq!(tool.up(), None);
     tool.set_placing_size(None);
-    assert_eq!(tool.place_at(&free.canvases[0], NOWHERE), None);
+    assert_eq!(tool.place_at(&free.canvases[0], NOWHERE, 5.0), None);
 }

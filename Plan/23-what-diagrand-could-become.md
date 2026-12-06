@@ -288,6 +288,16 @@ OmniGraffle cannot read".
     gaps afterwards; this would keep them from being made. *Small to
     medium. Same.* (D 8.6; L "Feedback while moving".)
 
+    *Built on 5 December 2026, late, at the owner's word, as the owner
+    shaped it* (`Plan/notes/window.md`, under "Smart guides"): even gaps
+    when a shape is moved and even sizes when one is resized, beside the
+    edges and middles there were; "just faint blue lines with ends", and
+    no distances; "Gentle pull -- just a few pixels"; a guide wins over
+    the grid; View ▸ Smart Guides and View ▸ Snap to Grid, each with its
+    tick; and a piece of a stencil in hand lined up as a moved shape is.
+    Not remembered from one run to the next, the program keeping no
+    preferences yet.
+
 18. **Tidy.** One command that carries out every fix `check` has for near
     misses and uneven gaps among what is selected, as one step: what is
     nearly lined up is lined up, what is nearly evenly spaced is. Lucidchart

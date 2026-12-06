@@ -25,6 +25,14 @@ impl Win {
         let chosen_points = open.map_or(0, |open| open.points.len());
         let canvas_at = open.map_or(0, |open| open.canvas);
         let canvas_count = open.map_or(0, |open| open.drawn.len());
+        // Whether the canvas showing has things snap to its grid.
+        let snaps = open.is_some_and(|open| {
+            open.loaded
+                .document
+                .canvases
+                .get(open.canvas)
+                .is_some_and(|canvas| canvas.grid.snaps)
+        });
         let view = |command, label: &'static str, key: char| -> Item<Command> {
             Entry::new(command, label)
                 .shortcut(Shortcut::primary(key))
@@ -346,6 +354,23 @@ impl Win {
                         .checked(self.magnets)
                         .enabled(has_document)
                         .into(),
+                    Item::Separator,
+                    // Two ways a thing moved comes to rest, each with its
+                    // own tick (the owner's design, 5 December 2026): the
+                    // guides are the window's, and snapping is the
+                    // canvas's own, kept in its document. With both, a
+                    // guide within reach wins.
+                    Entry::new(Command::SmartGuides, "Smart Guides")
+                        .checked(self.smart_guides)
+                        .into(),
+                    Entry::new(
+                        Command::SetCanvas(CanvasSetting::GridSnaps(!snaps)),
+                        "Snap to Grid",
+                    )
+                    .checked(snaps)
+                    .enabled(has_document)
+                    .into(),
+                    Item::Separator,
                     Entry::new(Command::Sidebar, "Sidebar")
                         .shortcut(Shortcut::primary('1'))
                         .checked(self.sidebar)

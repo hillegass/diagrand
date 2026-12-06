@@ -25,9 +25,10 @@ use diagrand_engine::session::EndPlace;
 use diagrand_geom::{Frame, route};
 use diagrand_model::{BezPath, Canvas, Graphic, GraphicKind, Point, Rect, Vec2};
 
+mod guides;
 mod line;
 mod magnet;
-mod place;
+pub(crate) mod place;
 mod select;
 mod shape;
 #[cfg(test)]
@@ -216,8 +217,13 @@ pub struct Overlay {
     /// The box being dragged out to choose by.
     pub band: Option<Rect>,
     /// The lines that show what a shape being moved has been lined up
-    /// with: an edge or the middle of another (the smart guides).
+    /// with: an edge or the middle of another (the smart guides). Drawn
+    /// dashed.
     pub guides: Vec<kurbo::Line>,
+    /// The lines along each gap, or each size, that the smart guides have
+    /// made the same as another. Drawn solid, a little short of the
+    /// shapes, with a stroke across each end.
+    pub measures: Vec<kurbo::Line>,
     /// The box of what an end of a line being dragged would be attached
     /// to if it were let go now; or, with the line tool in hand and no
     /// line begun, of what a line pressed where the pointer is would be
@@ -248,6 +254,9 @@ pub(crate) struct Pointer {
     /// How far apart the lines of the grid are, if the canvas has things
     /// snap to it: as it was when the pointer went down.
     grid: Option<f64>,
+    /// Whether what is moved or resized is lined up with what is round
+    /// it: the smart guides, which View ▸ Smart Guides turns off.
+    guides: bool,
 }
 
 impl Pointer {
@@ -300,6 +309,11 @@ pub struct Tool {
     hover: Option<EndPlace>,
     /// How wide and how tall what is in hand to be placed is.
     placing_size: Option<(f64, f64)>,
+    /// Whether the smart guides are on.
+    smart_guides: bool,
+    /// What the thing in hand to be placed has been lined up with, where
+    /// it was last shown.
+    placing_guides: guides::Shown,
 }
 
 impl Default for Tool {
@@ -315,10 +329,13 @@ impl Default for Tool {
                 copy: false,
                 slack: 0.0,
                 grid: None,
+                guides: true,
             },
             mode: Mode::Select,
             hover: None,
             placing_size: None,
+            smart_guides: true,
+            placing_guides: guides::Shown::default(),
         }
     }
 }
@@ -515,6 +532,7 @@ impl Tool {
             self.mode = mode;
             self.press = Press::Idle;
             self.hover = None;
+            self.placing_guides = guides::Shown::default();
         }
     }
 
@@ -562,6 +580,7 @@ impl Tool {
             copy: false,
             slack: reach,
             grid: grid_of(canvas),
+            guides: self.smart_guides,
         };
         let pointer = &self.pointer;
         match self.mode {
@@ -631,12 +650,52 @@ impl Tool {
         self.placing_size = size;
     }
 
+    /// Turns the smart guides on or off: whether what is moved, resized
+    /// or put down is lined up with what is round it.
+    pub fn set_smart_guides(&mut self, on: bool) {
+        self.smart_guides = on;
+        if !on {
+            self.placing_guides = guides::Shown::default();
+        }
+    }
+
     /// With something in hand to place, what putting it down with the
     /// pointer at a point of the canvas would come to: its middle there,
-    /// its corner on the grid where the canvas snaps.
-    pub fn place_at(&self, canvas: &Canvas, point: Point) -> Option<Gesture> {
+    /// and then lined up with what is round it by the smart guides, or
+    /// its corner on the grid where the canvas snaps. `reach` is how near
+    /// counts, in points. What it was lined up with is kept, to be shown
+    /// ([`overlay`](Self::overlay)).
+    ///
+    /// **Over a shape or a line it is lined up with nothing**: there it
+    /// takes the shape's place or goes into the line, and where exactly it
+    /// is let go does not matter. Nor is it lined up where that would put
+    /// it on one it was not on, so that whoever reads the place it was
+    /// put at finds under it what the pointer was over.
+    pub fn place_at(&mut self, canvas: &Canvas, point: Point, reach: f64) -> Option<Gesture> {
+        self.placing_guides = guides::Shown::default();
         let size = self.placing_size.filter(|_| self.mode == Mode::Place)?;
-        Some(place::at(size, point, grid_of(canvas)))
+        let grid = grid_of(canvas);
+        let (plain, _) = place::at(size, point, grid, None);
+        if !self.smart_guides || place::under(canvas, point, reach) != place::Under::Nothing {
+            return Some(plain);
+        }
+        let guides = guides::Guides::of(canvas, &[]);
+        let (lined, lines) = place::at(size, point, grid, Some((&guides, reach)));
+        let Gesture::Place { at } = &lined else {
+            return Some(plain);
+        };
+        let middle = Point::new(at.x + size.0 / 2.0, at.y + size.1 / 2.0);
+        if place::under(canvas, middle, reach) != place::Under::Nothing {
+            return Some(plain);
+        }
+        self.placing_guides = lines;
+        Some(lined)
+    }
+
+    /// What is in hand to place is shown nowhere: the pointer has left,
+    /// or it has been put down.
+    pub fn place_nowhere(&mut self) {
+        self.placing_guides = guides::Shown::default();
     }
 
     /// The pointer moves, held down. `constrain` is whether the key that
@@ -804,6 +863,11 @@ impl Tool {
             // appears this is shown no longer.
             Press::Idle if self.mode == Mode::Line => show_end(&mut overlay, canvas, self.hover),
             _ => {}
+        }
+        // What is in hand to place has been lined up with.
+        if self.mode == Mode::Place {
+            overlay.guides.clone_from(&self.placing_guides.lined);
+            overlay.measures.clone_from(&self.placing_guides.measured);
         }
         if self.mode == Mode::Magnet {
             let press = match &self.press {

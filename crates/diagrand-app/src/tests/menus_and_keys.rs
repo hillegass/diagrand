@@ -92,6 +92,60 @@ fn menus_say_what_can_be_done_now() {
 }
 
 #[test]
+fn the_view_menu_ticks_smart_guides_and_snap_to_grid_apart() {
+    let mut bench = Bench::new();
+    let entry = |win: &Win, wanted: Command| {
+        let menus = win.menus();
+        let (rows, commands) = number(&menus);
+        rows.iter()
+            .flat_map(|menu| &menu.rows)
+            .find_map(|row| match row {
+                Row::Entry {
+                    index,
+                    enabled,
+                    checked,
+                    ..
+                } if commands[*index] == wanted => Some((*enabled, *checked)),
+                _ => None,
+            })
+    };
+    let snap = |on: bool| Command::SetCanvas(CanvasSetting::GridSnaps(on));
+    // The guides are the window's, on to begin with, and need no
+    // document; snapping is a canvas's, and needs one.
+    assert_eq!(
+        entry(bench.front(), Command::SmartGuides),
+        Some((true, Some(true)))
+    );
+    assert_eq!(entry(bench.front(), snap(true)), Some((false, Some(false))));
+
+    // The flow's first canvas snaps to its grid: the row is ticked, and
+    // choosing it turns that off, which is a change to the document.
+    bench.open_copy("features/flow.graffle", "view-snap");
+    assert_eq!(entry(bench.front(), snap(false)), Some((true, Some(true))));
+    assert_eq!(entry(bench.front(), snap(true)), None);
+    bench.run(snap(false));
+    let snaps = |bench: &Bench| {
+        let open = bench.front().open.as_ref().unwrap();
+        open.loaded.document.canvases[open.canvas].grid.snaps
+    };
+    assert!(!snaps(&bench));
+    assert_eq!(entry(bench.front(), snap(true)), Some((true, Some(false))));
+    bench.run(Command::Undo);
+    assert!(snaps(&bench));
+
+    // The guides are turned off and on without touching the document or
+    // the snapping.
+    bench.run(Command::SmartGuides);
+    assert_eq!(
+        entry(bench.front(), Command::SmartGuides),
+        Some((true, Some(false)))
+    );
+    assert!(!bench.front().smart_guides && snaps(&bench));
+    bench.run(Command::SmartGuides);
+    assert!(bench.front().smart_guides);
+}
+
+#[test]
 fn the_primary_key_and_c_and_v_copy_and_paste() {
     use xilem::masonry::core::TextEvent;
     use xilem::masonry::core::keyboard::{Key, KeyState, KeyboardEvent, Modifiers};

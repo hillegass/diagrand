@@ -35,6 +35,7 @@ impl Win {
             grid: true,
             rulers: true,
             magnets: false,
+            smart_guides: true,
             // Closed to begin with: canvases and layers would puzzle
             // someone new to the program (the owner's wish, 3 December
             // 2026). View ▸ Sidebar opens it.
@@ -1303,6 +1304,7 @@ impl Win {
             }
             Command::Rulers => self.rulers = !self.rulers,
             Command::Magnets => self.magnets = !self.magnets,
+            Command::SmartGuides => self.smart_guides = !self.smart_guides,
             Command::Sidebar => self.sidebar = !self.sidebar,
             Command::Inspector => self.inspector = !self.inspector,
             Command::InspectorTab(tab) => {

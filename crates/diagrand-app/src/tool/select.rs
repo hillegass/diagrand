@@ -3,6 +3,7 @@
 //! moving the points of a line and putting its ends on shapes, and sliding
 //! a label along its line.
 
+use super::guides::{Guides, Met, Shown};
 use super::*;
 
 /// One of the eight places a selected graphic is resized from: which of its
@@ -697,11 +698,12 @@ pub(super) fn overlay(
     // While something is moved or resized, what it has been lined up
     // with.
     if let (Some(press), Some(by)) = (press, pointer.dragged()) {
-        overlay.guides = match press {
+        let shown = match press {
             Press::Moving { .. } => moved_by(press, pointer, by).1,
             Press::Resizing { .. } => resized(press, pointer, by).1,
-            _ => Vec::new(),
+            _ => Shown::default(),
         };
+        (overlay.guides, overlay.measures) = (shown.lined, shown.measured);
     }
     if let Some(Press::Ending { over, .. }) = press {
         show_end(&mut overlay, canvas, *over);
@@ -743,198 +745,57 @@ pub(super) fn outlines(graphic: &Graphic, canvas: &Canvas, into: &mut Vec<BezPat
 
 /// How far what is being moved goes, and the guides that show what it
 /// has been lined up with: straight across or down with the key that
-/// constrains; onto the grid where the canvas snaps to one; and otherwise
-/// to whole points, and then, where an edge or the middle comes within
-/// reach of another shape's, onto it (the smart guides).
-pub(super) fn moved_by(press: &Press, pointer: &Pointer, by: Vec2) -> (Vec2, Vec<kurbo::Line>) {
+/// constrains; to whole points; and then, each way, onto what the smart
+/// guides find within reach (an edge or the middle of another shape, a
+/// ruler guide, an even gap), or, where they find nothing that way and
+/// the canvas snaps to a grid, onto the grid. **The guides win** (the
+/// owner's rule, 5 December 2026; until then a canvas that snapped to its
+/// grid had no guides at all).
+pub(super) fn moved_by(press: &Press, pointer: &Pointer, by: Vec2) -> (Vec2, Shown) {
     let Press::Moving { anchor, guides, .. } = press else {
-        return (by, Vec::new());
+        return (by, Shown::default());
     };
     // Straight across or straight down, with the key held.
     let by = if pointer.constrain { straight(by) } else { by };
+    let to = whole(by);
+    // Only the ways it is moving: straight across stays level.
+    let ways = (
+        !(pointer.constrain && to.x == 0.0),
+        !(pointer.constrain && to.y == 0.0),
+    );
+    let met = if pointer.guides {
+        guides.snap(to, pointer.slack, ways)
+    } else {
+        Met::default()
+    };
+    let mut to = to + met.by;
     // Where things snap to the grid, what was pointed at lands on it; the
     // way it is not moving, it stays as it is.
-    match (pointer.grid, anchor) {
-        (Some(_), Some(anchor)) => {
-            let lands = pointer.snapped(*anchor + by) - *anchor;
-            let by = Vec2::new(
-                if by.x == 0.0 { 0.0 } else { lands.x },
-                if by.y == 0.0 { 0.0 } else { lands.y },
-            );
-            (by, Vec::new())
+    if let (Some(_), Some(anchor)) = (pointer.grid, anchor) {
+        let lands = pointer.snapped(*anchor + by) - *anchor;
+        if !met.ways.0 {
+            to.x = if by.x == 0.0 { 0.0 } else { lands.x };
         }
-        _ => {
-            let by = whole(by);
-            // Only the ways it is moving: straight across stays level.
-            let ways = (
-                !(pointer.constrain && by.x == 0.0),
-                !(pointer.constrain && by.y == 0.0),
-            );
-            guides.snap(by, pointer.slack, ways)
+        if !met.ways.1 {
+            to.y = if by.y == 0.0 { 0.0 } else { lands.y };
         }
     }
-}
-
-/// What is being moved, and the shapes round it it may be lined up with,
-/// each by the box it is drawn in.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct Guides {
-    moving: Option<Rect>,
-    others: Vec<Rect>,
-    /// The canvas's ruler guides: the x of each that runs up and down,
-    /// and the y of each that runs across.
-    upright: Vec<f64>,
-    level: Vec<f64>,
-}
-
-impl Guides {
-    /// For moving these graphics on a canvas: the box round them, and the
-    /// box of everything else that shows and is not a line or a label.
-    fn of(canvas: &Canvas, moving: &[i64]) -> Self {
-        let extent = |graphic: &Graphic| Frame::of(graphic).map(|frame| frame.extent());
-        let moving_box = moving
-            .iter()
-            .filter_map(|id| canvas.find(*id))
-            .filter(|graphic| graphic.as_line().is_none())
-            .filter_map(extent)
-            .reduce(|so_far, next| so_far.union(&next));
-        let others = canvas
-            .layers
-            .iter()
-            .filter(|layer| layer.visible)
-            .flat_map(|layer| &layer.graphics)
-            .filter(|graphic| !moving.contains(&graphic.id))
-            .filter(|graphic| graphic.as_line().is_none() && label_line(graphic).is_none())
-            .filter_map(|graphic| extent(graphic))
-            .collect();
-        Self {
-            moving: moving_box,
-            others,
-            upright: canvas.vertical_guides.clone(),
-            level: canvas.horizontal_guides.clone(),
-        }
-    }
-
-    /// The place nearest `at` (across, or down) among the edges and
-    /// middles of the shapes round about, within `reach`, and a line
-    /// through it from `box_` to that shape: for an edge being dragged.
-    fn edge(&self, at: f64, across: bool, box_: &Rect, reach: f64) -> Option<(f64, kurbo::Line)> {
-        let places = |rect: &Rect| {
-            if across {
-                [rect.x, rect.x + rect.width / 2.0, rect.max_x()]
-            } else {
-                [rect.y, rect.y + rect.height / 2.0, rect.max_y()]
-            }
-        };
-        let guides = if across { &self.upright } else { &self.level };
-        let (place, other) = self
-            .others
-            .iter()
-            .flat_map(|other| places(other).map(|place| (place, Some(other))))
-            .chain(guides.iter().map(|place| (*place, None)))
-            .filter(|(place, _)| (place - at).abs() <= reach)
-            .min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs()))?;
-        // From the box to what it met; for a ruler guide, along the box.
-        let line = match (across, other) {
-            (true, Some(other)) => kurbo::Line::new(
-                (place, box_.y.min(other.y)),
-                (place, box_.max_y().max(other.max_y())),
-            ),
-            (true, None) => kurbo::Line::new((place, box_.y), (place, box_.max_y())),
-            (false, Some(other)) => kurbo::Line::new(
-                (box_.x.min(other.x), place),
-                (box_.max_x().max(other.max_x()), place),
-            ),
-            (false, None) => kurbo::Line::new((box_.x, place), (box_.max_x(), place)),
-        };
-        Some((place, line))
-    }
-
-    /// The distance moved, brought onto the nearest edge or middle of
-    /// another shape within `reach` each way that is moving, and a line
-    /// for each that it now meets.
-    fn snap(&self, by: Vec2, reach: f64, ways: (bool, bool)) -> (Vec2, Vec<kurbo::Line>) {
-        let Some(moving) = self.moving else {
-            return (by, Vec::new());
-        };
-        // The three places across (or down) of a box, and of another's:
-        // the nearest pair within reach, how far apart, and which other.
-        // `None` for the other is a ruler guide.
-        let nearest = |mine: [f64; 3], theirs: &dyn Fn(&Rect) -> [f64; 3], guides: &[f64]| {
-            let mut best: Option<(f64, f64, Option<usize>)> = None;
-            let places = self
-                .others
-                .iter()
-                .enumerate()
-                .flat_map(|(index, other)| theirs(other).map(|place| (place, Some(index))))
-                .chain(guides.iter().map(|place| (*place, None)));
-            for (place, other) in places {
-                for at in mine {
-                    let off = place - at;
-                    if off.abs() <= reach && best.is_none_or(|(was, ..)| off.abs() < was.abs()) {
-                        best = Some((off, place, other));
-                    }
-                }
-            }
-            best
-        };
-        let across = |rect: &Rect| [rect.x, rect.x + rect.width / 2.0, rect.max_x()];
-        let down = |rect: &Rect| [rect.y, rect.y + rect.height / 2.0, rect.max_y()];
-        let moved = Rect {
-            x: moving.x + by.x,
-            y: moving.y + by.y,
-            ..moving
-        };
-        let mut by = by;
-        let found_x = ways
-            .0
-            .then(|| nearest(across(&moved), &across, &self.upright))
-            .flatten();
-        let found_y = ways
-            .1
-            .then(|| nearest(down(&moved), &down, &self.level))
-            .flatten();
-        if let Some((off, ..)) = found_x {
-            by.x += off;
-        }
-        if let Some((off, ..)) = found_y {
-            by.y += off;
-        }
-        let landed = Rect {
-            x: moving.x + by.x,
-            y: moving.y + by.y,
-            ..moving
-        };
-        let mut lines = Vec::new();
-        // A line from the shape to what it met; for a ruler guide, along
-        // the shape.
-        let span = |other: Option<usize>| other.map(|index| &self.others[index]);
-        if let Some((_, x, other)) = found_x {
-            let (top, bottom) = match span(other) {
-                Some(other) => (landed.y.min(other.y), landed.max_y().max(other.max_y())),
-                None => (landed.y, landed.max_y()),
-            };
-            lines.push(kurbo::Line::new((x, top), (x, bottom)));
-        }
-        if let Some((_, y, other)) = found_y {
-            let (left, right) = match span(other) {
-                Some(other) => (landed.x.min(other.x), landed.max_x().max(other.max_x())),
-                None => (landed.x, landed.max_x()),
-            };
-            lines.push(kurbo::Line::new((left, y), (right, y)));
-        }
-        (by, lines)
-    }
+    let lines = guides
+        .moved(to)
+        .map(|landed| met.lines(&landed))
+        .unwrap_or_default();
+    (to, lines)
 }
 
 /// The box a handle being dragged gives, and the guides that show what its
 /// edges have been lined up with. A turned shape is resized in its own
 /// frame and put where the handle across from the one dragged stays; an
-/// upright one has the edges dragged brought to whole points, or to the
-/// grid where the canvas snaps to one, or else onto another shape's edges
-/// and middles within reach (the smart guides). One kept in proportion is
-/// left as the proportion makes it.
-pub(super) fn resized(press: &Press, pointer: &Pointer, by: Vec2) -> (Rect, Vec<kurbo::Line>) {
+/// upright one has the edges dragged brought to whole points, and then
+/// onto another shape's edges and middles, or to another's width or
+/// height, within reach (the smart guides), or else to the grid where the
+/// canvas snaps to one. One kept in proportion is left as the proportion
+/// makes it.
+pub(super) fn resized(press: &Press, pointer: &Pointer, by: Vec2) -> (Rect, Shown) {
     let Press::Resizing {
         handle,
         frame,
@@ -942,7 +803,7 @@ pub(super) fn resized(press: &Press, pointer: &Pointer, by: Vec2) -> (Rect, Vec<
         ..
     } = press
     else {
-        return (Rect::new(0.0, 0.0, 0.0, 0.0), Vec::new());
+        return (Rect::new(0.0, 0.0, 0.0, 0.0), Shown::default());
     };
     let bounds = &frame.bounds;
     // A turned shape is resized in its own frame: the drag as the shape
@@ -956,43 +817,105 @@ pub(super) fn resized(press: &Press, pointer: &Pointer, by: Vec2) -> (Rect, Vec<
         back * (pointer.from + by) - back * pointer.from
     };
     let pulled = handle.pulled(bounds, by, pointer.constrain);
-    // To whole points, as a move is; or, where things snap to the grid,
-    // the edges that are dragged go to its lines. A shape kept in
-    // proportion cannot have both, and is; nor can a turned one, whose
-    // edges do not lie along the grid.
+    // To whole points, as a move is. Then the edges that are dragged go
+    // onto what the smart guides find within reach: another shape's edge
+    // or middle or a ruler guide, or where the shape is as wide (or as
+    // tall) as another. An edge they find nothing for goes to the grid,
+    // where the canvas snaps to one. A shape kept in proportion has
+    // neither, and nor has a turned one, whose edges lie along nothing.
     let grid = pointer.grid.filter(|_| !pointer.constrain && upright);
-    let edge = |value: f64, dragged: bool| settled(value, grid.filter(|_| dragged));
-    let mut left = edge(pulled.x, handle.across < 0);
-    let mut top = edge(pulled.y, handle.down < 0);
-    let mut right = edge(pulled.max_x(), handle.across > 0);
-    let mut bottom = edge(pulled.max_y(), handle.down > 0);
-    // Where there is no grid, the edges dragged go onto those of the
-    // shapes round about, within reach.
-    let mut lines = Vec::new();
-    if upright && grid.is_none() && pointer.grid.is_none() && !pointer.constrain {
+    let whole_point = |value: f64| settled(value, None);
+    let mut left = whole_point(pulled.x);
+    let mut top = whole_point(pulled.y);
+    let mut right = whole_point(pulled.max_x());
+    let mut bottom = whole_point(pulled.max_y());
+    let mut lines = Shown::default();
+    // Whether the edge dragged across, and the one dragged down, met a
+    // guide; and the shape each is now as wide or as tall as.
+    let mut met = (false, false);
+    let mut alike: (Option<Rect>, Option<Rect>) = (None, None);
+    if upright && !pointer.constrain && pointer.guides {
         let reach = pointer.slack;
         let now = Rect::new(left, top, right - left, bottom - top);
+        // The nearer of the two; an edge, where they are as near.
+        let nearer = |at: f64, lined: Option<(f64, kurbo::Line)>, sized: Option<(f64, Rect)>| match (
+            lined, sized,
+        ) {
+            (Some((to, _)), Some((other, like))) if (other - at).abs() < (to - at).abs() => {
+                Some((other, None, Some(like)))
+            }
+            (Some((to, line)), _) => Some((to, Some(line), None)),
+            (None, Some((to, like))) => Some((to, None, Some(like))),
+            (None, None) => None,
+        };
         if handle.across != 0 {
             let at = if handle.across < 0 { left } else { right };
-            if let Some((to, line)) = guides.edge(at, true, &now, reach) {
+            let sized = guides
+                .size(now.width, true, reach, now.center())
+                .map(|(width, like)| {
+                    let to = if handle.across < 0 {
+                        right - width
+                    } else {
+                        left + width
+                    };
+                    (to, like)
+                });
+            if let Some((to, line, like)) = nearer(at, guides.edge(at, true, &now, reach), sized) {
                 if handle.across < 0 {
                     left = to;
                 } else {
                     right = to;
                 }
-                lines.push(line);
+                lines.lined.extend(line);
+                alike.0 = like;
+                met.0 = true;
             }
         }
         if handle.down != 0 {
             let at = if handle.down < 0 { top } else { bottom };
-            if let Some((to, line)) = guides.edge(at, false, &now, reach) {
+            let sized =
+                guides
+                    .size(now.height, false, reach, now.center())
+                    .map(|(height, like)| {
+                        let to = if handle.down < 0 {
+                            bottom - height
+                        } else {
+                            top + height
+                        };
+                        (to, like)
+                    });
+            if let Some((to, line, like)) = nearer(at, guides.edge(at, false, &now, reach), sized) {
                 if handle.down < 0 {
                     top = to;
                 } else {
                     bottom = to;
                 }
-                lines.push(line);
+                lines.lined.extend(line);
+                alike.1 = like;
+                met.1 = true;
             }
+        }
+    }
+    if grid.is_some() {
+        if !met.0 && handle.across < 0 {
+            left = settled(pulled.x, grid);
+        } else if !met.0 && handle.across > 0 {
+            right = settled(pulled.max_x(), grid);
+        }
+        if !met.1 && handle.down < 0 {
+            top = settled(pulled.y, grid);
+        } else if !met.1 && handle.down > 0 {
+            bottom = settled(pulled.max_y(), grid);
+        }
+    }
+    // As wide, or as tall, as another: a line along each of the two, a
+    // little way off it.
+    let now = Rect::new(left, top, right - left, bottom - top);
+    let off = pointer.slack * 1.6;
+    for (like, across) in [(alike.0, true), (alike.1, false)] {
+        if let Some(like) = like {
+            lines.measured.push(guides::measure(&now, across, off));
+            lines.measured.push(guides::measure(&like, across, off));
         }
     }
     let mut pulled = Rect::new(
