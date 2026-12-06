@@ -63,6 +63,8 @@ pub(super) fn at(
     if !ways.1 {
         at.y = settled(corner.y, grid);
     }
-    let lines = met.map(|met| met.lines(&boxed(at))).unwrap_or_default();
+    let lines = guides
+        .map(|(guides, _)| guides.shown(&boxed(at)))
+        .unwrap_or_default();
     (Gesture::Place { at }, lines)
 }

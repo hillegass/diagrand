@@ -705,6 +705,21 @@ pub(super) fn overlay(
         };
         (overlay.guides, overlay.measures) = (shown.lined, shown.measured);
     }
+    // A shape that was dragged and has been brought back to where it
+    // started is moved nowhere and has its handles; what it is lined up
+    // with there is shown too, until it is let go (the owner's wish, 5
+    // December 2026: "I would like the guides to show there too, until I
+    // release the mouse button"). Not for a press that was never a drag:
+    // choosing a shape draws no lines.
+    if let Some(Press::Moving { guides, .. }) = press
+        && pointer.gone
+        && pointer.guides
+        && pointer.dragged().is_none()
+        && let Some(home) = guides.moved(Vec2::ZERO)
+    {
+        let shown = guides.shown(&home);
+        (overlay.guides, overlay.measures) = (shown.lined, shown.measured);
+    }
     if let Some(Press::Ending { over, .. }) = press {
         show_end(&mut overlay, canvas, *over);
     }
@@ -780,9 +795,12 @@ pub(super) fn moved_by(press: &Press, pointer: &Pointer, by: Vec2) -> (Vec2, Sho
             to.y = if by.y == 0.0 { 0.0 } else { lands.y };
         }
     }
+    // What is shown is everything it is lined up with where it has come
+    // to rest, not only what brought it there.
     let lines = guides
         .moved(to)
-        .map(|landed| met.lines(&landed))
+        .filter(|_| pointer.guides)
+        .map(|landed| guides.shown(&landed))
         .unwrap_or_default();
     (to, lines)
 }
@@ -824,100 +842,79 @@ pub(super) fn resized(press: &Press, pointer: &Pointer, by: Vec2) -> (Rect, Show
     // where the canvas snaps to one. A shape kept in proportion has
     // neither, and nor has a turned one, whose edges lie along nothing.
     let grid = pointer.grid.filter(|_| !pointer.constrain && upright);
-    let whole_point = |value: f64| settled(value, None);
-    let mut left = whole_point(pulled.x);
-    let mut top = whole_point(pulled.y);
-    let mut right = whole_point(pulled.max_x());
-    let mut bottom = whole_point(pulled.max_y());
-    let mut lines = Shown::default();
-    // Whether the edge dragged across, and the one dragged down, met a
-    // guide; and the shape each is now as wide or as tall as.
-    let mut met = (false, false);
-    let mut alike: (Option<Rect>, Option<Rect>) = (None, None);
-    if upright && !pointer.constrain && pointer.guides {
-        let reach = pointer.slack;
-        let now = Rect::new(left, top, right - left, bottom - top);
-        // The nearer of the two; an edge, where they are as near.
-        let nearer = |at: f64, lined: Option<(f64, kurbo::Line)>, sized: Option<(f64, Rect)>| match (
-            lined, sized,
-        ) {
-            (Some((to, _)), Some((other, like))) if (other - at).abs() < (to - at).abs() => {
-                Some((other, None, Some(like)))
-            }
-            (Some((to, line)), _) => Some((to, Some(line), None)),
-            (None, Some((to, like))) => Some((to, None, Some(like))),
-            (None, None) => None,
-        };
-        if handle.across != 0 {
-            let at = if handle.across < 0 { left } else { right };
-            let sized = guides
-                .size(now.width, true, reach, now.center())
-                .map(|(width, like)| {
-                    let to = if handle.across < 0 {
-                        right - width
-                    } else {
-                        left + width
-                    };
-                    (to, like)
-                });
-            if let Some((to, line, like)) = nearer(at, guides.edge(at, true, &now, reach), sized) {
-                if handle.across < 0 {
-                    left = to;
-                } else {
-                    right = to;
-                }
-                lines.lined.extend(line);
-                alike.0 = like;
-                met.0 = true;
-            }
+    let with_guides = upright && !pointer.constrain && pointer.guides;
+    // The box by its two ways: across, its left and its right; down, its
+    // top and its bottom.
+    let raw = [[pulled.x, pulled.max_x()], [pulled.y, pulled.max_y()]];
+    let mut edges = raw.map(|way| way.map(|value| settled(value, None)));
+    let boxed = |edges: &[[f64; 2]; 2]| {
+        Rect::new(
+            edges[0][0],
+            edges[1][0],
+            edges[0][1] - edges[0][0],
+            edges[1][1] - edges[1][0],
+        )
+    };
+    // Of an edge the guides line up and a size they match, the nearer;
+    // the edge, where they are as near.
+    let nearer = |at: f64, lined: Option<(f64, kurbo::Line)>, sized: Option<(f64, Rect)>| match (
+        lined, sized,
+    ) {
+        (Some((to, _)), Some((other, like))) if (other - at).abs() < (to - at).abs() => {
+            Some((other, None, Some(like)))
         }
-        if handle.down != 0 {
-            let at = if handle.down < 0 { top } else { bottom };
-            let sized =
-                guides
-                    .size(now.height, false, reach, now.center())
-                    .map(|(height, like)| {
-                        let to = if handle.down < 0 {
-                            bottom - height
+        (Some((to, line)), _) => Some((to, Some(line), None)),
+        (None, Some((to, like))) => Some((to, None, Some(like))),
+        (None, None) => None,
+    };
+    let mut lines = Shown::default();
+    // The shape it is now as wide as, and the one it is as tall as.
+    let mut alike: [Option<Rect>; 2] = [None; 2];
+    let now = boxed(&edges);
+    for (way, across) in [true, false].into_iter().enumerate() {
+        // Which of its two edges this way is dragged, if either.
+        let dragged = match [handle.across, handle.down][way] {
+            0 => continue,
+            pull if pull < 0 => 0,
+            _ => 1,
+        };
+        let at = edges[way][dragged];
+        let met = with_guides
+            .then(|| {
+                let reach = pointer.slack;
+                let sized = guides
+                    .size(edges[way][1] - edges[way][0], across, reach, now.center())
+                    .map(|(size, like)| {
+                        let to = if dragged == 0 {
+                            edges[way][1] - size
                         } else {
-                            top + height
+                            edges[way][0] + size
                         };
                         (to, like)
                     });
-            if let Some((to, line, like)) = nearer(at, guides.edge(at, false, &now, reach), sized) {
-                if handle.down < 0 {
-                    top = to;
-                } else {
-                    bottom = to;
-                }
+                nearer(at, guides.edge(at, across, &now, reach), sized)
+            })
+            .flatten();
+        match met {
+            Some((to, line, like)) => {
+                edges[way][dragged] = to;
                 lines.lined.extend(line);
-                alike.1 = like;
-                met.1 = true;
+                alike[way] = like;
             }
-        }
-    }
-    if grid.is_some() {
-        if !met.0 && handle.across < 0 {
-            left = settled(pulled.x, grid);
-        } else if !met.0 && handle.across > 0 {
-            right = settled(pulled.max_x(), grid);
-        }
-        if !met.1 && handle.down < 0 {
-            top = settled(pulled.y, grid);
-        } else if !met.1 && handle.down > 0 {
-            bottom = settled(pulled.max_y(), grid);
+            None => edges[way][dragged] = settled(raw[way][dragged], grid),
         }
     }
     // As wide, or as tall, as another: a line along each of the two, a
     // little way off it.
-    let now = Rect::new(left, top, right - left, bottom - top);
+    let now = boxed(&edges);
     let off = pointer.slack * 1.6;
-    for (like, across) in [(alike.0, true), (alike.1, false)] {
+    for (like, across) in alike.into_iter().zip([true, false]) {
         if let Some(like) = like {
             lines.measured.push(guides::measure(&now, across, off));
             lines.measured.push(guides::measure(&like, across, off));
         }
     }
+    let [[left, right], [top, bottom]] = edges;
     let mut pulled = Rect::new(
         left.min(right - 1.0),
         top.min(bottom - 1.0),

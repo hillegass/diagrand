@@ -20,6 +20,7 @@ pub use crate::arrange::{Along, Axis, EndPlace};
 use crate::create;
 use crate::layers::{self, Did};
 pub use crate::layers::{CanvasSetting, LayerSetting};
+use crate::pieces;
 use crate::properties::{self, Value};
 use crate::structure;
 pub use crate::structure::{Clip, Depth};
@@ -1225,16 +1226,9 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             canvas_at(document, *canvas)?;
             // Checked before any picture is added to the document.
             arrange::editable(&document.canvases[*canvas], *canvas, *graphic)?;
-            let image_numbers: std::collections::BTreeMap<i64, i64> = clip
-                .image_files()
-                .iter()
-                .map(|(was, (extension, bytes))| {
-                    (*was, document.add_image(extension, bytes.clone()))
-                })
-                .collect();
-            let images = document.images.clone();
+            let (images, image_numbers) = with_images_of(document, clip);
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
-            let followed = structure::replace(
+            let followed = pieces::replace(
                 on,
                 *canvas,
                 *graphic,
@@ -1256,31 +1250,15 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             canvas_at(document, *canvas)?;
             // Checked before any picture is added to the document.
             arrange::editable(&document.canvases[*canvas], *canvas, *line)?;
-            let image_numbers: std::collections::BTreeMap<i64, i64> = clip
-                .image_files()
-                .iter()
-                .map(|(was, (extension, bytes))| {
-                    (*was, document.add_image(extension, bytes.clone()))
-                })
-                .collect();
-            let images = document.images.clone();
+            let (images, image_numbers) = with_images_of(document, clip);
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
-            let did = structure::insert(on, *canvas, *line, clip, *at, &images, &image_numbers)?;
+            let did = pieces::insert(on, *canvas, *line, clip, *at, &images, &image_numbers)?;
             note(&mut report, *canvas, &did.made, "created");
             record(&mut report, *canvas, did.done, did.followed);
         }
         Command::Paste { canvas, clip, by } => {
             canvas_at(document, *canvas)?;
-            // Image files that come with the clip, a piece of a stencil's,
-            // join the document's own, each under a number of its own.
-            let image_numbers: std::collections::BTreeMap<i64, i64> = clip
-                .image_files()
-                .iter()
-                .map(|(was, (extension, bytes))| {
-                    (*was, document.add_image(extension, bytes.clone()))
-                })
-                .collect();
-            let images = document.images.clone();
+            let (images, image_numbers) = with_images_of(document, clip);
             let on = Arc::make_mut(&mut document.canvases[*canvas]);
             let (made, followed) =
                 structure::paste(on, *canvas, clip, *by, &images, &image_numbers)?;
@@ -1813,6 +1791,22 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
         }
     }
     Ok(report)
+}
+
+/// Has the image files that come with a clip, a piece of a stencil's,
+/// join a document's own, each under a number of its own there. Returns
+/// the document's list of images as it then is, and what number each of
+/// the clip's has in it: what [`structure::paste`] and its like are told.
+fn with_images_of(
+    document: &mut Document,
+    clip: &Clip,
+) -> (Vec<String>, std::collections::BTreeMap<i64, i64>) {
+    let numbers = clip
+        .image_files()
+        .iter()
+        .map(|(was, (extension, bytes))| (*was, document.add_image(extension, bytes.clone())))
+        .collect();
+    (document.images.clone(), numbers)
 }
 
 /// Adds to a report that graphics were created or removed.

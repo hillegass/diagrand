@@ -1199,10 +1199,13 @@ fn a_shape_moved_to_an_even_gap_is_held_there() {
         panic!("not moved: {:?}", tool.trying());
     };
     assert_eq!(by, Vec2::new(0.0, -10.0));
+    // (A third of the way across the circle, and not through its middle,
+    // which the line through the three middles runs down.)
+    let third = 100.0 + 80.0 / 3.0;
     let guides = tool.overlay(canvas).measures;
     for (from, to) in [(110.0, 180.0), (260.0, 330.0)] {
         assert!(
-            guides.contains(&kurbo::Line::new((140.0, from), (140.0, to))),
+            guides.contains(&kurbo::Line::new((third, from), (third, to))),
             "{from} to {to}: {guides:?}"
         );
     }
@@ -1580,4 +1583,201 @@ fn what_is_in_hand_is_placed_by_its_middle_on_the_grid_or_on_whole_points() {
     assert_eq!(tool.up(), None);
     tool.set_placing_size(None);
     assert_eq!(tool.place_at(&free.canvases[0], NOWHERE, 5.0), None);
+}
+
+/// A document of boxes, each at a place and of a size: `#1`, `#2` and so
+/// on in the order given.
+fn boxes(at: &[(f64, f64, f64, f64)]) -> Document {
+    let mut session = Session::new(Document::new());
+    for &(x, y, width, height) in at {
+        session
+            .apply(&Command::AddShape {
+                canvas: 0,
+                shape: "Rectangle".to_owned(),
+                bounds: Rect::new(x, y, width, height),
+                name: None,
+                text: None,
+            })
+            .unwrap();
+    }
+    Document::clone(session.document())
+}
+
+#[test]
+fn everything_a_moved_shape_is_lined_up_with_is_shown() {
+    // Three boxes in a row, their tops level; the middle one is 50 from
+    // the first and 70 from the last. Dragged 8 across and 2 down, it
+    // comes back level and to where it is 60 from each.
+    let row = boxes(&[
+        (100.0, 100.0, 100.0, 60.0),
+        (250.0, 100.0, 100.0, 60.0),
+        (420.0, 100.0, 100.0, 60.0),
+    ]);
+    let canvas = &row.canvases[0];
+    let mut tool = Tool::default();
+    tool.down(canvas, Point::new(300.0, 130.0), 5.0, false, 1);
+    tool.drag(Point::new(308.0, 132.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved: {:?}", tool.trying());
+    };
+    assert_eq!(by, Vec2::new(10.0, 0.0));
+    let overlay = tool.overlay(canvas);
+    // **A gap line and an edge line at once** (the owner found them
+    // together "more rarely than I expect", 5 December 2026). The two
+    // gaps, through the middle of the box:
+    assert_eq!(
+        overlay.measures,
+        [
+            kurbo::Line::new((200.0, 130.0), (260.0, 130.0)),
+            kurbo::Line::new((360.0, 130.0), (420.0, 130.0)),
+        ]
+    );
+    // And its top and its bottom, each a line **through all three** and
+    // not to one of them alone; its middle is not drawn besides, both its
+    // edges being met.
+    assert_eq!(
+        overlay.guides,
+        [
+            kurbo::Line::new((100.0, 100.0), (520.0, 100.0)),
+            kurbo::Line::new((100.0, 160.0), (520.0, 160.0)),
+        ]
+    );
+    tool.cancel();
+
+    // **Dragged straight, with the key held, what it is level with still
+    // shows**: it is not brought level, having no way to go, but it is
+    // level, and the lines say what is so.
+    tool.down(canvas, Point::new(300.0, 130.0), 5.0, false, 1);
+    tool.drag(Point::new(308.0, 131.0), true);
+    let overlay = tool.overlay(canvas);
+    assert_eq!(overlay.measures.len(), 2, "{:?}", overlay.measures);
+    assert_eq!(overlay.guides.len(), 2, "{:?}", overlay.guides);
+}
+
+#[test]
+fn what_a_moved_shape_lies_over_does_not_come_between_it_and_its_neighbors() {
+    // The same row, with two boxes of a row below that reach 10 points up
+    // into it, and a box behind all of it. None of them is beside the box
+    // being moved: the first and the last of its own row still are, and
+    // it comes to rest as far from each.
+    let crowded = boxes(&[
+        (100.0, 100.0, 100.0, 60.0),
+        (250.0, 100.0, 100.0, 60.0),
+        (420.0, 100.0, 100.0, 60.0),
+        (180.0, 150.0, 100.0, 60.0),
+        (330.0, 150.0, 100.0, 60.0),
+    ]);
+    let canvas = &crowded.canvases[0];
+    let mut tool = Tool::default();
+    tool.down(canvas, Point::new(300.0, 110.0), 5.0, false, 1);
+    tool.drag(Point::new(308.0, 112.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved: {:?}", tool.trying());
+    };
+    assert_eq!(by, Vec2::new(10.0, 0.0));
+    assert_eq!(
+        tool.overlay(canvas).measures,
+        [
+            kurbo::Line::new((200.0, 130.0), (260.0, 130.0)),
+            kurbo::Line::new((360.0, 130.0), (420.0, 130.0)),
+        ]
+    );
+}
+
+#[test]
+fn a_gap_line_keeps_clear_of_a_line_through_the_middle() {
+    // A column of three of different widths about one middle, x = 150:
+    // the second is 40 from the first and 80 from the third. Dragged down
+    // 18, it comes to where it is 60 from each.
+    let column = boxes(&[
+        (100.0, 100.0, 100.0, 60.0),
+        (90.0, 200.0, 120.0, 60.0),
+        (70.0, 340.0, 160.0, 60.0),
+    ]);
+    let canvas = &column.canvases[0];
+    let mut tool = Tool::default();
+    tool.down(canvas, Point::new(150.0, 230.0), 5.0, false, 1);
+    tool.drag(Point::new(150.0, 248.0), false);
+    let Some(Gesture::Move { by, .. }) = tool.trying() else {
+        panic!("not moved: {:?}", tool.trying());
+    };
+    assert_eq!(by, Vec2::new(0.0, 20.0));
+    let overlay = tool.overlay(canvas);
+    // The line through the middles runs down x = 150, through all three.
+    assert_eq!(
+        overlay.guides,
+        [kurbo::Line::new((150.0, 100.0), (150.0, 400.0))]
+    );
+    // So the gaps are shown a third of the way across the box, at 130,
+    // where the one does not hide the other.
+    assert_eq!(
+        overlay.measures,
+        [
+            kurbo::Line::new((130.0, 160.0), (130.0, 220.0)),
+            kurbo::Line::new((130.0, 280.0), (130.0, 340.0)),
+        ]
+    );
+}
+
+#[test]
+fn a_shape_brought_back_to_where_it_started_has_its_handles_again() {
+    let row = boxes(&[
+        (100.0, 100.0, 100.0, 60.0),
+        (250.0, 100.0, 100.0, 60.0),
+        (420.0, 100.0, 100.0, 60.0),
+    ]);
+    let canvas = &row.canvases[0];
+    let on = Point::new(300.0, 130.0);
+    let mut tool = Tool::default();
+    // Pressed and not yet dragged, it is selected and has its handles.
+    tool.down(canvas, on, 5.0, false, 1);
+    tool.drag(on + Vec2::new(2.0, 1.0), false);
+    let overlay = tool.overlay(canvas);
+    assert!(overlay.handles.is_some());
+    // No lines for a press that has not been a drag: choosing a shape
+    // draws none.
+    assert!(overlay.guides.is_empty() && overlay.measures.is_empty());
+    assert_eq!(tool.trying(), None);
+    // Dragged, it has none.
+    tool.drag(on + Vec2::new(30.0, 20.0), false);
+    assert!(tool.overlay(canvas).handles.is_none());
+    assert!(tool.trying().is_some());
+    // **Brought back to within a few pixels of where it was picked up,
+    // it is back where it started, and its handles say so**: it is moved
+    // nowhere, and let go there nothing is done. This is meant (the
+    // owner, 5 December 2026: "the handles mean 'This object is back
+    // where it started from'. I'm OK with that"), and it is not for the
+    // guides to change: where it started is most often where it is level
+    // with its neighbors, which is why it can look like their doing.
+    tool.drag(on + Vec2::new(3.0, 2.0), false);
+    let overlay = tool.overlay(canvas);
+    assert!(overlay.handles.is_some());
+    assert_eq!(tool.trying(), None);
+    // **What it is lined up with there is shown too, until it is let
+    // go** (the owner's wish, the same evening): its top and its bottom,
+    // level with the others'. Its gaps, 50 and 70, are not even, and no
+    // gap is shown.
+    assert_eq!(
+        overlay.guides,
+        [
+            kurbo::Line::new((100.0, 100.0), (520.0, 100.0)),
+            kurbo::Line::new((100.0, 160.0), (520.0, 160.0)),
+        ]
+    );
+    assert!(overlay.measures.is_empty());
+    // Not with the guides turned off.
+    tool.set_smart_guides(false);
+    tool.down(canvas, on, 5.0, false, 1);
+    tool.drag(on + Vec2::new(30.0, 20.0), false);
+    tool.drag(on + Vec2::new(3.0, 2.0), false);
+    assert!(tool.overlay(canvas).guides.is_empty());
+    tool.cancel();
+    tool.set_smart_guides(true);
+    // Let go there, nothing is done, and nothing is shown any more.
+    tool.down(canvas, on, 5.0, false, 1);
+    tool.drag(on + Vec2::new(30.0, 20.0), false);
+    tool.drag(on + Vec2::new(3.0, 2.0), false);
+    assert_eq!(tool.up(), None);
+    let overlay = tool.overlay(canvas);
+    assert!(overlay.guides.is_empty() && overlay.measures.is_empty());
 }

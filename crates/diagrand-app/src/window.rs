@@ -422,7 +422,7 @@ impl Win {
         // A press on the canvas puts the panel of styles away.
         self.styles = None;
         // A piece of a stencil in hand, shown where it would be put, or
-        // put there: the window knows which piece (`stencils.rs`).
+        // put there: the window knows which piece (`placing.rs`).
         match &report {
             Report::Trying(Some(Gesture::Place { at })) => return self.try_in_hand(*at),
             Report::Done(Gesture::Place { at }) => return self.place_in_hand(*at),

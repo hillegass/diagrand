@@ -25,7 +25,7 @@ Diagrand is young and changes every day. Read this before relying on it.
 |---|---|
 | **Reads and writes OmniGraffle documents** | `.graffle`, `.gstencil` and `.gtemplate`; zipped, package and flat; XML, binary and gzip-compressed property lists; schema versions 4 to 16. A document that is opened and saved comes back identical, including everything Diagrand does not yet understand, and an edit changes only what was edited. |
 | **Draws them** | Every built-in shape and arrowhead, Bezier and custom shapes, gradients, dashes, double strokes, shadows, routed lines with labels, text of several styles, and bitmap and PDF images. Exports PNG, SVG and PDF. |
-| **Edits them in a window** | A canvas with a grid, rulers and guides; tools for selecting, shapes, lines, text and magnets; an inspector for fill, stroke, shadow, shape, image, line, font, text position, geometry, alignment, connections, the canvas and the document; a sidebar of canvases, layers and objects, with search; undo; a window for each document. |
+| **Edits them in a window** | A canvas with a grid, rulers and guides; smart guides that line up what is moved with its neighbors' edges, even gaps and sizes; tools for selecting, shapes, lines, text and magnets; an inspector for fill, stroke, shadow, shape, image, line, font, text position, geometry, alignment, connections, the canvas and the document; a sidebar of canvases, layers and objects, with search; undo; a window for each document. |
 | **Equations** | A shape's text can be LaTeX, drawn as mathematics. |
 | **Stencils** | Ready-made pieces to drag onto a canvas: shapes, flowchart, UML and network pieces come with it, and OmniGraffle's `.gstencil` files work as they are. A piece put down on a shape takes its place, and put down on a line goes into it. A stencil is edited as any document is, and what is selected can be kept as pieces of one. |
 | **Brands** | A brand is a set of colors, fonts and named styles kept as a TOML file. The tools draw in the brand a document was made in, and brands are edited beside a live preview. |
@@ -113,6 +113,9 @@ diagrand order FILE @frame --back          send objects to the back or the front
 diagrand group FILE @a @b --name pair      make a group; ungroup takes one apart
 diagrand duplicate FILE @save --by 200,0   copy objects
 diagrand place FILE UML Class --at 40,40   a copy of a piece of a stencil
+diagrand replace FILE @step --with Flowchart Decision   a piece in an object's place, its words and lines kept
+diagrand insert FILE '#12' --with Flowchart Process     a piece into a line, which becomes two
+diagrand swap FILE @first @second          two objects exchange places
 diagrand layer FILE add Notes              a layer; also delete, rename, show, hide, lock, unlock, activate, move
 diagrand relayer FILE @note --to Notes     objects to another layer
 diagrand canvas FILE add Appendix          a canvas; also delete, rename, size and grid

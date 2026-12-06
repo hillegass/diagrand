@@ -49,6 +49,11 @@ pub mod colors {
     pub const ON_STRONG: Color = Color::from_rgb8(0xFF, 0xFF, 0xFF);
     /// What marks the focus, a selection, a thing switched on.
     pub const ACCENT: Color = Color::from_rgb8(0x3D, 0x86, 0xF7);
+    /// The smart guides, which show what a thing being moved is lined up
+    /// with: the selection's blue made a little lighter, so that they
+    /// show on a dark canvas as well as on a light one (the owner's wish,
+    /// 5 December 2026).
+    pub const SMART_GUIDE: Color = Color::from_rgb8(0x5C, 0x9D, 0xFF);
     /// The ruler guides across a canvas: a hue of their own, so that they
     /// are not taken for what is selected.
     pub const GUIDE: Color = Color::from_rgb8(0xD9, 0x3E, 0xC4);

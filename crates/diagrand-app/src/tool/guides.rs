@@ -45,27 +45,16 @@ pub(crate) struct Shown {
     pub measured: Vec<kurbo::Line>,
 }
 
-/// One thing a box has met, one way.
-#[derive(Debug, Clone, PartialEq)]
-enum Meeting {
-    /// An edge or the middle of another shape, or with `None` a ruler
-    /// guide, at a place across (or down).
-    Lined { place: f64, other: Option<Rect> },
-    /// Two gaps that are now the same, each from where it begins to where
-    /// it ends across (or down).
-    Spaced { gaps: [(f64, f64); 2] },
-}
-
-/// What the guides made of a box somewhere.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// What the guides made of a box somewhere: how much further it goes to
+/// meet them. What is then shown is asked of where it comes to rest
+/// ([`Guides::shown`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct Met {
     /// How much further the box goes to meet them.
     pub by: Vec2,
     /// Whether anything was met across, and down: the way nothing was,
     /// the grid may still have it.
     pub ways: (bool, bool),
-    across: Vec<Meeting>,
-    down: Vec<Meeting>,
 }
 
 /// A box one way: where it begins and ends that way, and the other.
@@ -161,93 +150,91 @@ impl Guides {
     pub(super) fn meet(&self, moved: &Rect, reach: f64, ways: (bool, bool)) -> Met {
         let mut met = Met::default();
         if ways.0
-            && let Some((off, found)) = self.one_way(moved, true, reach)
+            && let Some(off) = self.one_way(moved, true, reach)
         {
             met.by.x = off;
             met.ways.0 = true;
-            met.across = found;
         }
         if ways.1
-            && let Some((off, found)) = self.one_way(moved, false, reach)
+            && let Some(off) = self.one_way(moved, false, reach)
         {
             met.by.y = off;
             met.ways.1 = true;
-            met.down = found;
         }
         met
     }
 
-    /// The nearest thing a box meets across (or down), how far off it is,
-    /// and everything that is met by going that far: an edge and an even
-    /// gap may be at the same place.
-    fn one_way(&self, moved: &Rect, across: bool, reach: f64) -> Option<(f64, Vec<Meeting>)> {
+    /// How far off the nearest thing a box meets across (or down) is: an
+    /// edge or a middle, or an even gap; an edge, where they are as near.
+    fn one_way(&self, moved: &Rect, across: bool, reach: f64) -> Option<f64> {
         let lined = self.lined(moved, across, reach);
-        let spaced = self.spaced(moved, across, reach);
-        // The nearer of the two; an edge, where they are as near.
-        let off = match (&lined, &spaced) {
-            (Some((lined, _)), Some((spaced, _))) if spaced.abs() < lined.abs() => *spaced,
-            (Some((lined, _)), _) => *lined,
-            (None, Some((spaced, _))) => *spaced,
-            (None, None) => return None,
-        };
-        let found = [lined, spaced]
-            .into_iter()
-            .flatten()
-            .filter(|(its, _)| (its - off).abs() < SAME)
-            .map(|(_, meeting)| meeting)
-            .collect();
-        Some((off, found))
+        let spaced = self.spaced(moved, across, reach).map(|(off, _)| off);
+        match (lined, spaced) {
+            (Some(lined), Some(spaced)) if spaced.abs() < lined.abs() => Some(spaced),
+            (Some(lined), _) => Some(lined),
+            (None, spaced) => spaced,
+        }
     }
 
-    /// The edge or middle of another shape, or the ruler guide, nearest
-    /// one of the box's own three places across (or down).
-    fn lined(&self, moved: &Rect, across: bool, reach: f64) -> Option<(f64, Meeting)> {
+    /// How far it is to the edge or middle of another shape, or the ruler
+    /// guide, nearest one of the box's own three places across (or down).
+    fn lined(&self, moved: &Rect, across: bool, reach: f64) -> Option<f64> {
         let mine = Span::of(moved, across).places();
         let rulers = if across { &self.upright } else { &self.level };
         let places = self
             .others
             .iter()
-            .flat_map(|other| {
-                Span::of(other, across)
-                    .places()
-                    .map(|place| (place, Some(other)))
-            })
-            .chain(rulers.iter().map(|place| (*place, None)));
-        let mut best: Option<(f64, f64, Option<&Rect>)> = None;
-        for (place, other) in places {
+            .flat_map(|other| Span::of(other, across).places())
+            .chain(rulers.iter().copied());
+        let mut best: Option<f64> = None;
+        for place in places {
             for at in mine {
                 let off = place - at;
-                if off.abs() <= reach && best.is_none_or(|(was, ..)| off.abs() < was.abs()) {
-                    best = Some((off, place, other));
+                if off.abs() <= reach && best.is_none_or(|was| off.abs() < was.abs()) {
+                    best = Some(off);
                 }
             }
         }
-        best.map(|(off, place, other)| {
-            (
-                off,
-                Meeting::Lined {
-                    place,
-                    other: other.copied(),
-                },
-            )
-        })
+        best
     }
 
     /// The place nearest where the box is, across (or down), at which two
-    /// gaps are the same: between two of the shapes beside it, as far
-    /// from each; or past two of them, as far from the nearer as they are
-    /// from each other. "Beside it" is what it would run into, moved
-    /// straight that way.
-    fn spaced(&self, moved: &Rect, across: bool, reach: f64) -> Option<(f64, Meeting)> {
+    /// gaps are the same, and the two gaps: between the shape before it
+    /// and the shape after it, as far from each; or past one of them, as
+    /// far from it as that one is from the next beyond it.
+    ///
+    /// The shapes beside it are those it would run into, moved straight
+    /// that way. **The one before it is the nearest that ends before it
+    /// begins, and what it lies over is neither before it nor after**: a
+    /// box behind the whole row, or a shape of the next row that reaches
+    /// a little into this one, does not come between it and its neighbors
+    /// (the owner found the even gaps turning up "more rarely than I
+    /// expect", 5 December 2026: the shapes were taken in order of where
+    /// they begin, and anything among them broke the pair).
+    fn spaced(&self, moved: &Rect, across: bool, reach: f64) -> Option<(f64, [(f64, f64); 2])> {
         let moved = Span::of(moved, across);
         let size = moved.to - moved.from;
-        let mut row: Vec<Span> = self
+        let row: Vec<Span> = self
             .others
             .iter()
             .map(|other| Span::of(other, across))
             .filter(|other| other.side_from < moved.side_to && other.side_to > moved.side_from)
             .collect();
-        row.sort_by(|a, b| a.from.total_cmp(&b.from));
+        // The nearest that ends at or before a place, and the nearest
+        // that begins at or after one.
+        let before = |edge: f64| {
+            row.iter()
+                .filter(|other| other.to <= edge)
+                .max_by(|a, b| a.to.total_cmp(&b.to))
+        };
+        let after = |edge: f64| {
+            row.iter()
+                .filter(|other| other.from >= edge)
+                .min_by(|a, b| a.from.total_cmp(&b.from))
+        };
+        // Something it overlaps by no more than the reach is still beside
+        // it: it may be about to be moved clear.
+        let (first, second) = (before(moved.from + reach), after(moved.to - reach));
         let mut best: Option<(f64, [(f64, f64); 2])> = None;
         let mut offer = |from: f64, gaps: [(f64, f64); 2]| {
             let off = from - moved.from;
@@ -255,38 +242,126 @@ impl Guides {
                 best = Some((off, gaps));
             }
         };
-        for (index, pair) in row.windows(2).enumerate() {
-            let (first, second) = (pair[0], pair[1]);
+        // Between the two, as far from each.
+        if let (Some(first), Some(second)) = (first, second) {
             let gap = second.from - first.to;
-            if gap <= 0.0 {
-                continue;
-            }
-            // Between the two, as far from each.
             if gap >= size {
                 let from = first.to + (gap - size) / 2.0;
                 offer(from, [(first.to, from), (from + size, second.from)]);
             }
-            // Past the second, as far from it as the two are apart, where
-            // nothing is in the way.
-            let from = second.to + gap;
-            if row
-                .get(index + 2)
-                .is_none_or(|next| next.from >= from + size)
-            {
-                offer(from, [(first.to, second.from), (second.to, from)]);
-            }
-            // And before the first.
-            let from = first.from - gap - size;
-            if index == 0 || row[index - 1].to <= from {
-                offer(from, [(from + size, first.from), (first.to, second.from)]);
+        }
+        // Past the one before it, as far from it as that is from the one
+        // before that, where it does not run into the one after.
+        if let Some(first) = first
+            && let Some(further) = before(first.from)
+        {
+            let gap = first.from - further.to;
+            let from = first.to + gap;
+            if gap > 0.0 && second.is_none_or(|second| second.from >= from + size) {
+                offer(from, [(further.to, first.from), (first.to, from)]);
             }
         }
-        best.map(|(off, gaps)| (off, Meeting::Spaced { gaps }))
+        // And short of the one after it, likewise.
+        if let Some(second) = second
+            && let Some(further) = after(second.to)
+        {
+            let gap = further.from - second.to;
+            let from = second.from - gap - size;
+            if gap > 0.0 && first.is_none_or(|first| first.to <= from) {
+                offer(
+                    from,
+                    [(from + size, second.from), (second.to, further.from)],
+                );
+            }
+        }
+        best
+    }
+
+    /// Whether another shape has an edge or its middle at a place across
+    /// (or down), or a ruler guide is there.
+    fn meets(&self, place: f64, across: bool) -> bool {
+        let rulers = if across { &self.upright } else { &self.level };
+        let there = |at: &f64| (at - place).abs() < SAME;
+        rulers.iter().any(there)
+            || self
+                .others
+                .iter()
+                .any(|other| Span::of(other, across).places().iter().any(there))
+    }
+
+    /// The line through a place across (or down) that a box has an edge or
+    /// its middle at: from the box to **every** shape that has an edge or
+    /// its middle there too, the farthest each way; along the box alone
+    /// for a ruler guide, which is drawn already.
+    fn through(&self, place: f64, box_: &Rect, across: bool) -> kurbo::Line {
+        let mine = Span::of(box_, across);
+        let (mut from, mut to) = (mine.side_from, mine.side_to);
+        for other in &self.others {
+            let other = Span::of(other, across);
+            if other.places().iter().any(|at| (at - place).abs() < SAME) {
+                from = from.min(other.side_from);
+                to = to.max(other.side_to);
+            }
+        }
+        if across {
+            kurbo::Line::new((place, from), (place, to))
+        } else {
+            kurbo::Line::new((from, place), (to, place))
+        }
+    }
+
+    /// The lines that show what a box is lined up with where it has come
+    /// to rest: **everything that is so there, whichever of them it was
+    /// brought to** (5 December 2026: until then only the one thing that
+    /// pulled it, each way, and a line to only one of the shapes that
+    /// shared an edge with it).
+    ///
+    /// Dashed, a line through each of its edges, or its middle, that
+    /// another shape's edge or middle is at, or a ruler guide: its middle
+    /// only where its two edges are not both met, which says as much.
+    /// Solid, a line along each of two gaps that are the same, through
+    /// the middle of the box; a third of the way across it instead where
+    /// a dashed line runs through that middle, so that neither hides the
+    /// other.
+    pub(super) fn shown(&self, landed: &Rect) -> Shown {
+        let mut shown = Shown::default();
+        // Whether a dashed line runs through the middle, across and down.
+        let mut through_middle = [false, false];
+        for (way, across) in [true, false].into_iter().enumerate() {
+            let places = Span::of(landed, across).places();
+            let met = places.map(|place| self.meets(place, across));
+            let both_edges = met[0] && met[2];
+            for (index, place) in places.into_iter().enumerate() {
+                if met[index] && !(index == 1 && both_edges) {
+                    shown.lined.push(self.through(place, landed, across));
+                    through_middle[way] |= index == 1;
+                }
+            }
+        }
+        for (way, across) in [true, false].into_iter().enumerate() {
+            let Some((_, gaps)) = self.spaced(landed, across, SAME) else {
+                continue;
+            };
+            // Gaps across are shown by level lines, which a dashed line
+            // through the middle the other way would lie along.
+            let mine = Span::of(landed, across);
+            let share = if through_middle[1 - way] { 3.0 } else { 2.0 };
+            let side = mine.side_from + (mine.side_to - mine.side_from) / share;
+            for (from, to) in gaps {
+                shown.measured.push(if across {
+                    kurbo::Line::new((from, side), (to, side))
+                } else {
+                    kurbo::Line::new((side, from), (side, to))
+                });
+            }
+        }
+        shown
     }
 
     /// The place nearest `at` (across, or down) among the edges and
     /// middles of the shapes round about, within `reach`, and a line
-    /// through it from `box_` to that shape: for an edge being dragged.
+    /// through it from `box_` to every shape that has it: for an edge
+    /// being dragged.
     pub(super) fn edge(
         &self,
         at: f64,
@@ -295,18 +370,14 @@ impl Guides {
         reach: f64,
     ) -> Option<(f64, kurbo::Line)> {
         let rulers = if across { &self.upright } else { &self.level };
-        let (place, other) = self
+        let place = self
             .others
             .iter()
-            .flat_map(|other| {
-                Span::of(other, across)
-                    .places()
-                    .map(|place| (place, Some(other)))
-            })
-            .chain(rulers.iter().map(|place| (*place, None)))
-            .filter(|(place, _)| (place - at).abs() <= reach)
-            .min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs()))?;
-        Some((place, lined(place, other, box_, across)))
+            .flat_map(|other| Span::of(other, across).places())
+            .chain(rulers.iter().copied())
+            .filter(|place| (place - at).abs() <= reach)
+            .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()))?;
+        Some((place, self.through(place, box_, across)))
     }
 
     /// The width (or the height) of another shape that is nearest a
@@ -334,61 +405,6 @@ impl Guides {
                     .then(far(a).total_cmp(&far(b)))
             })
             .map(|other| (of(other), *other))
-    }
-}
-
-impl Met {
-    /// The lines that show what was met, for the box where it has come to
-    /// rest: through each edge or middle that meets, from the box to the
-    /// shape it meets; and along each of two gaps that are the same.
-    pub(super) fn lines(&self, landed: &Rect) -> Shown {
-        let mut lines = Shown::default();
-        for (found, across) in [(&self.across, true), (&self.down, false)] {
-            // Gaps are shown through the middle of the box, the other way.
-            let side = if across {
-                landed.y + landed.height / 2.0
-            } else {
-                landed.x + landed.width / 2.0
-            };
-            for meeting in found {
-                match meeting {
-                    Meeting::Lined { place, other } => {
-                        lines
-                            .lined
-                            .push(lined(*place, other.as_ref(), landed, across));
-                    }
-                    Meeting::Spaced { gaps } => {
-                        for (from, to) in gaps {
-                            lines.measured.push(if across {
-                                kurbo::Line::new((*from, side), (*to, side))
-                            } else {
-                                kurbo::Line::new((side, *from), (side, *to))
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        lines
-    }
-}
-
-/// The line through a place across (or down) that a box and another shape
-/// both have an edge or their middle at: from the one to the other; for a
-/// ruler guide, along the box.
-fn lined(place: f64, other: Option<&Rect>, box_: &Rect, across: bool) -> kurbo::Line {
-    let (mine, theirs) = (Span::of(box_, across), other.map(|o| Span::of(o, across)));
-    let (from, to) = match theirs {
-        Some(theirs) => (
-            mine.side_from.min(theirs.side_from),
-            mine.side_to.max(theirs.side_to),
-        ),
-        None => (mine.side_from, mine.side_to),
-    };
-    if across {
-        kurbo::Line::new((place, from), (place, to))
-    } else {
-        kurbo::Line::new((from, place), (to, place))
     }
 }
 

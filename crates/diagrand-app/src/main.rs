@@ -23,6 +23,7 @@ mod host;
 mod icons;
 mod inspector;
 mod menus;
+mod placing;
 mod replay;
 mod rich;
 mod rows;

@@ -257,6 +257,11 @@ pub(crate) struct Pointer {
     /// Whether what is moved or resized is lined up with what is round
     /// it: the smart guides, which View ▸ Smart Guides turns off.
     guides: bool,
+    /// Whether it has gone far enough to count as a drag at any time
+    /// since it went down. A shape brought back to where it started is
+    /// not being moved, but it has been, and what it is lined up with
+    /// there is still shown ([`select::overlay`]).
+    gone: bool,
 }
 
 impl Pointer {
@@ -267,6 +272,14 @@ impl Pointer {
     }
 
     /// Whether it is, near enough, where it went down.
+    ///
+    /// **A shape being moved that is brought back to within a few pixels
+    /// of where it was picked up is back where it started, and has its
+    /// handles again**: whether a press is a drag is asked afresh at every
+    /// move, on purpose. The owner, on seeing it (5 December 2026): "the
+    /// handles mean 'This object is back where it started from'. I'm OK
+    /// with that." What it is lined up with there is shown all the same,
+    /// until it is let go (`gone`).
     fn dragged_nowhere(&self) -> bool {
         (self.to - self.from).hypot() <= self.slack
     }
@@ -330,6 +343,7 @@ impl Default for Tool {
                 slack: 0.0,
                 grid: None,
                 guides: true,
+                gone: false,
             },
             mode: Mode::Select,
             hover: None,
@@ -581,6 +595,7 @@ impl Tool {
             slack: reach,
             grid: grid_of(canvas),
             guides: self.smart_guides,
+            gone: false,
         };
         let pointer = &self.pointer;
         match self.mode {
@@ -704,6 +719,9 @@ impl Tool {
         if self.is_pressed() {
             self.pointer.to = point;
             self.pointer.constrain = constrain;
+            if self.pointer.dragged().is_some() {
+                self.pointer.gone = true;
+            }
         }
     }
 

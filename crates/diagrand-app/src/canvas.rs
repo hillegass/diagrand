@@ -345,12 +345,14 @@ fn style_of_words(
 /// pixels.
 pub(crate) const REACH: f64 = 5.0;
 
-/// How a smart guide is drawn: how strongly, of the selection's blue (the
-/// rest of it is what is under it, showing through); how wide, in
+/// How a smart guide is drawn: how strongly, of its own lighter blue (the
+/// rest of it is what is under it, showing through; six tenths of the
+/// selection's blue at first, which the owner found "a little harder to
+/// see" on a black canvas, 5 December 2026); how wide, in
 /// pixels; the dashes of a line through edges that meet; and, for a line
 /// along a gap or a size, how far short of the shapes it stops and how
 /// long the stroke across each of its ends is.
-const GUIDE_STRENGTH: f32 = 0.6;
+const GUIDE_STRENGTH: f32 = 0.8;
 const GUIDE_WIDTH: f64 = 1.5;
 const GUIDE_DASHES: [f64; 2] = [5.0, 3.0];
 const GUIDE_SHORT: f64 = 4.0;
@@ -1878,14 +1880,15 @@ impl Widget for DiagramWidget {
                 painter.fill(square, accent).draw();
             }
             // What a shape being moved, resized or put down has been lined
-            // up with, in the selection's blue with what is under it
-            // showing through, and of two kinds told apart (the owner, 5
+            // up with, in a blue a little lighter than the selection's
+            // with what is under it showing through, and of two kinds
+            // told apart (the owner, 5
             // December 2026: "It is hard to tell alignment lines from gap
             // lines"). **Dashed**, through the edges or the middles that
             // now meet. **Solid**, along a gap or a size that is now the
             // same as another: it stops a couple of pixels short of the
             // shapes and has a short stroke across each end.
-            let faint = accent.with_alpha(GUIDE_STRENGTH);
+            let faint = colors::SMART_GUIDE.with_alpha(GUIDE_STRENGTH);
             let dashed = Stroke::new(GUIDE_WIDTH).with_dashes(0.0, GUIDE_DASHES);
             let solid = Stroke::new(GUIDE_WIDTH);
             for guide in &overlay.guides {
@@ -3430,7 +3433,8 @@ mod tests {
         // **A line along a gap is solid, and has ends.** The circle is
         // dragged up to where it is as far from the diamond as the diamond
         // is from the box under it, 70 points: the second of the two gaps
-        // runs down x = 140 from 260 to 330.
+        // runs down from 260 to 330, a third of the way across the circle
+        // (the line through the three middles has the middle).
         harness.mouse_move(view * START_AT);
         harness.mouse_button_press(None);
         // (Far enough to count as a drag at this size, and 2 points past
@@ -3443,9 +3447,10 @@ mod tests {
                 .unwrap();
         }
         let read = |x: f64, y: f64| picture.get_pixel(x as u32, y as u32).0;
+        let third = 100.0 + 80.0 / 3.0;
         let (from, to) = (
-            view * Point::new(140.0, 260.0),
-            view * Point::new(140.0, 330.0),
+            view * Point::new(third, 260.0),
+            view * Point::new(third, 330.0),
         );
         let (blue, bare) = down(&read, from + Vec2::new(0.0, 6.0), to - Vec2::new(0.0, 6.0));
         assert!(blue >= 10 && bare == 0, "solid: {blue} drawn, {bare} not");

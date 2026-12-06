@@ -40,6 +40,7 @@ pub mod hit;
 mod layers;
 pub mod layout;
 pub mod magnets;
+mod pieces;
 pub mod properties;
 pub mod relations;
 pub mod save;
