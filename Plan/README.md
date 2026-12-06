@@ -46,6 +46,7 @@ do next", says what comes next.
 | [21-suggestions-for-linebender.md](21-suggestions-for-linebender.md) | What building on Xilem, Masonry, Vello and Parley has taught us that their authors might want to hear: faults, gaps, traps, and what worked. A running list |
 | [22-suggestions-for-ratex.md](22-suggestions-for-ratex.md) | The same for RaTeX, which sets Diagrand's equations. A running list |
 | [23-what-diagrand-could-become.md](23-what-diagrand-could-become.md) | A proposal of where Diagrand might go next, written 4 December 2026 at the owner's invitation. Nothing in it is agreed until the owner says |
+| [24-preferences.md](24-preferences.md) | What preferences might hold, when the program has them: a list to add to. Not to be built until the owner says |
 
 ### Working notes
 
