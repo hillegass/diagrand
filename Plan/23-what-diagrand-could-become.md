@@ -234,6 +234,34 @@ OmniGraffle cannot read".
     their files would not differ. *Small to medium. Same.* (D 1.4, 1.17;
     L 15, which its page does not confirm.)
 
+    *Designed with the owner on 5 December 2026 ("I love the idea of 15"),
+    and built the same night at the owner's word ("Build it."):
+    `Command::Insert`, `diagrand insert`, and a piece put down on a line
+    in the window (`Plan/notes/window.md`, "The stencil library").* A line from A to B with
+    C put down on it becomes a line from A to C and "an identical line"
+    from C to B: the first is the old line, with its ID, name and note,
+    and the second a copy of it, so both have the old line's stroke, kind
+    of route and both its ends' arrowheads. The ends at A and B keep their
+    magnets; the new ends are joined to C as a whole. The points the line
+    passed through before C stay with the first and those after it go to
+    the second, and **a point inside C's enclosing rectangle is taken
+    out** (the owner: "C will drag the line there"). **The label stays
+    with the half it is on** (the owner: "Keep the label with the
+    appropriate half"), not always the first as written above. **Only a
+    piece of a stencil put down does it**, never a shape already on the
+    canvas moved over a line (the owner: "It would be annoying if I were
+    just moving a shape around and all the lines kept jumping to it"). C
+    stays where it was put and nothing moves to make room; one step to
+    undo; and a form on the command line, as every command of the
+    engine's has. As built, three things more: the piece is put on the
+    layer the line is on, not the active one; a label is as far along its
+    half as it was along the whole line (the owner: "the 'Along' should
+    stay the same", since kept where they were "labels will tend to get
+    buried on C"), and goes to the first half if it was at the very place
+    the piece is; and the line is not marked while the piece is over
+    it, as was first meant, the piece being shown in the line with both
+    lines joined to it, which says as much.
+
 16. **Replace and swap.** A piece of a stencil dropped on a shape takes its
     place: the words, the lines joined to it and its middle stay, and the
     outline and the style are the piece's. (`set shape=` changes an outline

@@ -2004,6 +2004,209 @@ mod tests {
         assert_eq!(session.document().images, ["image1.jpg"]);
     }
 
+    #[test]
+    fn a_piece_goes_into_a_line_which_becomes_two_alike() {
+        let stencils = standard();
+        let mut session = Session::new(Document::new());
+        let from = boxed(&mut session, (100.0, 100.0), Some("A"), "a");
+        let to = boxed(&mut session, (700.0, 100.0), Some("B"), "b");
+        session
+            .apply(&Command::Set {
+                canvas: 0,
+                graphics: vec![to],
+                property: "magnets".to_owned(),
+                value: crate::properties::find("magnets")
+                    .unwrap()
+                    .parse("compass")
+                    .unwrap(),
+            })
+            .unwrap();
+        // A line from A to a magnet of B, level, through three points, with
+        // a label a quarter of the way along and one near its head.
+        let line = joined(&mut session, from, to, Some(4));
+        let through = [(300.0, 130.0), (450.0, 130.0), (600.0, 130.0)];
+        session
+            .apply(&Command::SetLineVia {
+                canvas: 0,
+                line,
+                via: through.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+            })
+            .unwrap();
+        let mut label = |position: f64, words: &str| {
+            made(
+                &mut session,
+                Command::AddLabel {
+                    canvas: 0,
+                    line,
+                    position,
+                    size: None,
+                    text: diagrand_text::attributed::AttributedText::plain(words),
+                },
+            )[0]
+        };
+        let (near, far) = (label(0.25, "leaves"), label(0.9, "arrives"));
+        let center = |session: &Session, id: i64| {
+            session.document().canvases[0]
+                .find(id)
+                .unwrap()
+                .bounds()
+                .unwrap()
+                .center()
+        };
+        let (near_was, far_was) = (center(&session, near), center(&session, far));
+        let before = session.document().canvases[0].find(line).unwrap().clone();
+
+        // A decision put down on its middle point: 120 by 80 about
+        // (450,130), so over that point and neither of the others.
+        let decision = stencils[1].piece("Decision").unwrap();
+        let insert = |at: Option<Point>, line: i64| Command::Insert {
+            canvas: 0,
+            line,
+            clip: stencils[1].clip(&decision).unwrap(),
+            at,
+        };
+        let report = session
+            .apply(&insert(Some(Point::new(450.0, 130.0)), line))
+            .unwrap();
+        let created: Vec<i64> = report
+            .changes
+            .iter()
+            .filter(|change| change.property == "created")
+            .filter_map(|change| change.graphic)
+            .collect();
+        let [piece, onward] = created[..] else {
+            panic!("a piece and a line: {created:?}");
+        };
+        let canvas = &session.document().canvases[0];
+        let put = canvas.find(piece).unwrap();
+        assert_eq!(put.as_shape().unwrap().shape, "Diamond");
+        let room = put.bounds().unwrap();
+        assert_eq!(
+            (room.x, room.y, room.width, room.height),
+            (390.0, 90.0, 120.0, 80.0)
+        );
+
+        // The line ends on the piece; the copy runs on from it to B, on
+        // the magnet the line was on; and they look alike.
+        let (first, second) = (canvas.find(line).unwrap(), canvas.find(onward).unwrap());
+        let ends = |graphic: &Graphic| {
+            let line = graphic.as_line().unwrap();
+            let end = |end: &Option<diagrand_model::Connection>| {
+                end.as_ref().map(|end| (end.target, end.magnet))
+            };
+            (end(&line.tail), end(&line.head))
+        };
+        assert_eq!(
+            ends(first),
+            (Some((from, None)), Some((piece, None))),
+            "the line"
+        );
+        assert_eq!(
+            ends(second),
+            (Some((piece, None)), Some((to, Some(4)))),
+            "the copy"
+        );
+        assert_eq!(first.style, before.style);
+        assert_eq!(second.style, before.style);
+        assert_eq!(first.name, before.name);
+        assert_eq!(second.name, None);
+        // The point before the piece stays with the line, the point after
+        // goes to the copy, and the one under the piece is gone.
+        let passes = |graphic: &Graphic| -> Vec<(f64, f64)> {
+            let points = &graphic.as_line().unwrap().points;
+            points[1..points.len() - 1]
+                .iter()
+                .map(|point| (point.x, point.y))
+                .collect()
+        };
+        assert_eq!(passes(first), [(300.0, 130.0)]);
+        assert_eq!(passes(second), [(600.0, 130.0)]);
+        // The copy is next in front of the line, where the line is.
+        let order: Vec<i64> = canvas.graphics().map(|graphic| graphic.id).collect();
+        let place = order.iter().position(|&id| id == line).unwrap();
+        assert_eq!(order[place + 1], onward);
+        // Each label is with the half it was on, as far along that half
+        // as it was along the line: a quarter of the way, and nine tenths.
+        let on = |id: i64| {
+            let shape = canvas.find(id).unwrap().as_shape().unwrap();
+            let attached = shape.label_of.as_ref().unwrap();
+            (attached.line, attached.position)
+        };
+        assert_eq!((on(near), on(far)), ((line, 0.25), (onward, 0.9)));
+        // So neither is under the piece: each has moved along with its
+        // half, the first toward A and the second toward B.
+        let (near_now, far_now) = (center(&session, near), center(&session, far));
+        assert!(near_now.x < near_was.x && far_now.x > far_was.x);
+        for now in [near_now, far_now] {
+            assert!(now.x < room.x || now.x > room.x + room.width, "{now:?}");
+        }
+        // One step: undone, the line is as it was and the rest is gone.
+        session.undo();
+        let canvas = &session.document().canvases[0];
+        assert_eq!(*canvas.find(line).unwrap(), before);
+        assert!(canvas.find(piece).is_none() && canvas.find(onward).is_none());
+
+        // With no place given it goes at the middle of the line, and a
+        // label there goes to the first half, at the middle of that.
+        session
+            .apply(&Command::SetLineVia {
+                canvas: 0,
+                line,
+                via: Vec::new(),
+            })
+            .unwrap();
+        let middle = label_at_the_middle(&mut session, line);
+        let report = session.apply(&insert(None, line)).unwrap();
+        let piece = report
+            .changes
+            .iter()
+            .find(|change| change.property == "created")
+            .and_then(|change| change.graphic)
+            .unwrap();
+        let canvas = &session.document().canvases[0];
+        let at = canvas.find(piece).unwrap().bounds().unwrap().center();
+        assert!(
+            (at.x - 450.0).abs() < 1.0 && (at.y - 130.0).abs() < 1.0,
+            "{at:?}"
+        );
+        let attached = canvas.find(middle).unwrap().as_shape().unwrap();
+        let attached = attached.label_of.as_ref().unwrap();
+        assert_eq!((attached.line, attached.position), (line, 0.5));
+        session.undo();
+
+        // What cannot be says so, and changes nothing.
+        let flow = stencils[1].piece("Flow").unwrap();
+        for (command, says) in [
+            (insert(None, from), "is not a line"),
+            (
+                Command::Insert {
+                    canvas: 0,
+                    line,
+                    clip: stencils[1].clip(&flow).unwrap(),
+                    at: None,
+                },
+                "a line does not go into a line",
+            ),
+            (insert(None, 9999), "9999"),
+        ] {
+            let error = session.apply(&command).unwrap_err().to_string();
+            assert!(error.contains(says), "{error}");
+        }
+    }
+
+    fn label_at_the_middle(session: &mut Session, line: i64) -> i64 {
+        made(
+            session,
+            Command::AddLabel {
+                canvas: 0,
+                line,
+                position: 0.5,
+                size: None,
+                text: diagrand_text::attributed::AttributedText::plain("midway"),
+            },
+        )[0]
+    }
+
     /// With the machine's fonts, so only what holds for any font is held:
     /// words that do not fit make the shape larger about its middle, and
     /// words that fit leave it alone.

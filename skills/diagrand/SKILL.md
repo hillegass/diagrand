@@ -120,7 +120,12 @@ the parts of a UML diagram, the machines of a network.
 ```sh session
 diagrand stencils Flowchart
 diagrand place flow.graffle Flowchart Database --at 400,300 --name store --dry-run
+diagrand insert flow.graffle 'line:to(@save)' --with Flowchart Process --name review --dry-run
 ```
+
+`insert` puts a piece into a line: the line then ends on the piece, and a line
+like it runs on from the piece to where the first one went. Nothing else moves,
+so make room first if the line is short (`move FILE 'all[y>=300]' --by 0,100`).
 
 ## Many changes at once
 
@@ -211,6 +216,7 @@ Changing:
 | `place FILE STENCIL PIECE --at X,Y [--centered] [--name N]` | a copy of a piece of a stencil, its top left corner (or with `--centered` its middle) at X,Y; `diagrand stencils` lists the stencils and `diagrand stencils STENCIL` its pieces |
 | `replace FILE OBJECTS --with STENCIL PIECE` | a piece of a stencil in the place of each object (a shape, a group or a table): the piece's outline, style and proportions, taking up as much room as the object did (the same width times height) about the same middle, and made larger only if its words would not fit; the object's ID, name, lines and, shape for shape, its words, its picture and its rotation are kept. `--own-size` keeps the piece's size instead |
 | `swap FILE FIRST SECOND` | two objects exchange places, middle for middle; their lines follow |
+| `insert FILE LINE --with STENCIL PIECE [--at X,Y] [--name NAME]` | a piece of a stencil into a line, its middle at the middle of the line or at X,Y, on the line's layer: the line ends on the piece and a copy of the line, with a new ID, runs on from it to what the line ended on, both with the line's stroke and arrowheads. The old ends keep their magnets; a point the line passed through that is under the piece goes; a label stays with the half it is on, as far along that half as it was along the line |
 | `layer FILE add [NAME]`, `layer FILE delete LAYER`, `rename LAYER NAME`, `show`, `hide`, `lock`, `unlock`, `print`, `no-print`, `activate LAYER` | a canvas's layers |
 | `layer FILE move LAYER --front` (or `--back`, `--to N`) | which layer is in front of which |
 | `layer FILE move LAYER --to-canvas CANVAS [--copy]` | a layer, with what is on it, to another canvas, in front of its layers; with `--copy` it stays here too. What goes is pasted there with new IDs, and lines attached to what stays go |

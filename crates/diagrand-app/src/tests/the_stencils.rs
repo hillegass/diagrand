@@ -807,6 +807,129 @@ fn what_is_selected_is_added_to_a_new_stencil_and_then_to_that_one() {
 }
 
 #[test]
+fn a_piece_put_down_on_a_line_goes_into_it() {
+    let mut bench = Bench::new();
+    bench.open_copy("features/flow.graffle", "stencils-into-a-line");
+    bench.run(Command::InspectorTab(Tab::Stencils));
+    bench.work();
+    let before = on_canvas(&bench);
+    let piece = |bench: &Bench, name: &str| {
+        let panel = &bench.front().stencils;
+        let at = panel
+            .library
+            .iter()
+            .position(|one| one.name == "Flowchart")
+            .unwrap();
+        let found = panel.library[at].piece(name).unwrap();
+        PieceKey {
+            stencil: at,
+            canvas: found.canvas,
+            id: found.id,
+        }
+    };
+    let ends = |document: &Document, id: i64| {
+        let line = document.canvases[0].find(id).unwrap().as_line().unwrap();
+        let end = |end: &Option<diagrand_model::Connection>| {
+            end.as_ref().map(|end| (end.target, end.magnet))
+        };
+        (end(&line.tail), end(&line.head))
+    };
+    // Line #7 runs level, at y 220, from the diamond #2, whose right
+    // point is at x 200, to the box #4 in the group, whose left side is
+    // at x 300, on its magnet 4. A process box, 110×64, is held with the
+    // pointer at (250,223): three points off the line, which is near
+    // enough, and on nothing else.
+    let process = piece(&bench, "Process");
+    bench.run(Command::Stencils(StencilDo::Take(process)));
+    let at = diagrand_model::Point::new(250.0 - 55.0, 223.0 - 32.0);
+    // Over the line it is shown in it, and nothing is changed.
+    bench
+        .front_mut()
+        .pressed(Report::Trying(Some(Gesture::Place { at })));
+    bench.work();
+    let open = bench.front().open.as_ref().unwrap();
+    let tried = open.tried.as_ref().expect("shown in the line");
+    assert_eq!(tried.canvases[0].graphics().count(), before.len() + 2);
+    assert_eq!(on_canvas(&bench), before);
+    painted(&mut bench, "stencils-into-a-line");
+
+    // Let go, it is in the line: the line ends on it, a line made like
+    // it runs on to the box, on the magnet the line was on, and the piece
+    // alone is selected.
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Place { at }));
+    bench.work();
+    let made: Vec<i64> = on_canvas(&bench)
+        .into_iter()
+        .filter(|id| !before.contains(id))
+        .collect();
+    let open = bench.front().open.as_ref().unwrap();
+    let document = &open.loaded.document;
+    let is_line = |id: &i64| document.canvases[0].find(*id).unwrap().as_line().is_some();
+    let (lines, shapes): (Vec<i64>, Vec<i64>) = made.iter().partition(|id| is_line(id));
+    let ([onward], [put]) = (&lines[..], &shapes[..]) else {
+        panic!("a piece and a line: {made:?}");
+    };
+    assert_eq!(
+        ends(document, 7),
+        (Some((2, None)), Some((*put, None))),
+        "the line"
+    );
+    assert_eq!(
+        ends(document, *onward),
+        (Some((*put, None)), Some((4, Some(4)))),
+        "the line that runs on"
+    );
+    let (first, second) = (
+        document.canvases[0].find(7).unwrap(),
+        document.canvases[0].find(*onward).unwrap(),
+    );
+    assert_eq!(first.style, second.style);
+    let middle = where_is(&bench, *put).center();
+    assert_eq!((middle.x, middle.y), (250.0, 223.0));
+    assert_eq!(selection(&bench), [*put]);
+    assert_eq!(bench.front().tool, Mode::Select);
+    // One step to undo.
+    bench.run(Command::Undo);
+    assert_eq!(on_canvas(&bench), before);
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(
+        ends(&open.loaded.document, 7),
+        (Some((2, None)), Some((4, Some(4))))
+    );
+
+    // A piece that is itself a line goes into nothing: it is put down,
+    // and the line is as it was.
+    let flow = piece(&bench, "Flow");
+    bench.run(Command::Stencils(StencilDo::Take(flow)));
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Place { at }));
+    bench.work();
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(
+        ends(&open.loaded.document, 7),
+        (Some((2, None)), Some((4, Some(4))))
+    );
+    bench.run(Command::Undo);
+
+    // And put down clear of every line, a piece is only put down.
+    bench.run(Command::Stencils(StencilDo::Take(process)));
+    let clear = diagrand_model::Point::new(500.0, 400.0);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Place { at: clear }));
+    bench.work();
+    assert_eq!(on_canvas(&bench).len(), before.len() + 1);
+    let open = bench.front().open.as_ref().unwrap();
+    assert_eq!(
+        ends(&open.loaded.document, 7),
+        (Some((2, None)), Some((4, Some(4))))
+    );
+}
+
+#[test]
 fn a_piece_put_down_on_a_shape_takes_its_place_and_two_things_are_swapped() {
     let mut bench = Bench::new();
     bench.open_copy("features/flow.graffle", "stencils-replace");

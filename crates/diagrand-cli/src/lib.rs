@@ -595,6 +595,40 @@ enum Command {
     ///
     /// Example: diagrand swap FILE @first @second
     Swap(Box<SwapArgs>),
+    /// Put a piece of a stencil into a line, which becomes two lines joined to the piece.
+    ///
+    /// The line then ends on the piece, and a copy of it, with a new ID and no name, runs on
+    /// from the piece to what the line ended on: both have the line's stroke and arrowheads.
+    /// The piece's middle goes at the middle of the line, or where --at says. The ends that
+    /// were there keep their magnets; a point the line passed through that is now under the
+    /// piece is taken out; a label stays with the half it is on, as far along that half as
+    /// it was along the line.
+    ///
+    /// Example: diagrand insert FILE '#12' --with Flowchart Decision --name check
+    Insert(Box<InsertArgs>),
+}
+
+/// What `insert` is told.
+#[derive(clap::Args)]
+struct InsertArgs {
+    file: PathBuf,
+    /// The line, by its #ID or its @name.
+    #[arg(value_name = "LINE")]
+    line: String,
+    /// The stencil, by its name or as a .gstencil file, and the piece, by its name in it.
+    #[arg(long, num_args = 2, required = true, value_names = ["STENCIL", "PIECE"])]
+    with: Vec<String>,
+    /// Where the piece's middle goes, as X,Y in points: without it, the middle of the line.
+    #[arg(long, value_name = "X,Y", allow_hyphen_values = true)]
+    at: Option<String>,
+    /// A name for the piece, to find it by afterwards.
+    #[arg(long, value_name = "NAME")]
+    name: Option<String>,
+    /// Look for your own stencils in this folder, not the usual one.
+    #[arg(long, value_name = "FOLDER")]
+    folder: Option<PathBuf>,
+    #[command(flatten)]
+    write: WriteOptions,
 }
 
 /// What `replace` is told.
@@ -1382,6 +1416,7 @@ fn destination(command: &Command) -> Option<(&Path, &WriteOptions)> {
         Command::Place(told) => Some((&told.file, &told.write)),
         Command::Replace(told) => Some((&told.file, &told.write)),
         Command::Swap(told) => Some((&told.file, &told.write)),
+        Command::Insert(told) => Some((&told.file, &told.write)),
         Command::Add(add) => Some((&add.file, &add.write)),
         _ => None,
     }
@@ -1608,6 +1643,17 @@ fn step(command: &Command, edit: &mut edit::Edit<'_>) -> Result<String, Failure>
             edit::step_replace(edit, &told.objects, &stencil, &told.with[1], told.own_size)
         }
         Command::Swap(told) => edit::step_swap(edit, &told.first, &told.second),
+        Command::Insert(told) => {
+            let stencil = discover::load_stencil(&told.with[0], told.folder.as_deref())?;
+            edit::step_insert(
+                edit,
+                &told.line,
+                &stencil,
+                &told.with[1],
+                told.at.as_deref(),
+                told.name.as_deref(),
+            )
+        }
         Command::Place(told) => {
             let stencil = discover::load_stencil(&told.stencil, told.folder.as_deref())?;
             edit::step_place(
@@ -1885,6 +1931,7 @@ pub fn run(
         | Command::Place(_)
         | Command::Replace(_)
         | Command::Swap(_)
+        | Command::Insert(_)
         | Command::Layer(_)
         | Command::Relayer(_)
         | Command::Bend(_)

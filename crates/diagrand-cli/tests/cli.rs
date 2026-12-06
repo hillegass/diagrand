@@ -317,6 +317,16 @@ fn text_from_a_document_cannot_act_on_the_reader() {
                 "--dry-run",
             ],
             vec!["swap", path, "#4", "#5", "--dry-run"],
+            // And the line a piece goes into.
+            vec![
+                "insert",
+                path,
+                "#8",
+                "--with",
+                "Flowchart",
+                "Decision",
+                "--dry-run",
+            ],
             // A document read as a stencil: its pieces are its objects,
             // called by their names or their words.
             vec!["stencils", path],
@@ -506,6 +516,122 @@ fn stencils_are_listed_searched_copied_and_their_pieces_placed() {
         "{}",
         missing.errors
     );
+}
+
+#[test]
+fn a_piece_goes_into_a_line() {
+    let directory = scratch("insert");
+    let copy = copy_of("features/flow.graffle", &directory);
+    let path = copy.to_str().unwrap();
+    // Line #6 runs from the diamond named check down to the box named
+    // save. A process box goes into it, at its middle: the line ends on
+    // the box, and a line like it runs on to save.
+    let report = listing(&[
+        "insert",
+        path,
+        "#6",
+        "--with",
+        "Flowchart",
+        "Process",
+        "--name",
+        "review",
+    ]);
+    assert!(
+        report.contains(
+            "put \"Process\" of the stencil \"Flowchart\" into line #6 as #14: \
+             the line ends on it, and line #15 runs on from it"
+        ),
+        "{report}"
+    );
+    for line in [
+        "  + #14 @review  shape Rectangle  (85,262.5) 110×64",
+        "  + #15  line straight  #14 → #3  stroke #000000 1  arrow none→FilledArrow",
+        "  ~ #6  head \"#3\" → \"#14\"",
+    ] {
+        assert!(report.contains(line), "{line}\n{report}");
+    }
+    let described = listing(&["describe", path]);
+    assert!(
+        described.contains("#6  line straight  #2 → #14  stroke #000000 1  arrow none→FilledArrow"),
+        "{described}"
+    );
+    // The piece is on the line's layer, not the active one, and the flow
+    // is still one flow, a step longer.
+    assert!(
+        described.contains("6 nodes · 4 edges · 1 component"),
+        "{described}"
+    );
+    let layer = described
+        .lines()
+        .take_while(|line| !line.contains("@review"))
+        .filter(|line| line.trim_start().starts_with("layer "))
+        .last()
+        .unwrap();
+    assert!(layer.contains("\"Flow\""), "{layer}");
+    // The label that was where the piece now is has the middle of the
+    // first half.
+    assert!(described.contains("label on #6"), "{described}");
+    let found = listing(&["check", path]);
+    assert!(!found.contains("dangling"), "{found}");
+
+    // At a place, in a script; the level line #7 is 100 points long, and
+    // the circle is put above it.
+    fs::write(
+        directory.join("steps.txt"),
+        "insert #7 --with Shapes Circle --at 250,120\n",
+    )
+    .unwrap();
+    let script = directory.join("steps.txt");
+    let applied = listing(&["apply", path, script.to_str().unwrap()]);
+    assert!(
+        applied.contains("shape Circle  (210,80) 80×80"),
+        "{applied}"
+    );
+    assert!(
+        applied.contains("line orthogonal  #16 → #4 magnet 4"),
+        "{applied}"
+    );
+
+    // What cannot be says why.
+    for (arguments, says) in [
+        (
+            vec!["insert", path, "@check", "--with", "Flowchart", "Process"],
+            "is not a line",
+        ),
+        (
+            vec!["insert", path, "#6", "--with", "Flowchart", "Flow"],
+            "a line does not go into a line",
+        ),
+        (
+            vec!["insert", path, "line", "--with", "Flowchart", "Process"],
+            "more than one object",
+        ),
+        (
+            vec!["insert", path, "#6", "--with", "Flowchart", "Zebra"],
+            "has no piece called",
+        ),
+        (
+            vec![
+                "insert",
+                path,
+                "#6",
+                "--with",
+                "Flowchart",
+                "Process",
+                "--name",
+                "check",
+            ],
+            "check",
+        ),
+    ] {
+        let outcome = run(&arguments);
+        assert_eq!(outcome.status, 1, "{arguments:?}");
+        assert!(
+            outcome.errors.contains(says),
+            "{arguments:?}: {}",
+            outcome.errors
+        );
+    }
 }
 
 #[test]

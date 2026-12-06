@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use diagrand_geom::route;
-use diagrand_model::{Canvas, Graphic, GraphicKind, Group, Rect, Vec2};
+use diagrand_model::{Canvas, Graphic, GraphicKind, Group, Point, Rect, Vec2};
 
 use crate::arrange::{self, Effect};
 use crate::session::CommandError;
@@ -749,10 +749,22 @@ pub(crate) fn paste(
     images: &[String],
     image_numbers: &BTreeMap<i64, i64>,
 ) -> Result<(Vec<i64>, Vec<Effect>), CommandError> {
+    let layer = crate::create::active_layer(canvas, index)?;
+    paste_on(canvas, layer, clip, by, images, image_numbers)
+}
+
+/// [`paste`], on a layer that is named.
+fn paste_on(
+    canvas: &mut Canvas,
+    layer: usize,
+    clip: &Clip,
+    by: Vec2,
+    images: &[String],
+    image_numbers: &BTreeMap<i64, i64>,
+) -> Result<(Vec<i64>, Vec<Effect>), CommandError> {
     if !(by.x.is_finite() && by.y.is_finite()) {
         return Err(CommandError::BadValue("a distance must be a number".into()));
     }
-    let layer = crate::create::active_layer(canvas, index)?;
     let same_images = clip.image_names == images;
     let mut next = crate::create::next_id(canvas);
     let mut renamed = BTreeMap::new();
@@ -969,6 +981,258 @@ pub(crate) fn replace(
         .into_iter()
         .filter(|effect| !all.contains(&effect.graphic) && effect.before != effect.after)
         .collect())
+}
+
+/// What putting a piece into a line did ([`insert`]).
+pub(crate) struct Inserted {
+    /// The IDs made: the piece's first, and the new line's last.
+    pub made: Vec<i64>,
+    /// What was done to the line.
+    pub done: Vec<Effect>,
+    /// What followed.
+    pub followed: Vec<Effect>,
+}
+
+/// Puts what a clip holds into a line: a piece of a stencil, its middle at
+/// `at`, or where the middle of the line is. The line then ends on the
+/// piece, and a copy of it, with a new ID and no name, runs on from the
+/// piece to what the line ended on: two lines alike, stroke, kind of route
+/// and both arrowheads (the owner's design, 5 December 2026). The ends
+/// that were there keep their magnets; the two new ends are joined to the
+/// piece as a whole. Of the points the line passed through, those before
+/// the piece stay with the line and those after it go to the copy, and a
+/// point within the piece's box is taken out, the piece being what brings
+/// the line there now. A label goes with the half it is on, as far along
+/// that half as it was along the line. The piece is put on the layer the line is on, in front, and
+/// not on the active one: it is a part of what the line is a part of.
+/// `images` and `image_numbers` are as for [`paste`].
+pub(crate) fn insert(
+    canvas: &mut Canvas,
+    index: usize,
+    id: i64,
+    clip: &Clip,
+    at: Option<Point>,
+    images: &[String],
+    image_numbers: &BTreeMap<i64, i64>,
+) -> Result<Inserted, CommandError> {
+    let refused = |what: &str| CommandError::BadValue(what.to_owned());
+    let old = arrange::movable(canvas, index, id)?.clone();
+    let Some(line) = old.as_line() else {
+        return Err(refused(&format!(
+            "graphic #{id} is not a line: a piece goes into a line"
+        )));
+    };
+    let (Some(&first), Some(&last)) = (line.points.first(), line.points.last()) else {
+        return Err(refused(&format!("line #{id} has no ends")));
+    };
+    if line.points.len() < 2 {
+        return Err(refused(&format!("line #{id} has no ends")));
+    }
+    let is_label = |graphic: &Graphic| {
+        graphic
+            .as_shape()
+            .is_some_and(|shape| shape.label_of.is_some())
+    };
+    let mut pieces = clip
+        .graphics
+        .iter()
+        .enumerate()
+        .filter(|(_, graphic)| !is_label(graphic));
+    let (Some((which, piece)), None) = (pieces.next(), pieces.next()) else {
+        return Err(refused(
+            "what goes into a line is one thing: one shape, or one group",
+        ));
+    };
+    if piece.as_line().is_some() {
+        return Err(refused("a line does not go into a line"));
+    }
+    let Some(now) = piece.bounds() else {
+        return Err(refused("it has no place to be put"));
+    };
+
+    // Where the line runs now, before anything is changed.
+    let routed = route(&old, canvas);
+    let middle = match at {
+        Some(at) if at.x.is_finite() && at.y.is_finite() => at,
+        Some(_) => return Err(refused("a place must be two numbers")),
+        None => routed
+            .as_ref()
+            .and_then(|routed| routed.label_center(0.5, 0.0))
+            .unwrap_or_else(|| first.midpoint(last)),
+    };
+    // How far along the line the piece is, and each point it passes
+    // through: by the route it takes, or, where it has none to be seen,
+    // by the straight runs between its points.
+    let straight = || {
+        let mut path = kurbo::BezPath::new();
+        path.move_to(first);
+        for point in &line.points[1..] {
+            path.line_to(*point);
+        }
+        path
+    };
+    let logical = match &routed {
+        Some(routed) if routed.logical.elements().len() > 1 => routed.logical.clone(),
+        _ => straight(),
+    };
+    let here = share_along(&logical, middle).unwrap_or(0.5);
+    // Where each label is, on the line itself.
+    let labels: Vec<(i64, Option<Point>, f64)> = labels_of(canvas, &BTreeSet::from([id]))
+        .into_iter()
+        .filter_map(|label| {
+            let position = canvas.find(label)?.as_shape()?.label_of.as_ref()?.position;
+            let on_line = routed
+                .as_ref()
+                .and_then(|routed| routed.label_center(position, 0.0));
+            Some((label, on_line, position))
+        })
+        .collect();
+
+    // The piece, put down.
+    let by = Vec2::new(middle.x - now.center().x, middle.y - now.center().y);
+    let layer = canvas
+        .layers
+        .iter()
+        .position(|layer| layer.graphics.iter().any(|top| top.contains(id)))
+        .ok_or(CommandError::NoSuchGraphic {
+            canvas: index,
+            graphic: id,
+        })?;
+    let (mut made, _) = paste_on(canvas, layer, clip, by, images, image_numbers)?;
+    let piece = made[which];
+    made.swap(0, which);
+    let room = canvas.find(piece).and_then(|graphic| graphic.bounds());
+    let within = |point: &Point| {
+        room.is_some_and(|room| {
+            point.x >= room.x
+                && point.x <= room.x + room.width
+                && point.y >= room.y
+                && point.y <= room.y + room.height
+        })
+    };
+
+    // The points before the piece and after it. A segment's handles, where
+    // the line is a curve shaped by hand, stay with their segment; the two
+    // new ends have none. Where a point is taken out they are all given
+    // up, and the curve runs through its points as a new one would.
+    let through = &line.points[1..line.points.len() - 1];
+    let before = through
+        .iter()
+        .take_while(|point| share_along(&logical, **point).unwrap_or(0.0) < here)
+        .count();
+    let kept = |points: &[Point]| -> Vec<Point> {
+        points
+            .iter()
+            .filter(|point| !within(point))
+            .copied()
+            .collect()
+    };
+    let (start, end) = (kept(&through[..before]), kept(&through[before..]));
+    let whole = start.len() + end.len() == through.len();
+    let handles = &line.control_points;
+    let (start_handles, end_handles) =
+        if whole && !handles.is_empty() && handles.len() == 2 * (line.points.len() - 1) {
+            let none = Point::new(0.0, 0.0);
+            let mut start_handles = handles[..2 * before].to_vec();
+            start_handles.extend([handles[2 * before], none]);
+            let mut end_handles = vec![none, handles[2 * before + 1]];
+            end_handles.extend(&handles[2 * before + 2..]);
+            (start_handles, end_handles)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+
+    let mut next = old.clone();
+    next.id = crate::create::next_id(canvas);
+    next.name = None;
+    let end_said = |end: &Option<diagrand_model::Connection>, at: Point| match end {
+        Some(end) => format!("#{}", end.target),
+        None => arrange::point_text(at),
+    };
+    let done = vec![Effect {
+        graphic: id,
+        property: "head",
+        before: end_said(&line.head, last),
+        after: format!("#{piece}"),
+    }];
+    if let GraphicKind::Line(copy) = &mut next.kind {
+        copy.tail = Some(diagrand_model::Connection::to(piece));
+        copy.points = std::iter::once(middle).chain(end).collect();
+        copy.points.push(last);
+        copy.control_points = end_handles;
+        copy.forget_route();
+    }
+    let copy = next.id;
+    canvas.modify(id, |graphic| {
+        if let GraphicKind::Line(line) = &mut graphic.kind {
+            line.head = Some(diagrand_model::Connection::to(piece));
+            line.points = std::iter::once(first).chain(start).collect();
+            line.points.push(middle);
+            line.control_points = start_handles;
+            line.forget_route();
+        }
+    });
+    with_holder(canvas, id, |list, place| {
+        list.insert(place + 1, Arc::new(next));
+    })
+    .ok_or(CommandError::NoSuchGraphic {
+        canvas: index,
+        graphic: id,
+    })?;
+    made.push(copy);
+
+    // Each label to the half it is on, **as far along that half as it
+    // was along the whole line** (the owner's rule, 5 December 2026: a
+    // label just past the middle of the line, with the piece put down at
+    // the middle, is just past the middle of the second half; kept where
+    // it was, "labels will tend to get buried on C"). One at the very
+    // place the piece is goes to the first half: what is said of a line
+    // is most often said of its leaving.
+    let mut changed = BTreeSet::from([piece, id, copy]);
+    for (label, on_line, position) in labels {
+        let after = match on_line {
+            Some(on_line) => share_along(&logical, on_line).unwrap_or(position) > here + 1e-6,
+            None => position > 0.5,
+        };
+        if after {
+            canvas.modify(label, |graphic| {
+                if let GraphicKind::Shape(shape) = &mut graphic.kind
+                    && let Some(attached) = &mut shape.label_of
+                {
+                    attached.line = copy;
+                }
+            });
+        }
+        changed.insert(label);
+    }
+    let all: BTreeSet<i64> = made.iter().copied().collect();
+    let followed = arrange::settle(canvas, &changed)
+        .into_iter()
+        .filter(|effect| !all.contains(&effect.graphic) && effect.before != effect.after)
+        .collect();
+    Ok(Inserted {
+        made,
+        done,
+        followed,
+    })
+}
+
+/// How far along a path the place on it nearest a point is, by length,
+/// from 0 at its start to 1 at its end. `None` for a path of no length.
+fn share_along(path: &kurbo::BezPath, point: Point) -> Option<f64> {
+    use kurbo::{ParamCurve as _, ParamCurveArclen as _, ParamCurveNearest as _};
+    const ACCURACY: f64 = 0.01;
+    let (mut total, mut best) = (0.0, None::<(f64, f64)>);
+    for segment in path.segments() {
+        let nearest = segment.nearest(point, ACCURACY);
+        if best.is_none_or(|(distance, _)| nearest.distance_sq < distance) {
+            let so_far = segment.subsegment(0.0..nearest.t).arclen(ACCURACY);
+            best = Some((nearest.distance_sq, total + so_far));
+        }
+        total += segment.arclen(ACCURACY);
+    }
+    let (_, along) = best?;
+    (total > 0.0).then(|| (along / total).clamp(0.0, 1.0))
 }
 
 /// Gives every shape of a graphic its picture's number in the document it

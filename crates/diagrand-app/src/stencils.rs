@@ -716,10 +716,30 @@ impl Win {
             .and_then(|from| from.document.canvases.get(held.key.canvas))
             .and_then(|canvas| canvas.find(held.key.id))
             .is_some_and(|piece| piece.as_line().is_none());
-        Some(match under {
-            Some(under) if takes_places => {
-                stencil::replace_with(held.clip.clone(), open.canvas, under.id)
-            }
+        if let (Some(under), true) = (under, takes_places) {
+            return Some(stencil::replace_with(
+                held.clip.clone(),
+                open.canvas,
+                under.id,
+            ));
+        }
+        // Put down on a line, it goes into the line, which becomes two
+        // joined to it (the owner's design, 5 December 2026). A line is
+        // thin, so as near as a press on one counts; the nearest the
+        // front is taken. Only a piece put down does this, never a shape
+        // moved over a line: "It would be annoying if I were just moving
+        // a shape around and all the lines kept jumping to it."
+        let reach = crate::canvas::REACH / self.zoom.max(f64::MIN_POSITIVE);
+        let line = diagrand_engine::hit::hits(canvas, middle, reach, false)
+            .into_iter()
+            .find(|id| canvas.find(*id).is_some_and(|on| on.as_line().is_some()));
+        Some(match line {
+            Some(line) if takes_places => Change::Insert {
+                canvas: open.canvas,
+                line,
+                clip: held.clip.clone(),
+                at: Some(middle),
+            },
             _ => stencil::place_clip(held.clip.clone(), open.canvas, at),
         })
     }
@@ -852,9 +872,20 @@ impl Win {
         };
         let measured = replaced.is_some_and(|graphic| self.fitted_for(graphic).is_some());
         let change = self.with_room(change);
+        let into_a_line = matches!(change, Change::Insert { .. });
         match self.carry_out(&change) {
             Some(report) => {
                 self.select_made(&report);
+                // Of a piece put into a line, the piece: not the line
+                // that was made to run on from it.
+                if let (true, Some(open)) = (into_a_line, &mut self.open) {
+                    let canvas = &open.loaded.document.canvases[open.canvas];
+                    open.selection.retain(|id| {
+                        canvas
+                            .find(*id)
+                            .is_some_and(|made| made.as_line().is_none())
+                    });
+                }
                 self.take_tool(Mode::Select);
                 self.stencils.fitted = None;
                 if let (Some(graphic), false, Some(open)) = (replaced, measured, &self.open) {

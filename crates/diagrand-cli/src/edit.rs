@@ -1489,6 +1489,65 @@ pub(crate) fn step_swap(edit: &mut Edit<'_>, first: &str, second: &str) -> Resul
     Ok("swapped 2 objects".to_owned())
 }
 
+/// `insert`: a piece of a stencil into a line.
+pub(crate) fn step_insert(
+    edit: &mut Edit<'_>,
+    line: &str,
+    stencil: &diagrand_engine::stencil::Stencil,
+    piece: &str,
+    at: Option<&str>,
+    name: Option<&str>,
+) -> Result<String, Failure> {
+    edit.on_bad_value = "a piece goes into a line, and is one shape or one group";
+    let id = match resolve(edit.canvas(), &[line.to_owned()])?[..] {
+        [id] => id,
+        _ => {
+            return Err(Failure::new(format!(
+                "{} is more than one object",
+                crate::text::quote(line)
+            ))
+            .hint("insert takes one line, named by its #ID or its @name"));
+        }
+    };
+    let at = match at {
+        Some(at) => {
+            let (x, y) = pair(at, "a place")?;
+            Some(diagrand_model::Point::new(x, y))
+        }
+        None => None,
+    };
+    let found = piece_named(stencil, piece)?;
+    name_is_free(edit, name)?;
+    let clip = stencil
+        .clip(&found)
+        .map_err(|error| Failure::new(error.to_string()))?;
+    let before = edit.report.changes.len();
+    edit.apply(&Command::Insert {
+        canvas: edit.canvas,
+        line: id,
+        clip,
+        at,
+    })?;
+    // The piece is the first thing made, and the line that runs on from
+    // it the last.
+    let made = created(&edit.report, before);
+    let (Some(&put), Some(&onward)) = (made.first(), made.last()) else {
+        return Err(Failure::new("nothing was put into the line"));
+    };
+    if let Some(name) = name {
+        edit.apply(&Command::SetName {
+            canvas: edit.canvas,
+            graphic: put,
+            name: Some(name.to_owned()),
+        })?;
+    }
+    Ok(format!(
+        "put {} of the stencil {} into line #{id} as #{put}: the line ends on it, and line #{onward} runs on from it",
+        crate::text::quote(&found.name),
+        crate::text::quote(&stencil.name)
+    ))
+}
+
 /// `place`: a copy of a piece of a stencil, at a place.
 pub(crate) fn step_place(
     edit: &mut Edit<'_>,

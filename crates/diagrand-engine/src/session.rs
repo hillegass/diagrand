@@ -377,6 +377,22 @@ pub enum Command {
         clip: Arc<Clip>,
         own_size: bool,
     },
+    /// Puts what was copied into a line: a piece of a stencil, with its
+    /// middle at a place, or at the middle of the line. The line then
+    /// ends on the piece and a copy of it runs on from the piece to where
+    /// the line ended: two lines alike, each with the old one's stroke
+    /// and arrowheads (the owner's design, 5 December 2026: "a line with
+    /// an arrow from A to C and an identical line with an arrow from C to
+    /// B"). The points the line passed through are shared between the
+    /// two, and one within the piece's box is taken out ("C will drag the
+    /// line there"); a label stays with the half it is on, as far along
+    /// that half as it was along the line.
+    Insert {
+        canvas: usize,
+        line: i64,
+        clip: Arc<Clip>,
+        at: Option<Point>,
+    },
     /// Draws a line as it is drawn by hand, from one place to another:
     /// each a graphic, which that end is attached to, or a point, passing
     /// through the points `via` between them, as
@@ -1230,6 +1246,28 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             note(&mut report, *canvas, &[*graphic], "removed");
             note(&mut report, *canvas, &[*graphic], "created");
             record(&mut report, *canvas, Vec::new(), followed);
+        }
+        Command::Insert {
+            canvas,
+            line,
+            clip,
+            at,
+        } => {
+            canvas_at(document, *canvas)?;
+            // Checked before any picture is added to the document.
+            arrange::editable(&document.canvases[*canvas], *canvas, *line)?;
+            let image_numbers: std::collections::BTreeMap<i64, i64> = clip
+                .image_files()
+                .iter()
+                .map(|(was, (extension, bytes))| {
+                    (*was, document.add_image(extension, bytes.clone()))
+                })
+                .collect();
+            let images = document.images.clone();
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let did = structure::insert(on, *canvas, *line, clip, *at, &images, &image_numbers)?;
+            note(&mut report, *canvas, &did.made, "created");
+            record(&mut report, *canvas, did.done, did.followed);
         }
         Command::Paste { canvas, clip, by } => {
             canvas_at(document, *canvas)?;

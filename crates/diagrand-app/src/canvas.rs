@@ -343,7 +343,7 @@ fn style_of_words(
 
 /// How near the pointer must be to a graphic or a handle to have it, in
 /// pixels.
-const REACH: f64 = 5.0;
+pub(crate) const REACH: f64 = 5.0;
 
 /// How big a handle is drawn, in pixels.
 const HANDLE: f64 = 7.0;
