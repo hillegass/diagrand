@@ -1908,10 +1908,11 @@ impl Win {
                     self.select_made(&report);
                 }
             }
-            // The two selected exchange places; they stay selected.
+            // The two things selected exchange places, whatever lines and
+            // labels are selected with them; what was selected stays so.
             Command::Swap => {
                 let on = &open.session.document().canvases[canvas];
-                if let [first, second] = graphics[..] {
+                if let Some((first, second)) = self.to_swap() {
                     match diagrand_engine::swap(on, canvas, first, second) {
                         Ok(swap) => {
                             self.change(&swap);
@@ -2019,6 +2020,36 @@ impl Win {
     }
 
     /// Selects what a change made, all but labels, which are their lines'.
+    /// The two things Arrange ▸ Swap would have exchange places: of what
+    /// is selected, what is neither a line nor a line's label, if that is
+    /// exactly two. **Lines and labels selected with them do not count**
+    /// (the owner's rule, 6 December 2026: "For the purposes of swap,
+    /// lines and line labels are not swappable objects. So the menu
+    /// should be enabled if exactly two shapes are selected, regardless
+    /// of how many lines and line labels are selected"): a box dragged
+    /// round two steps of a flow takes in the line between them.
+    pub(crate) fn to_swap(&self) -> Option<(i64, i64)> {
+        let open = self.open.as_ref()?;
+        let canvas = &open.loaded.document.canvases[open.canvas];
+        let things: Vec<i64> = self
+            .chosen()
+            .iter()
+            .copied()
+            .filter(|id| {
+                canvas.find(*id).is_some_and(|graphic| {
+                    graphic.as_line().is_none()
+                        && !graphic
+                            .as_shape()
+                            .is_some_and(|shape| shape.label_of.is_some())
+                })
+            })
+            .collect();
+        match things[..] {
+            [first, second] => Some((first, second)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn select_made(&mut self, report: &ChangeReport) {
         let Some(open) = &mut self.open else {
             return;

@@ -1,6 +1,7 @@
 //! Putting what was copied where something is already: in a graphic's
 //! place ([`replace`]), or into a line ([`insert`]). A piece of a stencil
-//! is what is put, most often.
+//! is what is put, most often. And two things put in each other's place
+//! ([`swap`]).
 //!
 //! Both begin as a paste does (`structure.rs`), and then change what was
 //! there, so everything joined to it is settled after.
@@ -425,6 +426,176 @@ pub(crate) fn insert(
         done,
         followed,
     })
+}
+
+/// The middles of two things that may exchange places: neither a line nor
+/// a line's label, which have no place of their own; not the same thing;
+/// and neither inside the other.
+pub(crate) fn swappable(
+    canvas: &Canvas,
+    index: usize,
+    first: i64,
+    second: i64,
+) -> Result<(Point, Point), CommandError> {
+    let refused = |what: String| CommandError::BadValue(what);
+    if first == second {
+        return Err(refused("two different things exchange places".to_owned()));
+    }
+    let middle = |id: i64| -> Result<Point, CommandError> {
+        let graphic = arrange::editable(canvas, index, id)?;
+        let label = graphic
+            .as_shape()
+            .is_some_and(|shape| shape.label_of.is_some());
+        match graphic.bounds() {
+            Some(bounds) if graphic.as_line().is_none() && !label => Ok(bounds.center()),
+            _ => Err(refused(format!(
+                "graphic #{id} has no place to exchange: a line goes where its ends are, and a \
+                 label where its line is"
+            ))),
+        }
+    };
+    let middles = (middle(first)?, middle(second)?);
+    let inside = |outer: i64, inner: i64| canvas.find(outer).is_some_and(|g| g.contains(inner));
+    if inside(first, second) || inside(second, first) {
+        return Err(refused(format!(
+            "graphics #{first} and #{second} cannot exchange places: one is inside the other"
+        )));
+    }
+    Ok(middles)
+}
+
+/// Has two things exchange places: the middle of each goes where the
+/// other's was, **and each takes over the lines that were joined to the
+/// other**, so that every line runs where it ran and the two things have
+/// changed places in whatever the lines say (the owner's rule, 6 December
+/// 2026: "The lines are not properly disconnected from A and reconnected
+/// with B"; at first each kept its own lines, which followed it across
+/// the canvas and crossed). A line's end keeps the magnet it was on where
+/// the thing it now joins has one of that number; an end that was on
+/// something inside a group joins the other thing as a whole. A line that
+/// is itself inside one of the two, or runs from one part of it to
+/// another, is a part of it, and goes with it as it is. Returns what was
+/// done, and what followed.
+pub(crate) fn swap(
+    canvas: &mut Canvas,
+    index: usize,
+    first: i64,
+    second: i64,
+) -> Result<(Vec<Effect>, Vec<Effect>), CommandError> {
+    let (a, b) = swappable(canvas, index, first, second)?;
+    // What is inside each, and how many magnets each has.
+    let within = |id: i64| {
+        let mut inside = BTreeSet::new();
+        if let Some(graphic) = canvas.find(id) {
+            graphic.walk(0, &mut |inner: &Graphic, depth| {
+                if depth > 0 {
+                    inside.insert(inner.id);
+                }
+            });
+        }
+        inside
+    };
+    let (in_first, in_second) = (within(first), within(second));
+    let magnets = |id: i64| {
+        canvas
+            .find(id)
+            .map_or(0, |graphic| graphic.magnets.len() as i64)
+    };
+    let (first_magnets, second_magnets) = (magnets(first), magnets(second));
+    // Every end of a line that is on one of the two, or on something
+    // inside it: found before anything is changed, so that none is
+    // changed twice.
+    enum Onto {
+        /// The other thing, on the magnet of the same number if it has
+        /// one.
+        Itself(i64, i64),
+        /// The other thing as a whole.
+        Whole(i64),
+    }
+    let mut ends: Vec<(i64, bool, Onto)> = Vec::new();
+    canvas.walk(|graphic, _| {
+        let Some(line) = graphic.as_line() else {
+            return;
+        };
+        if in_first.contains(&graphic.id) || in_second.contains(&graphic.id) {
+            return;
+        }
+        // Nor is a line from one part of a thing to another part of it
+        // the other's to take: it goes with what it joins.
+        let of = |end: &Option<diagrand_model::Connection>| {
+            let target = end.as_ref()?.target;
+            if target == first || in_first.contains(&target) {
+                Some(first)
+            } else if target == second || in_second.contains(&target) {
+                Some(second)
+            } else {
+                None
+            }
+        };
+        if of(&line.tail).is_some() && of(&line.tail) == of(&line.head) {
+            return;
+        }
+        for (is_head, end) in [(false, &line.tail), (true, &line.head)] {
+            let Some(end) = end else { continue };
+            let onto = if end.target == first {
+                Onto::Itself(second, second_magnets)
+            } else if end.target == second {
+                Onto::Itself(first, first_magnets)
+            } else if in_first.contains(&end.target) {
+                Onto::Whole(second)
+            } else if in_second.contains(&end.target) {
+                Onto::Whole(first)
+            } else {
+                continue;
+            };
+            ends.push((graphic.id, is_head, onto));
+        }
+    });
+
+    let by = Vec2::new(b.x - a.x, b.y - a.y);
+    let (mut done, mut changed) =
+        arrange::move_each(canvas, &[(first, by), (second, Vec2::new(-by.x, -by.y))]);
+    for (line, is_head, onto) in ends {
+        let mut said = None;
+        canvas.modify(line, |graphic| {
+            let GraphicKind::Line(line) = &mut graphic.kind else {
+                return;
+            };
+            let end = if is_head {
+                &mut line.head
+            } else {
+                &mut line.tail
+            };
+            let Some(joined) = end else { return };
+            let before = joined.target;
+            match onto {
+                Onto::Itself(other, magnets) => {
+                    joined.target = other;
+                    if joined.magnet.is_some_and(|magnet| magnet > magnets) {
+                        joined.magnet = None;
+                    }
+                }
+                Onto::Whole(other) => *joined = diagrand_model::Connection::to(other),
+            }
+            said = Some((before, joined.target));
+            line.forget_route();
+        });
+        if let Some((before, after)) = said {
+            done.push(Effect {
+                graphic: line,
+                property: if is_head { "head" } else { "tail" },
+                before: format!("#{before}"),
+                after: format!("#{after}"),
+            });
+            changed.insert(line);
+        }
+    }
+    let moved = BTreeSet::from([first, second]);
+    let followed = arrange::settle(canvas, &changed)
+        .into_iter()
+        .filter(|effect| !moved.contains(&effect.graphic) && effect.before != effect.after)
+        .collect();
+    Ok((done, followed))
 }
 
 /// How far along a path the place on it nearest a point is, by length,

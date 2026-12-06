@@ -280,6 +280,10 @@ OmniGraffle cannot read".
     where its words would not fit: the owner's rule, after a piece put
     down at its own size wanted resizing at once, and one given the old
     box outright was out of shape.
+    **Swap also hands each thing the other's lines** (6 December 2026,
+    the owner: "The lines are not properly disconnected from A and
+    reconnected with B"): every line runs where it ran, and the two
+    change places in the order of a flow, which is what swapping is for.
 
 17. **Guides for even spacing, and distances shown.** Diagrand's smart
     guides line a moved shape up with its neighbors. Both tools also show

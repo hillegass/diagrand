@@ -591,7 +591,10 @@ enum Command {
     Replace(Box<ReplaceArgs>),
     /// Have two objects exchange places, the middle of each going where the other's was.
     ///
-    /// The lines joined to them follow. Neither may be a line or a line's label.
+    /// Each takes over the lines that were joined to the other, so every line runs where it
+    /// ran: in a flow, the two steps change places in the order. An end keeps its magnet
+    /// where the object it now joins has one of that number. Neither may be a line or a
+    /// line's label, nor one inside the other.
     ///
     /// Example: diagrand swap FILE @first @second
     Swap(Box<SwapArgs>),

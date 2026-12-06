@@ -378,6 +378,15 @@ pub enum Command {
         clip: Arc<Clip>,
         own_size: bool,
     },
+    /// Has two things exchange places, the middle of each going where the
+    /// other's was, and each taking over the lines that were joined to
+    /// the other, so that every line runs where it ran. Neither may be a
+    /// line or a line's label, nor one inside the other.
+    Swap {
+        canvas: usize,
+        first: i64,
+        second: i64,
+    },
     /// Puts what was copied into a line: a piece of a stencil, with its
     /// middle at a place, or at the middle of the line. The line then
     /// ends on the piece and a copy of it runs on from the piece to where
@@ -1255,6 +1264,16 @@ fn run(document: &mut Document, command: &Command) -> Result<ChangeReport, Comma
             let did = pieces::insert(on, *canvas, *line, clip, *at, &images, &image_numbers)?;
             note(&mut report, *canvas, &did.made, "created");
             record(&mut report, *canvas, did.done, did.followed);
+        }
+        Command::Swap {
+            canvas,
+            first,
+            second,
+        } => {
+            canvas_at(document, *canvas)?;
+            let on = Arc::make_mut(&mut document.canvases[*canvas]);
+            let (done, followed) = pieces::swap(on, *canvas, *first, *second)?;
+            record(&mut report, *canvas, done, followed);
         }
         Command::Paste { canvas, clip, by } => {
             canvas_at(document, *canvas)?;

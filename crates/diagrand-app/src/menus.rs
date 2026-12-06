@@ -143,9 +143,10 @@ impl Win {
             arranging(Command::Ungroup, "Ungroup", 1)
                 .shortcut(Shortcut::primary('u').with_shift())
                 .into(),
-            // Two things, neither a line: they exchange places.
+            // Two things exchange places: exactly two that are neither
+            // lines nor labels, however many of those are selected too.
             Entry::new(Command::Swap, "Swap")
-                .enabled(chosen == 2 && not_lines == 2)
+                .enabled(self.to_swap().is_some())
                 .into(),
             Item::Separator,
             // (The owner's wish, 3 December 2026, for the menu of the

@@ -693,6 +693,15 @@ fn a_piece_takes_an_objects_place_and_two_objects_are_swapped() {
     assert!(start.1 > save.1, "{start:?} {save:?}");
     let swapped = listing(&["swap", path, "@start", "@save", "--dry-run"]);
     assert!(swapped.contains("swapped 2 objects"), "{swapped}");
+    // Each takes the other's lines. The script swapped them once, so line
+    // #5, which came out of start, comes out of save, and #6, which went
+    // into save, goes into start; swapped again, each has its own back.
+    for line in [
+        "  ~ #5  tail \"#3\" → \"#1\"",
+        "  ~ #6  head \"#1\" → \"#3\"",
+    ] {
+        assert!(swapped.contains(line), "{line}\n{swapped}");
+    }
 
     // What cannot be says why.
     for (arguments, says) in [

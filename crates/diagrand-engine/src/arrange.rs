@@ -293,48 +293,22 @@ pub(crate) fn move_graphics(
     Ok(move_each(canvas, &moves))
 }
 
-/// The command that has two things exchange places, the middle of each
-/// going where the other's was, with their lines following: two moves as
-/// one step. Neither may be a line or a line's label, which have no place
-/// of their own to exchange.
+/// The command that has two things exchange places
+/// ([`Command::Swap`](crate::session::Command::Swap)), once it is seen
+/// that they can: neither may be a line or a line's label, which have no
+/// place of their own to exchange, nor may one be inside the other.
 pub fn swap(
     canvas: &Canvas,
     index: usize,
     first: i64,
     second: i64,
 ) -> Result<crate::session::Command, CommandError> {
-    let middle = |id: i64| -> Result<Point, CommandError> {
-        let graphic = editable(canvas, index, id)?;
-        let label = graphic
-            .as_shape()
-            .is_some_and(|shape| shape.label_of.is_some());
-        match graphic.bounds() {
-            Some(bounds) if graphic.as_line().is_none() && !label => Ok(bounds.center()),
-            _ => Err(CommandError::BadValue(format!(
-                "graphic #{id} has no place to exchange: a line goes where its ends are, and a \
-                 label where its line is"
-            ))),
-        }
-    };
-    if first == second {
-        return Err(CommandError::BadValue(
-            "two different things exchange places".to_owned(),
-        ));
-    }
-    let (a, b) = (middle(first)?, middle(second)?);
-    let by = Vec2::new(b.x - a.x, b.y - a.y);
-    Ok(crate::session::Command::Together(vec![
-        crate::session::Command::Move {
-            canvas: index,
-            graphics: vec![first],
-            by,
-        },
-        crate::session::Command::Move {
-            canvas: index,
-            graphics: vec![second],
-            by: Vec2::new(-by.x, -by.y),
-        },
-    ]))
+    crate::pieces::swappable(canvas, index, first, second)?;
+    Ok(crate::session::Command::Swap {
+        canvas: index,
+        first,
+        second,
+    })
 }
 
 /// Moves graphics, each by a distance of its own. Returns what moved, and

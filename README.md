@@ -115,7 +115,7 @@ diagrand duplicate FILE @save --by 200,0   copy objects
 diagrand place FILE UML Class --at 40,40   a copy of a piece of a stencil
 diagrand replace FILE @step --with Flowchart Decision   a piece in an object's place, its words and lines kept
 diagrand insert FILE '#12' --with Flowchart Process     a piece into a line, which becomes two
-diagrand swap FILE @first @second          two objects exchange places
+diagrand swap FILE @first @second          two objects exchange places, each taking the other's lines
 diagrand layer FILE add Notes              a layer; also delete, rename, show, hide, lock, unlock, activate, move
 diagrand relayer FILE @note --to Notes     objects to another layer
 diagrand canvas FILE add Appendix          a canvas; also delete, rename, size and grid

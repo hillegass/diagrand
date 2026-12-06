@@ -2269,34 +2269,130 @@ mod tests {
     }
 
     #[test]
-    fn two_things_exchange_places_and_their_lines_follow() {
+    fn two_things_exchange_places_and_each_takes_the_others_lines() {
+        // A flow of four, level: start, one, two, end, each joined to the
+        // next; the line into `two` arrives on a magnet of its own.
         let mut session = Session::new(Document::new());
-        let left = boxed(&mut session, (100.0, 100.0), Some("One"), "one");
-        let right = boxed(&mut session, (400.0, 300.0), Some("Two"), "two");
-        let line = joined(&mut session, left, right, None);
-        let command = crate::swap(&session.document().canvases[0], 0, left, right).unwrap();
-        session.apply(&command).unwrap();
-        let canvas = &session.document().canvases[0];
-        let place = |id: i64| {
+        let start = boxed(&mut session, (0.0, 100.0), Some("Start"), "start");
+        let one = boxed(&mut session, (200.0, 100.0), Some("One"), "one");
+        let two = boxed(&mut session, (400.0, 100.0), Some("Two"), "two");
+        let end = boxed(&mut session, (600.0, 100.0), Some("End"), "end");
+        session
+            .apply(&Command::Set {
+                canvas: 0,
+                graphics: vec![two],
+                property: "magnets".to_owned(),
+                value: crate::properties::find("magnets")
+                    .unwrap()
+                    .parse("compass")
+                    .unwrap(),
+            })
+            .unwrap();
+        let into_one = joined(&mut session, start, one, None);
+        let between = joined(&mut session, one, two, Some(4));
+        let out_of_two = joined(&mut session, two, end, None);
+        let ends = |session: &Session, id: i64| {
+            let canvas = &session.document().canvases[0];
+            let line = canvas.find(id).unwrap().as_line().unwrap();
+            let end = |end: &Option<diagrand_model::Connection>| {
+                end.as_ref().map(|end| (end.target, end.magnet))
+            };
+            (end(&line.tail), end(&line.head))
+        };
+        let runs = |session: &Session, id: i64| {
+            let canvas = &session.document().canvases[0];
+            let routed = diagrand_geom::route(canvas.find(id).unwrap(), canvas).unwrap();
+            let run = kurbo::Shape::bounding_box(&routed.between);
+            (run.x0.round(), run.x1.round())
+        };
+        let ran: Vec<(f64, f64)> = [into_one, between, out_of_two]
+            .iter()
+            .map(|line| runs(&session, *line))
+            .collect();
+
+        // One and two exchange places.
+        let command = crate::swap(&session.document().canvases[0], 0, one, two).unwrap();
+        let report = session.apply(&command).unwrap();
+        let place = |session: &Session, id: i64| {
+            let canvas = &session.document().canvases[0];
             let bounds = canvas.find(id).unwrap().bounds().unwrap();
             (bounds.x, bounds.y)
         };
-        assert_eq!(place(left), (400.0, 300.0));
-        assert_eq!(place(right), (100.0, 100.0));
-        // The line still runs from the one to the other, the other way
-        // across the canvas now.
-        let drawn = canvas.find(line).unwrap().as_line().unwrap();
-        assert_eq!(drawn.tail.as_ref().unwrap().target, left);
-        assert!(drawn.points[0].x > drawn.points[drawn.points.len() - 1].x);
-        // One step to undo, the two moves being one.
+        assert_eq!(place(&session, one), (400.0, 100.0));
+        assert_eq!(place(&session, two), (200.0, 100.0));
+        // **Each has the other's lines** (the owner found the lines still
+        // on the things they had been on, 6 December 2026): the flow now
+        // reads start, two, one, end. The line between the two still runs
+        // from the left one to the right one; the magnet `one` has not got
+        // is given up, and the end on `two` is on `two` as a whole where
+        // it was on `one` so.
+        assert_eq!(
+            ends(&session, into_one),
+            (Some((start, None)), Some((two, None)))
+        );
+        assert_eq!(
+            ends(&session, between),
+            (Some((two, None)), Some((one, None)))
+        );
+        assert_eq!(
+            ends(&session, out_of_two),
+            (Some((one, None)), Some((end, None)))
+        );
+        // So every line runs where it ran, the boxes being of a size.
+        let now: Vec<(f64, f64)> = [into_one, between, out_of_two]
+            .iter()
+            .map(|line| runs(&session, *line))
+            .collect();
+        assert_eq!(now, ran);
+        // What was done is said: two moves and four ends.
+        let said = |property: &str| {
+            report
+                .changes
+                .iter()
+                .filter(|change| change.property == property)
+                .count()
+        };
+        assert_eq!((said("position"), said("head"), said("tail")), (2, 2, 2));
+        // One step to undo.
         session.undo();
-        let canvas = &session.document().canvases[0];
-        assert_eq!(canvas.find(left).unwrap().bounds().unwrap().x, 100.0);
+        assert_eq!(place(&session, one), (200.0, 100.0));
+        assert_eq!(
+            ends(&session, between),
+            (Some((one, None)), Some((two, Some(4))))
+        );
+
         // A line has no place to exchange, and a thing is not swapped
-        // with itself.
-        assert!(crate::swap(canvas, 0, left, line).is_err());
-        assert!(crate::swap(canvas, 0, left, left).is_err());
-        assert!(crate::swap(canvas, 0, left, 9999).is_err());
+        // with itself, nor with what it is inside.
+        let canvas = &session.document().canvases[0];
+        assert!(crate::swap(canvas, 0, one, between).is_err());
+        assert!(crate::swap(canvas, 0, one, one).is_err());
+        assert!(crate::swap(canvas, 0, one, 9999).is_err());
+        let group = made(
+            &mut session,
+            Command::Group {
+                canvas: 0,
+                graphics: vec![start, one],
+                name: None,
+            },
+        )[0];
+        let canvas = &session.document().canvases[0];
+        assert!(crate::swap(canvas, 0, group, one).is_err());
+
+        // A group for a thing: the line that was on something inside the
+        // group is on the other thing as a whole, and the one that was on
+        // the other thing is on the group.
+        let command = crate::swap(canvas, 0, group, two).unwrap();
+        session.apply(&command).unwrap();
+        assert_eq!(
+            ends(&session, between),
+            (Some((two, None)), Some((group, None)))
+        );
+        // The line inside the group, from one of its members to the
+        // other, is a part of it and is as it was.
+        assert_eq!(
+            ends(&session, into_one),
+            (Some((start, None)), Some((one, None)))
+        );
     }
 
     #[test]

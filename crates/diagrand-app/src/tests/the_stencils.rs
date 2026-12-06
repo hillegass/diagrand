@@ -1145,7 +1145,8 @@ fn a_piece_put_down_on_a_shape_takes_its_place_and_two_things_are_swapped() {
     bench.run(Command::Undo);
 
     // Arrange ▸ Swap, with exactly two things that are not lines: they
-    // exchange places and stay selected.
+    // exchange places, each takes the other's lines, and they stay
+    // selected.
     assert!(!enabled(&bench, Command::Swap));
     bench
         .front_mut()
@@ -1155,15 +1156,50 @@ fn a_piece_put_down_on_a_shape_takes_its_place_and_two_things_are_swapped() {
         .front_mut()
         .pressed(Report::Done(Gesture::Select(vec![1, 5])));
     assert!(!enabled(&bench, Command::Swap), "#5 is a line");
+    // **Lines and labels selected with two things do not count** (the
+    // owner's rule, 6 December 2026): the circle #1 and the box #3, with
+    // the lines #5 and #6 and the label #9 between them, are two things
+    // to exchange. With the diamond too they are three.
     bench
         .front_mut()
-        .pressed(Report::Done(Gesture::Select(vec![1, 3])));
+        .pressed(Report::Done(Gesture::Select(vec![1, 5, 6, 9, 2, 3])));
+    assert!(!enabled(&bench, Command::Swap), "three things");
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 5, 6, 9, 3])));
     assert!(enabled(&bench, Command::Swap));
     let (start, save) = (where_is(&bench, 1), where_is(&bench, 3));
     bench.run(Command::Swap);
     assert_eq!(where_is(&bench, 1).center(), save.center());
     assert_eq!(where_is(&bench, 3).center(), start.center());
+    assert_eq!(selection(&bench), [1, 5, 6, 9, 3]);
+    bench.run(Command::Undo);
+    assert_eq!(where_is(&bench, 1), start);
+    bench
+        .front_mut()
+        .pressed(Report::Done(Gesture::Select(vec![1, 3])));
+    assert!(enabled(&bench, Command::Swap));
+    let (start, save) = (where_is(&bench, 1), where_is(&bench, 3));
+    // Line #5 runs from the circle #1 to the diamond #2, and #6 from the
+    // diamond to the box #3.
+    let joins = |bench: &Bench, id: i64| {
+        let open = bench.front().open.as_ref().unwrap();
+        let line = open.loaded.document.canvases[0].find(id).unwrap();
+        let line = line.as_line().unwrap();
+        let on = |end: &Option<diagrand_model::Connection>| end.as_ref().map(|end| end.target);
+        (on(&line.tail), on(&line.head))
+    };
+    assert_eq!(joins(&bench, 5), (Some(1), Some(2)));
+    assert_eq!(joins(&bench, 6), (Some(2), Some(3)));
+    bench.run(Command::Swap);
+    assert_eq!(where_is(&bench, 1).center(), save.center());
+    assert_eq!(where_is(&bench, 3).center(), start.center());
+    // The lines are where they were, and join what is there now (the
+    // owner found them still on what had gone, 6 December 2026).
+    assert_eq!(joins(&bench, 5), (Some(3), Some(2)));
+    assert_eq!(joins(&bench, 6), (Some(2), Some(1)));
     assert_eq!(selection(&bench), [1, 3]);
     bench.run(Command::Undo);
     assert_eq!(where_is(&bench, 1), start);
+    assert_eq!(joins(&bench, 5), (Some(1), Some(2)));
 }

@@ -79,6 +79,7 @@ pub(crate) fn form(command: &Command) -> Form {
         ),
         Command::Replace { .. } => Cli("replace", "--with STENCIL PIECE"),
         Command::Insert { .. } => Cli("insert", "--with STENCIL PIECE"),
+        Command::Swap { .. } => Cli("swap", ""),
         Command::DrawLine { .. } => Cli("add", "line --via"),
         Command::Align { .. } => Cli("align", ""),
         Command::Flip { .. } => Cli("flip", ""),
